@@ -37,7 +37,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (!tools || shownSelection === undefined) return;
     const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
     const same = applied?.id === id, imageTool = tools.image;
-    if (same && applied!.image === image) return;
+    if (same && applied!.image === image && (image || !active.includes(imageTool))) return; // Never offered without an image.
     const kept = active.filter((name) => same ? name !== imageTool : !ours.has(name));
     const next = [...kept, ...(same ? [] : id === null ? tools.unselected : tools.selected), ...(image ? [imageTool] : [])];
     applied = { id, image };

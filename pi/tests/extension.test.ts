@@ -780,6 +780,9 @@ test('tool sets follow the selection; field tools come from the configuration fr
   h.state.task = { ...h.state.task, text };
   await h.emit('agent_settled', { aborted: false });
   assert.deepEqual(h.active(), off);
+  h.setActive([...off, 'pinote_get_image']); // Activated elsewhere, as by a --tools pattern.
+  await h.emit('agent_settled', { aborted: false });
+  assert.deepEqual(h.active(), off);
   await h.select(null); await h.select(7);
   assert.deepEqual(h.active(), selectedSet);
   // Field tools need the selected task; list entries are one nonblank line.
