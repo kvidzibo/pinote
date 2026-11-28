@@ -31,7 +31,9 @@ const task = note('agent','add','--text=Autosave task');
 const current = () => note('agent','get',String(task.id));
 // A second task with a recovered draft: its editor opens paused.
 const paused = note('agent','add','--text=Paused task');
-await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at}}}));
+// A third whose draft holds text for a field that is now a list: left alone, it keeps that text.
+const untouched = note('agent','add','--text=Untouched task'), untouchedDraft = {text:'Untouched task edited',revision:untouched.updated_at,fields:{Links:'First line\n\n    indented code'}};
+await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at},[untouched.id]:untouchedDraft}}));
 
 let app; const errors = [];
 try {
@@ -295,9 +297,11 @@ try {
   const pausedEdit = page.getByRole('dialog',{name:`Edit task ${paused.id}`,exact:true});
   await pausedEdit.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).waitFor();
   await pausedEdit.getByRole('textbox',{name:'Add Links entry',exact:true}).evaluate(type);
-  await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).dispatchEvent('click');
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).dispatchEvent('click');
-  await edit.waitFor();
+  for (const id of [untouched.id, task.id]) {
+    await page.getByRole('button',{name:`Actions for task ${id}`,exact:true}).dispatchEvent('click');
+    await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).dispatchEvent('click');
+    await page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}).waitFor();
+  }
   await adder.evaluate(type);
   await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
   await openTab('fields'); await label.waitFor();
@@ -315,7 +319,8 @@ try {
   assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).kittyStartPrompt, 'Saved on quit', 'Kitty is saved on quit');
   assert.equal((await saved()).footer.fields[0].label, 'Quit label', 'Fields is saved on quit');
   assert.equal(current().agent_notes.Links.includes('https://example.test/quit'), true, 'The typed entry is saved on quit');
-  const kept = JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).edits[String(paused.id)];
+  const drafts = JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).edits, kept = drafts[String(paused.id)];
+  assert.deepEqual(drafts[String(untouched.id)], untouchedDraft, 'A paused editor left alone keeps its draft as it was');
   assert.deepEqual([kept.text, kept.fields?.Links], ['Paused task edited', ['https://example.test/quit']], 'A paused editor keeps the typed entry in its draft');
   assert.equal(note('agent','get',String(paused.id)).text, 'Paused task', 'and writes nothing');
   assert.deepEqual(errors,[]);

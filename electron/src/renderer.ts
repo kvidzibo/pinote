@@ -1490,10 +1490,13 @@ async function edit(task: Task): Promise<void> {
     if (requested) draining = true;
     await editor.imagesSettled();
     if (discarded) return;
-    // A typed entry is added even while quitting locks the fields: it is saved, or kept in the draft.
-    const locked = fieldsLocked; fieldsLocked = false; for (const adder of adders.values()) adder.add(); fieldsLocked = locked; lockFields();
-    // Kept in the draft too: a paused or conflicting editor does not save.
-    if (!readonly && dirty()) retain();
+    // A typed entry is added even while quitting locks the fields: it is saved, or kept in the draft when the editor
+    // is paused or conflicting. An editor without one leaves its draft as it was.
+    const typed = [...adders.values()].filter(adder => adder.typed());
+    if (typed.length) {
+      const locked = fieldsLocked; fieldsLocked = false; for (const adder of typed) adder.add(); fieldsLocked = locked; lockFields();
+      if (!readonly && dirty()) retain();
+    }
     if (autosave()) { draining = true; await save(); return; }
     if (work || requested) { draining = true; await requested; await work; }
     if (dirty()) retain();
