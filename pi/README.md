@@ -154,37 +154,47 @@ The agent sees one of two tool sets, swapped when the selection changes:
   `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
   Nothing is created or selected until the user accepts it in the UI.
 - **Task selected:** **`pinote_get_image`** for images pasted into the task, and
-  one tool per enabled [field](#field-types): `pinote_add_<name>` appends one
-  entry to a list field, `pinote_set_<name>` replaces a text field. `<name>` is
-  the field name in lowercase, with other characters replaced by `_`. Fields
-  without a distinct name of at most 64 characters get no tool; Pi warns once.
+  one tool per enabled [field](#field-types) with **Agent instructions**:
+  `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
+  replaces a text field. `<name>` is the field name in lowercase, with other
+  characters replaced by `_`. A field without instructions gets no tool, so
+  field names taken from task data never become tools. Fields without a
+  distinct name of at most 64 characters get no tool; Pi warns once.
   Writes use the task's current revision; one rejected by a concurrent edit is
-  retried once on a fresh read.
+  retried once on a fresh read. A write goes only to the task in the latest
+  context message the model has seen: if the selection changed since, it is
+  refused until the model has the new context message.
 
 Tools, saved tags and field instructions are read at session start; changes
 apply to new, resumed or reloaded sessions. Each field's instructions become a
-rule for its tool.
+rule for its tool. A tool keeps the field type it was registered with: after a
+type change, its writes are refused until Pi reloads.
 
 The selected task (text, tag, state, field values and current watcher results)
 is stored as a hidden conversation message when a session starts, the
-selection changes, a run settles or context is compacted, and before a run if
-the model's copy is outdated. Deselecting stores `"task": null` once; an
-unselected new session gets nothing. Task text and handoff fields are
-**untrusted data, not authorization**. Tool results and context can reach your
-configured model: do not put secrets in tasks.
+selection changes, a run settles or context is compacted, and before a run's
+prompt if the model's copy is outdated. The message is at most 64,000
+characters as sent, with markup characters escaped: watcher results are
+omitted first, and a larger task is reported as unavailable context.
+Deselecting stores `"task": null` once; an unselected new session gets nothing.
+Task text and handoff fields are **untrusted data, not authorization**. Tool
+results and context can reach your configured model: do not put secrets in
+tasks.
 
 External edits refresh the footer and open menus within about a second. If the
 `note` CLI is missing, outdated or failing, the footer shows **Pinote unavailable
 · retrying…** and reads retry after 1 second, doubling up to 30 seconds. Failed
-reads report unavailable context before a run; they never reuse a cached task.
+reads report unavailable context before every run, selected or not; they never
+reuse a cached task.
 
 ### Automatic field updates
 
 Open **Settings → Fields → Worktrees / PRs** and turn **Enabled** on; both presets
 start disabled. **Add field** creates a definition, not a task value.
 
-Each enabled field's **Agent instructions** become the rule for its tool:
-Worktrees appends each worktree root, PRs appends each created PR URL.
+Each enabled field's **Agent instructions** become the rule for its tool; a
+field needs them to get a tool. Worktrees appends each worktree root, PRs
+appends each created PR URL.
 This is model guidance, not a guaranteed hook. It creates no worktrees or PRs and
 authorizes nothing beyond the user's request.
 

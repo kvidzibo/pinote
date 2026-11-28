@@ -1,12 +1,24 @@
 import { Type, type TSchema } from 'typebox';
 import { proposalTitleOptions, proposalDescriptionOptions, proposalText } from '../proposal.ts';
-import { formatDimensionNote, resizeImage, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { formatDimensionNote, resizeImage, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { defaultFieldInstructions, type FooterField } from '../footer-config.ts';
 import { fieldType, type FieldType } from '../field-values.ts';
 import type { PinoteSession } from './session.ts';
 
 const namespace = { name: 'pinote', description: 'Pinote tasks and handoff fields.' };
 const result = (current: PinoteSession, text: string) => ({ content: [{ type: 'text' as const, text }], details: { state: current.snapshot()?.state } });
+export const CONTEXT = 'pinote-context';
+/** The latest Pinote context message still in the model context (compaction, context edits and branches drop them).
+ * A message Pi has not appended yet is not here: the model has not seen it. */
+export const latestContext = (ctx: ExtensionContext) => ctx.sessionManager.buildSessionProjection().messages
+  .flatMap((message) => message.role === 'custom' && message.customType === CONTEXT ? [message.content] : []).at(-1);
+const CHANGED = 'The active Pinote task changed; wait for the updated Pinote context message.';
+/** The id of the task in the latest context message, if it shows one. */
+function shownTask(ctx: ExtensionContext): number | undefined {
+  const content = latestContext(ctx);
+  try { const id = typeof content === 'string' ? JSON.parse(content)?.task?.id : undefined; return Number.isSafeInteger(id) ? id : undefined; }
+  catch { return undefined; }
+}
 
 /** Scaled down like Pi's own image reads, so a large paste still fits the model's limits. */
 async function imageContent(image: unknown): Promise<({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]> {
@@ -18,10 +30,12 @@ async function imageContent(image: unknown): Promise<({ type: 'text'; text: stri
   return [{ type: 'text', text: [`Task image [${resized.mimeType}]`, formatDimensionNote(resized)].filter(Boolean).join('\n') }, { type: 'image', data: resized.data, mimeType: resized.mimeType }];
 }
 
-/** One tool per enabled field: lists get pinote_add_<slug>, text pinote_set_<slug>. Fields whose
- * name gives no slug, a name over 64 characters, or a name another field also gets are skipped. */
+/** One tool per enabled field with agent instructions: lists get pinote_add_<slug>, text pinote_set_<slug>.
+ * Fields without instructions get none: saving legacy Bar display names must not promote those task-derived
+ * names into trusted tool names, snippets or rules. Fields whose name gives no slug, a name over 64 characters,
+ * or a name another field also gets are skipped. */
 export function fieldTools(fields: readonly FooterField[]): { tools: { field: FooterField; type: FieldType; name: string }[]; skipped: string[] } {
-  const named = fields.filter((field) => field.enabled !== false).map((field) => {
+  const named = fields.filter((field) => field.enabled !== false && (field.instructions ?? defaultFieldInstructions(field.name)).trim()).map((field) => {
     const type = fieldType(field), slug = field.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     return { field, type, name: slug ? `pinote_${type === 'text' ? 'set' : 'add'}_${slug}` : '' };
   });
@@ -67,17 +81,20 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, ta
       name, label: `Pinote ${add ? 'add' : 'set'} ${field.name}`, namespace, defaultActive: false,
       description: add ? `Add one entry to ${field.name}.${type === 'unique-list' ? ' Existing entries are skipped.' : ''}` : `Set ${field.name}, replacing its current value.`,
       promptSnippet: add ? `Add an entry to the active task's ${field.name} field` : `Set the active task's ${field.name} field`,
-      ...(instructions ? { promptGuidelines: [`${name}: ${instructions}`] } : {}),
+      promptGuidelines: [`${name}: ${instructions}`],
       parameters: Type.Object({ value: add
         ? Type.String({ minLength: 1, pattern: '^[^\\r\\n]*\\S[^\\r\\n]*(?![\\s\\S])', description: 'One entry: a single nonblank line.' })
         : Type.String({ description: 'Markdown text.' }) }, { additionalProperties: false }),
       annotations: { readOnlyHint: false, destructiveHint: !add, openWorldHint: false },
-      async execute(_id, args, signal) {
+      async execute(_id, args, signal, _update, ctx) {
         const { value } = args as { value: string };
         if (add && (!value.trim() || /[\r\n]/.test(value))) throw new Error('value must be one nonblank line.');
         const current = session();
         if (current.view && current.view.state.selectedId == null) throw new Error('No Pinote task is selected.');
-        return result(current, JSON.stringify(await current.tool('update_field', { field: field.name, operation: add ? 'add' : 'set', value }, signal)));
+        // Write only to the task the model was shown; the engine refuses if the selection moved on meanwhile.
+        const task_id = shownTask(ctx);
+        if (task_id === undefined || current.view && current.view.state.selectedId !== task_id) throw new Error(CHANGED);
+        return result(current, JSON.stringify(await current.tool('update_field', { task_id, field: field.name, type, value }, signal)));
       },
     });
   }

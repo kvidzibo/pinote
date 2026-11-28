@@ -60,30 +60,40 @@ test('field tools add one list entry or set text, skip existing unique entries a
     const result = await client.callTool({ name, arguments: args, _meta: meta() });
     return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
   };
-  const field = (name: string, operation: string, value: string) => tool('update_field', { field: name, operation, value });
+  // Each call carries the type its tool was registered with and the task the model was shown.
+  const id = state.selectedId;
+  const field = (name: string, type: string, value: string, task_id: unknown = id) => tool('update_field', { task_id, field: name, type, value });
   const notes = async () => (await tool('get_current')).agent_notes;
   const before = await tool('get_current');
   // No revision argument: the engine writes against the task it reads.
-  assert.equal(await field('Notes', 'set', 'first\nsecond'), 'first\nsecond');
+  assert.equal(await field('Notes', 'text', 'first\nsecond'), 'first\nsecond');
   assert.notEqual((await tool('get_current')).updated_at, before.updated_at);
-  assert.equal(await field('Notes', 'set', 'replaced'), 'replaced');
-  assert.match(await field('Notes', 'add', 'third'), /Field "Notes" is now text/);
+  assert.equal(await field('Notes', 'text', 'replaced'), 'replaced');
+  assert.match(await field('Notes', 'list', 'third'), /Field "Notes" is now text/);
   // A list keeps duplicates; a unique list skips an entry it already has.
-  assert.deepEqual(await field('Links', 'add', ' a '), ['a']);
-  assert.deepEqual(await field('Links', 'add', 'a'), ['a', 'a']);
-  assert.match(await field('Links', 'set', 'a'), /Field "Links" is now list/);
-  assert.deepEqual(await field('PRs', 'add', 'one'), ['one']);
-  assert.deepEqual(await field('PRs', 'add', 'two'), ['one', 'two']);
+  assert.deepEqual(await field('Links', 'list', ' a '), ['a']);
+  assert.deepEqual(await field('Links', 'list', 'a'), ['a', 'a']);
+  assert.match(await field('Links', 'text', 'a'), /Field "Links" is now list/);
+  assert.match(await field('Links', 'unique-list', 'b'), /Field "Links" is now list/);
+  assert.deepEqual(await field('PRs', 'unique-list', 'one'), ['one']);
+  assert.deepEqual(await field('PRs', 'unique-list', 'two'), ['one', 'two']);
   const unchanged = await tool('get_current');
-  assert.deepEqual(await field('PRs', 'add', 'one'), ['one', 'two'], 'An existing entry is skipped, not an error');
+  assert.deepEqual(await field('PRs', 'unique-list', 'one'), ['one', 'two'], 'An existing entry is skipped, not an error');
   assert.equal((await tool('get_current')).updated_at, unchanged.updated_at, 'A skipped entry writes nothing');
-  for (const value of ['', '  ', 'a\nb', 'a\r']) assert.match(await field('PRs', 'add', value), /one nonblank line/);
+  for (const value of ['', '  ', 'a\nb', 'a\r']) assert.match(await field('PRs', 'unique-list', value), /one nonblank line/);
+  // A tool registered for one task never writes another.
+  assert.match(await field('PRs', 'unique-list', 'three', Number(id) + 1000), /active Pinote task changed/);
+  assert.match(await field('PRs', 'unique-list', 'three', null), /task_id/, 'The task is required');
   assert.deepEqual(await notes(), { Notes: 'replaced', Links: ['a', 'a'], PRs: ['one', 'two'] });
+  // A tool registered as a unique list keeps its semantics: after the setting becomes a list it is refused, not applied as one.
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'PRs', type: 'list' }] } }));
+  assert.match(await field('PRs', 'unique-list', 'one'), /Field "PRs" is now list; reload Pi to refresh its tools/);
+  assert.deepEqual((await notes()).PRs, ['one', 'two'], 'No duplicate entry');
   // Text saved before the field was a list becomes an array on the next write.
   await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes', type: 'unique-list' }] } }));
-  assert.deepEqual(await field('Notes', 'add', 'c'), ['replaced', 'c']);
+  assert.deepEqual(await field('Notes', 'unique-list', 'c'), ['replaced', 'c']);
   state = {};
-  assert.match(await field('Notes', 'add', 'd'), /No task is selected/);
+  assert.match(await field('Notes', 'unique-list', 'd'), /No task is selected/);
 });
 
 test('field updates need a note CLI that keeps lists, and retry once after a concurrent edit', async (t) => {
@@ -106,7 +116,7 @@ console.log('[]');
   process.env.PINOTE_NOTE_COMMAND = command;
   const client = connectEngine();
   t.after(() => client.close());
-  const call = (value: string) => client.callTool({ name: 'update_field', arguments: { field: 'Notes', operation: 'set', value },
+  const call = (value: string) => client.callTool({ name: 'update_field', arguments: { task_id: 1, field: 'Notes', type: 'text', value },
     _meta: { 'native-ui/context': { conversationId: 'conversation', piSessionId: '12345678-1234-4234-8234-123456789012', state: { selectedId: 1 } } } });
   const result = await call('text only');
   assert.equal(result.isError, true);

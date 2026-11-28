@@ -8,7 +8,7 @@ import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues } from './pull-requests.js';
-import { fieldItems, fieldTexts, fieldType, type FieldValue } from './field-values.ts';
+import { fieldItems, fieldTexts, fieldType, fieldTypes, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
 import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
@@ -271,7 +271,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     if (!field) throw new Error('Field no longer exists; open Settings again');
     title = `Pinote · ${field.name}`; body = 'Shared field display and agent instructions; affects all connected clients. Saved task values are retained, including in Electron.';
     controls.push({ id: 'enabled', label: 'Enabled', kind: 'toggle', value: field.enabled !== false, description: 'Ask agents to maintain this field automatically. Bottom-bar display is chosen in Footer layout; until an order is saved, enabled fields appear in definition order. Disabling retains saved values.', confirm: 'Change this shared field setting?' });
-    controls.push({ id: 'instructions', label: 'Agent instructions', kind: 'text', multiline: true, value: field.instructions ?? defaultFieldInstructions(field.name), description: 'What to save and when; up to 4096 characters. Trusted shared rule for the enabled field\'s agent tool, applied from the next session start; not task data.', confirm: 'Save these shared agent instructions?' });
+    controls.push({ id: 'instructions', label: 'Agent instructions', kind: 'text', multiline: true, value: field.instructions ?? defaultFieldInstructions(field.name), description: 'What to save and when; up to 4096 characters. Trusted shared rule for the enabled field\'s agent tool, applied from the next session start; not task data. A field without instructions gets no agent tool.', confirm: 'Save these shared agent instructions?' });
     controls.push({ id: 'label', label: 'Label', kind: 'text', value: field.label, description: 'Up to 64 characters; blank hides the label.', confirm: 'Save this global field label?' });
     controls.push({ id: 'format', label: 'Format', kind: 'text', value: field.format, description: 'Up to 4096 characters; placeholders: <value>, <url>, <number>. URL/number formats hide fields without matching values.', confirm: 'Save this global field format?' });
     controls.push({ id: 'width', label: 'Width', kind: 'number', value: field.width ?? config.config.fieldWidth, description: `3–1000 terminal cells. ${field.width === undefined ? 'Inherited from Default field width; saving creates an override.' : 'Custom width override; not inherited.'}`, confirm: 'Save this global field width?' });
@@ -390,13 +390,25 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
 }
 export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue> };
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
+const encodeContext = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
+  (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/** The hidden Pinote context message exactly as delivered: JSON with markup and bidi characters escaped.
+ * The 64000-character budget applies to this string; a larger one throws. */
+export function agentMessage(context: { task: AgentTask | null; checks?: AgentChecks } | { error: string }): string {
+  const content = encodeContext({ service: 'pinote', ...context });
+  if (content.length > 64_000) throw new Error('Pinote agent context exceeds 64000 characters');
+  return content;
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<{ task: AgentTask | null; checks?: AgentChecks }> {
   const task = await selected(state, signal);
-  if (!task) return { task: null };
+  if (!task) {
+    // Read storage anyway: unreadable storage must report unavailable context, not no task.
+    await note(['agent', 'tags'], signal);
+    return { task: null };
+  }
   const data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state, fields: task.agent_notes };
-  const size = JSON.stringify({ task: data }).length;
-  if (size > 64_000) throw new Error('Pinote agent context exceeds 64000 characters');
+  agentMessage({ task: data }); // An oversized task fails closed.
   const statuses = (automation?.statuses(task) ?? [])
     .filter((status) => !status.stale && status.result.state !== 'error')
     .flatMap((status) => {
@@ -412,7 +424,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   // ahead of optional automation details, with an explicit omission count.
   // A successful poll with unchanged results must not change the context.
   const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, ...status }) => status), omitted: 0 };
-  const fits = () => size + JSON.stringify(checks).length + ',"checks":'.length <= 64_000;
+  const fits = () => encodeContext({ service: 'pinote', task: data, checks }).length <= 64_000;
   while (checks.fields.length && !fits()) { checks.fields.pop(); checks.omitted++; }
   return fits() ? { task: data, checks } : { task: data };
 }
@@ -585,12 +597,13 @@ return {
       catch (error) { if ((error as { code?: unknown }).code !== 2) throw error; result = { unsupported: true }; }
     } else if (name === 'tags') result = JSON.parse(await note(['agent', 'tags'], signal));
     else if (name === 'update_field') {
-      // add appends one entry to a list field; set replaces a text field.
-      const args = z.object({ field: z.string().min(1).max(64), operation: z.enum(['add', 'set']), value: z.string() }).strict().parse(input);
+      // A list type appends one entry, text replaces the value: the semantics of the type the tool was registered with,
+      // written only to the task the model was shown.
+      const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
       const type = fieldType(fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field });
-      if ((args.operation === 'add') !== (type !== 'text')) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
-      const entry = args.value.trim();
-      if (args.operation === 'add' && (!entry || /[\r\n]/.test(args.value))) throw new Error('value must be one nonblank line');
+      if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
+      const add = args.type !== 'text', entry = args.value.trim();
+      if (add && (!entry || /[\r\n]/.test(args.value))) throw new Error('value must be one nonblank line');
       {
         // An earlier CLI reads no lists, so even its text update would rewrite the task without them.
         const version = /^pinote (\d+)\.(\d+)\./.exec((await exec(noteCommand(), ['--version'], { signal, timeout: 10_000 })).stdout.trim());
@@ -600,9 +613,10 @@ return {
       for (let attempt = 0; ; attempt++) {
         const task = await selected(state, signal);
         if (!task) throw new Error('No task is selected');
+        if (task.id !== args.task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
         const existing = Object.hasOwn(task.agent_notes, args.field) ? task.agent_notes[args.field] : undefined;
         // Text saved before a field became a list is split into lines here; a unique list skips an existing entry.
-        const value: FieldValue = args.operation === 'set' ? args.value : fieldItems([...fieldItems(existing), entry], type === 'unique-list');
+        const value: FieldValue = add ? fieldItems([...fieldItems(existing), entry], args.type === 'unique-list') : args.value;
         let updated: Task;
         try {
           updated = JSON.parse(await note(['agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ [args.field]: value })], signal));

@@ -137,7 +137,10 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
     const sessions = [launchSession, custom.ctx.sessionManager.getSessionId()];
     assert.deepEqual(cli('agent', 'get', String(task.id))['pi-sessions'], sessions);
     const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
-    const { message } = await custom.handlers.get('before_agent_start')!(event, custom.ctx);
+    const stored = custom.entries.length;
+    assert.equal(await custom.handlers.get('before_agent_start')!(event, custom.ctx), undefined, 'Sent, not returned: it precedes the prompt');
+    const [message, ...more] = custom.entries.slice(stored);
+    assert.equal(more.length, 0);
     assert.equal(message.customType, 'pinote-context');
     assert.equal(message.display, false);
     const { service: contextService, task: contextTask } = JSON.parse(message.content);

@@ -613,20 +613,25 @@ test('extension registers no tools before startup and returns hidden unavailable
   isolatedAgentDir(t);
   t.mock.method(PinoteSession.prototype, 'context', async () => { throw new PinoteFailure(); });
   const { default: extension } = await import('../index.ts');
-  const tools: string[] = [], commands: string[] = [], handlers = new Map<string, (...args: any[]) => any>();
+  const tools: string[] = [], commands: string[] = [], handlers = new Map<string, (...args: any[]) => any>(), sent: any[] = [];
   extension({
     registerTool: (tool: any) => tools.push(tool.name),
     registerCommand: (name: string) => commands.push(name),
     registerEntryRenderer() {},
     events: { on() { return () => {}; } },
+    sendMessage: (message: any, options: any) => sent.push({ message, options }),
     on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler),
   } as any);
   assert.deepEqual(tools, [], 'Tools follow the configuration read at session start');
   assert.deepEqual(commands, ['pinote']);
   const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
   const messages: any[] = [];
-  const ctx = { sessionManager: { buildSessionProjection: () => ({ messages }) } };
-  const { message } = await handlers.get('before_agent_start')!(event, ctx);
+  const ctx = { isIdle: () => false, sessionManager: { buildSessionProjection: () => ({ messages }) } };
+  // Sent during run preparation rather than returned, so Pi stores it before the initiating prompt.
+  assert.equal(await handlers.get('before_agent_start')!(event, ctx), undefined);
+  assert.equal(sent.length, 1);
+  const [{ message, options }] = sent;
+  assert.deepEqual(options, { triggerTurn: false });
   assert.deepEqual(event.systemPromptOptions.sections, {}, 'No system prompt section');
   assert.equal(message.customType, 'pinote-context');
   assert.equal(message.display, false);
@@ -635,7 +640,36 @@ test('extension registers no tools before startup and returns hidden unavailable
   assert.match(error, /UNAVAILABLE/);
   assert.match(error, /Do not infer no task/);
   messages.push({ role: 'custom', ...message });
-  assert.deepEqual((await handlers.get('before_agent_start')!(event, ctx)).message, message, 'Every failed read is reported');
+  await handlers.get('before_agent_start')!(event, ctx);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1].message, message, 'Every failed read is reported');
+});
+
+test('an unselected session reports unavailable context on every run when the note CLI is missing', async (t) => {
+  const dir = isolatedAgentDir(t);
+  const names = ['PINOTE_NOTE_COMMAND', 'XDG_DATA_HOME', 'XDG_STATE_HOME'], previous = names.map((name) => process.env[name]);
+  Object.assign(process.env, { PINOTE_NOTE_COMMAND: join(dir, 'missing-note'), XDG_DATA_HOME: dir, XDG_STATE_HOME: dir });
+  t.after(() => names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; }));
+  const { default: extension } = await import('../index.ts');
+  const handlers = new Map<string, (...args: any[]) => any>(), sent: any[] = [], entries: any[] = [], messages: any[] = [];
+  extension({
+    registerTool() {}, registerCommand() {}, registerEntryRenderer() {},
+    events: { on() { return () => {}; } },
+    appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
+    getActiveTools: () => [], setActiveTools() {},
+    sendMessage: (message: any, options: any) => { sent.push({ message, options }); messages.push({ role: 'custom', ...message }); },
+    on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler),
+  } as any);
+  const ctx = { mode: 'rpc', hasUI: true, isIdle: () => false, ui: { notify() {} },
+    sessionManager: { getSessionFile: () => undefined, getSessionId: () => 'missing-cli', getBranch: () => entries, buildSessionProjection: () => ({ messages }) } };
+  t.after(() => handlers.get('session_shutdown')!({ reason: 'quit' }));
+  await handlers.get('session_start')!({ reason: 'startup' }, ctx);
+  assert.equal(sent.length, 0);
+  for (const run of [1, 2]) {
+    await handlers.get('before_agent_start')!({ systemPromptOptions: { sections: {} } }, ctx);
+    assert.equal(sent.length, run);
+    assert.match(JSON.parse(sent.at(-1).message.content).error, /^UNAVAILABLE/, 'Not "no task"');
+  }
 });
 
 /** pi-note.json for this test only. */
@@ -687,12 +721,16 @@ async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
   // A selection change made elsewhere, seen on the next refresh.
   const select = async (id: number | null) => { state.selected = id; await session.refresh(); await settle(); };
   t.after(() => handlers.get('session_shutdown')!({ reason: 'quit' }));
-  return { state, tools, notices, messages, sent, emit, select, active: () => active, get session() { return session; } };
+  return { state, tools, notices, messages, sent, emit, select, ctx, active: () => active, get session() { return session; } };
 }
 
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {
-  const fields = [{ name: 'PRs', enabled: true }, { name: 'Next step', instructions: 'Save the next step.' }, { name: 'Links', type: 'list', instructions: ' ' },
-    { name: 'Notes', enabled: false }, { name: 'A b' }, { name: 'a-b' }, { name: '!!!' }, { name: 'x'.repeat(54) }, { name: 'y'.repeat(53) }];
+  const rule = 'Save it.';
+  const fields = [{ name: 'PRs', enabled: true }, { name: 'Next step', instructions: 'Save the next step.' }, { name: 'Links', type: 'list', instructions: 'Add each link.' },
+    { name: 'Notes', enabled: false, instructions: rule }, { name: 'A b', instructions: rule }, { name: 'a-b', instructions: rule }, { name: '!!!', instructions: rule },
+    { name: 'x'.repeat(54), instructions: rule }, { name: 'y'.repeat(53), instructions: rule },
+    // Without instructions a field gets no tool and no warning, whatever its name.
+    { name: 'Blank', type: 'list', instructions: ' ' }, { name: 'Plain' }, { name: '???' }, { name: 'next-step' }];
   const h = await extensionHarness(t, { footer: { fields } }, ['job', 'home']);
   await h.emit('session_start', { reason: 'startup' });
   assert.deepEqual([...h.tools.keys()], ['pinote_propose', 'pinote_get_image', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`]);
@@ -708,7 +746,7 @@ test('tool sets follow the selection; field tools come from the configuration fr
   assert.equal(h.tools.get('pinote_add_prs').description, 'Add one entry to PRs. Existing entries are skipped.');
   assert.equal(h.tools.get('pinote_add_prs').promptSnippet, "Add an entry to the active task's PRs field");
   assert.equal(h.tools.get('pinote_add_links').description, 'Add one entry to Links.');
-  assert.equal(h.tools.get('pinote_add_links').promptGuidelines, undefined, 'Blank instructions add no rule');
+  assert.deepEqual(h.tools.get('pinote_add_links').promptGuidelines, ['pinote_add_links: Add each link.']);
   assert.deepEqual(h.tools.get('pinote_set_next_step').promptGuidelines, ['pinote_set_next_step: Save the next step.']);
   assert.equal(h.tools.get('pinote_set_next_step').promptSnippet, "Set the active task's Next step field");
   assert.deepEqual(Object.keys(h.tools.get('pinote_set_next_step').parameters.properties), ['value']);
@@ -716,19 +754,22 @@ test('tool sets follow the selection; field tools come from the configuration fr
   await h.select(7);
   assert.deepEqual(h.active(), selectedSet);
   // Field tools need the selected task; list entries are one nonblank line.
+  // Each write names the type its tool was registered with and the task in the latest context message.
   const calls = t.mock.method(PinoteSession.prototype, 'tool', async (name: string, args: unknown) => ({ name, args }));
-  const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/2' });
-  assert.deepEqual(JSON.parse(result.content[0].text), { name: 'update_field', args: { field: 'PRs', operation: 'add', value: 'https://example.com/pull/2' } });
-  await h.tools.get('pinote_set_next_step').execute('call', { value: 'Line 1\nLine 2' });
-  assert.deepEqual(calls.mock.calls.at(-1)!.arguments.slice(0, 2), ['update_field', { field: 'Next step', operation: 'set', value: 'Line 1\nLine 2' }]);
-  await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value: 'a\nb' }), /one nonblank line/);
-  assert.equal(calls.mock.callCount(), 2);
+  const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/2' }, undefined, undefined, h.ctx);
+  assert.deepEqual(JSON.parse(result.content[0].text), { name: 'update_field', args: { task_id: 7, field: 'PRs', type: 'unique-list', value: 'https://example.com/pull/2' } });
+  await h.tools.get('pinote_set_next_step').execute('call', { value: 'Line 1\nLine 2' }, undefined, undefined, h.ctx);
+  assert.deepEqual(calls.mock.calls.at(-1)!.arguments.slice(0, 2), ['update_field', { task_id: 7, field: 'Next step', type: 'text', value: 'Line 1\nLine 2' }]);
+  await h.tools.get('pinote_add_links').execute('call', { value: 'l' }, undefined, undefined, h.ctx);
+  assert.equal((calls.mock.calls.at(-1)!.arguments[1] as { type: string }).type, 'list');
+  await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value: 'a\nb' }, undefined, undefined, h.ctx), /one nonblank line/);
+  assert.equal(calls.mock.callCount(), 3);
   // Configuration changes apply at the next session start only.
-  writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Later field' }] } }));
+  writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Later field', instructions: rule }] } }));
   await h.select(null);
   assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose']);
-  await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value: 'x' }), /No Pinote task is selected/);
-  assert.equal(calls.mock.callCount(), 2);
+  await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value: 'x' }, undefined, undefined, h.ctx), /No Pinote task is selected/);
+  assert.equal(calls.mock.callCount(), 3);
   await h.select(7);
   assert.deepEqual(h.active(), selectedSet, 'Unchanged until the next session start');
   // Unreadable state leaves the active set unchanged.
@@ -745,7 +786,46 @@ test('tool sets follow the selection; field tools come from the configuration fr
   t.mock.method(PinoteSession.prototype, 'tool', async () => []);
   await h.emit('session_start', { reason: 'reload' });
   assert.equal(Object.hasOwn(h.tools.get('pinote_propose').parameters.properties, 'tag'), false, 'Without saved tags there is no tag parameter');
-  assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '' }]).tools.map((tool) => tool.name), ['pinote_set_caf_notes']);
+  assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '', instructions: rule }]).tools.map((tool) => tool.name), ['pinote_set_caf_notes']);
+  assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '' }]), { tools: [], skipped: [] }, 'No instructions: no tool, no warning');
+});
+
+test('a field tool call prepared for one task never writes to the task selected meanwhile', async (t) => {
+  const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } });
+  await h.emit('session_start', { reason: 'startup' });
+  await h.select(7);
+  assert.equal(JSON.parse(h.messages.at(-1).content).task.id, 7, 'The model reads task 7');
+  // On the instance: mocking the prototype a second time would outlive this test.
+  const calls = t.mock.method(h.session, 'tool', async (name: string, args: unknown) => ({ name, args }));
+  const add = () => h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/9' }, undefined, undefined, h.ctx);
+  // Mid-run the user selects task 8; its context message is appended only when the turn ends.
+  h.state.idle = false; h.state.deferAppend = true;
+  h.state.task = { ...h.state.task, id: 8 };
+  await h.select(8);
+  assert.equal(JSON.parse(h.sent.at(-1).message.content).task.id, 8);
+  await assert.rejects(add(), /The active Pinote task changed; wait for the updated Pinote context message\./);
+  assert.equal(calls.mock.callCount(), 0, 'Task 8 is unchanged');
+  // Once the model has the new context message, writes go to task 8.
+  h.messages.push({ role: 'custom', ...h.sent.at(-1).message }); h.state.idle = true; h.state.deferAppend = false;
+  assert.equal(JSON.parse((await add()).content[0].text).args.task_id, 8);
+  // No task context in the model's copy, or an unavailable notice, is no task to write to.
+  h.messages.length = 0;
+  await assert.rejects(add(), /active Pinote task changed/);
+  h.messages.push({ role: 'custom', customType: 'pinote-context', content: '{"service":"pinote","error":"UNAVAILABLE"}' });
+  await assert.rejects(add(), /active Pinote task changed/);
+  assert.equal(calls.mock.callCount(), 1);
+});
+
+test('the context budget applies to the delivered, escaped message; an oversized task is unavailable', async (t) => {
+  const h = await extensionHarness(t, {});
+  await h.emit('session_start', { reason: 'startup' });
+  // 11000 raw characters, 66000 once each is escaped to six.
+  h.state.task = { ...h.state.task, text: '<'.repeat(11_000) };
+  await h.select(7);
+  assert.equal(h.sent.length, 0, 'An oversized task is never sent');
+  await h.emit('before_agent_start', { systemPromptOptions: { sections: {} } });
+  assert.equal(h.sent.length, 1);
+  assert.match(JSON.parse(h.sent[0].message.content).error, /^UNAVAILABLE/);
 });
 
 test('context sync: selected task only, nothing in a fresh unselected session, task:null after deselect, deduplicated', async (t) => {
@@ -763,7 +843,8 @@ test('context sync: selected task only, nothing in a fresh unselected session, t
   assert.deepEqual(JSON.parse(message.content), { service: 'pinote', task: h.state.task });
   assert.deepEqual(Object.keys(JSON.parse(message.content).task), ['id', 'text', 'tag', 'state', 'fields']);
   const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
-  assert.equal(await h.emit('before_agent_start', event), undefined, 'Unchanged context is not repeated');
+  assert.equal(await h.emit('before_agent_start', event), undefined);
+  assert.equal(h.sent.length, 1, 'Unchanged context is not repeated');
   assert.deepEqual(event.systemPromptOptions.sections, {});
   // Changes made during a run are stored when it settles, with current checks.
   h.state.task = { ...h.state.task, fields: { PRs: ['https://example.com/pull/1', 'https://example.com/pull/2'] } };
@@ -786,26 +867,37 @@ test('context sync: selected task only, nothing in a fresh unselected session, t
   h.messages.push({ role: 'custom', ...h.sent[3].message }); h.state.idle = true; h.state.deferAppend = false;
   await h.emit('session_compact', {});
   assert.equal(h.sent.length, 4);
-  // The fallback before a run covers context the model lacks.
+  // The fallback before a run covers context the model lacks. Pi is busy while the run starts and
+  // appends the message before the initiating prompt; the same routine sends it.
   h.messages.length = 0;
-  const fallback = await h.emit('before_agent_start', event);
+  const prepare = async () => {
+    h.state.idle = false; h.state.deferAppend = true;
+    const count = h.sent.length;
+    assert.equal(await h.emit('before_agent_start', event), undefined, 'Sent, not returned');
+    const added = h.sent.slice(count);
+    for (const { message } of added) h.messages.push({ role: 'custom', ...message }); // Flushed as the run starts.
+    h.state.idle = true; h.state.deferAppend = false;
+    return added;
+  };
+  const [fallback, ...extra] = await prepare();
+  assert.equal(extra.length, 0);
+  assert.deepEqual(fallback.options, { triggerTurn: false });
   assert.equal(fallback.message.content, h.sent[3].message.content);
-  h.messages.push({ role: 'custom', ...fallback.message });
+  assert.deepEqual(await prepare(), [], 'Not repeated once appended');
   // Deselecting replaces the task with task:null once.
   await h.select(null);
-  assert.equal(h.sent.length, 5);
-  assert.equal(h.sent[4].message.content, '{"service":"pinote","task":null}');
+  assert.equal(h.sent.length, 6);
+  assert.equal(h.sent[5].message.content, '{"service":"pinote","task":null}');
   await h.emit('agent_settled', { aborted: false }); await h.emit('session_compact', {});
-  assert.equal(await h.emit('before_agent_start', event), undefined);
-  assert.equal(h.sent.length, 5);
+  assert.deepEqual(await prepare(), []);
+  assert.equal(h.sent.length, 6);
   // A failed read sends nothing outside a run start, where it is reported every time.
   h.state.failContext = true;
   await h.emit('agent_settled', { aborted: false });
-  assert.equal(h.sent.length, 5);
-  const unavailable = await h.emit('before_agent_start', event);
+  assert.equal(h.sent.length, 6);
+  const [unavailable] = await prepare();
   assert.match(JSON.parse(unavailable.message.content).error, /^UNAVAILABLE/);
-  h.messages.push({ role: 'custom', ...unavailable.message });
-  assert.deepEqual((await h.emit('before_agent_start', event)).message, unavailable.message);
+  assert.deepEqual((await prepare()).map(({ message }) => message), [unavailable.message]);
   h.state.failContext = false;
   await h.emit('agent_settled', { aborted: false });
   assert.equal(h.sent.at(-1).message.content, '{"service":"pinote","task":null}', 'Recovery replaces the unavailable notice');

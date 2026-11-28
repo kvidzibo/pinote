@@ -2,25 +2,19 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { randomUUID } from 'node:crypto';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
-import { registerTools } from './extension/tools.ts';
+import { CONTEXT, latestContext, registerTools } from './extension/tools.ts';
 import { footerCatalog, readFooterDocument } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, showStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
-import { database } from './engine.ts';
+import { agentMessage, database } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
 const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
-const CONTEXT = 'pinote-context';
-const encode = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
-  (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
-/** The latest Pinote context message still in the model context (compaction, context edits and branches drop them). */
-const latestContext = (ctx: ExtensionContext) => ctx.sessionManager.buildSessionProjection().messages
-  .flatMap((message) => message.role === 'custom' && message.customType === CONTEXT ? [message.content] : []).at(-1);
 
 export default function pinote(pi: ExtensionAPI): void {
   let session: PinoteSession | undefined, ui: PinoteUI | undefined;
@@ -40,18 +34,23 @@ export default function pinote(pi: ExtensionAPI): void {
     const last = latestContext(ctx);
     if (deferred && (ctx.isIdle() || deferred.after !== last)) deferred = undefined; // Appended by now.
     const seen = deferred ? deferred.content : last;
-    // Unselected: say so only to replace an earlier context message.
-    const content = task ? encode({ service: 'pinote', task, ...(checks ? { checks } : {}) }) : seen === undefined ? undefined : encode({ service: 'pinote', task: null });
+    // Unselected: say so only to replace an earlier context message. That includes an UNAVAILABLE notice:
+    // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
+    // agentMessage measures the delivered string; an oversized task throws like a failed read.
+    const content = task ? agentMessage({ task, checks }) : seen === undefined ? undefined : agentMessage({ task: null });
     return content === seen ? undefined : content;
   };
-  const sync = (ctx: ExtensionContext) => syncs = syncs.then(async () => {
-    let content: string | undefined;
-    try { content = await dueContext(ctx); } catch { return; } // before_agent_start reports unavailable context.
-    if (content === undefined) return;
+  /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
+  const deliver = (ctx: ExtensionContext, content: string) => {
     const after = latestContext(ctx);
     // Never steer: a steered message after an end-of-run compaction would start another model call.
     pi.sendMessage({ customType: CONTEXT, content, display: false }, { triggerTurn: false });
     deferred = ctx.isIdle() ? undefined : { content, after };
+  };
+  const sync = (ctx: ExtensionContext) => syncs = syncs.then(async () => {
+    let content: string | undefined;
+    try { content = await dueContext(ctx); } catch { return; } // before_agent_start reports unavailable context.
+    if (content !== undefined) deliver(ctx, content);
   }).catch(() => {});
   /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
@@ -222,12 +221,16 @@ export default function pinote(pi: ExtensionAPI): void {
     try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   });
   // Fallback for context that changed since the last sync. Every failed read is reported: an earlier failure says nothing about this run.
-  pi.on('before_agent_start', async (_event, ctx) => {
-    await syncs;
-    let content: string | undefined;
-    try { content = await dueContext(ctx, ctx.signal); }
-    catch { content = encode({ service: 'pinote', error: 'UNAVAILABLE: fresh Pinote context could not be read. Do not infer no task, reuse stale task context, or replay uncertain writes. Ask the user.' }); }
-    if (content !== undefined) return { message: { customType: CONTEXT, display: false, content } };
+  // Sent during run preparation, Pi appends the message before the initiating prompt.
+  pi.on('before_agent_start', (_event, ctx) => {
+    const run = syncs.then(async () => {
+      let content: string | undefined;
+      try { content = await dueContext(ctx, ctx.signal); }
+      catch { content = agentMessage({ error: 'UNAVAILABLE: fresh Pinote context could not be read. Do not infer no task, reuse stale task context, or replay uncertain writes. Ask the user.' }); }
+      if (content !== undefined) deliver(ctx, content);
+    });
+    syncs = run.catch(() => {});
+    return run;
   });
   registerExit(pi, () => session, async () => taskCompletion() === 'close-pane' ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined);
 }

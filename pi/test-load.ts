@@ -55,7 +55,7 @@ test('default package loads through Pi and two sessions share real local notes',
       const extension = loaded.extensions[0]; extensions.push(extension); buses.set(extension, bus); return extension;
     };
     const first = await load(entries), other = await load(otherEntries);
-    writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Next', enabled: true }] } }));
+    writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } }));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
     assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_get_image', 'pinote_set_next']);
@@ -88,11 +88,14 @@ test('default package loads through Pi and two sessions share real local notes',
     await call(other, 'propose', { title: 'Review task formatting', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
     assert.equal(otherEntries.at(-1).data.state.proposal.text, 'Review task formatting\n\nPreserve the full description.\n\n- Keep Markdown');
     assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose'], 'A proposal selects nothing');
+    // The context a run start adds: sent like every other sync, so Pi stores it before the prompt.
     const turnContext = async () => {
-      const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
-      const [result] = await event(first, 'before_agent_start', ctx, prompt);
+      const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } }, before = modelMessages.length;
+      assert.deepEqual(await event(first, 'before_agent_start', ctx, prompt), [undefined], 'Sent, not returned');
       assert.deepEqual(prompt.systemPromptOptions.sections, {}, 'No system prompt section');
-      return result?.message;
+      const added = modelMessages.slice(before);
+      assert.ok(added.length <= 1);
+      return added[0];
     };
     assert.equal(await turnContext(), undefined, 'Unchanged task state already in the model context is not sent again');
     modelMessages = []; // Compaction summarized the snapshot.
@@ -100,7 +103,6 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(restored.customType, 'pinote-context');
     assert.equal(restored.display, false);
     assert.equal(JSON.parse(restored.content).task.id, task.id);
-    modelMessages.push({ role: 'custom', ...restored });
 
     // The field tool writes without a revision; the change is stored once the run settles.
     assert.equal(parsed(await call(first, 'set_next', { value: 'Continue elsewhere' }, ctx)), 'Continue elsewhere');
@@ -113,7 +115,6 @@ test('default package loads through Pi and two sessions share real local notes',
     const unavailable = await turnContext();
     assert.match(unavailable.content, /UNAVAILABLE/);
     assert.ok(!unavailable.content.includes(task.text));
-    modelMessages.push({ role: 'custom', ...unavailable });
     assert.deepEqual(await turnContext(), unavailable, 'Every failed read is reported');
   } finally {
     for (let i = 0; i < extensions.length; i++) await event(extensions[i], 'session_shutdown', i === 0 ? ctx : otherCtx);
