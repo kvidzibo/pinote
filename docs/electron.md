@@ -142,7 +142,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   status in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
   field. An entry typed in a list's new-entry row is added first by **Ctrl+Enter**,
   **Ctrl+S**, **Save**, **Escape/Close** and quitting; one that is refused (a repeat, too
-  long) keeps its reason and stops the save, and without Autosave
+  long) keeps its reason and stops the save (quitting drops it), and without Autosave
   **Escape/Close** then keeps the editor open too. **Escape/Close** dismisses
   the editor while the pending save finishes; closing the app also drains pending
   edits.

@@ -29,6 +29,9 @@ const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check
 await writeFile(settingsFile, JSON.stringify({ footer:{ fields:[{name:'Notes'},{name:'Links',type:'list'}] } }));
 const task = note('agent','add','--text=Autosave task');
 const current = () => note('agent','get',String(task.id));
+// A second task with a recovered draft: its editor opens paused.
+const paused = note('agent','add','--text=Paused task');
+await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at}}}));
 
 let app; const errors = [];
 try {
@@ -285,8 +288,17 @@ try {
 
   // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.
   await setAutosave(page,true);
-  await openEditor();
-  await adder.evaluate(input => { input.value = 'https://example.test/quit'; input.dispatchEvent(new Event('input',{bubbles:true})); });
+  // One editor is paused on its recovered draft, the other saves.
+  const type = input => { input.value = 'https://example.test/quit'; input.dispatchEvent(new Event('input',{bubbles:true})); };
+  await page.getByRole('button',{name:`Actions for task ${paused.id}`,exact:true}).click();
+  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${paused.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+  const pausedEdit = page.getByRole('dialog',{name:`Edit task ${paused.id}`,exact:true});
+  await pausedEdit.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).waitFor();
+  await pausedEdit.getByRole('textbox',{name:'Add Links entry',exact:true}).evaluate(type);
+  await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).dispatchEvent('click');
+  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).dispatchEvent('click');
+  await edit.waitFor();
+  await adder.evaluate(type);
   await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
   await openTab('fields'); await label.waitFor();
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
@@ -303,6 +315,9 @@ try {
   assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).kittyStartPrompt, 'Saved on quit', 'Kitty is saved on quit');
   assert.equal((await saved()).footer.fields[0].label, 'Quit label', 'Fields is saved on quit');
   assert.equal(current().agent_notes.Links.includes('https://example.test/quit'), true, 'The typed entry is saved on quit');
+  const kept = JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).edits[String(paused.id)];
+  assert.deepEqual([kept.text, kept.fields?.Links], ['Paused task edited', ['https://example.test/quit']], 'A paused editor keeps the typed entry in its draft');
+  assert.equal(note('agent','get',String(paused.id)).text, 'Paused task', 'and writes nothing');
   assert.deepEqual(errors,[]);
   console.log('Autosave e2e passed');
 } catch (error) {
