@@ -6,6 +6,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
+import { setAutosave } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -36,6 +37,8 @@ try {
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
+  // The Settings checks use Save; the task editor below autosaves.
+  await setAutosave(page,false);
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();
   const dialog = page.locator('#settings-pane-fields'), list = dialog.getByRole('group',{name:'Fields',exact:true});
   const save = dialog.getByRole('button',{name:'Save field settings',exact:true}), status = dialog.getByRole('status');
@@ -109,6 +112,7 @@ try {
   // The refused change is still unsaved: leaving asks first.
   assert.equal(await page.locator('#settings-tab-fields').getAttribute('aria-label'),'Fields, unsaved changes');
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click(); await dialog.waitFor({state:'detached'});
+  await setAutosave(page,true);
 
   // Before any edit the value is still text; the preview already shows it as the list its type says.
   const openPreview = async () => {

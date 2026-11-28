@@ -79,7 +79,7 @@ export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;
-  creationTag?: string | null; collapsed?: boolean; composerStartAsMarkdown?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  creationTag?: string | null; collapsed?: boolean; composerStartAsMarkdown?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 };

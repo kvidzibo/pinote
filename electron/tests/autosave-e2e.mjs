@@ -1,0 +1,343 @@
+// Autosave in the running desktop, with chosen IPC writes held in the main process: Settings saves run one at a time,
+// keep what is being typed and are written on quit; without Autosave a Save writes only what was submitted.
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { _electron } from 'playwright';
+import { setAutosave } from './autosave.mjs';
+
+assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
+assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+const root = await mkdtemp(join(tmpdir(), 'pinote-autosave-e2e-'));
+const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
+  HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
+  XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
+for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE']) delete env[name];
+for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
+// A fixed size: the saved geometry disables the content-height fit.
+const stateDir = join(env.XDG_DATA_HOME,'pinote/electron');
+await mkdir(stateDir,{recursive:true,mode:0o700});
+await writeFile(join(stateDir,'window.json'),JSON.stringify({width:760,height:640}));
+const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
+const saved = async () => JSON.parse(await readFile(settingsFile,'utf8'));
+const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
+const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,50)); } assert.fail(text); };
+// A field stored by name only: the file written by a save normalises it differently from the draft.
+await writeFile(settingsFile, JSON.stringify({ footer:{ fields:[{name:'Notes'},{name:'Links',type:'list'}] } }));
+const task = note('agent','add','--text=Autosave task');
+const current = () => note('agent','get',String(task.id));
+// A second task with a recovered draft: its editor opens paused.
+const paused = note('agent','add','--text=Paused task');
+// A third whose draft holds text for a field that is now a list: left alone, it keeps that text.
+const untouched = note('agent','add','--text=Untouched task'), untouchedDraft = {text:'Untouched task edited',revision:untouched.updated_at,fields:{Links:'First line\n\n    indented code'}};
+await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at},[untouched.id]:untouchedDraft}}));
+
+let app; const errors = [];
+try {
+  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  const page = await app.firstWindow();
+  page.on('pageerror',e=>errors.push(String(e)));
+  await page.locator('#draft[aria-readonly="false"]').waitFor();
+  // `hold(key)` keeps the next call of a write or read (an IPC channel, or a backend operation) waiting until `release()`,
+  // which also drops holds not used.
+  await app.evaluate(({ipcMain}) => {
+    const gate = globalThis.__gate = { hold:new Set(), held:[] };
+    for (const channel of ['backend','save-state','save-field-settings','save-kitty-settings','field-settings','kitty-settings']) {
+      const original = ipcMain._invokeHandlers.get(channel);
+      if (typeof original !== 'function') throw new Error(`Missing ${channel} handler`);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, ...args) => {
+        const key = channel === 'backend' ? args[0] : channel;
+        if (gate.hold.delete(key)) await new Promise(resolve => gate.held.push(resolve));
+        return original(event, ...args);
+      });
+    }
+  });
+  const hold = key => app.evaluate((_electron, key) => { globalThis.__gate.hold.add(key); }, key);
+  const held = () => until(() => app.evaluate(() => globalThis.__gate.held.length === 1), 'The held write was dispatched');
+  const release = () => app.evaluate(() => { globalThis.__gate.hold.clear(); for (const resume of globalThis.__gate.held.splice(0)) resume(); });
+  const writeSettings = async change => { const value = await saved(); change(value); await writeFile(settingsFile, `${JSON.stringify(value,null,2)}\n`); };
+  const stale = /changed while settings were open/;
+  const load = () => page.evaluate(() => window.pinote.loadState());
+  const settings = page.getByRole('dialog',{name:'Settings',exact:true}), discard = page.getByRole('dialog',{name:'Discard changes?',exact:true});
+  const openTab = async id => {
+    if (!await settings.isVisible()) await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.locator(`#settings-tab-${id}`).click(); await page.locator(`#settings-pane-${id}`).waitFor();
+  };
+  const tabLabel = id => page.locator(`#settings-tab-${id}`).getAttribute('aria-label');
+  const fields = page.locator('#settings-pane-fields'), label = fields.getByRole('textbox',{name:'Label',exact:true});
+  const kitty = page.locator('#settings-pane-kitty'), prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true});
+  const perTab = kitty.getByRole('checkbox',{name:'One task per tab',exact:true});
+  const templates = page.locator('#settings-pane-templates'), templateName = templates.getByRole('textbox',{name:'Template name',exact:true});
+  const templateText = templates.getByRole('textbox',{name:'Template text',exact:true});
+  const editorPane = page.locator('#settings-pane-editor'), autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true});
+  const stored = async name => (await load()).templates?.find(t => t.name === name);
+
+  // Fields, Autosave on: a save whose file differs from the draft keeps the input being typed in, and the tab is saved.
+  await openTab('fields');
+  await fields.getByRole('group',{name:'Fields',exact:true}).getByRole('button',{name:/^Notes:/}).click();
+  await label.click(); await label.evaluate(input => { input.dataset.kept = 'yes'; });
+  await page.keyboard.press('End'); await page.keyboard.type(' typed');
+  await until(async () => (await saved()).footer.fields[0].label === 'Notes typed', 'The label autosaves');
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.kept), 'yes', 'The focused input is not replaced');
+  assert.equal(await tabLabel('fields'), 'Fields', 'The tab is not left marked unsaved');
+  await page.keyboard.type(' more');
+  await until(async () => (await saved()).footer.fields[0].label === 'Notes typed more', 'Typing on is saved too');
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.kept), 'yes');
+  assert.equal(await label.inputValue(), 'Notes typed more');
+  // Removing an autosaved preset brings back its disabled default row, as after reopening.
+  const fieldList = fields.getByRole('group',{name:'Fields',exact:true});
+  await fieldList.getByRole('button',{name:/^Worktrees:/}).click();
+  await fields.getByRole('checkbox',{name:'Agents maintain this field',exact:true}).check();
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The enabled preset autosaves');
+  await fields.getByRole('button',{name:'Remove field Worktrees',exact:true}).click();
+  await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
+  await fieldList.getByRole('button',{name:'Worktrees: unique list, disabled, preset',exact:true}).waitFor({timeout:5000});
+  assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
+  // The selected field's move buttons follow a row that returns below it.
+  await fieldList.getByRole('button',{name:/^PRs:/}).click();
+  await fields.getByRole('checkbox',{name:'Agents maintain this field',exact:true}).check();
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The changed preset autosaves');
+  await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
+  await fieldList.getByRole('button',{name:/^PRs: .*preset$/}).waitFor({timeout:5000});
+  assert.deepEqual(await fields.evaluate(pane => {
+    const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
+    return [rows.slice(-2), chosen, pane.querySelector(`button[aria-label="Move ${chosen} down"]`).disabled];
+  }), [['Worktrees','PRs'], 'Worktrees', false], 'A field above the returned preset can move down');
+  // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
+  await fieldList.getByRole('button',{name:/^Notes:/}).click();
+  await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');
+  await held();
+  assert.equal((await saved()).footer.fields[0].label, 'Notes typed more ext', 'The write is done; its read waits');
+  await writeSettings(value => value.footer.fields.push({name:'External'}));
+  await release();
+  await page.waitForTimeout(300); await page.keyboard.type(' again');
+  await fields.getByText(stale).waitFor({timeout:5000});
+  assert.ok((await saved()).footer.fields.some(field => field.name === 'External'), 'The external field is kept');
+  assert.equal((await saved()).footer.fields[0].label, 'Notes typed more ext');
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await settings.waitFor({state:'detached'});
+
+  // Templates, Autosave on.
+  await openTab('templates');
+  for (const [name, text] of [['Alpha','# Alpha'],['Beta','# Beta'],['Gamma','# Gamma']]) {
+    await templates.getByRole('button',{name:'New template',exact:true}).click();
+    await templateName.fill(name); await templateText.fill(text);
+    await until(async () => (await stored(name))?.text === text, `${name} autosaves`);
+  }
+  const chooseTemplate = name => templates.getByRole('group',{name:'Templates',exact:true}).getByRole('button',{name,exact:true}).click();
+  // Delete opened before an autosave deletes the template that autosave wrote.
+  await chooseTemplate('Alpha'); await templateText.fill('# Alpha edited');
+  await templates.getByRole('button',{name:'Delete template…',exact:true}).click();
+  const confirmDelete = page.getByRole('dialog',{name:'Delete template?',exact:true});
+  await confirmDelete.waitFor();
+  await until(async () => (await stored('Alpha'))?.text === '# Alpha edited', 'The edit autosaves while Delete asks');
+  await confirmDelete.getByRole('button',{name:'Confirm',exact:true}).click(); await confirmDelete.waitFor({state:'detached'});
+  await until(async () => !await stored('Alpha'), 'Confirmed deletion deletes the template being edited');
+  // Switching template saves what is typed during that save, without asking.
+  await chooseTemplate('Beta'); await hold('save-state');
+  await templates.evaluate(pane => {
+    const text = pane.querySelector('textarea'); text.value = '# Beta one'; text.dispatchEvent(new Event('input',{bubbles:true}));
+    pane.querySelector('[data-template="Gamma"]').click();
+  });
+  await held();
+  await templateText.press('End'); await templateText.pressSequentially(' two');
+  await release();
+  await templates.getByRole('heading',{name:'Gamma',exact:true}).waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await discard.count(), 0, 'A valid edit is saved, not discarded');
+  await until(async () => (await stored('Beta'))?.text === '# Beta one two', 'The newer edit is saved before switching');
+  // Autosave turned off during a template autosave: the completion keeps the name typed meanwhile.
+  await hold('save-state');
+  await templateName.fill('Gamma2'); await held();
+  await openTab('editor'); await autosaveBox.uncheck(); await page.keyboard.press('Control+s');
+  await openTab('templates'); await templateName.fill('Gamma23');
+  await release();
+  await until(async () => (await load()).autosave === false, 'Autosave is off');
+  await until(async () => (await stored('Gamma2'))?.text === '# Gamma', 'The submitted name is saved');
+  await page.waitForTimeout(300);
+  assert.equal(await templateName.inputValue(), 'Gamma23', 'Newer typing is kept');
+  assert.equal(await tabLabel('templates'), 'Templates, unsaved changes', 'and still marked unsaved');
+  await templateName.fill('Gamma2');
+
+  // Autosave off: Ctrl+S saves the selected tab with the focus on the tab strip.
+  await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
+  await prompt.fill('Saved from the tab strip');
+  await page.locator('#settings-tab-kitty').click();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-tab-kitty');
+  await page.keyboard.press('Control+s');
+  await settings.getByText('Kitty saved.',{exact:true}).waitFor();
+  assert.equal((await load()).kittyStartPrompt, 'Saved from the tab strip');
+  // Turning Autosave on saves Fields and Kitty, which share pi-note.json, one after the other.
+  await openTab('fields'); await label.fill('Shared label');
+  await openTab('kitty'); assert.equal(await perTab.isChecked(), false); await perTab.check();
+  await openTab('editor'); await autosaveBox.check();
+  await editorPane.getByRole('button',{name:'Save new task editor settings',exact:true}).click();
+  await until(async () => (await page.evaluate(() => window.pinote.kittySettings())).oneTaskPerTab === true, 'Kitty saves');
+  await until(async () => (await saved()).footer.fields[0].label === 'Shared label', 'Fields saves');
+  await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved');
+  assert.equal(await page.getByText(stale).count(), 0, 'No save is refused as stale');
+  // Autosave on: Ctrl+S on Kitty while a Fields autosave is in flight waits for it instead of making it stale.
+  const kittyFile = async () => { const value = await saved(); return [value.kittyOneTaskPerTab, value.onTaskComplete]; };
+  await openTab('fields'); await hold('save-field-settings');
+  await label.fill('Queued label'); await held();
+  await openTab('kitty'); await perTab.uncheck(); await page.keyboard.press('Control+s');
+  await page.waitForTimeout(300);
+  assert.equal((await kittyFile())[0], true, 'Kitty waits for the Fields save');
+  await release();
+  await until(async () => (await saved()).footer.fields[0].label === 'Queued label' && (await kittyFile())[0] === false, 'Both save');
+  await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved after the queued Ctrl+S');
+  assert.equal(await page.getByText(stale).count(), 0, 'No save is refused as stale');
+  // Kitty: a change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
+  const [, action] = await kittyFile(), other = action === 'close-pi' ? 'keep-open' : 'close-pi';
+  await hold('kitty-settings'); await perTab.check();
+  await until(async () => (await kittyFile())[0] === true, 'Kitty autosaves');
+  await page.waitForTimeout(300);
+  await writeSettings(value => { value.onTaskComplete = other; });
+  await release(); await page.waitForTimeout(300);
+  await perTab.uncheck();
+  await kitty.getByText(stale).waitFor({timeout:5000});
+  assert.deepEqual(await kittyFile(), [true, other], 'The external choice is kept');
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await settings.waitFor({state:'detached'});
+
+  // Task editor, Autosave off: a Save writes what was submitted and holds the editor until it has settled.
+  await setAutosave(page,false);
+  const edit = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
+  const openEditor = async () => {
+    await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
+    await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+    await edit.waitFor();
+  };
+  await openEditor(); await text.fill('Text A'); await hold('edit');
+  await page.keyboard.press('Control+s'); await held();
+  await edit.getByText('Saving…',{exact:true}).waitFor();
+  assert.equal(await text.getAttribute('aria-readonly'), 'true', 'The text waits for the save');
+  assert.equal(await edit.getByRole('textbox',{name:'Agent field Notes',exact:true}).evaluate(input => input.readOnly), true, 'Fields wait too');
+  assert.equal(await edit.getByRole('button',{name:/^Change tag:/}).isDisabled(), true, 'The tag waits too');
+  await page.keyboard.type(' B');
+  await page.keyboard.press('Escape'); await edit.waitFor({state:'detached'});
+  assert.equal(await discard.count(), 0, 'Nothing unsaved is left to discard');
+  await release();
+  await until(() => current().text === 'Text A', 'The submitted text is saved');
+  await until(async () => !(await load()).edits[String(task.id)], 'No draft is left');
+  await page.waitForTimeout(300);
+  assert.equal(current().text, 'Text A', 'Nothing typed after the request is written');
+  // Ctrl+Enter saves and closes from an agent field, and from a list entry once the entry is added.
+  await openEditor();
+  const notes = edit.getByRole('textbox',{name:'Agent field Notes',exact:true});
+  await notes.fill('Field value'); await notes.press('Control+Enter');
+  await edit.waitFor({state:'detached'});
+  await until(() => current().agent_notes.Notes === 'Field value', 'Ctrl+Enter in a field saves');
+  await openEditor();
+  const adder = edit.getByRole('textbox',{name:'Add Links entry',exact:true});
+  await adder.fill('https://example.test/a'); await adder.press('Enter');
+  await edit.getByRole('textbox',{name:'Links entry 1',exact:true}).waitFor();
+  assert.equal(await edit.isVisible(), true, 'Enter adds an entry and keeps editing');
+  await adder.fill('https://example.test/b'); await adder.press('Control+Enter');
+  await edit.waitFor({state:'detached'});
+  await until(() => JSON.stringify(current().agent_notes.Links) === JSON.stringify(['https://example.test/a','https://example.test/b']), 'Ctrl+Enter adds the entry, then saves');
+  // An entry typed but not added is saved by Save and Ctrl+S, and closing asks before discarding it.
+  const links = () => current().agent_notes.Links, status = edit.locator('.edit-status');
+  await openEditor();
+  await adder.fill('https://example.test/c');
+  assert.equal(await status.textContent(), 'Unsaved changes');
+  await edit.getByRole('button',{name:'Save changes (Ctrl+S)',exact:true}).click();
+  await until(() => links().includes('https://example.test/c'), 'Save adds the typed entry');
+  await until(async () => await status.textContent() === 'All changes saved', 'and shows it saved');
+  await adder.fill('https://example.test/d'); await page.keyboard.press('Control+s');
+  await until(() => links().includes('https://example.test/d'), 'Ctrl+S adds the typed entry');
+  await adder.fill('https://example.test/e'); await page.keyboard.press('Escape');
+  await discard.getByRole('button',{name:'Confirm',exact:true}).click(); await edit.waitFor({state:'detached'});
+  await page.waitForTimeout(300);
+  assert.equal(links().includes('https://example.test/e'), false, 'A discarded entry is not saved');
+  assert.equal((await load()).edits[String(task.id)], undefined, 'nor kept as a draft');
+  // A refused entry keeps its reason and the editor open.
+  await openEditor(); await adder.fill('x'.repeat(4097));
+  const tooLong = edit.getByText('Nothing was added. An entry takes at most 4096 characters.',{exact:true});
+  await page.keyboard.press('Escape'); await tooLong.waitFor();
+  assert.equal(await edit.isVisible(), true, 'Escape keeps the editor open');
+  assert.equal(await discard.count(), 0);
+  await page.keyboard.press('Control+s'); await page.waitForTimeout(300);
+  assert.equal(await tooLong.isVisible(), true, 'Ctrl+S keeps the reason');
+  assert.equal(links().length, 4, 'and saves nothing');
+  await adder.fill(''); await page.keyboard.press('Escape'); await edit.waitFor({state:'detached'});
+  assert.equal(await discard.count(), 0, 'Nothing is left to discard');
+  // A Save requested while an image is being stored holds the editor from the request: later typing is not written.
+  const png = await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(16,16), g = canvas.getContext('2d'); g.fillStyle = '#3b6fd8'; g.fillRect(0,0,16,16);
+    const blob = await canvas.convertToBlob({ type:'image/png' });
+    return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), b => String.fromCharCode(b)).join(''));
+  });
+  await app.evaluate(({clipboard,ClipboardItem},data) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(data,'base64')],{type:'image/png'}) })]), png);
+  await openEditor(); await text.fill('Image text'); await hold('image_add');
+  await page.keyboard.press('Control+V'); await held();
+  await page.keyboard.press('Control+s');
+  assert.equal(await text.getAttribute('aria-readonly'), 'true', 'The text is held from the request');
+  await page.keyboard.type(' later');
+  await page.keyboard.press('Escape'); await edit.waitFor({state:'detached'});
+  assert.equal(await discard.count(), 0, 'Nothing unsaved is left to discard');
+  await release();
+  await until(() => /^Image text\s*!\[image\]\(pinote:sha256-[0-9a-f]+\)$/.test(current().text), 'The submitted text is saved with its image');
+  await until(async () => !(await load()).edits[String(task.id)], 'No draft is left');
+  await page.waitForTimeout(300);
+  assert.equal(current().text.includes('later'), false, 'Nothing typed after the request is written');
+
+  // Without Autosave, closing a recovered draft left alone keeps it as it was.
+  const openTask = async (id, through = false) => {
+    const press = target => through ? target.dispatchEvent('click') : target.click();
+    await press(page.getByRole('button',{name:`Actions for task ${id}`,exact:true}));
+    await press(page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}));
+    await page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}).waitFor();
+  };
+  await openTask(untouched.id);
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:`Edit task ${untouched.id}`,exact:true}).waitFor({state:'detached'});
+  await page.waitForTimeout(400);
+  assert.deepEqual((await load()).edits[String(untouched.id)], untouchedDraft, 'Closing without Autosave keeps the draft as it was');
+  // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.
+  await setAutosave(page,true);
+  // One editor is paused on its recovered draft, the other saves.
+  const type = input => { input.value = 'https://example.test/quit'; input.dispatchEvent(new Event('input',{bubbles:true})); };
+  await openTask(paused.id);
+  const pausedEdit = page.getByRole('dialog',{name:`Edit task ${paused.id}`,exact:true});
+  await pausedEdit.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).waitFor();
+  await pausedEdit.getByRole('textbox',{name:'Add Links entry',exact:true}).evaluate(type);
+  // Rows under an open editor are clicked through it.
+  for (const id of [untouched.id, task.id]) await openTask(id, true);
+  await adder.evaluate(type);
+  await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
+  await openTab('fields'); await label.waitFor();
+  await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
+  // Both edits at once, then quit before their pause ends.
+  await page.evaluate(() => {
+    const label = [...document.querySelectorAll('#settings-pane-fields label')].find(node => node.firstChild?.textContent === 'Label').querySelector('input');
+    for (const [input, value] of [[label, 'Quit label'], [document.querySelector('#settings-pane-kitty textarea'), 'Saved on quit']]) {
+      input.value = value; input.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+  });
+  const closed = app.waitForEvent('close');
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].close());
+  await closed; app = undefined;
+  assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).kittyStartPrompt, 'Saved on quit', 'Kitty is saved on quit');
+  assert.equal((await saved()).footer.fields[0].label, 'Quit label', 'Fields is saved on quit');
+  assert.equal(current().agent_notes.Links.includes('https://example.test/quit'), true, 'The typed entry is saved on quit');
+  const drafts = JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).edits, kept = drafts[String(paused.id)];
+  assert.deepEqual(drafts[String(untouched.id)], untouchedDraft, 'A paused editor left alone keeps its draft as it was');
+  assert.deepEqual([kept.text, kept.fields?.Links], ['Paused task edited', ['https://example.test/quit']], 'A paused editor keeps the typed entry in its draft');
+  assert.equal(note('agent','get',String(paused.id)).text, 'Paused task', 'and writes nothing');
+  assert.deepEqual(errors,[]);
+  console.log('Autosave e2e passed');
+} catch (error) {
+  console.error(`Autosave e2e failed; artifacts in ${root}`);
+  throw error;
+} finally {
+  // A failed case may leave a write held: closing waits for it.
+  await app?.evaluate(() => { const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); } }).catch(()=>{});
+  await app?.close().catch(()=>{});
+  if (!process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+}

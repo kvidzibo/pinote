@@ -134,6 +134,8 @@ export class MarkdownEditor {
   // Pastes still being stored, and the ranges they will replace (mapped through later edits).
   private pasting = new Set<Promise<void>>();
   private targets = new Set<Range>();
+  /** Read-only for typing only: images pasted before still arrive (a Save waiting for them). */
+  acceptImages = false;
   constructor(parent: HTMLElement, text: string, label: string, composer: boolean, changed: () => void, submit: () => void,
     storeImage?: (file: File) => Promise<string | null>) {
     for (const hash of imageHashes(text)) this.images.add(hash);
@@ -152,7 +154,7 @@ export class MarkdownEditor {
       const work: Promise<void> = (async () => {
         for (const pending of stored) {
           const ref = await pending;
-          if (ref && !this.destroyed && !view.state.readOnly) Object.assign(target, insertImage(view, ref, target));
+          if (ref && !this.destroyed && (!view.state.readOnly || this.acceptImages)) Object.assign(target, insertImage(view, ref, target));
         }
       })().finally(() => { this.targets.delete(target); this.pasting.delete(work); });
       this.pasting.add(work);

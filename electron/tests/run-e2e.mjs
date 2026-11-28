@@ -9,7 +9,7 @@ const extra = process.argv.slice(2);
 const suites = extra.length ? [['tests/e2e.mjs', ...extra]] : [
   // Longest first, so the slowest suite never waits for a free slot.
   ['tests/e2e.mjs', '--part=1'], ['tests/e2e.mjs', '--part=2'], ['tests/e2e.mjs', '--part=3'],
-  ['tests/watchers-e2e.mjs'], ['tests/images-e2e.mjs'], ['tests/fields-e2e.mjs'],
+  ['tests/watchers-e2e.mjs'], ['tests/images-e2e.mjs'], ['tests/fields-e2e.mjs'], ['tests/autosave-e2e.mjs'],
 ];
 const screen = process.env.E2E_SCREEN || '1280x900x24';
 const jobs = Number(process.env.E2E_JOBS || Math.min(suites.length, availableParallelism()));
