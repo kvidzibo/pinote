@@ -1490,6 +1490,8 @@ async function edit(task: Task): Promise<void> {
     if (requested) draining = true;
     await editor.imagesSettled();
     if (discarded) return;
+    // A typed entry is added even while quitting locks the fields: it is saved, or kept in the draft.
+    const locked = fieldsLocked; fieldsLocked = false; for (const adder of adders.values()) adder.add(); fieldsLocked = locked; lockFields();
     if (autosave()) { draining = true; await save(); return; }
     if (work || requested) { draining = true; await requested; await work; }
     if (dirty()) retain();
@@ -1999,6 +2001,8 @@ function configureFields(modal: Pane): void {
   let settings: FieldSettings | undefined, draft: FooterSettings | undefined, selected: string | undefined, layoutSelected = false, busy = false, note = '', error = '';
   // The draft as last seen: any change to it is an edit, however it was made.
   let edited: string | undefined;
+  // The selected field's move buttons follow its place when rows join or leave the list.
+  let orderButtons = () => {};
   // Presets that were never changed stay out of the file.
   const input = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
     ...(source.bar ? { bar: source.bar } : {}),
@@ -2103,7 +2107,9 @@ function configureFields(modal: Pane): void {
     instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; touch(); });
     instructionsLabel.append(instructions);
     const order = el('div', undefined, 'watcher-row field-order');
-    order.append(button('up', `Move ${item.name} up`, () => move(fields, at(), -1), index === 0), button('down', `Move ${item.name} down`, () => move(fields, at(), 1), index === fields.length - 1),
+    const up = button('up', `Move ${item.name} up`, () => move(fields, at(), -1)), down = button('down', `Move ${item.name} down`, () => move(fields, at(), 1));
+    orderButtons = () => { up.disabled = at() <= 0; down.disabled = at() === fields.length - 1; }; orderButtons();
+    order.append(up, down,
       el('span', 'Order in the task editor and, without a custom bar, in Pi\'s footer.', 'tag-hint'));
     editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing it saves it.', 'tag-hint')], typeLabel,
       el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. A saved value changes shape the next time it is edited.', 'tag-hint'),
@@ -2169,7 +2175,7 @@ function configureFields(modal: Pane): void {
   const drawList = () => {
     count.textContent = draft ? `Fields · ${draft.fields.filter(field => field.saved).length} / 64` : '';
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
-    list.replaceChildren();
+    list.replaceChildren(); orderButtons();
     for (const item of draft?.fields ?? []) {
       const chosen = !layoutSelected && selected === item.name;
       const b = button('preview', item.name, () => { selected = item.name; layoutSelected = false; draw(); });
@@ -2185,7 +2191,7 @@ function configureFields(modal: Pane): void {
     }
   };
   const draw = () => {
-    error = ''; drawList(); editor.replaceChildren();
+    error = ''; orderButtons = () => {}; drawList(); editor.replaceChildren();
     if (draft) {
       const item = draft.fields.find(field => field.name === selected);
       if (layoutSelected) drawLayout(draft); else if (item) drawField(item, draft.fields); else editor.append(el('p', 'Select a field, or add one with +.', 'empty'));

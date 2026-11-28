@@ -94,6 +94,16 @@ try {
   await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
   await fieldList.getByRole('button',{name:'Worktrees: unique list, disabled, preset',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
+  // The selected field's move buttons follow a row that returns below it.
+  await fieldList.getByRole('button',{name:/^PRs:/}).click();
+  await fields.getByRole('checkbox',{name:'Agents maintain this field',exact:true}).check();
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The changed preset autosaves');
+  await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
+  await fieldList.getByRole('button',{name:/^PRs: .*preset$/}).waitFor({timeout:5000});
+  assert.deepEqual(await fields.evaluate(pane => {
+    const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
+    return [rows.slice(-2), chosen, pane.querySelector(`button[aria-label="Move ${chosen} down"]`).disabled];
+  }), [['Worktrees','PRs'], 'Worktrees', false], 'A field above the returned preset can move down');
   // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   await fieldList.getByRole('button',{name:/^Notes:/}).click();
   await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');
@@ -273,8 +283,11 @@ try {
   await page.waitForTimeout(300);
   assert.equal(current().text.includes('later'), false, 'Nothing typed after the request is written');
 
-  // Quitting within the debounce writes the pending Settings autosaves.
+  // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.
   await setAutosave(page,true);
+  await openEditor();
+  await adder.evaluate(input => { input.value = 'https://example.test/quit'; input.dispatchEvent(new Event('input',{bubbles:true})); });
+  await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
   await openTab('fields'); await label.waitFor();
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
   // Both edits at once, then quit before their pause ends.
@@ -289,6 +302,7 @@ try {
   await closed; app = undefined;
   assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).kittyStartPrompt, 'Saved on quit', 'Kitty is saved on quit');
   assert.equal((await saved()).footer.fields[0].label, 'Quit label', 'Fields is saved on quit');
+  assert.equal(current().agent_notes.Links.includes('https://example.test/quit'), true, 'The typed entry is saved on quit');
   assert.deepEqual(errors,[]);
   console.log('Autosave e2e passed');
 } catch (error) {

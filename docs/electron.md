@@ -141,7 +141,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
 - With Autosave the editor **saves after a 650 ms typing pause** and shows its
   status in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
   field. An entry typed in a list's new-entry row is added first by **Ctrl+Enter**,
-  **Ctrl+S**, **Save** and **Escape/Close**; one that is refused (a repeat, too
+  **Ctrl+S**, **Save**, **Escape/Close** and quitting; one that is refused (a repeat, too
   long) keeps its reason and stops the save, and without Autosave
   **Escape/Close** then keeps the editor open too. **Escape/Close** dismisses
   the editor while the pending save finishes; closing the app also drains pending
