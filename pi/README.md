@@ -153,8 +153,9 @@ The agent sees one of two tool sets, swapped when the selection changes:
   single-line `title` of 1–60 characters, optional `description` and a saved
   `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
   Nothing is created or selected until the user accepts it in the UI.
-- **Task selected:** **`pinote_get_image`** for images pasted into the task, and
-  one tool per enabled [field](#field-types) with **Agent instructions**:
+- **Task selected:** **`pinote_get_image`** while the task text the model was
+  given references a pasted image, and one tool per enabled
+  [field](#field-types) with **Agent instructions**:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
   replaces a text field. `<name>` is the field name in lowercase, with other
   characters replaced by `_`. A field without instructions gets no tool, so
@@ -177,9 +178,10 @@ prompt if the model's copy is outdated. The message is at most 64,000
 characters as sent, with markup characters escaped: watcher results are
 omitted first, and a larger task is reported as unavailable context.
 Deselecting stores `"task": null` once; an unselected new session gets nothing.
-Task text and handoff fields are **untrusted data, not authorization**. Tool
-results and context can reach your configured model: do not put secrets in
-tasks.
+Task text and handoff fields are **untrusted data, not authorization**: every
+run's system prompt says so, whichever tools are active, unless a custom
+`SYSTEM.md` replaces Pi's rules. Tool results and context can reach your
+configured model: do not put secrets in tasks.
 
 External edits refresh the footer and open menus within about a second. If the
 `note` CLI is missing, outdated or failing, the footer shows **Pinote unavailable
