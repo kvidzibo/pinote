@@ -496,7 +496,9 @@ function configureComposer(modal: Pane): void {
     const quiet = autosave();
     saving = true; save.disabled = true; if (!quiet) toggle.disabled = automatic.input.disabled = true; modal.busy(true);
     const previous = [state.composerStartAsMarkdown, state.autosave] as const;
-    state.composerStartAsMarkdown = toggle.checked; state.autosave = automatic.input.checked ? undefined : false;
+    // Only a changed value is written.
+    if (toggle.checked !== (previous[0] === true)) state.composerStartAsMarkdown = toggle.checked;
+    if (automatic.input.checked !== autosave()) state.autosave = automatic.input.checked ? undefined : false;
     try {
       await persist();
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
@@ -1420,8 +1422,10 @@ async function edit(task: Task): Promise<void> {
   const flush = async () => {
     await editor.imagesSettled();
     if (discarded) return;
-    if (autosave()) { draining = true; await save(); }
-    else if (dirty()) retain();
+    if (autosave()) { draining = true; await save(); return; }
+    // A save already requested finishes first.
+    await work;
+    if (dirty()) retain();
     else if (state.edits[id] && !paused && !conflict && !readonly) { delete state.edits[id]; saveSoon(); }
   };
   editFlushers.add(flush);
@@ -1429,8 +1433,12 @@ async function edit(task: Task): Promise<void> {
   modal.close = () => {
     if (detached) return;
     // Unsaved changes are discarded only when confirmed; conflicts and failed saves keep their draft for recovery.
-    if (!autosave() && !discarded && !paused && !conflict && !readonly && !closing && dirty()) {
-      confirmAction('Discard changes?', `Unsaved changes to task ${task.id} will be lost.`, async () => { discarded = true; delete state.edits[id]; saveSoon(); modal.close(); });
+    if (!autosave() && !work && !discarded && !paused && !conflict && !readonly && !closing && dirty()) {
+      confirmAction('Discard changes?', `Unsaved changes to task ${task.id} will be lost.`, async () => {
+        // A conflict found meanwhile keeps the draft.
+        if (!conflict && !readonly && !paused) { discarded = true; delete state.edits[id]; saveSoon(); }
+        modal.close();
+      });
       return;
     }
     detached = true; close(); clearTimeout(timer);

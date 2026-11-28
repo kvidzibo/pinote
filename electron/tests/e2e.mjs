@@ -1063,7 +1063,9 @@ try {
     const editDialog = page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}), text = editDialog.getByRole('textbox',{name:'Task text',exact:true});
     const saveChanges = editDialog.getByRole('button',{name:'Save changes (Ctrl+S)',exact:true});
     await page.locator(`[data-id="${id}"]`).waitFor(); await selectTaskAction(page,id,'Edit text…');
-    await editDialog.getByText('Ctrl+S: save · Enter: newline',{exact:true}).waitFor();
+    // Short windows hide the footer hint, so its text is read.
+    const hint = text => untilInPage(page, text => document.querySelector('.task-editor .edit-hint')?.textContent === text, text, `The footer hint reads ${text}`);
+    await editDialog.waitFor(); await hint('Ctrl+S: save · Enter: newline');
     assert.equal(await saveChanges.isDisabled(),true,'Nothing to save yet');
     await text.fill('Typed, not saved'); await editDialog.getByText('Unsaved changes',{exact:true}).waitFor();
     await page.waitForTimeout(900);
@@ -1093,7 +1095,7 @@ try {
     await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Task tag',exact:true}).waitFor({state:'detached'});
     for(let i=0;i<100 && task().text!=='Saved once Autosave is on';i++) await page.waitForTimeout(20);
     assert.equal(task().text,'Saved once Autosave is on','Turning Autosave on saves the open editor');
-    await editDialog.getByText('Autosave · Enter: newline',{exact:true}).waitFor();
+    await hint('Autosave · Enter: newline');
     assert.equal(await saveChanges.isVisible(),false,'No Save button with Autosave');
     await page.keyboard.press('Escape'); await editDialog.waitFor({state:'detached'});
     call('transition',{id,revision:task().updated_at,state:'active',action:'rm'});

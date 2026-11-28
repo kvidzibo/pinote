@@ -91,10 +91,17 @@ The cog beside it opens **Settings** in the window, with one tab per section:
 **Tags**, **Templates**, **Actions**, **Editor**, **Fields**, **Watchers**,
 **Kitty**, **Window** and **Data**. It reopens on the tab used last.
 
-- Each tab saves on its own and the page stays open. Unsaved changes survive
-  switching tabs; a dot marks their tab.
-- The back arrow or **Escape** returns to the tasks, asking first when changes
-  are unsaved.
+- With **Autosave** (Settings → Editor, on by default) a tab saves a change after
+  a 650 ms pause, or at once for a checkbox or choice, and shows no Save button.
+  A value that cannot be saved, such as an empty Kitty tab name or an incomplete
+  fixed window size, is kept, explained and saved once valid; a failed save is
+  shown and tried again on the next change.
+- With Autosave off, each tab saves with its Save button or **Ctrl+S** and the
+  page stays open. Unsaved changes survive switching tabs; a dot marks their tab.
+- **Watchers** always saves with its button, after a confirmation: enabled
+  watchers are trusted code.
+- The back arrow or **Escape** returns to the tasks. Autosave saves pending
+  changes first; Pinote asks before discarding only changes that are not saved.
 - **Data** is read-only: where `notes.db`, `pi-note.json` and the backend's
   `app.log` are and their sizes, task counts by state, stored images and history
   events. Icons copy the database path or show a file in its folder; reopen
@@ -115,27 +122,33 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   text removes one level, then the bullet prefix. **Shift+Tab**, or Tab on a
   non-bullet line, moves focus.
 - **Settings → Editor → Start as Markdown** (default off) starts new drafts
-  with `# `.
+  with `# `. **Autosave** (default on) applies to Settings and the task editor at
+  once, including ones already open; turning it on saves their pending changes.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
   replacing. Nothing is added until you press **Enter**.
-- **Settings → Templates** adds, edits (save button or **Ctrl+S**) and deletes
-  templates: a name (up to 64 characters, unique) and text (up to 4096
+- **Settings → Templates** adds, edits (with Autosave, or the save button or
+  **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 4096
   characters). The menu's **New template…** and **Manage templates…** open it,
   and right-clicking a template opens it there. Templates are saved with
   Electron's working state; deleting one leaves tasks created from it.
-- The editor **autosaves after a 650 ms typing pause** and shows its status in the
-  footer. **Ctrl+Enter** saves and closes. **Escape/Close** dismisses the editor
-  while the pending save finishes; closing the app also drains pending edits.
-- The header **tag button** chooses, creates or clears a tag; the change saves
-  immediately. **Undo** (**Ctrl+Z**) reverts text edits in the open editor, not
-  tag changes.
+- With Autosave the editor **saves after a 650 ms typing pause** and shows its
+  status in the footer. **Ctrl+Enter** saves and closes. **Escape/Close** dismisses
+  the editor while the pending save finishes; closing the app also drains pending
+  edits.
+- With Autosave off, text, tag (even a new one) and agent-field changes wait for the footer's
+  **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). **Escape/Close**
+  asks before discarding unsaved changes. Quitting writes nothing: the changes stay
+  a private draft for **Menu → Recover edit drafts…**.
+- The header **tag button** chooses, creates or clears a tag; with Autosave the
+  change saves immediately. **Undo** (**Ctrl+Z**) reverts text edits in the open
+  editor, not tag changes.
 - **Agent fields**, below the text, lists the task's saved handoff fields plus
   those configured under **Settings → Fields**. A text field is one Markdown value;
   a list is one entry per row, added with **Enter** or **+** (pasting several
-  lines adds several). A unique list refuses repeats. Edits autosave; clearing a
+  lines adds several). A unique list refuses repeats. Edits save like the text; clearing a
   value or removing every entry removes the field. Your own edit does not mark
   the task as an unread agent update.
 - **Settings → Fields** edits the field definitions shared with Pi
@@ -192,8 +205,8 @@ once and shown on its own line; the text keeps a short
 - **Add actions / configure menu** adds row buttons and separately sets the
   action menu's order and **In menu** visibility. On narrow rows, text shortens
   first, then excess buttons move under **Actions**.
-- **Save** applies all three task states; leaving Settings without saving
-  discards changes; **Restore defaults** resets only the selected state. Editing settings never runs an action.
+- A save applies all three task states; without Autosave, leaving Settings
+  without saving discards changes. **Restore defaults** resets only the selected state. Editing settings never runs an action.
   These preferences affect Electron only.
 - **Set reminder…** opens a local date-time picker. Skipped or repeated
   daylight-saving times are rejected; choose another time or use `note schedule`
@@ -288,7 +301,7 @@ Electron, the CLI, and Pi share `notes.db` and the display lock. Electron refres
 external changes and refuses stale saves.
 
 Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
-collapsed state, scroll positions, task-action and editor preferences, Kitty
+collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
 settings, the tag base folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.
 
