@@ -31,7 +31,7 @@ export default function pinote(pi: ExtensionAPI): void {
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
   const applyTools = () => {
-    if (!tools || shownSelection === undefined) return;
+    if (!tools || shownSelection === undefined || !session?.view) return; // Unreadable state changes nothing.
     const active = pi.getActiveTools(), wanted = shownSelection === null ? tools.unselected : [...(imageTask === shownSelection ? [tools.image] : []), ...tools.selected];
     const next = [...active.filter((name) => !ours.has(name)), ...wanted];
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
@@ -71,6 +71,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const id = typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
     shownSelection = id;
+    if (id === null) applyTools(); // A task's set waits for the read that tells whether it has images.
     await sync(ctx);
   };
   /** Tools reflect the tags and fields at session start; later changes apply at the next one. */
@@ -237,7 +238,8 @@ export default function pinote(pi: ExtensionAPI): void {
     const options = event.systemPromptOptions;
     (options.promptGuidelines ??= []).push(...RULES);
     // A prompt an earlier handler forced was rendered without them.
-    if (options.forceSystemPrompt !== undefined && !options.forceSystemPrompt.includes(RULES[0])) options.forceSystemPrompt += `\n\n${RULES.map((rule) => `- ${rule}`).join('\n')}`;
+    const forced = options.forceSystemPrompt, missing = RULES.filter((rule) => !forced?.includes(rule));
+    if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {
       let content: string | undefined;
       try { content = await dueContext(ctx, ctx.signal); }
