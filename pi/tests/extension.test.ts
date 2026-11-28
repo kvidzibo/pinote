@@ -626,7 +626,7 @@ test('extension registers no tools before startup and returns hidden unavailable
   assert.deepEqual(commands, ['pinote']);
   const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
   const messages: any[] = [];
-  const ctx = { isIdle: () => false, sessionManager: { buildSessionProjection: () => ({ messages }) } };
+  const ctx = { isIdle: () => false, sessionManager: { getBranch: () => [], buildSessionProjection: () => ({ messages }) } };
   // Sent during run preparation rather than returned, so Pi stores it before the initiating prompt.
   assert.equal(await handlers.get('before_agent_start')!(event, ctx), undefined);
   assert.equal(sent.length, 1);
@@ -684,12 +684,12 @@ function isolatedAgentDir(t: { after(fn: () => unknown): void }, config?: unknow
 /** The extension against a mocked session: `selected` and `task` stand for storage, `messages` for the model context. */
 async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
   isolatedAgentDir(t, config);
-  const state = { selected: null as number | null, available: true, failContext: false, idle: true, deferAppend: false,
+  const state = { selected: null as number | null, available: true, failContext: false, idle: true, deferAppend: false, notices: undefined as unknown[] | undefined,
     task: { id: 7, text: 'Task <b> & more', tag: 'job', state: 'in_progress', fields: { PRs: ['https://example.com/pull/1'] } } as any, checks: undefined as unknown };
   let session!: PinoteSession;
   t.mock.method(PinoteSession.prototype, 'refresh', async function (this: PinoteSession) {
     session = this;
-    if (state.available) (this as any).apply(view({ selectedId: state.selected }));
+    if (state.available) (this as any).apply({ ...view({ selectedId: state.selected }), fieldNotifications: state.notices });
     else { this.view = undefined; this.onChange(); }
   });
   t.mock.method(PinoteSession.prototype, 'tool', async (name: string) => { assert.equal(name, 'tags'); return tags; });
@@ -706,8 +706,8 @@ async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
     events: { on() { return () => {}; } },
     appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
     getActiveTools: () => [...active], setActiveTools: (names: string[]) => { active = [...names]; },
-    // Pi appends at once when idle; during a run, at the end of the current turn.
-    sendMessage: (message: any, options: any) => { sent.push({ message, options }); if (!state.deferAppend) messages.push({ role: 'custom', ...message }); },
+    // Pi appends at once when idle; during a run, at the end of the current turn (flush).
+    sendMessage: (message: any, options: any) => { sent.push({ message, options, active: [...active] }); if (!state.deferAppend) append(message); },
     on: (name: string, handler: (...args: any[]) => any) => {
       const previous = handlers.get(name);
       handlers.set(name, async (...args) => { await previous?.(...args); return handler(...args); });
@@ -716,12 +716,18 @@ async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
   const ctx = { mode: 'rpc', hasUI: true, isIdle: () => state.idle,
     sessionManager: { getSessionFile: () => undefined, getSessionId: () => 'harness', getBranch: () => entries, buildSessionProjection: () => ({ messages }) },
     ui: { notify: (message: string) => notices.push(message) } };
+  // An appended message is a branch entry and, until compaction drops it, part of the model context.
+  function append(message: any) {
+    entries.push({ type: 'custom_message', customType: message.customType, content: message.content, display: message.display });
+    messages.push({ role: 'custom', ...message });
+  }
+  const flush = () => { for (const { message } of sent.slice(-1)) append(message); };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   const emit = async (name: string, event: unknown = {}) => { const result = await handlers.get(name)!(event, ctx); await settle(); return result; };
   // A selection change made elsewhere, seen on the next refresh.
   const select = async (id: number | null) => { state.selected = id; await session.refresh(); await settle(); };
   t.after(() => handlers.get('session_shutdown')!({ reason: 'quit' }));
-  return { state, tools, notices, messages, sent, emit, select, ctx, active: () => active, get session() { return session; } };
+  return { state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, get session() { return session; } };
 }
 
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {
@@ -910,6 +916,45 @@ test('a restored selection is sent and its tools activated at session start', as
   assert.equal(h.sent.length, 1);
   assert.deepEqual(JSON.parse(h.sent[0].message.content).task, h.state.task);
   assert.deepEqual(h.active(), ['read', 'bash', 'pinote_get_image'], 'Disabled presets get no tools');
+});
+
+test('a context message appended mid-run and then dropped by compaction is sent again before the run settles', async (t) => {
+  const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } });
+  await h.emit('session_start', { reason: 'startup' });
+  // The first task is selected during a run: there is no earlier context message to compare against.
+  h.state.idle = false; h.state.deferAppend = true;
+  await h.select(7);
+  assert.equal(h.sent.length, 1);
+  await h.emit('session_compact', {});
+  assert.equal(h.sent.length, 1, 'Not repeated while Pi still holds it');
+  h.flush(); // The turn ends: Pi appends it.
+  h.messages.length = 0; // A compaction before the run settles drops it again.
+  await h.emit('session_compact', {}); await h.emit('session_compact', {});
+  assert.equal(h.sent.length, 2, 'Sent again, once');
+  assert.equal(h.sent[1].message.content, h.sent[0].message.content);
+  h.flush();
+  const calls = t.mock.method(h.session, 'tool', async (name: string, args: unknown) => ({ name, args }));
+  const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/2' }, undefined, undefined, h.ctx);
+  assert.equal(JSON.parse(result.content[0].text).args.task_id, 7, 'Field tools accept the unchanged task');
+  assert.equal(calls.mock.callCount(), 1);
+});
+
+test('a watcher turn pending at startup is dispatched only once the tools and context are applied', async (t) => {
+  const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } });
+  h.state.selected = 7;
+  h.state.notices = [{ id: '12345678-1234-4234-8234-123456789012', taskId: 7, field: 'PRs', message: 'CI failed', triggerWorker: true }];
+  await h.emit('session_start', { reason: 'resume' });
+  assert.deepEqual(h.sent.map(({ message }) => message.customType), ['pinote-context', 'pinote-field-watcher'], 'Context first, then one worker turn');
+  assert.deepEqual(h.sent[1].options, { triggerTurn: true, deliverAs: 'followUp' });
+  assert.deepEqual(h.sent[1].active, ['read', 'bash', 'pinote_get_image', 'pinote_add_prs'], 'The selected tool set is already active');
+  // A new alert in the first view of a reload, resolved by the next one, is not dispatched.
+  let views = 0;
+  Object.defineProperty(h.state, 'notices', { configurable: true, get: () => views++ ? [] : [{ id: '12345678-1234-4234-8234-123456789013', taskId: 7, field: 'PRs', message: 'CI failed', triggerWorker: true }] });
+  const count = h.sent.length;
+  await h.emit('session_start', { reason: 'reload' });
+  assert.ok(views >= 2, 'Startup read a fresh view before dispatching');
+  assert.equal(h.sent.slice(count).filter(({ message }) => message.customType === 'pinote-field-watcher').length, 0);
+  assert.equal(h.session.hasPendingFieldNotifications, false);
 });
 
 const selectedDone = (selectedId: unknown = 7) => {

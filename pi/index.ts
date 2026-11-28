@@ -24,15 +24,17 @@ export default function pinote(pi: ExtensionAPI): void {
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined;
   const ours = new Set<string>();
   // A message sent during a run is appended when its turn ends; until then compare against it.
-  let deferred: { content: string; after: unknown } | undefined, syncs = Promise.resolve();
+  // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
+  let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
   const dueContext = async (ctx: ExtensionContext, signal?: AbortSignal) => {
     const { task, checks } = await getSession().context(signal);
-    const last = latestContext(ctx);
-    if (deferred && (ctx.isIdle() || deferred.after !== last)) deferred = undefined; // Appended by now.
+    const last = latestContext(ctx), pending = deferred;
+    if (pending && (ctx.isIdle() || ctx.sessionManager.getBranch().slice(pending.since).some((entry) =>
+      entry.type === 'custom_message' && entry.customType === CONTEXT && entry.content === pending.content))) deferred = undefined; // Appended by now.
     const seen = deferred ? deferred.content : last;
     // Unselected: say so only to replace an earlier context message. That includes an UNAVAILABLE notice:
     // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
@@ -42,10 +44,10 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
   const deliver = (ctx: ExtensionContext, content: string) => {
-    const after = latestContext(ctx);
+    const since = ctx.sessionManager.getBranch().length;
     // Never steer: a steered message after an end-of-run compaction would start another model call.
     pi.sendMessage({ customType: CONTEXT, content, display: false }, { triggerTurn: false });
-    deferred = ctx.isIdle() ? undefined : { content, after };
+    deferred = ctx.isIdle() ? undefined : { content, since };
   };
   const sync = (ctx: ExtensionContext) => syncs = syncs.then(async () => {
     let content: string | undefined;
@@ -102,7 +104,8 @@ export default function pinote(pi: ExtensionAPI): void {
       session.onFieldNotification = (notice) => {
         // Wait for idle rather than queue an alert that can resolve or change owners meanwhile.
         // A fresh view on settle rechecks selection, ownership, enablement and current status.
-        if (!ctx.hasUI || notice.triggerWorker && (watcherDispatchPending || !ctx.isIdle())) return false;
+        // Before startup has applied tools and context, the fresh view at its end does.
+        if (!ctx.hasUI || notice.triggerWorker && (!ready || watcherDispatchPending || !ctx.isIdle())) return false;
         if (notice.triggerWorker) {
           // During agent_settled Pi remains idle until deferred turns start. Reserve
           // one dispatch now; remaining alerts need a fresh check after that turn.
@@ -192,6 +195,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (registering) await register(ctx);
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
+    if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
   pi.on('session_tree', (_event, ctx) => start(ctx));
