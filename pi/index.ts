@@ -21,8 +21,8 @@ export default function pinote(pi: ExtensionAPI): void {
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
-  // The image tool is offered only while the task last read for the model references an image.
-  let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, images = false;
+  // The image tool is offered only for the task whose text, as last read for the model, references an image.
+  let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
   const ours = new Set<string>();
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
@@ -32,23 +32,25 @@ export default function pinote(pi: ExtensionAPI): void {
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
   const applyTools = () => {
     if (!tools || shownSelection === undefined) return;
-    const active = pi.getActiveTools(), wanted = shownSelection === null ? tools.unselected : [...(images ? [tools.image] : []), ...tools.selected];
+    const active = pi.getActiveTools(), wanted = shownSelection === null ? tools.unselected : [...(imageTask === shownSelection ? [tools.image] : []), ...tools.selected];
     const next = [...active.filter((name) => !ours.has(name)), ...wanted];
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
   };
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
   const dueContext = async (ctx: ExtensionContext, signal?: AbortSignal) => {
-    const { task, checks } = await getSession().context(signal);
-    const last = latestContext(ctx), pending = deferred;
-    if (pending && (ctx.isIdle() || ctx.sessionManager.getBranch().slice(pending.since).some((entry) =>
-      entry.type === 'custom_message' && entry.customType === CONTEXT && entry.content === pending.content))) deferred = undefined; // Appended by now.
-    const seen = deferred ? deferred.content : last;
-    // Unselected: say so only to replace an earlier context message. That includes an UNAVAILABLE notice:
-    // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
-    // agentMessage measures the delivered string; an oversized task throws like a failed read.
-    const content = task ? agentMessage({ task, checks }) : seen === undefined ? undefined : agentMessage({ task: null });
-    images = !!task && hasImage(task.text); applyTools(); // With the text that names the image, not before.
-    return content === seen ? undefined : content;
+    try {
+      const { task, checks } = await getSession().context(signal);
+      const last = latestContext(ctx), pending = deferred;
+      if (pending && (ctx.isIdle() || ctx.sessionManager.getBranch().slice(pending.since).some((entry) =>
+        entry.type === 'custom_message' && entry.customType === CONTEXT && entry.content === pending.content))) deferred = undefined; // Appended by now.
+      const seen = deferred ? deferred.content : last;
+      // Unselected: say so only to replace an earlier context message. That includes an UNAVAILABLE notice:
+      // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
+      // agentMessage measures the delivered string; an oversized task throws like a failed read.
+      const content = task ? agentMessage({ task, checks }) : seen === undefined ? undefined : agentMessage({ task: null });
+      imageTask = task && hasImage(task.text) ? task.id : undefined;
+      return content === seen ? undefined : content;
+    } finally { applyTools(); } // Once, after the read: removing a tool only to add it back drops the tools Pi is still restoring.
   };
   /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
   const deliver = (ctx: ExtensionContext, content: string) => {
@@ -68,7 +70,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (!ready || !view) return;
     const id = typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
-    shownSelection = id; applyTools();
+    shownSelection = id;
     await sync(ctx);
   };
   /** Tools reflect the tags and fields at session start; later changes apply at the next one. */
@@ -102,7 +104,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined;
-    ready = false; shownSelection = undefined; images = false; deferred = undefined;
+    ready = false; shownSelection = undefined; imageTask = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
       session.onFieldNotification = (notice) => {
@@ -232,7 +234,10 @@ export default function pinote(pi: ExtensionAPI): void {
   // Sent during run preparation, Pi appends the message before the initiating prompt.
   pi.on('before_agent_start', (event, ctx) => {
     // Pi skips rules the prompt already has. Unselected runs get them too: a task selected mid-run is shown in that run.
-    (event.systemPromptOptions.promptGuidelines ??= []).push(...RULES);
+    const options = event.systemPromptOptions;
+    (options.promptGuidelines ??= []).push(...RULES);
+    // A prompt an earlier handler forced was rendered without them.
+    if (options.forceSystemPrompt !== undefined && !options.forceSystemPrompt.includes(RULES[0])) options.forceSystemPrompt += `\n\n${RULES.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {
       let content: string | undefined;
       try { content = await dueContext(ctx, ctx.signal); }
