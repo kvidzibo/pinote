@@ -96,12 +96,15 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   A value that cannot be saved, such as an empty Kitty tab name or an incomplete
   fixed window size, is kept, explained and saved once valid; a failed save is
   shown and tried again on the next change.
-- With Autosave off, each tab saves with its Save button or **Ctrl+S** and the
-  page stays open. Unsaved changes survive switching tabs; a dot marks their tab.
+- With Autosave off, each tab saves with its Save button or **Ctrl+S** (from
+  anywhere on the page, including the tab strip) and the page stays open. Unsaved
+  changes survive switching tabs; a dot marks their tab.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
-  changes first; Pinote asks before discarding only changes that are not saved.
+  changes first, also when Pinote quits; Pinote asks before discarding only
+  changes that are not saved. Tabs save one after another, so tabs sharing
+  `pi-note.json` never refuse each other's save as stale.
 - **Data** is read-only: where `notes.db`, `pi-note.json` and the backend's
   `app.log` are and their sizes, task counts by state, stored images and history
   events. Icons copy the database path or show a file in its folder; reopen
@@ -135,13 +138,16 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   and right-clicking a template opens it there. Templates are saved with
   Electron's working state; deleting one leaves tasks created from it.
 - With Autosave the editor **saves after a 650 ms typing pause** and shows its
-  status in the footer. **Ctrl+Enter** saves and closes. **Escape/Close** dismisses
+  status in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
+  field (in a list's new-entry row it adds the entry first). **Escape/Close** dismisses
   the editor while the pending save finishes; closing the app also drains pending
   edits.
 - With Autosave off, text, tag (even a new one) and agent-field changes wait for the footer's
-  **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). **Escape/Close**
-  asks before discarding unsaved changes. Quitting writes nothing: the changes stay
-  a private draft for **Menu → Recover edit drafts…**.
+  **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). While that save
+  runs, text, fields and tag are read-only, so it writes exactly what was saved;
+  **Escape/Close** then lets it finish. Otherwise **Escape/Close** asks before
+  discarding unsaved changes. Quitting writes nothing new: the changes stay a
+  private draft for **Menu → Recover edit drafts…**.
 - The header **tag button** chooses, creates or clears a tag; with Autosave the
   change saves immediately. **Undo** (**Ctrl+Z**) reverts text edits in the open
   editor, not tag changes.

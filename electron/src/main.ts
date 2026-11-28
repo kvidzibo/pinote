@@ -318,10 +318,11 @@ async function boot() {
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),
-    // Pi validates the footer and rejects a file changed since it was read.
+    // Pi validates the footer and rejects a file changed since it was read. Settings saves still run while the renderer
+    // drains its pending autosaves on close; finish-close follows them.
     'save-field-settings': async (_event, footer: unknown, raw: unknown) => {
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing fields.');
-      if (closing || footer === null || typeof footer !== 'object' || Array.isArray(footer) || !(raw === null || typeof raw === 'string') ||
+      if (exiting || footer === null || typeof footer !== 'object' || Array.isArray(footer) || !(raw === null || typeof raw === 'string') ||
         Buffer.byteLength(JSON.stringify([footer, raw])) > 2 * 1024 * 1024) throw new Error('Invalid field settings');
       return (await watcherHost()).saveFieldSettings(footer, raw);
     },
@@ -393,7 +394,7 @@ async function boot() {
     'kitty-settings': async () => (await watcherHost()).kittySettings(),
     'save-kitty-settings': async (_event, oneTaskPerTab: unknown, onTaskComplete: unknown, raw: unknown) => {
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Kitty settings.');
-      if (closing || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
+      if (exiting || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
         !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Kitty settings');
       return (await watcherHost()).saveKittySettings(oneTaskPerTab, onTaskComplete, raw);
     },
@@ -404,7 +405,7 @@ async function boot() {
     // Unlike best-effort geometry, a settings save reports failure and keeps the previous settings.
     'save-window-settings': async (_event, value: unknown, view: unknown) => {
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing window settings.');
-      if (closing || !validWindowStartup(value) || !IMAGE_VIEWS.includes(view as ImageView)) throw new Error('Invalid window settings');
+      if (exiting || !validWindowStartup(value) || !IMAGE_VIEWS.includes(view as ImageView)) throw new Error('Invalid window settings');
       if (!geometryReady) throw new Error('Pinote is still placing its window; try again.');
       const next = structuredClone(value), content = geometry();
       // Committed only once written; later queued geometry then keeps the new settings.
