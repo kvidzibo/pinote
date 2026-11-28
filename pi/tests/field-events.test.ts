@@ -118,7 +118,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     const failureView = await view();
     assert.equal(failureView.watcherDiagnostics?.logPath, join(dir, 'app.log'));
     assert.deepEqual(failureView.watcherDiagnostics?.failures[0].fields, ['PR']);
-    assert.doesNotMatch(await agentContext(), /Field automation results|Invalid watcher|app\.log/);
+    assert.doesNotMatch(await agentContext(), /"checks"|Invalid watcher|app\.log/);
     assert.deepEqual(automation.notices(task, 'session-a'), []);
     await setMode({ state: 'error' }); forceDue(); await automation.tick();
     assert.equal(automation.statuses(task)[0].stale, true);
@@ -300,8 +300,6 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
     assert.ok(automation.notices(task, 'session-a').some((notice) => notice.field === 'PR'), 'Custom non-batch watchers keep their independent legacy alerts');
-    const fieldDefs = await client.callTool({ name: 'fields', arguments: {}, _meta: meta() });
-    assert.match(JSON.stringify(fieldDefs.content), /PRs/);
     await update({ PR: pr, PRs: urls[1] });
     const edited = await view();
     assert.deepEqual(edited.footer!.filter((item) => item.url).map((item) => item.url), [urls[1], pr]);

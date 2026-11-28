@@ -47,7 +47,7 @@ test('the desktop reads every definition with effective values and saves only th
   assert.equal(fieldSettings().footer.fields[0].type, 'list');
 });
 
-test('update_current applies each field type and converts saved text to a list on the next write', async (t) => {
+test('field tools add one list entry or set text, skip existing unique entries and convert saved text', async (t) => {
   const dir = await profile(t);
   await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes' }, { name: 'Links', type: 'list' }, { name: 'PRs' }] } }));
   const client = connectEngine();
@@ -60,54 +60,61 @@ test('update_current applies each field type and converts saved text to a list o
     const result = await client.callTool({ name, arguments: args, _meta: meta() });
     return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
   };
-  let task = await tool('get_current');
-  const update = async (args: Record<string, unknown>) => {
-    const result = await tool('update_current', { expected_updated_at: task.updated_at, ...args });
-    if (typeof result !== 'string') task = result;
-    return typeof result === 'string' ? result : result.agent_notes;
-  };
-  // Text: only set, and only a string.
-  assert.deepEqual(await update({ set: { Notes: 'first\nsecond' } }), { Notes: 'first\nsecond' });
-  assert.match(await update({ append: { Notes: 'third' } }), /Field "Notes" is text: use set or remove, not append\./);
-  assert.match(await update({ remove_items: { Notes: 'first' } }), /is text: use set or remove, not remove_items\./);
-  assert.match(await update({ set: { Notes: ['a'] } }), /set takes a string, not a list/);
-  // A list keeps duplicates; a unique list drops them, whether given as lines or an array.
-  assert.deepEqual((await update({ set: { Links: 'a\n\n a \nb' }, append: { PRs: ['one', 'one', 'two'] } })),
-    { Notes: 'first\nsecond', Links: ['a', 'a', 'b'], PRs: ['one', 'two'] });
-  assert.deepEqual((await update({ append: { Links: ['b'], PRs: 'two\nthree' } })),
-    { Notes: 'first\nsecond', Links: ['a', 'a', 'b', 'b'], PRs: ['one', 'two', 'three'] });
-  assert.deepEqual((await update({ remove_items: { Links: 'a', PRs: ['two', 'absent'] } })).PRs, ['one', 'three']);
-  assert.deepEqual(task.agent_notes.Links, ['b', 'b']);
-  assert.deepEqual((await update({ set: { PRs: ['x', 'x', 'y'] } })).PRs, ['x', 'y']);
-  // An emptied list removes the field; one operation per field still holds.
-  assert.deepEqual(await update({ remove_items: { Links: ['b'] }, set: { PRs: [] } }), { Notes: 'first\nsecond' });
-  assert.match(await update({ append: { PRs: 'a' }, remove_items: { ' PRs ': 'a' } }), /multiple operations/);
-  // A field without a definition keeps a text value that append extends by unique lines.
-  assert.deepEqual(await update({ append: { Other: 'a\na\nb' } }), { Notes: 'first\nsecond', Other: 'a\nb' });
-  assert.match(await update({ remove_items: { Other: 'a' } }), /is text \(it has no definition\): use set, append or remove, not remove_items\./);
+  const field = (name: string, operation: string, value: string) => tool('update_field', { field: name, operation, value });
+  const notes = async () => (await tool('get_current')).agent_notes;
+  const before = await tool('get_current');
+  // No revision argument: the engine writes against the task it reads.
+  assert.equal(await field('Notes', 'set', 'first\nsecond'), 'first\nsecond');
+  assert.notEqual((await tool('get_current')).updated_at, before.updated_at);
+  assert.equal(await field('Notes', 'set', 'replaced'), 'replaced');
+  assert.match(await field('Notes', 'add', 'third'), /Field "Notes" is now text/);
+  // A list keeps duplicates; a unique list skips an entry it already has.
+  assert.deepEqual(await field('Links', 'add', ' a '), ['a']);
+  assert.deepEqual(await field('Links', 'add', 'a'), ['a', 'a']);
+  assert.match(await field('Links', 'set', 'a'), /Field "Links" is now list/);
+  assert.deepEqual(await field('PRs', 'add', 'one'), ['one']);
+  assert.deepEqual(await field('PRs', 'add', 'two'), ['one', 'two']);
+  const unchanged = await tool('get_current');
+  assert.deepEqual(await field('PRs', 'add', 'one'), ['one', 'two'], 'An existing entry is skipped, not an error');
+  assert.equal((await tool('get_current')).updated_at, unchanged.updated_at, 'A skipped entry writes nothing');
+  for (const value of ['', '  ', 'a\nb', 'a\r']) assert.match(await field('PRs', 'add', value), /one nonblank line/);
+  assert.deepEqual(await notes(), { Notes: 'replaced', Links: ['a', 'a'], PRs: ['one', 'two'] });
   // Text saved before the field was a list becomes an array on the next write.
-  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Other', type: 'unique-list' }] } }));
-  assert.deepEqual((await update({ append: { Other: 'c' } })).Other, ['a', 'b', 'c']);
-  const definitions = await tool('fields');
-  assert.deepEqual(definitions.fields.map((field: { name: string; type: string }) => [field.name, field.type]), [['Other', 'unique-list'], ['Worktrees', 'unique-list'], ['PRs', 'unique-list']]);
-  assert.match(await client.readContext(meta()), /"agent_notes":\{"Notes":"first\\nsecond","Other":\["a","b","c"\]\}[^]*"name":"Other","label":"Other","link":true,"format":"<value>","type":"unique-list"/);
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes', type: 'unique-list' }] } }));
+  assert.deepEqual(await field('Notes', 'add', 'c'), ['replaced', 'c']);
+  state = {};
+  assert.match(await field('Notes', 'add', 'd'), /No task is selected/);
 });
 
-test('field updates need a note CLI that keeps lists', async (t) => {
-  const dir = await profile(t), command = join(dir, 'note');
+test('field updates need a note CLI that keeps lists, and retry once after a concurrent edit', async (t) => {
+  const dir = await profile(t), command = join(dir, 'note'), counter = join(dir, 'gets');
   await writeFile(command, `#!${process.execPath}
-const args = process.argv.slice(2);
-console.log(args[0] === '--version' ? 'pinote 0.30.0' : JSON.stringify({ id: 1, text: 'Task', state: 'in_progress', tag: null, updated_at: 'r', agent_notes: {}, 'pi-sessions': [] }));
+const fs = require('node:fs'), args = process.argv.slice(2);
+const version = fs.existsSync(${JSON.stringify(join(dir, 'version'))}) ? fs.readFileSync(${JSON.stringify(join(dir, 'version'))}, 'utf8') : 'pinote 0.30.0';
+if (args[0] === '--version') { console.log(version); process.exit(0); }
+const gets = fs.existsSync(${JSON.stringify(counter)}) ? Number(fs.readFileSync(${JSON.stringify(counter)}, 'utf8')) : 0;
+const task = (revision, notes = {}) => JSON.stringify({ id: 1, text: 'Task', state: 'in_progress', tag: null, updated_at: revision, agent_notes: notes, 'pi-sessions': [] });
+if (args[2] === 'get') { fs.writeFileSync(${JSON.stringify(counter)}, String(gets + 1)); console.log(task('r' + gets)); process.exit(0); }
+if (args[2] === 'update') {
+  fs.appendFileSync(${JSON.stringify(join(dir, 'updates'))}, args[5] + '\\n');
+  // Another writer changed the task after the first read.
+  if (['r0', 'r2', 'r3'].includes(args[5])) { console.error('ERROR: This task changed elsewhere. Read it again before updating.'); process.exit(1); }
+  console.log(task('saved', JSON.parse(args[7]))); process.exit(0);
+}
+console.log('[]');
 `, { mode: 0o700 });
   process.env.PINOTE_NOTE_COMMAND = command;
   const client = connectEngine();
   t.after(() => client.close());
-  const result = await client.callTool({ name: 'update_current', arguments: { expected_updated_at: 'r', set: { Notes: 'text only' } },
+  const call = (value: string) => client.callTool({ name: 'update_field', arguments: { field: 'Notes', operation: 'set', value },
     _meta: { 'native-ui/context': { conversationId: 'conversation', piSessionId: '12345678-1234-4234-8234-123456789012', state: { selectedId: 1 } } } });
+  const result = await call('text only');
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /Updating fields requires note 0\.31\.0\+/);
-  // A key the argument parser would skip is refused, not silently left out of the update.
-  const skipped = await client.callTool({ name: 'update_current', arguments: { expected_updated_at: 'r', set: JSON.parse('{"Notes":"kept","__proto__":"lost"}') },
-    _meta: { 'native-ui/context': { conversationId: 'conversation', piSessionId: '12345678-1234-4234-8234-123456789012', state: { selectedId: 1 } } } });
-  assert.match(skipped.content[0].text, /cannot update a field named __proto__/);
+  await writeFile(join(dir, 'version'), 'pinote 0.31.0');
+  assert.equal((await call('retried')).content[0].text, '"retried"');
+  assert.equal(await readFile(join(dir, 'updates'), 'utf8'), 'r0\nr1\n', 'A rejected revision is read again and retried once');
+  const twice = await call('rejected twice');
+  assert.equal(twice.isError, true, 'A second conflict is not retried again');
+  assert.equal(await readFile(join(dir, 'updates'), 'utf8'), 'r0\nr1\nr2\nr3\n');
 });

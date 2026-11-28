@@ -45,6 +45,8 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
       },
       events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
+      sendMessage: (message: any) => entries.push({ type: 'custom_message', ...message }),
+      getActiveTools: () => [], setActiveTools() {},
     };
     pinote(pi);
     assert.equal(process.env.PINOTE_LAUNCH_TASK, undefined);
@@ -107,6 +109,9 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
     const card = { id: task.id, text: task.text };
     assert.deepEqual(launched.cards(), [card]);
     assert.equal(launched.entries.at(-1).customType, 'pinote-startup-task', 'The card follows startup output of extensions loaded later');
+    const contextAt = launched.entries.findIndex((entry) => entry.type === 'custom_message' && entry.customType === 'pinote-context');
+    assert.ok(contextAt >= 0 && contextAt < launched.entries.findIndex((entry) => entry.customType === 'other-startup'), 'Task context is stored at session start, before the card');
+    assert.equal(JSON.parse(launched.entries[contextAt].content).task.id, task.id);
     assert.equal(launched.editor.text, 'is task clear?');
     assert.deepEqual(launched.editor.writes, ['is task clear?']);
     assert.equal(cli('agent', 'get', String(task.id)).state, 'in_progress');
@@ -135,13 +140,11 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
     const { message } = await custom.handlers.get('before_agent_start')!(event, custom.ctx);
     assert.equal(message.customType, 'pinote-context');
     assert.equal(message.display, false);
-    const { service: contextService, text } = JSON.parse(message.content);
+    const { service: contextService, task: contextTask } = JSON.parse(message.content);
     assert.equal(contextService, 'pinote');
-    assert.ok(text.includes('pi-sessions'));
-    for (const id of sessions) {
-      assert.ok(text.includes(id));
-      assert.ok(!event.systemPromptOptions.sections.pinote_remote.includes(id));
-    }
+    assert.equal(contextTask.id, task.id);
+    for (const id of sessions) assert.ok(!message.content.includes(id), 'Pi session IDs are not model context');
+    assert.deepEqual(event.systemPromptOptions.sections, {}, 'No system prompt section');
     const occupied = await open(current, [], 'startup', 'Keep my draft');
     assert.equal(occupied.editor.text, 'Keep my draft');
     assert.deepEqual(occupied.editor.writes, []);

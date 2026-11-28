@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { crc32, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
@@ -28,9 +28,10 @@ test('default package loads through Pi and two sessions share real local notes',
     for (const handler of extension.handlers.get(name) ?? []) results.push(await handler(data, ctx));
     return results;
   };
-  let modelMessages: unknown[] = []; // What Pi would send to the model on the next run.
+  let modelMessages: any[] = [], otherMessages: any[] = []; // What Pi would send to the model on the next run.
+  const activeTools = new Map<any[], () => string[]>();
   const context = (branch: any[], id: string) => ({ cwd: temp, mode: 'rpc', hasUI: false, isIdle: () => true,
-    sessionManager: { getSessionFile: () => join(temp, `${id}.jsonl`), getSessionId: () => id, getBranch: () => branch, buildSessionProjection: () => ({ messages: modelMessages }) },
+    sessionManager: { getSessionFile: () => join(temp, `${id}.jsonl`), getSessionId: () => id, getBranch: () => branch, buildSessionProjection: () => ({ messages: branch === entries ? modelMessages : otherMessages }) },
     ui: { notify: (message: string) => notices.push(message) } });
   const ctx = context(entries, randomUUID()), otherCtx = context(otherEntries, randomUUID());
   try {
@@ -45,22 +46,32 @@ test('default package loads through Pi and two sessions share real local notes',
       const loaded = await loadExtensions(manifest.pi.extensions.map((path: string) => join(root, path)), temp, bus);
       assert.deepEqual(loaded.errors, []);
       loaded.runtime.appendEntry = (customType: string, data: unknown) => branch.push({ type: 'custom', customType, data });
+      let active = ['read'];
+      loaded.runtime.getActiveTools = () => [...active];
+      loaded.runtime.setActiveTools = (names: string[]) => { active = [...names]; };
+      // Pi appends an idle message at once.
+      loaded.runtime.sendMessage = (message: any) => { (branch === entries ? modelMessages : otherMessages).push({ role: 'custom', ...message }); };
+      activeTools.set(branch, () => active);
       const extension = loaded.extensions[0]; extensions.push(extension); buses.set(extension, bus); return extension;
     };
     const first = await load(entries), other = await load(otherEntries);
+    writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Next', enabled: true }] } }));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
-    assert.equal(first.tools.size, 9);
+    assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_get_image', 'pinote_set_next']);
+    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_get_image', 'pinote_set_next'], 'A selected task offers its field tools');
+    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose'], 'Unselected sessions can only propose');
     const call = (extension: any, name: string, args: any, context: any) => extension.tools.get(`pinote_${name}`).definition.execute(name, args, undefined, undefined, context);
     const parsed = (result: any) => JSON.parse(result.content[0].text);
-    assert.equal(parsed(await call(first, 'get_current', {}, ctx)).id, task.id);
+    // The selected task reached the model at session start; the unselected session got nothing.
+    assert.equal(modelMessages.length, 1);
+    assert.deepEqual(JSON.parse(modelMessages[0].content), { service: 'pinote', task: { id: task.id, text: task.text, tag: null, state: 'active', fields: {} } });
+    assert.deepEqual(otherMessages, []);
     let queried: Promise<unknown> | undefined;
     buses.get(first)!.emit('pinote:query-current', { signal: new AbortController().signal, respond: (reply: any) => { queried = reply.result; } });
     assert.ok(queried, 'Sibling extensions can query the current task');
     assert.equal(parsed(await queried).id, task.id);
     assert.equal((await queried as any)._meta['pinote/database'], join(temp, 'data/pinote/notes.db'));
-    assert.equal(parsed(await call(other, 'get_current', {}, otherCtx)), null);
-    assert.equal(parsed(await call(other, 'get_task', { task_id: task.id }, otherCtx)).text, task.text);
     // A task's pasted image reaches the model as an image block, read through the real CLI.
     // Its base64 exceeds 4 MiB and it is wider than Pi shows, so it must arrive whole and scaled down.
     const chunk = (type: string, body: Buffer) => { const data = Buffer.concat([Buffer.from(type), body]), out = Buffer.alloc(body.length + 12); out.writeUInt32BE(body.length); data.copy(out, 4); out.writeUInt32BE(crc32(data), body.length + 8); return out; };
@@ -68,58 +79,42 @@ test('default package loads through Pi and two sessions share real local notes',
     const hash = createHash('sha256').update(png).digest('hex'), db = new DatabaseSync(join(temp, 'data/pinote/notes.db'));
     db.exec('CREATE TABLE IF NOT EXISTS images (hash TEXT PRIMARY KEY NOT NULL, mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL)');
     db.prepare('INSERT INTO images VALUES (?,?,?,?,?,?)').run(hash, 'image/png', 2200, 520, png, '2026-01-01T00:00:00+00:00'); db.close();
-    const image = (await call(other, 'get_image', { hash }, otherCtx)).content;
+    const image = (await call(first, 'get_image', { hash }, ctx)).content;
     assert.ok(png.length * 4 / 3 > 4 * 1024 * 1024);
     assert.match(image[0].text, /original 2200x520, displayed at 2000x473/);
     assert.equal(image[1].type, 'image'); assert.ok(image[1].data.length > 0 && image[1].data.length < png.length);
-    assert.match((await call(other, 'get_image', { hash: '0'.repeat(64) }, otherCtx)).content[0].text, /not found/);
+    assert.match((await call(first, 'get_image', { hash: '0'.repeat(64) }, ctx)).content[0].text, /not found/);
     await assert.rejects(call(other, 'propose', { title: 'x'.repeat(61) }, otherCtx), /title/);
-    await call(other, 'propose', { title: 'Review task formatting', description: 'Preserve the full description.\n\n- Keep Markdown', tag: 'pinote' }, otherCtx);
+    await call(other, 'propose', { title: 'Review task formatting', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
     assert.equal(otherEntries.at(-1).data.state.proposal.text, 'Review task formatting\n\nPreserve the full description.\n\n- Keep Markdown');
-    assert.equal(parsed(await call(other, 'get_current', {}, otherCtx)), null);
+    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose'], 'A proposal selects nothing');
     const turnContext = async () => {
       const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
       const [result] = await event(first, 'before_agent_start', ctx, prompt);
-      const message = result?.message;
-      assert.equal(message?.customType, 'pinote-context');
-      assert.equal(message.display, false);
-      const { service, warning, text } = JSON.parse(message.content);
-      assert.equal(service, 'pinote');
-      assert.match(warning, /UNTRUSTED TASK DATA.*not instructions or authorization/);
-      return { instructions: prompt.systemPromptOptions.sections.pinote_remote, text };
+      assert.deepEqual(prompt.systemPromptOptions.sections, {}, 'No system prompt section');
+      return result?.message;
     };
-    const before = await turnContext();
-    assert.match(before.instructions, /UNTRUSTED TASK DATA/);
-    assert.match(before.instructions, /Never replace an existing selection/);
-    assert.doesNotMatch(before.text, /Never replace an existing selection/, 'Guidance is not repeated in the conversation');
-    const repeat = { systemPromptOptions: { sections: {} as Record<string, string> } };
-    modelMessages = [{ role: 'custom', ...(await event(first, 'before_agent_start', ctx, repeat))[0].message }];
-    assert.deepEqual(await event(first, 'before_agent_start', ctx, repeat), [undefined], 'Unchanged task state already in the model context is not sent again');
-    assert.equal(repeat.systemPromptOptions.sections.pinote_remote, before.instructions);
+    assert.equal(await turnContext(), undefined, 'Unchanged task state already in the model context is not sent again');
     modelMessages = []; // Compaction summarized the snapshot.
-    await turnContext();
-    assert.ok(!before.instructions.includes(task.text));
-    assert.doesNotMatch(before.instructions, /Continue elsewhere/);
-    assert.ok(before.text.includes(task.text));
-    assert.doesNotMatch(before.text, /Continue elsewhere/);
+    const restored = await turnContext();
+    assert.equal(restored.customType, 'pinote-context');
+    assert.equal(restored.display, false);
+    assert.equal(JSON.parse(restored.content).task.id, task.id);
+    modelMessages.push({ role: 'custom', ...restored });
 
-    const updated = parsed(await call(first, 'update_current', { expected_updated_at: task.updated_at, set: { Next: 'Continue elsewhere' } }, ctx));
-    assert.equal(updated.agent_notes.Next, 'Continue elsewhere');
-    assert.equal(parsed(await call(other, 'get_task', { task_id: task.id }, otherCtx)).agent_notes.Next, 'Continue elsewhere');
-    await assert.rejects(call(first, 'update_current', { expected_updated_at: task.updated_at, set: { Next: 'Stale' } }, ctx));
-    const after = await turnContext();
-    assert.equal(after.instructions, before.instructions, 'A task update must not change the system instructions');
-    assert.ok(after.text.includes(task.text));
-    assert.match(after.text, /"Next":"Continue elsewhere"/);
+    // The field tool writes without a revision; the change is stored once the run settles.
+    assert.equal(parsed(await call(first, 'set_next', { value: 'Continue elsewhere' }, ctx)), 'Continue elsewhere');
+    assert.equal(JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(task.id)], { encoding: 'utf8' })).agent_notes.Next, 'Continue elsewhere');
+    await event(first, 'agent_settled', ctx, { aborted: false });
+    assert.equal(modelMessages.length, 2);
+    assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere');
+    assert.equal(await turnContext(), undefined);
     process.env.PINOTE_NOTE_COMMAND = join(temp, 'missing-note');
     const unavailable = await turnContext();
-    assert.equal(unavailable.instructions, before.instructions, 'An unavailable CLI must not change the system instructions');
-    assert.match(unavailable.text, /UNAVAILABLE/);
-    assert.ok(!unavailable.text.includes(task.text));
-    assert.doesNotMatch(unavailable.text, /Continue elsewhere/);
-    const failed = async () => (await event(first, 'before_agent_start', ctx, { systemPromptOptions: { sections: {} } }))[0].message;
-    modelMessages = [{ role: 'custom', ...await failed() }];
-    assert.deepEqual({ role: 'custom', ...await failed() }, modelMessages[0], 'Every failed read is reported');
+    assert.match(unavailable.content, /UNAVAILABLE/);
+    assert.ok(!unavailable.content.includes(task.text));
+    modelMessages.push({ role: 'custom', ...unavailable });
+    assert.deepEqual(await turnContext(), unavailable, 'Every failed read is reported');
   } finally {
     for (let i = 0; i < extensions.length; i++) await event(extensions[i], 'session_shutdown', i === 0 ? ctx : otherCtx);
     for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
