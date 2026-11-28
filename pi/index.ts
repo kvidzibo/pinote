@@ -31,7 +31,7 @@ export default function pinote(pi: ExtensionAPI): void {
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
   const applyTools = () => {
-    if (!tools || shownSelection === undefined || !session?.view) return; // Unreadable state changes nothing.
+    if (!tools || shownSelection === undefined) return;
     const active = pi.getActiveTools(), wanted = shownSelection === null ? tools.unselected : [...(imageTask === shownSelection ? [tools.image] : []), ...tools.selected];
     const next = [...active.filter((name) => !ours.has(name)), ...wanted];
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
