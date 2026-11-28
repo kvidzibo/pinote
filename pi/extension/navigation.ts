@@ -1,4 +1,4 @@
-import { defaultFooterField, parseAgentGuidance, parseFooterConfig, parseHandoffPrompt, parseNewSessionPrompt } from '../footer-config.ts';
+import { defaultFooterField, parseFooterConfig, parseHandoffPrompt, parseNewSessionPrompt } from '../footer-config.ts';
 import { parseFieldWatchers } from '../field-watchers.ts';
 import { clean, editorText, type NativeControl, type NativeView } from './protocol.ts';
 
@@ -15,18 +15,18 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
     case 'tasks':
       title = 'Pinote'; body = view.body ?? '';
       controls = [...take('add'), ...view.controls.filter((c) => c.id.startsWith('select:')),
-        ...take('preview', 'proposal:preview', 'proposal:accept', 'proposal:dismiss', 'later:preview', 'later:accept', 'later:dismiss', 'continue', 'done', 'clear')];
+        ...take('preview', 'proposal:preview', 'proposal:accept', 'proposal:dismiss', 'continue', 'done', 'clear')];
       if (!controls.some((c) => c.id.startsWith('select:'))) body = view.state.search ? 'No tasks match this search.' : 'No active tasks. Create one with + New task.';
       break;
     case 'settings':
       title = 'Pinote / Settings'; body = 'Shared settings · affects every Pi session. Task values are unchanged.';
-      controls = [group('prompts', 'Agent guidance', 'Edit shared task prompts and injected instructions.'),
+      controls = [group('prompts', 'Prompts', 'Edit shared task prompts.'),
         group('fields', 'Fields', 'Enable fields and edit display settings and automatic agent instructions.'),
         ...take('taskOfferPolicy', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, and which fields appear in the bottom bar.')];
       break;
     case 'prompts':
-      title = 'Pinote / Settings / Agent guidance'; body = 'Shared prompts and instructions · each change requires review and confirmation.';
-      controls = take('handoffPrompt', 'newSessionPrompt', 'agentGuidance', 'reset-agent-guidance');
+      title = 'Pinote / Settings / Prompts'; body = 'Shared prompts · each change requires review and confirmation.';
+      controls = take('handoffPrompt', 'newSessionPrompt');
       // Oversized editors are deliberately omitted. Keep its explanation visible.
       if (view.body?.includes('editor limit')) body = view.body;
       break;
@@ -71,7 +71,6 @@ export function inputValue(control: NativeControl, text: string, view: NativeVie
       break;
     case 'handoffPrompt': parseHandoffPrompt(text); break;
     case 'newSessionPrompt': parseNewSessionPrompt(text); break;
-    case 'agentGuidance': parseAgentGuidance(text); break;
     case 'instructions':
       parseFooterConfig({ footer: { fields: [{ name: 'Example', instructions: text }] } });
       break;

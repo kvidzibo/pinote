@@ -360,7 +360,9 @@ a minute.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not
   delivered later.
 - Worker messages use fixed instructions plus explicitly untrusted observations.
-  Stale and unavailable checks are excluded from agent context.
+  The worker acts only if the latest Pinote context message, refreshed before
+  its turn, still shows the task; current checks appear there under `checks`.
+  Stale and unavailable checks are excluded.
 
 **Failures.** In Pi's terminal, execution failures produce one grouped notice,
 such as `Pinote watchers failing: GitHub PR [PR], Deploy [Build, URL].`, when the

@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { createPinoteEngine, StaleAction } from '../engine.ts';
+import { createPinoteEngine, StaleAction, type AgentChecks, type AgentTask } from '../engine.ts';
 import { FieldAutomation } from '../field-events.ts';
 
 export class PinoteFailure extends Error {
@@ -11,12 +11,14 @@ export class PinoteFailure extends Error {
     this.uncertain = uncertain && !stale; this.stale = stale;
   }
 }
+/** What the model is told about the selected task; `task` is null when none is selected. */
+export type AgentContext = { task: AgentTask | null; checks?: AgentChecks };
 /** Local task storage as one session sees it. Every call carries the conversation's saved state. */
 export interface Peer {
   view(meta: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
-  context(meta: Record<string, unknown>, signal: AbortSignal): Promise<{ instructions: string; text: string }>;
+  context(meta: Record<string, unknown>, signal: AbortSignal): Promise<AgentContext>;
   tool(name: string, args: Record<string, unknown>, meta: Record<string, unknown>, signal: AbortSignal): Promise<{ result: unknown; state?: unknown }>;
-  action(params: Record<string, unknown>, signal: AbortSignal): Promise<{ view: unknown; draft?: string; preview?: string; notice?: string }>;
+  action(params: Record<string, unknown>, signal: AbortSignal): Promise<{ view: unknown; draft?: string; preview?: string }>;
   close(): Promise<void>;
 }
 export type PeerFactory = (changed: () => void) => Promise<Peer>;

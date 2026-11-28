@@ -7,19 +7,6 @@ import { fieldTypes, type FieldType } from "./field-values.ts";
 
 export const defaultHandoffPrompt = "Read the current Pinote task. Summarize your understanding, but don’t start work yet.";
 export const defaultNewSessionPrompt = defaultHandoffPrompt;
-export const defaultAgentGuidance = `Never replace an existing selection. Use injected context instead of routine read calls.
-
-Search tasks only when the user explicitly asks to search or find tasks; continuing work or suggesting a task is not such a request.
-
-No task selected: propose one, with a saved tag where one fits, only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. To continue known work, read it with get_task and propose its task_id; without an ID, let the user select it. Keep working meanwhile where possible. Only user acceptance creates or selects a task.
-
-For the selected task, maintain enabled handoff fields per their instructions: save verified values when their trigger occurs and check for missing or changed ones before finishing or handing off. Never invent values, fill disabled fields unasked or overwrite unrelated ones. Add to list fields with append. Keep notes concise. Session IDs are recorded by the integration.`;
-export function parseAgentGuidance(value: unknown): string {
-  if (typeof value !== "string" || value.length > 64_000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(value)) {
-    throw new Error("agentGuidance in pi-note.json must be a string of at most 64000 characters without control characters (except tabs/newlines).");
-  }
-  return value;
-}
 export function parseNewSessionPrompt(value: unknown): string {
   if (typeof value !== "string" || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(value)) {
     throw new Error("newSessionPrompt in pi-note.json must be a string without control characters (except tabs/newlines).");
@@ -55,9 +42,9 @@ export const defaultFooterField = (name: string): FooterField => ({
   name, label: name, link: true, format: name === "PR" || name === "PRs" ? "#<number>" : "<value>",
 });
 export const defaultFieldInstructions = (name: string): string => name === "Worktrees"
-  ? "Append each verified absolute worktree root right after choosing or creating it for this task. Never create one just to fill this field."
+  ? "Append each worktree root right after choosing or creating it for this task."
   : name === "PRs" || name === "PR"
-    ? "Append each GitHub or Forgejo PR URL right after creating it."
+    ? "Append each PR URL right after creating it."
     : "";
 export const defaultFieldPresets = (): FooterField[] => ["Worktrees", "PRs"].map((name) => ({
   ...defaultFooterField(name), enabled: false, instructions: defaultFieldInstructions(name),
@@ -179,7 +166,7 @@ function replaceConfigDocument(expectedRaw: string | null, change: (root: Record
   } finally { rmSync(temp, { force: true }); closeSync(descriptor); rmSync(lock, { force: true }); }
   return raw;
 }
-export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, taskOfferPolicy?: string, agentGuidance?: string | null, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
+export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, taskOfferPolicy?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
   if (taskOfferPolicy !== undefined && !["always", "github-remote", "never"].includes(taskOfferPolicy)) throw new Error("Invalid taskOfferPolicy");
   if (kittyOneTaskPerTab !== undefined) parseKittyOneTaskPerTab({ kittyOneTaskPerTab });
   const checked = parseFooterConfig({ footer: config });
@@ -187,10 +174,8 @@ export function saveFooterConfig(config: FooterConfig, expectedRaw: string | nul
   const prompts = {
     ...(handoffPrompt === undefined ? {} : { handoffPrompt: parseHandoffPrompt(handoffPrompt) }),
     ...(newSessionPrompt === undefined ? {} : { newSessionPrompt: parseNewSessionPrompt(newSessionPrompt) }),
-    ...(agentGuidance == null ? {} : { agentGuidance: parseAgentGuidance(agentGuidance) }),
   };
   const raw = replaceConfigDocument(expectedRaw, (root) => {
-    if (agentGuidance === null) delete root.agentGuidance;
     if (fieldWatchers !== undefined) {
       root.fieldWatchers = parseFieldWatchers({ fieldWatchers });
       delete root.fieldHandler;

@@ -11,7 +11,7 @@ import { connectEngine } from './host.ts';
 import { FieldAutomation, runFieldHandler, type WatcherFailureLog } from '../field-events.ts';
 import { discoverFieldWatchers } from '../field-watchers.ts';
 import { ViewSchema } from '../extension/protocol.ts';
-import { prStatus } from '../engine.ts';
+import { agentMessage, prStatus } from '../engine.ts';
 
 const exec = promisify(execFile);
 // This end-to-end case runs many real CLI subprocesses; allow slower CI runners.
@@ -118,7 +118,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     const failureView = await view();
     assert.equal(failureView.watcherDiagnostics?.logPath, join(dir, 'app.log'));
     assert.deepEqual(failureView.watcherDiagnostics?.failures[0].fields, ['PR']);
-    assert.doesNotMatch(await agentContext(), /Field automation results|Invalid watcher|app\.log/);
+    assert.doesNotMatch(await agentContext(), /"checks"|Invalid watcher|app\.log/);
     assert.deepEqual(automation.notices(task, 'session-a'), []);
     await setMode({ state: 'error' }); forceDue(); await automation.tick();
     assert.equal(automation.statuses(task)[0].stale, true);
@@ -300,8 +300,6 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     forceDue();
     for (let index = 0; index < 3; index++) await automation.tick();
     assert.ok(automation.notices(task, 'session-a').some((notice) => notice.field === 'PR'), 'Custom non-batch watchers keep their independent legacy alerts');
-    const fieldDefs = await client.callTool({ name: 'fields', arguments: {}, _meta: meta() });
-    assert.match(JSON.stringify(fieldDefs.content), /PRs/);
     await update({ PR: pr, PRs: urls[1] });
     const edited = await view();
     assert.deepEqual(edited.footer!.filter((item) => item.url).map((item) => item.url), [urls[1], pr]);
@@ -317,6 +315,15 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.ok(largeContext.length <= 64_000);
     assert.match(largeContext, /"omitted":[1-9]/);
     assert.ok(largeContext.includes('v'.repeat(900)), 'complete field values remain in task context');
+    // The budget applies to the delivered message, where each markup character takes six.
+    await update(Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, '<&>'.repeat(100)])), ['PR', 'PRs', 'Next']);
+    for (let index = 0; index < 34; index++) await automation.tick();
+    const markup = JSON.parse(await agentContext());
+    assert.ok(JSON.stringify(markup.task).length < 12_000, 'Unescaped, the task is far below the budget');
+    const delivered = agentMessage(markup); // Throws over budget.
+    assert.ok(delivered.length > 57_000 && delivered.length <= 64_000);
+    assert.ok(!markup.checks || markup.checks.omitted > 0, 'Optional checks are dropped first');
+    assert.equal(markup.task.fields.Field31, '<&>'.repeat(100), 'complete field values remain in task context');
 
     await setMode({ large: true });
     await assert.rejects(runFieldHandler(handler, {}, new AbortController().signal));

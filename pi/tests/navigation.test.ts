@@ -159,7 +159,7 @@ test('grouped navigation, plain editors, cancellation, preview and pending searc
           component.handleInput('Sample'); component.render(100); component.handleInput('\t'); break;
         case 1:
           assert.match(rows.join(' '), /Pinote \/ Settings/);
-          assert.ok(rows.findIndex((row) => row.includes('Agent guidance')) < rows.findIndex((row) => row.includes('Fields')));
+          assert.ok(rows.findIndex((row) => row.includes('Prompts')) < rows.findIndex((row) => row.includes('Fields')));
           component.handleInput('\x1b'); break;
         case 2:
           assert.match(rows.join(' ').replace(/\x1b_pi:\/?fc\x07/g, ''), /Sample/);

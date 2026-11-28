@@ -15,7 +15,7 @@ conversation/branch.
 
 Requires **Pi 1.4.0+**, **Node.js 22.19+** and the Node **note 0.26.0+** CLI on
 `PATH` ([CLI install](../docs/usage.md#install)). `pinote_get_image` needs note 0.30.0+;
-`pinote_update_current` needs note 0.31.0+.
+field tools need note 0.31.0+.
 
 ```sh
 pi install npm:pi-note
@@ -60,14 +60,12 @@ Regular mode shows status only. In fullscreen the footer is clickable:
   without another confirmation (requires idle Pi).
 - **Suggestion title:** single-click previews; double-click accepts, starts and
   selects it immediately.
-- **`✚ [tag] title`** (a task suggested for later): single-click previews,
-  double-click adds it without starting or selecting it, right-click dismisses.
 
 Compact titles hide leading Markdown heading markers; saved text is unchanged.
 
 ### Settings
 
-**Agent guidance**, **Fields**, **Task offers**, **One task per Kitty tab** and
+**Prompts**, **Fields**, **Task offers**, **One task per Kitty tab** and
 **Footer layout** are saved in `pi-note.json` under `PI_CODING_AGENT_DIR` (default
 `~/.pi/agent`) and apply to every Pi session using that directory. Values are
 saved only after review and confirmation. A malformed file fails closed: fix it
@@ -129,9 +127,8 @@ in the session file.
   `/quit` exits without completing.
 - Completion requires idle Pi and a current revision; a failure keeps the session open.
 - Selecting a task appends the Pi session ID to its persistent `pi-sessions`
-  array, which task reads and agent context include. Reads, previews,
-  reload/resume and carried selections do not. IDs are metadata only: transcripts
-  are not uploaded.
+  array. Reads, previews, reload/resume and carried selections do not. IDs are
+  metadata only, not agent context: transcripts are not uploaded.
 
 ### After completing a task
 
@@ -150,45 +147,54 @@ Pi. Completion itself runs no Git commands, but an enabled watcher such as
 
 ### Agent tools and context
 
-Tools: `pinote_search`, `pinote_get_task`, `pinote_get_current`,
-`pinote_get_image`, `pinote_update_current`, `pinote_fields`, `pinote_tags`,
-`pinote_propose` and `pinote_suggest_later`.
+The agent sees one of two tool sets, swapped when the selection changes:
 
-- **`pinote_propose`** suggests a new task (a single-line `title` of 1–60
-  characters, optional `description` and `tag`; 4,000 characters combined) or an
-  existing one (`task_id` only). Invalid input is rejected, never truncated.
-  Default guidance suggests tasks only for substantial work requiring changes.
-- **`pinote_suggest_later`** suggests a task for future work, with a required
-  `description`. It never changes the selection; adding it creates a not-started
-  task. A new suggestion replaces the pending one.
-- Suggestions create, start or select nothing until accepted in the UI. Reads by
-  ID do not change selection.
-- **`pinote_update_current`** requires the task's `expected_updated_at` revision;
-  concurrent edits are rejected. Use one operation per field; which ones a
-  field accepts depends on its [type](#field-types):
+- **No task selected:** only **`pinote_propose`**, which proposes a new task (a
+  single-line `title` of 1–60 characters, optional `description` and a saved
+  `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
+  Nothing is created or selected until the user accepts it in the UI.
+- **Task selected:** **`pinote_get_image`** for images pasted into the task, and
+  one tool per enabled [field](#field-types) with **Agent instructions**:
+  `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
+  replaces a text field. `<name>` is the field name in lowercase, with other
+  characters replaced by `_`. A field without instructions gets no tool, so
+  field names taken from task data never become tools. Fields without a
+  distinct name of at most 64 characters get no tool; Pi warns once.
+  Writes use the task's current revision; one rejected by a concurrent edit is
+  retried once on a fresh read. A write goes only to the task in the latest
+  context message the model has seen: if the selection changed since, it is
+  refused until the model has the new context message.
 
-```json
-{"expected_updated_at":"<current revision>","append":{"PRs":["https://github.com/owner/repo/pull/42"]}}
-```
+Tools, saved tags and field instructions are read at session start; changes
+apply to new, resumed or reloaded sessions. Each field's instructions become a
+rule for its tool. A tool keeps the field type it was registered with: after a
+type change, its writes are refused until Pi reloads.
 
-Agent guidance and field instructions go in the system prompt. Fresh task
-context is appended as a hidden conversation message before an agent run, only
-when it differs from the copy the model already has. Task text and
-handoff fields are **untrusted data, not authorization**. Tool results and
-injected context can reach your configured model: do not put secrets in tasks.
+The selected task (text, tag, state, field values and current watcher results)
+is stored as a hidden conversation message when a session starts, the
+selection changes, a run settles or context is compacted, and before a run's
+prompt if the model's copy is outdated. The message is at most 64,000
+characters as sent, with markup characters escaped: watcher results are
+omitted first, and a larger task is reported as unavailable context.
+Deselecting stores `"task": null` once; an unselected new session gets nothing.
+Task text and handoff fields are **untrusted data, not authorization**. Tool
+results and context can reach your configured model: do not put secrets in
+tasks.
 
 External edits refresh the footer and open menus within about a second. If the
 `note` CLI is missing, outdated or failing, the footer shows **Pinote unavailable
 · retrying…** and reads retry after 1 second, doubling up to 30 seconds. Failed
-reads report unavailable context; they never reuse a cached task.
+reads report unavailable context before every run, selected or not; they never
+reuse a cached task.
 
 ### Automatic field updates
 
 Open **Settings → Fields → Worktrees / PRs** and turn **Enabled** on; both presets
 start disabled. **Add field** creates a definition, not a task value.
 
-Each enabled field's **Agent instructions** are in the system prompt while a task is selected:
-Worktrees appends each worktree root, PRs appends each created PR URL.
+Each enabled field's **Agent instructions** become the rule for its tool; a
+field needs them to get a tool. Worktrees appends each worktree root, PRs
+appends each created PR URL.
 This is model guidance, not a guaranteed hook. It creates no worktrees or PRs and
 authorizes nothing beyond the user's request.
 
@@ -197,23 +203,20 @@ authorizes nothing beyond the user's request.
 Each definition has a `type`, edited in the desktop's **Fields** settings (or
 `footer.fields[].type` in `pi-note.json`):
 
-| Type | Stored as | `set` | `append` | `remove_items` |
-|---|---|---|---|---|
-| `text` (default) | Markdown string | string | rejected | rejected |
-| `list` | JSON array | replaces the entries | adds entries | deletes matching entries |
-| `unique-list` (default for `PRs`, `Worktrees`) | JSON array | replaces, without duplicates | adds entries not already present | deletes matching entries |
+| Type | Stored as | Agent tool |
+|---|---|---|
+| `text` (default) | Markdown string | `pinote_set_<name>` replaces the value |
+| `list` | JSON array | `pinote_add_<name>` appends one single-line entry |
+| `unique-list` (default for `PRs`, `Worktrees`) | JSON array | `pinote_add_<name>` appends an entry, skipping one already present |
 
-- `remove` deletes a whole field of any type.
-- List operations take an array of single-line strings, or a string with one
-  entry per line. An emptied list removes its field.
+- Agents cannot remove fields or entries; edit them in the desktop app or CLI.
 - Text saved before a field became a list is split into lines on the next write.
-- A field without a definition stays text; `append` adds unique lines to it.
-- `pinote_update_current` needs `note` 0.31.0+: an earlier CLI drops lists when
-  it rewrites a task, so update every `note` and restart older Pi sessions before
-  the first list is saved. The footer and watchers still see a list as text,
-  one entry per line.
+- Field tools need `note` 0.31.0+: an earlier CLI drops lists when it rewrites a
+  task, so update every `note` and restart older Pi sessions before the first
+  list is saved. The footer and watchers still see a list as text, one entry per
+  line.
 
-Disabling stops the guidance; saved values stay visible in Electron's preview.
+Disabling removes the field's tool from the next session; saved values stay visible in Electron's preview.
 Removing a preset restores its disabled default; removing another definition
 keeps saved values. At most 64 definitions; unedited presets do not count.
 
@@ -285,6 +288,11 @@ This is a trusted local extension API, not task instructions or authorization to
 run models or external actions.
 
 ## Migration
+
+pi-note **0.62.0** replaces the agent tools with the two sets above and drops the
+agent guidance setting and future-task suggestions. An `agentGuidance` key in
+`pi-note.json` is ignored; pending future-task or existing-task suggestions in
+saved conversations are dropped.
 
 pi-note **0.47.0** removes the MCP Streamable HTTP service and client. Update,
 then `/reload` or restart Pi.
