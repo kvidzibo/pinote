@@ -425,13 +425,14 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     let pane = panes.get(chosen); const fresh = !pane;
     if (!pane) {
       // The revision is handed over at once; the save is announced when its pane has settled.
-      let announce = false, edits = 0, tried = 0, button: HTMLButtonElement | undefined, manual = false;
+      let announce = false, edits = 0, tried = 0, button: HTMLButtonElement | undefined, manual = false, asked = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      // Edits already tried are not retried: a failed save waits for the next edit.
+      // Edits already tried are not retried: a failed save waits for the next edit, unless a save is `asked` by hand.
       const flush = () => {
         clearTimeout(timer); timer = undefined;
-        if (!autosave() || !button || manual || edits === tried || !unsaved.has(chosen) || stopped()) return;
-        if (saving.size) waiting.add(chosen); else button.click();
+        if (!button || stopped() || !asked && (!autosave() || manual || edits === tried || !unsaved.has(chosen))) return;
+        if (autosave() && saving.size) { waiting.add(chosen); return; }
+        asked = false; button.click();
       };
       const show = () => {
         if (!button) return;
@@ -446,7 +447,14 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
           if (!autosave() || !button || manual) return;
           clearTimeout(timer); timer = setTimeout(flush, now ? 0 : 650);
         },
-        saveWith: (save, always = false) => { button = save; manual = always; buttons.set(chosen, save); show(); },
+        saveWith: (save, always = false) => {
+          button = save; manual = always; buttons.set(chosen, save); show();
+          // With Autosave a save asked for by hand (Save, Ctrl+S) also waits for the save in flight.
+          save.addEventListener('click', event => {
+            if (!autosave() || !saving.size || saving.has(chosen)) return;
+            event.stopImmediatePropagation(); asked = true; waiting.add(chosen);
+          }, { capture: true });
+        },
         saved: (from, to) => {
           if (from !== undefined && to !== undefined) for (const other of panes.values()) if (other !== own) other.rebase?.(from, to);
           if (saving.has(chosen)) announce = true; else status.textContent = `${text} saved.`;
@@ -583,12 +591,10 @@ function configureKitty(modal: Pane): void {
     modal.dirty(name.input.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || shared());
   };
   const shared = () => !!settings && (toggle.checked !== settings.oneTaskPerTab || chosen() !== settings.onTaskComplete);
-  // The shared file is read again after a save: its revision guards the next one. A choice changed
-  // since the save started (`sent`) is kept.
-  const load = (sent?: [boolean, TaskCompletionAction]) => api.kittySettings().then(loaded => {
+  const load = () => api.kittySettings().then(loaded => {
     settings = loaded;
-    if (!sent || toggle.checked === sent[0]) toggle.checked = loaded.oneTaskPerTab;
-    if (!sent || chosen() === sent[1]) for (const input of radios) input.checked = input.value === loaded.onTaskComplete;
+    toggle.checked = loaded.oneTaskPerTab;
+    for (const input of radios) input.checked = input.value === loaded.onTaskComplete;
     status.textContent = ''; update();
   }, error => { status.textContent = `Could not load Kitty settings: ${ipcMessage(error)}`; });
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
@@ -607,7 +613,10 @@ function configureKitty(modal: Pane): void {
       // Only changed values rewrite the file shared with Pi.
       const action = chosen() ?? settings?.onTaskComplete;
       if (settings && action && (toggle.checked !== settings.oneTaskPerTab || action !== settings.onTaskComplete)) {
-        const from = settings.raw, sent: [boolean, TaskCompletionAction] = [toggle.checked, action], to = await api.saveKittySettings(...sent, from); modal.saved(from, to); await load(sent);
+        // What was sent is saved, with the revision of that write: a change made elsewhere since then makes the next save
+        // stale instead of being overwritten. A choice changed during the save stays and is saved next.
+        const from = settings.raw, sent: [boolean, TaskCompletionAction] = [toggle.checked, action], to = await api.saveKittySettings(...sent, from);
+        modal.saved(from, to); settings = { raw: to, oneTaskPerTab: sent[0], onTaskComplete: sent[1] };
       }
       else modal.saved();
     } catch (error) { status.textContent = ipcMessage(error); }
@@ -1218,18 +1227,19 @@ async function edit(task: Task): Promise<void> {
   // Without Autosave nothing is written until saved explicitly (`mode` follows the setting live); `discarded` drops the edit.
   let paused = !!state.edits[id], conflict = false, saving = false, detached = false, draining = false, discarded = false, mode = autosave();
   let queuedTag = state.edits[id]?.pendingTag, queuedFolder = state.edits[id]?.pendingTagFolder, queuedFolderIfNew = state.edits[id]?.pendingTagFolderIfNew;
-  let work: Promise<void> | undefined;
+  // `requested`: a Save without Autosave, from the request until it has settled (it may first wait for pasted images).
+  let work: Promise<void> | undefined, requested: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A save without Autosave: what is being written cannot be edited meanwhile.
-  const held = () => saving && !autosave();
+  const held = () => (saving || !!requested) && !autosave();
   const editorHost = el('div', undefined, 'edit-text');
   const changed = () => {
-    if (readonly || closing || conflict) return;
+    if (readonly || closing || conflict || discarded) return;
     retain(); check(); clearTimeout(timer);
     if (!paused && autosave()) timer = setTimeout(() => { if (autosave()) void track(save()); }, 650);
   };
   // Ctrl+Enter, from anywhere in the editor: save, then close once everything is saved.
-  const finish = () => { void track(retry().then(() => { if (!paused && !conflict && !readonly && !dirty()) modal.close(); })); };
+  const finish = () => { void track(retry().then(() => { if (!paused && !conflict && !readonly && !unsaved()) modal.close(); })); };
   const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, file => storeImage(file));
   liveEditors.add(editor);
   // Saved definitions are offered even without a value; clearing a value removes the field.
@@ -1238,6 +1248,8 @@ async function edit(task: Task): Promise<void> {
   const typeOf = (name: string): FieldType => definitions.get(name)?.type ?? (Array.isArray(savedFields.get(name)) ? 'list' : 'text');
   // Each field's current value and the value it had when saved, in the shape its type stores.
   const fieldValues = new Map<string, { read: () => FieldValue; saved: () => FieldValue }>();
+  // Each list's add-entry input: whether it holds an entry to add, and adding it (false when refused: the text keeps its reason).
+  const adders = new Map<string, { typed: () => boolean; add: () => boolean }>();
   let fieldsLocked = false;
   const lockFields = () => {
     for (const input of fieldList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) input.readOnly = fieldsLocked;
@@ -1276,7 +1288,7 @@ async function edit(task: Task): Promise<void> {
       });
       const line = el('div', undefined, 'field-item field-add'), adder = el('input');
       adder.placeholder = unique ? 'Add entry (no duplicates)' : 'Add entry'; adder.spellcheck = false; adder.setAttribute('aria-label', `Add ${name} entry`);
-      const commit = (text = adder.value) => {
+      const commit = (text = adder.value, focus = true) => {
         const entries = fieldItems(text), skipped = entries.filter(entry => unique && items.some(item => item.trim() === entry));
         if (!entries.length || fieldsLocked) return;
         const added = (unique ? [...new Set(entries)] : entries).filter(entry => !skipped.includes(entry));
@@ -1288,8 +1300,11 @@ async function edit(task: Task): Promise<void> {
         say(skipped.length ? `Already in this list: ${[...new Set(skipped)].join(', ')}` : '');
         if (!added.length) { adder.select(); return; }
         // Emptied first: removing the focused input reports its value as a change again.
-        adder.value = ''; draw(true); changed();
+        adder.value = ''; draw(focus); changed();
       };
+      // A Save or closing takes the typed entry too; the focus stays where it is.
+      adders.set(name, { typed: () => fieldItems(adder.value).some(entry => !unique || !items.some(item => item.trim() === entry)), add: () => { if (adder.value.trim()) commit(adder.value, document.activeElement === adder); return !adder.value.trim(); } });
+      adder.addEventListener('input', () => check());
       // Ctrl+Enter adds the entry too, then saves and closes unless something typed was refused.
       adder.addEventListener('keydown', event => {
         if (event.key !== 'Enter') return;
@@ -1326,6 +1341,9 @@ async function edit(task: Task): Promise<void> {
   const pendingFields = (): Record<string, FieldValue> => Object.fromEntries([...fieldValues].map(([name, value]) => [name, value.read(), value.saved()] as const)
     .filter(([, value, saved]) => JSON.stringify(value) !== JSON.stringify(saved)).map(([name, value]) => [name, value]));
   const dirty = () => editor.value !== savedText || queuedTag !== undefined || Object.keys(pendingFields()).length > 0;
+  // Also an entry typed but not added yet (a repeat a unique list already has is not a change).
+  const unsaved = () => dirty() || [...adders.values()].some(adder => adder.typed());
+  const addEntries = () => fieldsLocked || [...adders.values()].map(adder => adder.add()).every(Boolean);
   const warning = el('p', undefined, 'warning'); warning.setAttribute('role', 'status');
   const status = el('span', undefined, 'edit-status'); status.setAttribute('role', 'status');
   const tagControl = button('tag', 'Change tag', () => tagsMenu('task', task, async (name, folder, folderIfNew) => {
@@ -1376,7 +1394,7 @@ async function edit(task: Task): Promise<void> {
     if (!saving && (!current || current.updated_at !== revision)) conflict = true;
     // Without Autosave a Save writes what was submitted: text, fields and tag wait until it has settled.
     const locked = readonly || closing || conflict || held();
-    editor.readOnly = locked;
+    editor.readOnly = locked; editor.acceptImages = held() && !readonly && !closing && !conflict;
     fieldsLocked = locked; lockFields();
     tagName.textContent = (queuedTag === undefined ? tag : queuedTag) ?? 'Untagged';
     tagControl.title = `Change tag: ${tagName.textContent}${queuedTag === undefined ? '' : ' (not saved)'}`; tagControl.setAttribute('aria-label', tagControl.title);
@@ -1384,9 +1402,9 @@ async function edit(task: Task): Promise<void> {
     tagControl.disabled = locked;
     undoButton.disabled = locked || !undoDepth(editor.view.state);
     retryButton.hidden = !paused || conflict || readonly;
-    retryButton.disabled = saving || closing;
+    retryButton.disabled = saving || !!requested || closing;
     saveButton.hidden = autosave() || paused || conflict || readonly;
-    saveButton.disabled = saving || closing || !dirty();
+    saveButton.disabled = saving || !!requested || closing || !unsaved();
     hint.textContent = autosave() ? 'Autosave · Enter: newline' : 'Ctrl+S: save · Enter: newline';
     // Turning Autosave on saves what is pending; turning it off stops a pending save.
     if (mode !== autosave()) {
@@ -1397,23 +1415,31 @@ async function edit(task: Task): Promise<void> {
     warning.textContent = readonly ? 'Saving paused. Copy your text and resolve the recovery notice before retrying.'
       : conflict ? 'Task changed elsewhere. Local changes kept; copy your text, then close and use draft recovery to reconcile with the latest task.'
       : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '';
-    status.textContent = readonly || conflict ? 'Saving paused' : saving ? 'Saving…' : paused ? 'Not saved — retry' : dirty() ? 'Unsaved changes' : 'All changes saved';
-    status.classList.toggle('saved', !readonly && !conflict && !saving && !paused && !dirty());
+    status.textContent = readonly || conflict ? 'Saving paused' : saving || requested ? 'Saving…' : paused ? 'Not saved — retry' : unsaved() ? 'Unsaved changes' : 'All changes saved';
+    status.classList.toggle('saved', !readonly && !conflict && !saving && !requested && !paused && !unsaved());
     if (readonly || conflict) clearTimeout(timer);
   }
-  // Images pasted before the request belong to it: a Save without Autosave holds the text read-only.
-  async function retry(): Promise<void> {
-    await editor.imagesSettled();
-    if (readonly || closing || conflict) return;
-    paused = false; await save();
+  // A list entry typed but not added belongs to the request; a refused one stops it. Images pasted before it belong to
+  // it too: without Autosave the editor is read-only from the request on, so it writes exactly what was submitted.
+  function retry(): Promise<void> {
+    if (requested) return requested;
+    if (!addEntries()) return Promise.resolve();
+    const run = (async () => {
+      await editor.imagesSettled();
+      if (discarded || readonly || (closing && !draining) || conflict) return;
+      paused = false; await save();
+    })();
+    if (autosave()) return run;
+    requested = run.finally(() => { requested = undefined; check(); }); check();
+    return requested;
   }
   function save(): Promise<void> {
     clearTimeout(timer);
     if (work) return work;
-    if (readonly || (closing && !draining) || conflict || paused) return Promise.resolve();
+    if (readonly || (closing && !draining) || conflict || paused || discarded) return Promise.resolve();
     if (!dirty() && state.edits[id]) { delete state.edits[id]; saveSoon(); }
     work = (async () => {
-      while (!readonly && (!closing || draining) && !conflict && !paused && dirty()) {
+      while (!readonly && (!closing || draining) && !conflict && !paused && !discarded && dirty()) {
         const text = editor.value, textChanged = text !== savedText, nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
         // One revision-bound write per pass: text, then tag, then agent fields.
         const tagChanged = !textChanged && nextTag !== undefined, fields = pendingFields(), wasRead = !unread(task);
@@ -1460,11 +1486,12 @@ async function edit(task: Task): Promise<void> {
   }
   // Without Autosave, closing or quitting writes nothing to the task: unsaved changes stay a private draft.
   const flush = async () => {
+    // A save already requested finishes first, even when quitting.
+    if (requested) draining = true;
     await editor.imagesSettled();
     if (discarded) return;
     if (autosave()) { draining = true; await save(); return; }
-    // A save already requested finishes first, even when quitting.
-    if (work) { draining = true; await work; }
+    if (work || requested) { draining = true; await requested; await work; }
     if (dirty()) retain();
     else if (state.edits[id] && !paused && !conflict && !readonly) { delete state.edits[id]; saveSoon(); }
   };
@@ -1472,8 +1499,10 @@ async function edit(task: Task): Promise<void> {
   const close = modal.close;
   modal.close = () => {
     if (detached) return;
+    // An entry typed but not added counts as added; without Autosave a refused one keeps its reason and the editor open.
+    if (!discarded && !addEntries() && !autosave()) return;
     // Unsaved changes are discarded only when confirmed; conflicts and failed saves keep their draft for recovery.
-    if (!autosave() && !work && !discarded && !paused && !conflict && !readonly && !closing && dirty()) {
+    if (!autosave() && !work && !requested && !discarded && !paused && !conflict && !readonly && !closing && dirty()) {
       confirmAction('Discard changes?', `Unsaved changes to task ${task.id} will be lost.`, async () => {
         // A conflict found meanwhile keeps the draft.
         if (!conflict && !readonly && !paused) { discarded = true; delete state.edits[id]; saveSoon(); }
@@ -2006,17 +2035,46 @@ function configureFields(modal: Pane): void {
     busy = true; error = ''; update();
     const sent = JSON.stringify(input(draft)), footer = structuredClone(draft), quiet = autosave();
     try {
-      const from = settings.raw; modal.saved(from, await api.saveFieldSettings(input(draft), from)); note = 'Saved.';
+      const from = settings.raw, to = await api.saveFieldSettings(input(draft), from); modal.saved(from, to); note = 'Saved.';
       // A Save shows the file as written when nothing changed meanwhile. Otherwise, and always after an autosave, the
       // draft and its controls are kept: they hold what was saved, or newer edits. The sent draft is what is saved, even
-      // where the file normalises it differently.
+      // where the file normalises it differently, with the revision of that write: a change made elsewhere since then
+      // makes the next save stale instead of being overwritten.
       if (!quiet && !autosave() && JSON.stringify(input(draft)) === sent) await load();
-      else settings = { ...await api.fieldSettings(), footer };
+      else {
+        settings = { raw: to, footer };
+        // Rows the written file implies, such as a removed preset returning, come from a read of that same file.
+        const written = await api.fieldSettings().catch(() => undefined);
+        if (written && written.raw === settings.raw) reconcile(written.footer);
+      }
       void loadFieldDefinitions();
     }
     catch (reason) { error = ipcMessage(reason); }
     finally { busy = false; update(); }
   });
+  // After a save that kept the draft: rows the file gained or lost join the saved state and the draft (a row changed since
+  // the save is kept). Only the list is redrawn, so an input being typed in stays.
+  const reconcile = (written: FooterSettings) => {
+    if (!settings || !draft) return;
+    const sent = settings.footer, kept = new Map(sent.fields.map(item => [item.name, JSON.stringify(item)]));
+    const names = new Set(written.fields.map(item => item.name)), rows = JSON.stringify(draft.fields.map(item => item.name));
+    for (const target of [draft, sent]) {
+      for (let at = target.fields.length - 1; at >= 0; at--) {
+        const item = target.fields[at];
+        if (!names.has(item.name) && kept.get(item.name) === JSON.stringify(item)) target.fields.splice(at, 1);
+      }
+      // A returning row goes before the next row the file lists after it.
+      written.fields.forEach((item, at) => {
+        if (kept.has(item.name) || target.fields.some(field => field.name === item.name)) return;
+        const next = written.fields.slice(at + 1).map(field => target.fields.findIndex(other => other.name === field.name)).find(index => index >= 0);
+        target.fields.splice(next ?? target.fields.length, 0, structuredClone(item));
+      });
+      target.fieldsDefined = written.fieldsDefined;
+    }
+    if (JSON.stringify(draft.fields.map(item => item.name)) === rows) return;
+    if (layoutSelected || draft.fields.some(item => item.name === selected)) drawList();
+    else { selected = draft.fields[0]?.name; draw(); }
+  };
   addBar.append(newName, add); sidebar.append(addBar, count, list, el('p', 'Shared with Pi. Task values are kept when a definition changes.', 'tag-hint'));
   footer.append(status, revert, save); layout.append(sidebar, editor); modal.panel.append(layout, footer); modal.saveWith(save);
   const toggle = (text: string, checked: boolean, change: (checked: boolean) => void) => {
@@ -2028,11 +2086,12 @@ function configureFields(modal: Pane): void {
     named.input.addEventListener('input', () => change(named.input.value === '' ? undefined : Number(named.input.value)));
     return named.wrapper;
   };
-  const move = (items: unknown[], index: number, by: number) => { items.splice(index + by, 0, ...items.splice(index, 1)); draw(); };
+  const move = (items: unknown[], index: number, by: number) => { if (index < 0 || index + by < 0 || index + by >= items.length) return; items.splice(index + by, 0, ...items.splice(index, 1)); draw(); };
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
     // Any change to a preset saves it as a definition.
     const touch = () => { item.saved = true; update(); };
-    const index = fields.indexOf(item), type = el('select'), typeLabel = el('label', 'Type');
+    // Rows may join or leave the list after a save: actions find the field when used.
+    const index = fields.indexOf(item), at = () => fields.indexOf(item), type = el('select'), typeLabel = el('label', 'Type');
     for (const [value, text] of FIELD_TYPES) { const option = el('option', text); option.value = value; type.append(option); }
     type.value = item.type; type.addEventListener('change', () => { item.type = type.value as FieldType; touch(); }); typeLabel.append(type);
     const label = field('Label', item.label), format = field('Format', item.format);
@@ -2044,7 +2103,7 @@ function configureFields(modal: Pane): void {
     instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; touch(); });
     instructionsLabel.append(instructions);
     const order = el('div', undefined, 'watcher-row field-order');
-    order.append(button('up', `Move ${item.name} up`, () => move(fields, index, -1), index === 0), button('down', `Move ${item.name} down`, () => move(fields, index, 1), index === fields.length - 1),
+    order.append(button('up', `Move ${item.name} up`, () => move(fields, at(), -1), index === 0), button('down', `Move ${item.name} down`, () => move(fields, at(), 1), index === fields.length - 1),
       el('span', 'Order in the task editor and, without a custom bar, in Pi\'s footer.', 'tag-hint'));
     editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing it saves it.', 'tag-hint')], typeLabel,
       el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. A saved value changes shape the next time it is edited.', 'tag-hint'),
@@ -2057,6 +2116,7 @@ function configureFields(modal: Pane): void {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
       danger.append(explanation, button('trash', `Remove field ${item.name}`, () => {
+        const index = at(); if (index < 0) return;
         fields.splice(index, 1); if (draft?.bar) draft.bar = draft.bar.filter(name => name !== item.name);
         selected = fields[Math.min(index, fields.length - 1)]?.name; draw();
       }));
@@ -2106,11 +2166,10 @@ function configureFields(modal: Pane): void {
     // With Autosave, saving never disables what is being edited.
     save.disabled = busy || readonly || !dirty() || !!problem; revert.disabled = busy || !dirty(); add.disabled = newName.disabled = busy && !autosave() || !draft;
   };
-  const draw = () => {
-    error = '';
+  const drawList = () => {
     count.textContent = draft ? `Fields · ${draft.fields.filter(field => field.saved).length} / 64` : '';
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
-    list.replaceChildren(); editor.replaceChildren();
+    list.replaceChildren();
     for (const item of draft?.fields ?? []) {
       const chosen = !layoutSelected && selected === item.name;
       const b = button('preview', item.name, () => { selected = item.name; layoutSelected = false; draw(); });
@@ -2123,6 +2182,11 @@ function configureFields(modal: Pane): void {
       b.replaceChildren(el('span', 'Pi footer layout'));
       b.className = `tag-choice field-layout-choice${layoutSelected ? ' chosen' : ''}`; b.dataset.choice = '\n'; b.setAttribute('aria-pressed', String(layoutSelected));
       list.append(b); if (focused === '\n') b.focus();
+    }
+  };
+  const draw = () => {
+    error = ''; drawList(); editor.replaceChildren();
+    if (draft) {
       const item = draft.fields.find(field => field.name === selected);
       if (layoutSelected) drawLayout(draft); else if (item) drawField(item, draft.fields); else editor.append(el('p', 'Select a field, or add one with +.', 'empty'));
     }

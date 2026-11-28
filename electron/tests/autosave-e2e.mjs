@@ -36,10 +36,11 @@ try {
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
-  // `hold(key)` keeps the next call of a write (an IPC channel, or a backend operation) waiting until `release()`.
+  // `hold(key)` keeps the next call of a write or read (an IPC channel, or a backend operation) waiting until `release()`,
+  // which also drops holds not used.
   await app.evaluate(({ipcMain}) => {
     const gate = globalThis.__gate = { hold:new Set(), held:[] };
-    for (const channel of ['backend','save-state','save-field-settings','save-kitty-settings']) {
+    for (const channel of ['backend','save-state','save-field-settings','save-kitty-settings','field-settings','kitty-settings']) {
       const original = ipcMain._invokeHandlers.get(channel);
       if (typeof original !== 'function') throw new Error(`Missing ${channel} handler`);
       ipcMain.removeHandler(channel);
@@ -52,7 +53,9 @@ try {
   });
   const hold = key => app.evaluate((_electron, key) => { globalThis.__gate.hold.add(key); }, key);
   const held = () => until(() => app.evaluate(() => globalThis.__gate.held.length === 1), 'The held write was dispatched');
-  const release = () => app.evaluate(() => { for (const resume of globalThis.__gate.held.splice(0)) resume(); });
+  const release = () => app.evaluate(() => { globalThis.__gate.hold.clear(); for (const resume of globalThis.__gate.held.splice(0)) resume(); });
+  const writeSettings = async change => { const value = await saved(); change(value); await writeFile(settingsFile, `${JSON.stringify(value,null,2)}\n`); };
+  const stale = /changed while settings were open/;
   const load = () => page.evaluate(() => window.pinote.loadState());
   const settings = page.getByRole('dialog',{name:'Settings',exact:true}), discard = page.getByRole('dialog',{name:'Discard changes?',exact:true});
   const openTab = async id => {
@@ -82,6 +85,28 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.kept), 'yes');
   assert.equal(await label.inputValue(), 'Notes typed more');
+  // Removing an autosaved preset brings back its disabled default row, as after reopening.
+  const fieldList = fields.getByRole('group',{name:'Fields',exact:true});
+  await fieldList.getByRole('button',{name:/^Worktrees:/}).click();
+  await fields.getByRole('checkbox',{name:'Agents maintain this field',exact:true}).check();
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The enabled preset autosaves');
+  await fields.getByRole('button',{name:'Remove field Worktrees',exact:true}).click();
+  await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
+  await fieldList.getByRole('button',{name:'Worktrees: unique list, disabled, preset',exact:true}).waitFor({timeout:5000});
+  assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
+  // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
+  await fieldList.getByRole('button',{name:/^Notes:/}).click();
+  await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');
+  await held();
+  assert.equal((await saved()).footer.fields[0].label, 'Notes typed more ext', 'The write is done; its read waits');
+  await writeSettings(value => value.footer.fields.push({name:'External'}));
+  await release();
+  await page.waitForTimeout(300); await page.keyboard.type(' again');
+  await fields.getByText(stale).waitFor({timeout:5000});
+  assert.ok((await saved()).footer.fields.some(field => field.name === 'External'), 'The external field is kept');
+  assert.equal((await saved()).footer.fields[0].label, 'Notes typed more ext');
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await settings.waitFor({state:'detached'});
 
   // Templates, Autosave on.
   await openTab('templates');
@@ -141,8 +166,30 @@ try {
   await until(async () => (await page.evaluate(() => window.pinote.kittySettings())).oneTaskPerTab === true, 'Kitty saves');
   await until(async () => (await saved()).footer.fields[0].label === 'Shared label', 'Fields saves');
   await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved');
-  assert.equal(await page.getByText(/changed while settings were open/).count(), 0, 'No save is refused as stale');
-  await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+  assert.equal(await page.getByText(stale).count(), 0, 'No save is refused as stale');
+  // Autosave on: Ctrl+S on Kitty while a Fields autosave is in flight waits for it instead of making it stale.
+  const kittyFile = async () => { const value = await saved(); return [value.kittyOneTaskPerTab, value.onTaskComplete]; };
+  await openTab('fields'); await hold('save-field-settings');
+  await label.fill('Queued label'); await held();
+  await openTab('kitty'); await perTab.uncheck(); await page.keyboard.press('Control+s');
+  await page.waitForTimeout(300);
+  assert.equal((await kittyFile())[0], true, 'Kitty waits for the Fields save');
+  await release();
+  await until(async () => (await saved()).footer.fields[0].label === 'Queued label' && (await kittyFile())[0] === false, 'Both save');
+  await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved after the queued Ctrl+S');
+  assert.equal(await page.getByText(stale).count(), 0, 'No save is refused as stale');
+  // Kitty: a change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
+  const [, action] = await kittyFile(), other = action === 'close-pi' ? 'keep-open' : 'close-pi';
+  await hold('kitty-settings'); await perTab.check();
+  await until(async () => (await kittyFile())[0] === true, 'Kitty autosaves');
+  await page.waitForTimeout(300);
+  await writeSettings(value => { value.onTaskComplete = other; });
+  await release(); await page.waitForTimeout(300);
+  await perTab.uncheck();
+  await kitty.getByText(stale).waitFor({timeout:5000});
+  assert.deepEqual(await kittyFile(), [true, other], 'The external choice is kept');
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await settings.waitFor({state:'detached'});
 
   // Task editor, Autosave off: a Save writes what was submitted and holds the editor until it has settled.
   await setAutosave(page,false);
@@ -180,6 +227,51 @@ try {
   await adder.fill('https://example.test/b'); await adder.press('Control+Enter');
   await edit.waitFor({state:'detached'});
   await until(() => JSON.stringify(current().agent_notes.Links) === JSON.stringify(['https://example.test/a','https://example.test/b']), 'Ctrl+Enter adds the entry, then saves');
+  // An entry typed but not added is saved by Save and Ctrl+S, and closing asks before discarding it.
+  const links = () => current().agent_notes.Links, status = edit.locator('.edit-status');
+  await openEditor();
+  await adder.fill('https://example.test/c');
+  assert.equal(await status.textContent(), 'Unsaved changes');
+  await edit.getByRole('button',{name:'Save changes (Ctrl+S)',exact:true}).click();
+  await until(() => links().includes('https://example.test/c'), 'Save adds the typed entry');
+  await until(async () => await status.textContent() === 'All changes saved', 'and shows it saved');
+  await adder.fill('https://example.test/d'); await page.keyboard.press('Control+s');
+  await until(() => links().includes('https://example.test/d'), 'Ctrl+S adds the typed entry');
+  await adder.fill('https://example.test/e'); await page.keyboard.press('Escape');
+  await discard.getByRole('button',{name:'Confirm',exact:true}).click(); await edit.waitFor({state:'detached'});
+  await page.waitForTimeout(300);
+  assert.equal(links().includes('https://example.test/e'), false, 'A discarded entry is not saved');
+  assert.equal((await load()).edits[String(task.id)], undefined, 'nor kept as a draft');
+  // A refused entry keeps its reason and the editor open.
+  await openEditor(); await adder.fill('x'.repeat(4097));
+  const tooLong = edit.getByText('Nothing was added. An entry takes at most 4096 characters.',{exact:true});
+  await page.keyboard.press('Escape'); await tooLong.waitFor();
+  assert.equal(await edit.isVisible(), true, 'Escape keeps the editor open');
+  assert.equal(await discard.count(), 0);
+  await page.keyboard.press('Control+s'); await page.waitForTimeout(300);
+  assert.equal(await tooLong.isVisible(), true, 'Ctrl+S keeps the reason');
+  assert.equal(links().length, 4, 'and saves nothing');
+  await adder.fill(''); await page.keyboard.press('Escape'); await edit.waitFor({state:'detached'});
+  assert.equal(await discard.count(), 0, 'Nothing is left to discard');
+  // A Save requested while an image is being stored holds the editor from the request: later typing is not written.
+  const png = await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(16,16), g = canvas.getContext('2d'); g.fillStyle = '#3b6fd8'; g.fillRect(0,0,16,16);
+    const blob = await canvas.convertToBlob({ type:'image/png' });
+    return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), b => String.fromCharCode(b)).join(''));
+  });
+  await app.evaluate(({clipboard,ClipboardItem},data) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(data,'base64')],{type:'image/png'}) })]), png);
+  await openEditor(); await text.fill('Image text'); await hold('image_add');
+  await page.keyboard.press('Control+V'); await held();
+  await page.keyboard.press('Control+s');
+  assert.equal(await text.getAttribute('aria-readonly'), 'true', 'The text is held from the request');
+  await page.keyboard.type(' later');
+  await page.keyboard.press('Escape'); await edit.waitFor({state:'detached'});
+  assert.equal(await discard.count(), 0, 'Nothing unsaved is left to discard');
+  await release();
+  await until(() => /^Image text\s*!\[image\]\(pinote:sha256-[0-9a-f]+\)$/.test(current().text), 'The submitted text is saved with its image');
+  await until(async () => !(await load()).edits[String(task.id)], 'No draft is left');
+  await page.waitForTimeout(300);
+  assert.equal(current().text.includes('later'), false, 'Nothing typed after the request is written');
 
   // Quitting within the debounce writes the pending Settings autosaves.
   await setAutosave(page,true);
@@ -203,6 +295,8 @@ try {
   console.error(`Autosave e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
+  // A failed case may leave a write held: closing waits for it.
+  await app?.evaluate(() => { const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); } }).catch(()=>{});
   await app?.close().catch(()=>{});
   if (!process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

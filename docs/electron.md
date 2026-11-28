@@ -103,8 +103,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   watchers are trusted code.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
   changes first, also when Pinote quits; Pinote asks before discarding only
-  changes that are not saved. Tabs save one after another, so tabs sharing
-  `pi-note.json` never refuse each other's save as stale.
+  changes that are not saved. Tabs save one after another, also a save asked
+  for with **Ctrl+S** or a Save button, so tabs sharing `pi-note.json` never
+  refuse each other's save as stale.
 - **Data** is read-only: where `notes.db`, `pi-note.json` and the backend's
   `app.log` are and their sizes, task counts by state, stored images and history
   events. Icons copy the database path or show a file in its folder; reopen
@@ -139,13 +140,17 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   Electron's working state; deleting one leaves tasks created from it.
 - With Autosave the editor **saves after a 650 ms typing pause** and shows its
   status in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
-  field (in a list's new-entry row it adds the entry first). **Escape/Close** dismisses
+  field. An entry typed in a list's new-entry row is added first by **Ctrl+Enter**,
+  **Ctrl+S**, **Save** and **Escape/Close**; one that is refused (a repeat, too
+  long) keeps its reason and stops the save, and without Autosave
+  **Escape/Close** then keeps the editor open too. **Escape/Close** dismisses
   the editor while the pending save finishes; closing the app also drains pending
   edits.
 - With Autosave off, text, tag (even a new one) and agent-field changes wait for the footer's
-  **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). While that save
-  runs, text, fields and tag are read-only, so it writes exactly what was saved;
-  **Escape/Close** then lets it finish. Otherwise **Escape/Close** asks before
+  **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). From the
+  request until that save has settled (it first waits for images still being
+  stored), text, fields and tag are read-only, so it writes exactly what was
+  submitted; **Escape/Close** then lets it finish. Otherwise **Escape/Close** asks before
   discarding unsaved changes. Quitting writes nothing new: the changes stay a
   private draft for **Menu → Recover edit drafts…**.
 - The header **tag button** chooses, creates or clears a tag; with Autosave the
@@ -163,7 +168,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   order. **Pi footer layout** sets the title and field widths, the maximum
   number of fields and an optional bar order. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
-  next time it is edited. Saving is refused if the file changed meanwhile.
+  next time it is edited. Removing a saved preset brings back its disabled
+  default. Saving is refused if the file changed meanwhile, also between two
+  autosaves.
 - **Failed saves** pause autosave and offer an explicit retry; unknown outcomes
   need the [recovery acknowledgement](#shared-tasks-separate-ui-state-and-recovery)
   first. If another client changed the task, the editor becomes read-only: close
