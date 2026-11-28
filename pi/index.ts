@@ -30,10 +30,17 @@ export default function pinote(pi: ExtensionAPI): void {
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
+  /** A selection change swaps the whole set; for an unchanged selection only the image tool follows the task text,
+   * so a tool the user switched off stays off. */
+  let applied: { id: number | null; image: boolean } | undefined;
   const applyTools = () => {
     if (!tools || shownSelection === undefined) return;
-    const active = pi.getActiveTools(), wanted = shownSelection === null ? tools.unselected : [...(imageTask === shownSelection ? [tools.image] : []), ...tools.selected];
-    const next = [...active.filter((name) => !ours.has(name)), ...wanted];
+    const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
+    const same = applied?.id === id, imageTool = tools.image;
+    if (same && applied!.image === image) return;
+    const kept = active.filter((name) => same ? name !== imageTool : !ours.has(name));
+    const next = [...kept, ...(same ? [] : id === null ? tools.unselected : tools.selected), ...(image ? [imageTool] : [])];
+    applied = { id, image };
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
   };
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
@@ -105,7 +112,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined;
-    ready = false; shownSelection = undefined; imageTask = undefined; deferred = undefined;
+    ready = false; shownSelection = undefined; imageTask = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
       session.onFieldNotification = (notice) => {

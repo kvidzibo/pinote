@@ -727,7 +727,7 @@ async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
   // A selection change made elsewhere, seen on the next refresh.
   const select = async (id: number | null) => { state.selected = id; await session.refresh(); await settle(); };
   t.after(() => handlers.get('session_shutdown')!({ reason: 'quit' }));
-  return { state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, get session() { return session; } };
+  return { state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
 }
 
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {
@@ -773,9 +773,14 @@ test('tool sets follow the selection; field tools come from the configuration fr
   const text = h.state.task.text;
   h.state.task = { ...h.state.task, text: `${text}\n![image](pinote:sha256-${'a'.repeat(64)})` };
   await h.emit('agent_settled', { aborted: false });
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_get_image', ...selectedSet.slice(2)]);
+  assert.deepEqual(h.active(), [...selectedSet, 'pinote_get_image']);
+  // For an unchanged selection only the image tool changes: a tool the user switched off stays off.
+  const off = selectedSet.filter((name) => name !== 'pinote_add_links');
+  h.setActive([...off, 'pinote_get_image']);
   h.state.task = { ...h.state.task, text };
   await h.emit('agent_settled', { aborted: false });
+  assert.deepEqual(h.active(), off);
+  await h.select(null); await h.select(7);
   assert.deepEqual(h.active(), selectedSet);
   // Field tools need the selected task; list entries are one nonblank line.
   // Each write names the type its tool was registered with and the task in the latest context message.
