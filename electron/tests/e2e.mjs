@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
+import { setAutosave } from './autosave.mjs';
 
 const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-placeholder') ? '' : Array.from(node.querySelectorAll('.cm-line'), line => line.textContent).join('\n'));
 
@@ -603,6 +604,8 @@ try {
       // Chromium exposes the new viewport before dispatching its resize/reflow callbacks.
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
+    // These Settings workflows use Save buttons: Autosave is off until the Autosave checks below.
+    await setAutosave(page,false);
     // Shared legacy preferences migrate to rows, with preview appended to menus.
     await page.evaluate(async order => {
       const state=await window.pinote.loadState();
@@ -821,15 +824,15 @@ try {
     const geometry = await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
     await composer.fill('Existing plain draft');
     await open(); assert.equal(await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).isChecked(),false);
-    await settings.getByRole('checkbox').check();
+    await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).check();
     // An unsaved change marks its tab and survives a visit to another one.
     await page.locator('#settings-tab-kitty').click(); assert.equal(await settings.isHidden(),true);
     await page.locator('#settings-tab-editor').click();
-    assert.equal(await settings.getByRole('checkbox').isChecked(),true);
+    assert.equal(await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).isChecked(),true);
     assert.equal(await page.locator('#settings-tab-editor').getAttribute('aria-label'),'Editor, unsaved changes');
     await closeSettings(page,true);
     assert.equal((await page.evaluate(()=>window.pinote.loadState())).composerStartAsMarkdown,undefined,'Closing settings discards unsaved changes');
-    await open(); await settings.getByRole('checkbox').check(); await save();
+    await open(); await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).check(); await save();
     assert.equal(await sourceValue(composer),'Existing plain draft','Enabling must preserve unfinished text');
     await composer.fill(''); await open(); await save();
     assert.equal(await sourceValue(composer),'# ');
@@ -849,13 +852,13 @@ try {
     await waitSavedDraft('# ');
     await page.reload(); await composer.waitFor();
     assert.equal(await sourceValue(composer),'# ','The setting and fresh starter survive reload');
-    await open(); assert.equal(await settings.getByRole('checkbox').isChecked(),true);
+    await open(); assert.equal(await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).isChecked(),true);
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,width:280,height:300}));
     assert.ok(await settings.evaluate(n=>n.scrollWidth<=n.clientWidth),'Input settings must fit narrow windows');
     await page.screenshot({path:join(root,'composer-settings-narrow.png')});
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,width:520,height:400}));
     await page.screenshot({path:join(root,'composer-settings.png')});
-    await settings.getByRole('checkbox').uncheck(); await save();
+    await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).uncheck(); await save();
     assert.equal(await sourceValue(composer),'','Disabling clears only the untouched starter');
     await waitSavedDraft('');
     await page.reload(); await composer.waitFor();
@@ -1012,6 +1015,89 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     call('transition',{id,revision:started.updated_at,state:'in_progress',action:'rm'});
     await row.waitFor({state:'detached'});
+  }
+  // Autosave (Settings → Editor, default on) applies live: tabs save after a pause without Save buttons and
+  // leaving saves first, asking only about what could not be saved. Off, the task editor writes only on Save.
+  {
+    const kitty = page.locator('#settings-pane-kitty'), name = kitty.getByRole('textbox',{name:'Tab name',exact:true});
+    const prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true}), kittySave = kitty.getByRole('button',{name:'Save Kitty settings',exact:true});
+    const editorPane = page.locator('#settings-pane-editor'), kittyTab = page.locator('#settings-tab-kitty');
+    const autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true}), editorSave = editorPane.getByRole('button',{name:'Save new task editor settings',exact:true});
+    const discard = page.getByRole('dialog',{name:'Discard changes?',exact:true}), load = () => page.evaluate(()=>window.pinote.loadState());
+    const stateHas = (key, value, text) => untilInPage(page, async ({key, value}) => JSON.stringify((await window.pinote.loadState())[key]) === JSON.stringify(value), {key, value}, text);
+    const openKitty = async () => { await openSettingsTab(page,'kitty'); for(let i=0;i<200 && await name.isDisabled();i++) await page.waitForTimeout(10); };
+    // Off, a change waits for Save; turning Autosave on saves it and hides every Save button without reopening.
+    await openKitty(); assert.ok(await kittySave.isVisible());
+    await name.fill('{title}');
+    await page.locator('#settings-tab-editor').click(); await autosaveBox.check(); await editorSave.click();
+    await stateHas('kittyTabTitle','{title}','Turning Autosave on saves the other tabs');
+    assert.equal((await load()).autosave,undefined,'On is the default and is not stored');
+    assert.equal(await editorPane.locator('.controls').isVisible(),false,'No empty control bar is left');
+    await page.locator('#settings-tab-watchers').click();
+    assert.ok(await page.locator('#settings-pane-watchers').getByRole('button',{name:'Save watcher settings…',exact:true}).isVisible(),'Watchers saves only after its confirmation');
+    await kittyTab.click(); assert.equal(await kittySave.isVisible(),false,'No Save button with Autosave');
+    await page.waitForFunction(()=>document.querySelector('#settings-tab-kitty').getAttribute('aria-label')==='Kitty');
+    // On, typing saves after a pause.
+    await prompt.fill('Autosaved prompt'); await stateHas('kittyStartPrompt','Autosaved prompt','Typing saves after a pause');
+    // An invalid value is not saved and says why; other tabs still save.
+    await name.fill('  ');
+    await kitty.getByText('Not saved: the tab name needs text on one line, at most 256 characters.',{exact:true}).waitFor();
+    await page.waitForTimeout(900);
+    assert.equal((await load()).kittyTabTitle,'{title}','An invalid value is not saved');
+    assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty, unsaved changes');
+    const markdown = editorPane.getByRole('checkbox',{name:'Start as Markdown',exact:true});
+    await page.locator('#settings-tab-editor').click(); await markdown.check(); await stateHas('composerStartAsMarkdown',true,'Another tab still saves');
+    await markdown.uncheck(); await stateHas('composerStartAsMarkdown',false,'A checkbox saves at once');
+    // Leaving asks only about what could not be saved, then saves a pending edit instead of asking.
+    await page.keyboard.press('Escape');
+    await discard.getByText('Changes in Kitty are not saved and will be lost.',{exact:true}).waitFor();
+    await discard.getByRole('button',{name:'Confirm',exact:true}).click(); await settingsPage(page).waitFor({state:'detached'});
+    assert.equal((await load()).kittyTabTitle,'{title}');
+    await openKitty(); await name.fill('{tag}{title}'); await page.keyboard.press('Escape');
+    await settingsPage(page).waitFor({state:'detached'});
+    assert.equal(await discard.count(),0,'A valid pending edit is not discarded');
+    assert.equal((await load()).kittyTabTitle,'{tag}{title}','Leaving saves a pending edit');
+    // Off, the task editor writes nothing until Save or Ctrl+S, and Escape asks before discarding.
+    await setAutosave(page,false);
+    const id = call('add',{text:'Saved only on request',tag:null}).id, task = () => call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
+    const editDialog = page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}), text = editDialog.getByRole('textbox',{name:'Task text',exact:true});
+    const saveChanges = editDialog.getByRole('button',{name:'Save changes (Ctrl+S)',exact:true});
+    await page.locator(`[data-id="${id}"]`).waitFor(); await selectTaskAction(page,id,'Edit text…');
+    await editDialog.getByText('Ctrl+S: save · Enter: newline',{exact:true}).waitFor();
+    assert.equal(await saveChanges.isDisabled(),true,'Nothing to save yet');
+    await text.fill('Typed, not saved'); await editDialog.getByText('Unsaved changes',{exact:true}).waitFor();
+    await page.waitForTimeout(900);
+    assert.equal(task().text,'Saved only on request','Typing writes nothing without Autosave');
+    await saveChanges.click(); await editDialog.getByText('All changes saved',{exact:true}).waitFor();
+    assert.equal(task().text,'Typed, not saved');
+    await text.fill('Saved with Ctrl+S'); await page.keyboard.press('Control+s');
+    await editDialog.getByText('All changes saved',{exact:true}).waitFor();
+    assert.equal(task().text,'Saved with Ctrl+S');
+    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await page.getByRole('dialog',{name:'Task tag',exact:true}).locator('[data-tag="Work"]').click();
+    await editDialog.getByRole('button',{name:'Change tag: Work (not saved)',exact:true}).waitFor();
+    assert.equal(task().tag,null,'A tag pick waits for Save too');
+    await text.fill('Discarded text'); await page.keyboard.press('Escape');
+    await discard.getByRole('button',{name:'Cancel',exact:true}).click(); await discard.waitFor({state:'detached'});
+    assert.equal(await sourceValue(text),'Discarded text','Cancel returns to the editor');
+    await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+    await editDialog.waitFor({state:'detached'});
+    assert.deepEqual([task().text,task().tag],['Saved with Ctrl+S',null],'Discarding leaves the task unchanged');
+    await untilInPage(page, async id => !(await window.pinote.loadState()).edits[String(id)], id, 'Discarding drops the private draft');
+    // Turning Autosave on with the editor open applies at once and saves what it holds.
+    await selectTaskAction(page,id,'Edit text…'); await text.fill('Saved once Autosave is on');
+    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await page.getByRole('dialog',{name:'Task tag',exact:true}).locator('[data-tag="Work"]').click({button:'right'});
+    await page.locator('#settings-tab-editor').click(); await autosaveBox.check(); await editorSave.click();
+    await settingsSaved(page,'Editor'); await closeSettings(page);
+    await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Task tag',exact:true}).waitFor({state:'detached'});
+    for(let i=0;i<100 && task().text!=='Saved once Autosave is on';i++) await page.waitForTimeout(20);
+    assert.equal(task().text,'Saved once Autosave is on','Turning Autosave on saves the open editor');
+    await editDialog.getByText('Autosave · Enter: newline',{exact:true}).waitFor();
+    assert.equal(await saveChanges.isVisible(),false,'No Save button with Autosave');
+    await page.keyboard.press('Escape'); await editDialog.waitFor({state:'detached'});
+    call('transition',{id,revision:task().updated_at,state:'active',action:'rm'});
+    await page.locator(`[data-id="${id}"]`).waitFor({state:'detached'});
   }
   if (part === '2') {
     // Part 1 checks these invariants later, in its own processes.
@@ -1831,6 +1917,8 @@ try {
       const bounds=()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
       const last={x:150,y:120,width:430,height:330}, original=await bounds();
       const restart=async()=>{await setBounds(last);await close();reopened=await reopen();await reopened.waitForTimeout(350);};
+      // Saved with its Save button: Autosave is off until this workflow ends.
+      await setAutosave(reopened,false);
       await open();
       for(const name of ['Starting position','Starting size']) assert.equal(await group(name).getByRole('radio',{name:'Remember last',exact:true}).isChecked(),true);
       assert.equal(await group('Starting position').getByRole('spinbutton',{name:'X',exact:true}).isDisabled(),true);
@@ -1873,7 +1961,7 @@ try {
       assert.ok(fitted.height<Math.min(800,area.height),'The content fit still applies');
       await open();
       await group('Starting position').getByRole('radio',{name:'Remember last',exact:true}).check();
-      await save();
+      await save(); await setAutosave(reopened,true);
       await app.evaluate(({BrowserWindow},b)=>BrowserWindow.getAllWindows()[0].setBounds(b),original);
       await reopened.waitForTimeout(350);
     }
