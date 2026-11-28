@@ -1499,8 +1499,8 @@ async function edit(task: Task): Promise<void> {
     }
     if (autosave()) { draining = true; await save(); return; }
     if (work || requested) { draining = true; await requested; await work; }
-    if (dirty()) retain();
-    else if (state.edits[id] && !paused && !conflict && !readonly) { delete state.edits[id]; saveSoon(); }
+    // Every edit has already retained its draft: nothing rewrites it here.
+    if (!dirty() && state.edits[id] && !paused && !conflict && !readonly) { delete state.edits[id]; saveSoon(); }
   };
   editFlushers.add(flush);
   const close = modal.close;

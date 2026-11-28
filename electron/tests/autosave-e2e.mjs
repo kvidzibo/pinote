@@ -288,20 +288,27 @@ try {
   await page.waitForTimeout(300);
   assert.equal(current().text.includes('later'), false, 'Nothing typed after the request is written');
 
+  // Without Autosave, closing a recovered draft left alone keeps it as it was.
+  const openTask = async (id, through = false) => {
+    const press = target => through ? target.dispatchEvent('click') : target.click();
+    await press(page.getByRole('button',{name:`Actions for task ${id}`,exact:true}));
+    await press(page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}));
+    await page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}).waitFor();
+  };
+  await openTask(untouched.id);
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:`Edit task ${untouched.id}`,exact:true}).waitFor({state:'detached'});
+  await page.waitForTimeout(400);
+  assert.deepEqual((await load()).edits[String(untouched.id)], untouchedDraft, 'Closing without Autosave keeps the draft as it was');
   // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.
   await setAutosave(page,true);
   // One editor is paused on its recovered draft, the other saves.
   const type = input => { input.value = 'https://example.test/quit'; input.dispatchEvent(new Event('input',{bubbles:true})); };
-  await page.getByRole('button',{name:`Actions for task ${paused.id}`,exact:true}).click();
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${paused.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+  await openTask(paused.id);
   const pausedEdit = page.getByRole('dialog',{name:`Edit task ${paused.id}`,exact:true});
   await pausedEdit.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).waitFor();
   await pausedEdit.getByRole('textbox',{name:'Add Links entry',exact:true}).evaluate(type);
-  for (const id of [untouched.id, task.id]) {
-    await page.getByRole('button',{name:`Actions for task ${id}`,exact:true}).dispatchEvent('click');
-    await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).dispatchEvent('click');
-    await page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}).waitFor();
-  }
+  // Rows under an open editor are clicked through it.
+  for (const id of [untouched.id, task.id]) await openTask(id, true);
   await adder.evaluate(type);
   await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
   await openTab('fields'); await label.waitFor();
