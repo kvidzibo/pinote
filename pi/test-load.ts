@@ -59,7 +59,7 @@ test('default package loads through Pi and two sessions share real local notes',
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
     assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_get_image', 'pinote_set_next']);
-    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_get_image', 'pinote_set_next'], 'A selected task offers its field tools');
+    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next'], 'A selected task offers its field tools');
     assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose'], 'Unselected sessions can only propose');
     const call = (extension: any, name: string, args: any, context: any) => extension.tools.get(`pinote_${name}`).definition.execute(name, args, undefined, undefined, context);
     const parsed = (result: any) => JSON.parse(result.content[0].text);

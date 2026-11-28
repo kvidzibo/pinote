@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { randomUUID } from 'node:crypto';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
-import { CONTEXT, latestContext, registerTools } from './extension/tools.ts';
+import { CONTEXT, RULES, hasImage, latestContext, registerTools } from './extension/tools.ts';
 import { footerCatalog, readFooterDocument } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, showStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
@@ -21,7 +21,8 @@ export default function pinote(pi: ExtensionAPI): void {
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
-  let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined;
+  // The image tool is offered only while the task last read for the model references an image.
+  let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, images = false;
   const ours = new Set<string>();
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
@@ -29,6 +30,12 @@ export default function pinote(pi: ExtensionAPI): void {
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
+  const applyTools = () => {
+    if (!tools || shownSelection === undefined) return;
+    const active = pi.getActiveTools(), wanted = shownSelection === null ? tools.unselected : [...(images ? [tools.image] : []), ...tools.selected];
+    const next = [...active.filter((name) => !ours.has(name)), ...wanted];
+    if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
+  };
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
   const dueContext = async (ctx: ExtensionContext, signal?: AbortSignal) => {
     const { task, checks } = await getSession().context(signal);
@@ -40,6 +47,7 @@ export default function pinote(pi: ExtensionAPI): void {
     // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
     // agentMessage measures the delivered string; an oversized task throws like a failed read.
     const content = task ? agentMessage({ task, checks }) : seen === undefined ? undefined : agentMessage({ task: null });
+    images = !!task && hasImage(task.text); applyTools(); // With the text that names the image, not before.
     return content === seen ? undefined : content;
   };
   /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
@@ -60,11 +68,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (!ready || !view) return;
     const id = typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
-    shownSelection = id;
-    if (tools) {
-      const active = pi.getActiveTools(), next = [...active.filter((name) => !ours.has(name)), ...(id === null ? tools.unselected : tools.selected)];
-      if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
-    }
+    shownSelection = id; applyTools();
     await sync(ctx);
   };
   /** Tools reflect the tags and fields at session start; later changes apply at the next one. */
@@ -73,7 +77,7 @@ export default function pinote(pi: ExtensionAPI): void {
     let fields: ReturnType<typeof footerCatalog> = [];
     try { fields = footerCatalog(readFooterDocument().config); } catch { /* Invalid settings: no field tools. */ }
     tools = registerTools(pi, getSession, Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [], fields);
-    for (const name of [...tools.unselected, ...tools.selected]) ours.add(name);
+    for (const name of [...tools.unselected, tools.image, ...tools.selected]) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
   };
   registerTaskEntries(pi);
@@ -98,7 +102,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined;
-    ready = false; shownSelection = undefined; deferred = undefined;
+    ready = false; shownSelection = undefined; images = false; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
       session.onFieldNotification = (notice) => {
@@ -226,7 +230,9 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Fallback for context that changed since the last sync. Every failed read is reported: an earlier failure says nothing about this run.
   // Sent during run preparation, Pi appends the message before the initiating prompt.
-  pi.on('before_agent_start', (_event, ctx) => {
+  pi.on('before_agent_start', (event, ctx) => {
+    // Pi skips rules the prompt already has. Unselected runs get them too: a task selected mid-run is shown in that run.
+    (event.systemPromptOptions.promptGuidelines ??= []).push(...RULES);
     const run = syncs.then(async () => {
       let content: string | undefined;
       try { content = await dueContext(ctx, ctx.signal); }
