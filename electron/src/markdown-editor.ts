@@ -37,7 +37,7 @@ function inFencedCode(state: EditorState, pos: number): boolean {
   return false;
 }
 
-const HEADING = /^( {0,3})(#{1,6})[ \t]+/;
+const HEADING = /^( {0,3})(#{1,6})(?:[ \t]+|$)/;
 /**
  * `#` at a line's start or before its bullet makes the line a heading at the level of the heading above (`##` without
  * one); in a heading's marker it adds a level. Backspace after the marker removes a level, then the marker.
@@ -48,7 +48,8 @@ function sourceHeading(view: EditorView, backspace: boolean): boolean {
   const { state } = view, range = state.selection.main;
   if (!range.empty || state.selection.ranges.length !== 1) return false;
   const line = state.doc.lineAt(range.from), at = range.from - line.from;
-  if (line.number === 1 || inFencedCode(state, range.from)) return false;
+  // The line's end is inside the code block on its fence lines too.
+  if (line.number === 1 || inFencedCode(state, line.to)) return false;
   const heading = HEADING.exec(line.text);
   let from = line.from, to = from, insert = '', cursor: number;
   if (heading) {
@@ -62,7 +63,7 @@ function sourceHeading(view: EditorView, backspace: boolean): boolean {
   } else {
     const bullet = /^([ \t]*)(?:-(?:[ \t]+|$))?/.exec(line.text)!;
     // Text that already starts with `#` is typed as it is.
-    if (backspace || at > bullet[1].length || line.text[bullet[1].length] === '#') return false;
+    if (backspace || (bullet[0].length > bullet[1].length ? at > bullet[1].length : at > 0) || line.text[bullet[1].length] === '#') return false;
     let level = 2;
     for (let n = line.number - 1; n > 0; n--) {
       const above = state.doc.line(n), found = HEADING.exec(above.text)?.[2].length ?? 0;

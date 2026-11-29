@@ -1220,8 +1220,9 @@ try {
     assert.equal(await sourceValue(composer),'# Title\n## xfirst\n### plain\n- ','Each heading step is undoable');
     await composer.press('End'); await page.keyboard.type('#5');
     assert.equal(await sourceValue(composer),'# Title\n## xfirst\n### plain\n- #5','# inside bullet text is typed as it is');
-    await composer.fill('```\nx'); await composer.press('Control+End'); await composer.press('Home'); await page.keyboard.type('#');
-    assert.equal(await sourceValue(composer),'```\n#x','Fenced code keeps a typed #');
+    await composer.fill('# Title\n```\nx'); await composer.press('Control+End'); await composer.press('Home'); await page.keyboard.type('#');
+    await composer.press('ArrowUp'); await composer.press('Home'); await page.keyboard.type('#');
+    assert.equal(await sourceValue(composer),'# Title\n#```\n#x','Fenced code keeps a typed #');
     await checkBulletIndent(composer,'add');
     const composerSource = await sourceValue(composer);
     await composer.press('Enter');
