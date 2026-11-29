@@ -193,7 +193,7 @@ try {
   console.error(`Fields e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
-  await closeApp(app);
+  const closed = await closeApp(app);
   // A failure keeps its artifacts for inspection and CI upload.
-  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

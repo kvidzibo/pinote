@@ -351,7 +351,7 @@ try {
 } finally {
   // A failed case may leave a write held: closing waits for it.
   await app?.evaluate(() => { const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); } }).catch(()=>{});
-  await closeApp(app);
+  const closed = await closeApp(app);
   // A failure keeps its artifacts for inspection and CI upload.
-  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }
