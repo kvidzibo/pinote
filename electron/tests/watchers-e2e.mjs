@@ -39,7 +39,7 @@ const withField = (text, fields) => { const task = note('agent','add',`--text=${
 const before = withField('Completed before the watcher was enabled',{Worktrees:worktree});
 note('agent','done',String(before.id),'--expected-updated-at',before.updated_at);
 
-let app; const errors = [];
+let app, passed = false; const errors = [];
 try {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
@@ -226,11 +226,12 @@ try {
   await save.click(); await refused.waitFor();
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click(); await dialog.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
-  console.log(process.env.PINOTE_E2E_KEEP ? `Watchers e2e passed; screenshots in ${root}` : 'Watchers e2e passed');
+  console.log(process.env.PINOTE_E2E_KEEP ? `Watchers e2e passed; screenshots in ${root}` : 'Watchers e2e passed'); passed = true;
 } catch (error) {
   console.error(`Watchers e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
   await app?.close().catch(()=>{});
-  if (!process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  // A failure keeps its artifacts for inspection and CI upload.
+  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

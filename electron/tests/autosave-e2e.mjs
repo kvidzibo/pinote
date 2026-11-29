@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
 import { setAutosave } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -35,7 +36,7 @@ const paused = note('agent','add','--text=Paused task');
 const untouched = note('agent','add','--text=Untouched task'), untouchedDraft = {text:'Untouched task edited',revision:untouched.updated_at,fields:{Links:'First line\n\n    indented code'}};
 await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at},[untouched.id]:untouchedDraft}}));
 
-let app; const errors = [];
+let app, passed = false; const errors = [];
 try {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
@@ -75,6 +76,16 @@ try {
   const templateText = templates.getByRole('textbox',{name:'Template text',exact:true});
   const editorPane = page.locator('#settings-pane-editor'), autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true});
   const stored = async name => (await load()).templates?.find(t => t.name === name);
+
+  // Startup focuses the new-task input only if nothing else took focus before the tasks first loaded.
+  // Armed once the reload commits, so the old page's poll cannot take the hold.
+  await app.evaluate(({BrowserWindow}) => { BrowserWindow.getAllWindows()[0].webContents.once('did-navigate', () => globalThis.__gate.hold.add('snapshot')); });
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await held();
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await settings.waitFor();
+  assert.equal(await page.locator('.task-title').count(), 0, 'Settings opens before the tasks first load');
+  await release(); await page.locator('.task-title').filter({hasText:/^Autosave task$/}).waitFor({state:'attached'});
+  assert.equal(await settings.evaluate(n => n.contains(document.activeElement)), true, 'The first task load keeps focus in Settings');
+  await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
 
   // Fields, Autosave on: a save whose file differs from the draft keeps the input being typed in, and the tab is saved.
   await openTab('fields');
@@ -210,8 +221,7 @@ try {
   await setAutosave(page,false);
   const edit = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
   const openEditor = async () => {
-    await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
-    await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+    await selectTaskAction(page, task.id, 'Edit text…');
     await edit.waitFor();
   };
   await openEditor(); await text.fill('Text A'); await hold('edit');
@@ -290,9 +300,11 @@ try {
 
   // Without Autosave, closing a recovered draft left alone keeps it as it was.
   const openTask = async (id, through = false) => {
-    const press = target => through ? target.dispatchEvent('click') : target.click();
-    await press(page.getByRole('button',{name:`Actions for task ${id}`,exact:true}));
-    await press(page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}));
+    if (!through) await selectTaskAction(page, id, 'Edit text…');
+    else {
+      await page.getByRole('button',{name:`Actions for task ${id}`,exact:true}).dispatchEvent('click');
+      await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).dispatchEvent('click');
+    }
     await page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}).waitFor();
   };
   await openTask(untouched.id);
@@ -331,7 +343,7 @@ try {
   assert.deepEqual([kept.text, kept.fields?.Links], ['Paused task edited', ['https://example.test/quit']], 'A paused editor keeps the typed entry in its draft');
   assert.equal(note('agent','get',String(paused.id)).text, 'Paused task', 'and writes nothing');
   assert.deepEqual(errors,[]);
-  console.log('Autosave e2e passed');
+  console.log('Autosave e2e passed'); passed = true;
 } catch (error) {
   console.error(`Autosave e2e failed; artifacts in ${root}`);
   throw error;
@@ -339,5 +351,6 @@ try {
   // A failed case may leave a write held: closing waits for it.
   await app?.evaluate(() => { const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); } }).catch(()=>{});
   await app?.close().catch(()=>{});
-  if (!process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  // A failure keeps its artifacts for inspection and CI upload.
+  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

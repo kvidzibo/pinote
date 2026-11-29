@@ -2598,7 +2598,8 @@ async function init(): Promise<void> {
     recoveryWarning(state.warning);
   }
   resizeComposer(); renderToolbar();
-  await refresh(); composerEditor.view.focus();
+  // The first refresh can finish after the user has moved focus, for example into Settings: keep it there.
+  await refresh(); if (!document.activeElement || document.activeElement === document.body) composerEditor.view.focus();
   // Removes images left unreferenced, for example by a crash before their task was saved.
   void pruneImages();
   setInterval(() => { if (!document.hidden && !closing) void track(refresh()); }, 1000);

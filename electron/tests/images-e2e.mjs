@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -130,8 +131,7 @@ try {
   const closed = preview.waitForEvent('close'); await preview.keyboard.press('Escape').catch(() => {}); await closed;
 
   // Backspace deletes the whole image; undo restores it while the editor is open; closing prunes it.
-  await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+  await selectTaskAction(page, task.id, 'Edit text…');
   const dialog = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true});
   const editorImage = dialog.locator('.cm-image img');
   await until(() => editorImage.evaluate(image => image.complete && image.naturalWidth > 0).catch(() => false), 'The editor shows the image');
@@ -194,8 +194,7 @@ try {
 
   // Opening a missing image in the editor shows a placeholder without changing the saved reference.
   const missingText = call('snapshot',{view:'active'}).notes.find(n => n.id === missing).text;
-  await page.getByRole('button',{name:`Actions for task ${missing}`,exact:true}).click();
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${missing}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+  await selectTaskAction(page, missing, 'Edit text…');
   const missingDialog = page.getByRole('dialog',{name:`Edit task ${missing}`,exact:true});
   await missingDialog.locator('.cm-image.image-missing').getByText('Image unavailable').waitFor();
   await page.waitForTimeout(1200);
@@ -237,8 +236,7 @@ try {
   await writeFile(join(exports,`${stem}.md`), 'old'); await chmod(join(exports,`${stem}.md`), 0o600);
   const exportedImage = join(exports,`${stem}.assets`,`${image.hash.slice(0,16)}.webp`);
   await utimes(exportedImage, 1e9, 1e9); const kept = await stat(exportedImage);
-  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
-  await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).click();
+  await selectTaskAction(page, note.id, 'Export to Markdown…');
   await until(async () => (await read(join(exports,`${stem}.md`))).startsWith(front), 'The task is exported again');
   assert.equal((await stat(join(exports,`${stem}.md`))).mode & 0o777, 0o600);
   assert.deepEqual([await readdir(exports), await readdir(join(exports,`${stem}.assets`))], [[`${stem}.assets`,`${stem}.md`], [`${image.hash.slice(0,16)}.webp`]]);
@@ -247,8 +245,7 @@ try {
   // The editor exports what it shows, before it is saved, to the file picked in the dialog.
   await setAutosave(page,false);
   await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, join(exports,'draft (1).md'));
-  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
-  await noteBar.getByRole('button',{name:'Edit text…',exact:true}).click();
+  await selectTaskAction(page, note.id, 'Edit text…');
   const noteDialog = page.getByRole('dialog',{name:`Edit task ${note.id}`,exact:true});
   await noteDialog.getByRole('textbox',{name:'Task text',exact:true}).click(); await page.keyboard.press('Control+Home'); await page.keyboard.type('Draft: ');
   await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).hover();
