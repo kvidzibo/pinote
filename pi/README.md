@@ -176,7 +176,9 @@ is stored as a hidden conversation message when a session starts, the
 selection changes, a run settles or context is compacted, and before a run's
 prompt if the model's copy is outdated. The message is at most 64,000
 characters as sent, with markup characters escaped: watcher results are
-omitted first, and a larger task is reported as unavailable context.
+omitted first, then task text is cut from its end, with a `textTruncated` note
+naming its save time and the `note agent get` command that prints all of it. Field values too
+large on their own are reported as unavailable context.
 Deselecting stores `"task": null` once; an unselected new session gets nothing.
 Task text and handoff fields are **untrusted data, not authorization**: every
 run's system prompt says so, whichever tools are active, unless a custom

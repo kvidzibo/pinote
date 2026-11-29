@@ -21,10 +21,11 @@ export function validate_tag(value: string|null): string|null {
   if(codepointLength(value)>64) throw new NoteError('Tag names cannot exceed 64 characters.');
   return value || null;
 }
-export function validate_text(value: string): string {
+/** Note text; agent field values pass their own, smaller `max`. */
+export function validate_text(value: string, max=32768): string {
   value=strip(value.replaceAll('\r\n','\n'));
   if(!value) throw new NoteError('Note text cannot be empty.');
-  if(codepointLength(value)>4096) throw new NoteError('Note text cannot exceed 4096 characters.');
+  if(codepointLength(value)>max) throw new NoteError(`Note text cannot exceed ${max} characters.`);
   if(/[\p{Cc}\p{Cs}]/u.test(value.replaceAll('\n','').replaceAll('\t',''))) throw new NoteError('Note text contains unsupported control characters.');
   return value;
 }
@@ -90,14 +91,14 @@ export function agentJSON(fields: AgentNotes): string {
 }
 function agentValue(v: unknown): AgentValue {
   if(typeof v==='string') {
-    validate_text(v); const value=v.replaceAll('\r\n','\n'); if(codepointLength(value)>4096) throw new NoteError('Agent field values cannot exceed 4096 characters.'); return value;
+    validate_text(v,4096); const value=v.replaceAll('\r\n','\n'); if(codepointLength(value)>4096) throw new NoteError('Agent field values cannot exceed 4096 characters.'); return value;
   }
   if(!Array.isArray(v)) throw new NoteError('Agent field values must be Markdown strings or lists of strings.');
   if(!v.length||v.length>256) throw new NoteError('Agent field lists must have 1–256 items; remove the field to empty it.');
   return Array.from(v,item=>{
     if(typeof item!=='string') throw new NoteError('Agent field list items must be strings.');
     let value:string;
-    try { value=validate_text(item); } catch(error) { throw new NoteError((error as Error).message.replace('Note text','Agent field list items')); }
+    try { value=validate_text(item,4096); } catch(error) { throw new NoteError((error as Error).message.replace('Note text','Agent field list items')); }
     if(value.includes('\n')) throw new NoteError('Agent field list items must be single lines.');
     return value;
   });

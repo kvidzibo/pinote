@@ -89,8 +89,8 @@ async function executable(command: string): Promise<string | null> {
 }
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   signal.throwIfAborted();
-  // A stored image is at most 4 MiB, about 5.6 MiB as base64.
-  const options = { signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024 };
+  // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
+  const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 };
   const command = noteCommand(), identity = await executable(command);
   if (identity === null || !supported.has(identity)) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
@@ -388,10 +388,12 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   if (shortened) result.body = `More matches omitted to fit the display budget; narrow Filter tasks.\n${result.body}`.slice(0, 20_000);
   return result;
 }
-export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue> };
+/** `textTruncated` is present only when `text` was cut from its end to fit the context message. */
+export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>; textTruncated?: string };
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
 const encodeContext = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
   (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const fitsContext = (value: object) => encodeContext({ service: 'pinote', ...value }).length <= 64_000;
 /** The hidden Pinote context message exactly as delivered: JSON with markup and bidi characters escaped.
  * The 64000-character budget applies to this string; a larger one throws. */
 export function agentMessage(context: { task: AgentTask | null; checks?: AgentChecks } | { error: string }): string {
@@ -407,8 +409,20 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     await note(['agent', 'tags'], signal);
     return { task: null };
   }
-  const data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state, fields: task.agent_notes };
-  agentMessage({ task: data }); // An oversized task fails closed.
+  let data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state, fields: task.agent_notes };
+  if (!fitsContext({ task: data })) {
+    // Keep the longest beginning of the text that fits, and say so beside it.
+    const characters = [...task.text];
+    const cut = (shown: number): AgentTask => ({ ...data, text: characters.slice(0, shown).join(''),
+      textTruncated: `text holds the first ${shown} of ${characters.length} characters, as saved at ${task.updated_at}; \`note agent get ${task.id}\` prints the complete task.` });
+    let shown = 0;
+    for (let low = 1, high = characters.length - 1; low <= high;) {
+      const middle = (low + high) >> 1;
+      if (fitsContext({ task: cut(middle) })) { shown = middle; low = middle + 1; } else high = middle - 1;
+    }
+    data = cut(shown);
+    agentMessage({ task: data }); // Fields too large on their own fail closed.
+  }
   const statuses = (automation?.statuses(task) ?? [])
     .filter((status) => !status.stale && status.result.state !== 'error')
     .flatMap((status) => {
@@ -424,7 +438,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   // ahead of optional automation details, with an explicit omission count.
   // A successful poll with unchanged results must not change the context.
   const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, ...status }) => status), omitted: 0 };
-  const fits = () => encodeContext({ service: 'pinote', task: data, checks }).length <= 64_000;
+  const fits = () => fitsContext({ task: data, checks });
   while (checks.fields.length && !fits()) { checks.fields.pop(); checks.omitted++; }
   return fits() ? { task: data, checks } : { task: data };
 }

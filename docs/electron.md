@@ -136,7 +136,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   empty draft (or only `#`) is replaced at once; other text asks before
   replacing. Nothing is added until you press **Enter**.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
-  **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 4096
+  **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 32768
   characters). The menu's **New template…** and **Manage templates…** open it,
   and right-clicking a template opens it there. Templates are saved with
   Electron's working state; deleting one leaves tasks created from it.

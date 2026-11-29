@@ -9,6 +9,8 @@ export const MAX_STATE_FILE_BYTES = MAX_STATE_PAYLOAD_BYTES + 4096 * 6;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
 const id = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 const str = (v: unknown, max = 16384) => typeof v === 'string' && v.length <= max;
+// Task text: the backend's 32768 characters, each at most two UTF-16 units.
+const taskText = (v: unknown) => str(v, 65536);
 const nullable = (v: unknown) => v === null || str(v);
 const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const absolute = (v: unknown) => typeof v === 'string' && v.startsWith('/') && !/[\p{Cs}\x00]/u.test(v) && str(v);
@@ -23,7 +25,7 @@ const fieldValue = (v: unknown) => str(v) || Array.isArray(v) && v.length <= 256
 const agentFields = (v: unknown, removable = false) => record(v) && Object.keys(v).length <= 64 && JSON.stringify(v).length <= 131072 && Object.entries(v).every(([k, value]) => str(k, 256) && (removable && value === null || fieldValue(value)));
 const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
-  add: { text: str, tag: nullable }, edit: { id, revision: str, text: str },
+  add: { text: taskText, tag: nullable }, edit: { id, revision: str, text: taskText },
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
@@ -110,7 +112,7 @@ export function safeLink(value: unknown): value is string {
   try { return ['https:', 'http:', 'mailto:'].includes(new URL(value).protocol); } catch { return false; }
 }
 function validTask(value: unknown): boolean {
-  if (!record(value) || !id(value.id) || !str(value.text) || !['active','in_progress','scheduled','done','removed'].includes(String(value.state))) return false;
+  if (!record(value) || !id(value.id) || !taskText(value.text) || !['active','in_progress','scheduled','done','removed'].includes(String(value.state))) return false;
   if (!str(value.created_at,128) || !str(value.updated_at,128) || !value.updated_at || !nullable(value.tag)) return false;
   if (!['remind_at','reminder_due_at','archived_at'].every(k => nullable(value[k]))) return false;
   if (!Array.isArray(value.pi_sessions) ||

@@ -85,8 +85,8 @@ export type UIState = {
 };
 /** Prefills the new-task input; kept in list (creation) order. */
 export type Template = { name: string; text: string };
-/** Template text is bounded like task text (the backend's 4096 characters). */
-export const TEMPLATE_LIMITS = { count: 100, name: 64, text: 4096 } as const;
+/** Template text is bounded like task text (the backend's 32768 characters). */
+export const TEMPLATE_LIMITS = { count: 100, name: 64, text: 32768 } as const;
 /** Why a template list cannot be saved, or nothing. Names are trimmed, single-line and unique ignoring case. */
 export function templateProblem(templates: readonly Template[]): string | undefined {
   if (templates.length > TEMPLATE_LIMITS.count) return `At most ${TEMPLATE_LIMITS.count} templates can be saved.`;

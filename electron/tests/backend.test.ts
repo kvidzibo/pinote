@@ -29,7 +29,7 @@ test('an oversized backend that ignores SIGTERM is terminated before the queue i
     const module = join(root,'backend.mjs'), executable = join(root,'backend'), pidFile = join(root,'pid');
     await build({entryPoints:[fileURLToPath(new URL('../src/backend.ts',import.meta.url))],outfile:module,bundle:true,platform:'node',format:'esm'});
     const { Backend } = await import(pathToFileURL(module).href);
-    await writeFile(executable,`#!${process.execPath}\nconst fs=require('node:fs');fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.on('SIGTERM',()=>{});process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('x'.repeat(8*1024*1024+1));setTimeout(()=>process.exit(0),10000);});`,{mode:0o700});
+    await writeFile(executable,`#!${process.execPath}\nconst fs=require('node:fs');fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.on('SIGTERM',()=>{});process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('x'.repeat(64*1024*1024+1));setTimeout(()=>process.exit(0),10000);});`,{mode:0o700});
     const backend = new Backend(executable);
     const response = await backend.call('add',{text:'Do not release while alive',tag:null});
     pid = Number(await readFile(pidFile,'utf8'));
@@ -48,7 +48,7 @@ test('oversized inherited output cannot strand the queue after the backend has e
     const module=join(root,'backend.mjs'), executable=join(root,'backend');
     await build({entryPoints:[fileURLToPath(new URL('../src/backend.ts',import.meta.url))],outfile:module,bundle:true,platform:'node',format:'esm'});
     const { Backend } = await import(pathToFileURL(module).href);
-    const descendant=`require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.stdout.on('error',()=>{});setTimeout(()=>process.stdout.write('x'.repeat(8*1024*1024+1)),100);setTimeout(()=>process.exit(0),2000);`;
+    const descendant=`require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));process.stdout.on('error',()=>{});setTimeout(()=>process.stdout.write('x'.repeat(64*1024*1024+1)),100);setTimeout(()=>process.exit(0),2000);`;
     await writeFile(executable,`#!${process.execPath}\nrequire('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:['ignore',1,2]}).unref();process.exit(0);`,{mode:0o700});
     const response=await Promise.race([new Backend(executable).call('add',{text:'Close inherited output safely',tag:null}),new Promise<never>((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Backend queue remained blocked by inherited pipes')),1000);})]);
     assert.ok(!response.ok);
