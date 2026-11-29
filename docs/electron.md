@@ -209,10 +209,12 @@ the same button in the task editor exports the text as edited, saved or not.
 - The save dialog starts in **Settings → Data → Export** folder, or your
   Documents folder when none is set, and suggests `<id>-<first line>.md`.
 - The file holds YAML front matter (`id`, `tag` unless untagged, `state`,
-  `created`, `updated`), then the task text. Agent fields are not exported.
+  `created`, `updated`), then the task text unchanged. Agent fields are not exported.
 - Pictures are written to a `<file name>.assets` folder beside the file and
   linked by relative path. A picture that was deleted keeps its
-  `pinote:sha256-…` reference.
+  `pinote:sha256-…` reference. An existing picture file is reused when it is
+  the same picture and never replaced; the dialog asks before replacing the
+  Markdown file.
 - Export works in a read-only window too. An action order saved by an earlier
   version gets **Export** after **Copy**.
 

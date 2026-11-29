@@ -201,10 +201,12 @@ async function boot() {
   const assets = new Set(['index.html','renderer.js','preview.html','preview.js','image.html','image.js','style.css', ...readdirSync(join(__dirname, 'icons')).filter(f => /^[\w-]+\.svg$/.test(f)).map(f => `icons/${f}`)]);
   // Stored images never change under their hash: keep recent ones in memory and drop pruned ones.
   const images = new Map<string, { mime: string; bytes: Buffer }>(); let imageBytes = 0;
-  const loadImage = async (hash: string) => {
+  // Null for an image the backend no longer has; `strict` throws when it cannot be read instead.
+  const loadImage = async (hash: string, strict = false) => {
     const cached = images.get(hash);
     if (cached) { images.delete(hash); images.set(hash, cached); return cached; }
     const response = await backend.call('image', { hash });
+    if (!response.ok && strict) throw new Error(response.error.message);
     if (!response.ok || !(response.result as Operations['image']['result']).found) return null;
     const { mime, data } = response.result as { mime: string; data: string };
     // An overlapping request for the same image may have cached it meanwhile.
@@ -331,13 +333,14 @@ async function boot() {
     'save-state': async (_event, value: unknown) => {
       if (state.tagBaseFolder !== undefined) approvedFolders.add(state.tagBaseFolder);
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
-      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, templates = next.templates;
+      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, templates = next.templates;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
       next.warning = state.warning; state = next;
-      // A base folder and the editor position take effect only once saved; the renderer keeps its previous ones on failure.
+      // A base folder, the editor position and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates }); } catch (error) {
         if (state === next && next.tagBaseFolder !== previousBase) { if (previousBase === undefined) delete next.tagBaseFolder; else next.tagBaseFolder = previousBase; }
         if (state === next) { if (previousTop === undefined) delete next.composerAtTop; else next.composerAtTop = previousTop; }
+        if (state === next) { if (previousExport === undefined) delete next.exportFolder; else next.exportFolder = previousExport; }
         throw error;
       }
     },
@@ -432,16 +435,21 @@ async function boot() {
       if (closing || exporting) return null;
       exporting = true;
       try {
-        const result = await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: join(state.exportFolder ?? app.getPath('documents'), exportFileName(note)), filters: [{ name: 'Markdown', extensions: ['md'] }] });
+        const result = await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: join(state.exportFolder ?? app.getPath('documents'), exportFileName(note)), filters: [{ name: 'Markdown', extensions: ['md'] }], properties: ['showOverwriteConfirmation'] });
         if (result.canceled || !result.filePath) return null;
-        // Images go to `<file name without .md>.assets` beside the file, which links them by relative path.
+        // Images go to `<file name without .md>.assets` beside the file, which links them by relative path. A deleted image keeps
+        // its reference; one that cannot be read fails the export. An image file is never replaced: one already there is the same image.
         const path = result.filePath, assets = `${path.replace(/\.md$/i, '')}.assets`, files = new Map<string, string>();
         try {
           for (const hash of new Set(imageHashes(note.text))) {
-            const image = await loadImage(hash).catch(() => null);
+            const image = await loadImage(hash, true);
             if (!image) continue;
             const name = exportImageName(hash, image.mime);
-            await mkdir(assets, { recursive: true }); await writeFile(join(assets, name), image.bytes); files.set(hash, name);
+            await mkdir(assets, { recursive: true });
+            await writeFile(join(assets, name), image.bytes, { flag: 'wx' }).catch(async (error: NodeJS.ErrnoException) => {
+              if (error.code !== 'EEXIST' || !(await readFile(join(assets, name))).equals(image.bytes)) throw error.code === 'EEXIST' ? new Error(`${join(assets, name)} is another file`) : error;
+            });
+            files.set(hash, name);
           }
           await writeFile(path, linkExportedImages(exportMarkdown(note), basename(assets), files));
         } catch (error) { throw new Error(`Could not export the note: ${error instanceof Error ? error.message : 'the file cannot be written'}`); }

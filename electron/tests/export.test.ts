@@ -10,11 +10,14 @@ test('a note exports as front matter and its text, under a name from its id and 
   assert.equal(exportFileName({ id: 6, text: `![image](pinote:sha256-${'a'.repeat(64)})` }), '6-image.md');
   assert.equal(exportFileName({ id: 7, text: '—' }), '7.md');
   assert.equal(exportFileName({ id: 8, text: 'word '.repeat(20) }), '8-word-word-word-word-word-word-word-word.md');
-  assert.equal(exportMarkdown(note), '---\nid: 671\ntag: pinote\nstate: in_progress\ncreated: 2026-11-29T09:14:02Z\nupdated: 2026-11-29T10:41:37.123+00:00\n---\n\n# Export: each note → md file\n- draft\n');
+  assert.equal(exportMarkdown(note), '---\nid: 671\ntag: pinote\nstate: in_progress\ncreated: 2026-11-29T09:14:02Z\nupdated: 2026-11-29T10:41:37.123+00:00\n---\n\n# Export: each note → md file\n- draft');
+  // The text is written as it is, trailing newlines included.
+  assert.ok(exportMarkdown({ ...note, text: 'edited\n\n\n' }).endsWith('---\n\nedited\n\n\n'));
   // Values YAML would read as something else are quoted; an untagged note has no tag line.
   assert.equal(exportMarkdown({ ...note, tag: 'true', text: 'x\n\n' }).split('\n')[2], 'tag: "true"');
   assert.equal(exportMarkdown({ ...note, tag: 'a: "b" #c' }).split('\n')[2], 'tag: "a: \\"b\\" #c"');
   assert.equal(exportMarkdown({ ...note, tag: '2026' }).split('\n')[2], 'tag: "2026"');
+  assert.equal(exportMarkdown({ ...note, tag: note.created_at }).split('\n')[2], `tag: "${note.created_at}"`);
   assert.equal(exportMarkdown({ ...note, tag: null }).split('\n')[2], 'state: in_progress');
 });
 

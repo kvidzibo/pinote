@@ -13,14 +13,15 @@ export function exportFileName(note: Pick<ExportNote, 'id' | 'text'>): string {
   const slug = Array.from(line.replace(/pinote:sha256-[0-9a-f]{64}/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-/, '')).slice(0, 40).join('').replace(/-$/, '');
   return slug ? `${note.id}-${slug}.md` : `${note.id}.md`;
 }
-// Plain words and timestamps stay bare; anything YAML could read differently is a JSON string, which YAML accepts.
-const scalar = (value: string) => /^[A-Za-z][\w-]*$/.test(value) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(value) ||
-  /^\d{4}-\d\d-\d\d[T ][\d:.]+(Z|[+-]\d\d:\d\d)?$/.test(value) ? value : JSON.stringify(value);
-/** The task text under YAML front matter; an untagged task has no `tag` line. */
+// A plain word stays bare; anything YAML could read differently is a JSON string, which YAML accepts.
+const scalar = (value: string) => /^[A-Za-z][\w-]*$/.test(value) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(value) ? value : JSON.stringify(value);
+// Only the task's own times are written as YAML timestamps.
+const time = (value: string) => /^\d{4}-\d\d-\d\d[T ][\d:.]+(Z|[+-]\d\d:\d\d)?$/.test(value) ? value : JSON.stringify(value);
+/** The task text, unchanged, under YAML front matter; an untagged task has no `tag` line. */
 export function exportMarkdown(note: ExportNote): string {
   const front = [`id: ${note.id}`, ...(note.tag === null ? [] : [`tag: ${scalar(note.tag)}`]), `state: ${scalar(note.state)}`,
-    `created: ${scalar(note.created_at)}`, `updated: ${scalar(note.updated_at)}`];
-  return `---\n${front.join('\n')}\n---\n\n${note.text.replace(/\n*$/, '\n')}`;
+    `created: ${time(note.created_at)}`, `updated: ${time(note.updated_at)}`];
+  return `---\n${front.join('\n')}\n---\n\n${note.text}`;
 }
 export const IMAGE_EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 /** The file an exported image is written to inside the assets folder. */

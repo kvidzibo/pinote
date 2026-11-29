@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
+import { setAutosave } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -230,9 +231,10 @@ try {
   const read = path => readFile(path,'utf8').catch(() => '');
   await until(() => read(join(exports,`${stem}.md`)), 'The task is exported');
   assert.equal(await app.evaluate(() => globalThis.__saveOffered), join(exports,`${stem}.md`), 'The save dialog starts in the default export folder');
-  assert.equal(await read(join(exports,`${stem}.md`)), `${front}Submitted while storing\n![image](${stem}.assets/${image.hash.slice(0,16)}.webp)\n`);
+  assert.equal(await read(join(exports,`${stem}.md`)), `${front}Submitted while storing\n![image](${stem}.assets/${image.hash.slice(0,16)}.webp)`);
   assert.equal((await readFile(join(exports,`${stem}.assets`,`${image.hash.slice(0,16)}.webp`))).length, image.size, 'The image is exported beside the file');
   // The editor exports what it shows, before it is saved, to the file picked in the dialog.
+  await setAutosave(page,false);
   await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, join(exports,'draft (1).md'));
   await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
   await noteBar.getByRole('button',{name:'Edit text…',exact:true}).click();
@@ -243,9 +245,10 @@ try {
   await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).click();
   await until(() => read(join(exports,'draft (1).md')), 'The edit draft is exported');
   assert.equal(await app.evaluate(() => globalThis.__saveOffered), join(exports,`${note.id}-draft-submitted-while-storing.md`));
-  assert.equal(await read(join(exports,'draft (1).md')), `${front}Draft: Submitted while storing\n![image](draft%20%281%29.assets/${image.hash.slice(0,16)}.webp)\n`);
+  assert.equal(await read(join(exports,'draft (1).md')), `${front}Draft: Submitted while storing\n![image](draft%20%281%29.assets/${image.hash.slice(0,16)}.webp)`);
+  assert.equal(submitted().text, note.text, 'Exporting does not save the edit');
   assert.equal((await readFile(join(exports,'draft (1).assets',`${image.hash.slice(0,16)}.webp`))).length, image.size);
-  await noteDialog.getByText('All changes saved',{exact:true}).waitFor();
+  await page.keyboard.press('Control+s'); await noteDialog.getByText('All changes saved',{exact:true}).waitFor();
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);
