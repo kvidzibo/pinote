@@ -37,6 +37,48 @@ function inFencedCode(state: EditorState, pos: number): boolean {
   return false;
 }
 
+const HEADING = /^( {0,3})(#{1,6})(?:[ \t]+|$)/;
+/**
+ * `#` at a line's start or before its bullet makes the line a heading at the level of the heading above (`##` without
+ * one); in a heading's marker it adds a level. Backspace after the marker removes a level, then the marker.
+ * The first line is the title: only it takes a single `#`, typed as plain text.
+ */
+function sourceHeading(view: EditorView, backspace: boolean): boolean {
+  if (view.composing || view.state.readOnly) return false;
+  const { state } = view, range = state.selection.main;
+  if (!range.empty || state.selection.ranges.length !== 1) return false;
+  const line = state.doc.lineAt(range.from), at = range.from - line.from;
+  // The line's end is inside the code block on its fence lines too.
+  if (line.number === 1 || inFencedCode(state, line.to)) return false;
+  const heading = HEADING.exec(line.text);
+  let from = line.from, to = from, insert = '', cursor: number;
+  if (heading) {
+    const level = heading[2].length, end = heading[0].length;
+    if (backspace ? at !== end || level < 2 : at > end || (at > 0 && at < heading[1].length)) return false;
+    if (!backspace && level === 6) return true;
+    from += heading[1].length;
+    if (!backspace) { insert = '#'; cursor = range.from + 1; }
+    else if (level > 2) { to = from + 1; cursor = range.from - 1; }
+    else { to = line.from + end; cursor = from; }
+  } else {
+    const bullet = /^([ \t]*)(?:-(?:[ \t]+|$))?/.exec(line.text)!;
+    // Text that already starts with `#` is typed as it is.
+    if (backspace || (bullet[0].length > bullet[1].length ? at > bullet[1].length : at > 0) || line.text[bullet[1].length] === '#') return false;
+    let level = 2;
+    for (let n = line.number - 1; n > 0; n--) {
+      const above = state.doc.line(n), found = HEADING.exec(above.text)?.[2].length ?? 0;
+      if (found > 1 && !inFencedCode(state, above.to)) { level = found; break; }
+    }
+    to = from + bullet[0].length; insert = '#'.repeat(level) + ' '; cursor = from + insert.length;
+  }
+  view.dispatch({
+    changes: { from, to, insert }, selection: EditorSelection.cursor(cursor),
+    scrollIntoView: true, userEvent: backspace ? 'delete.backward' : 'input.type',
+    annotations: isolateHistory.of('full'),
+  });
+  return true;
+}
+
 export function sourceNewline(view: EditorView): boolean {
   if (view.composing) return false;
   if (view.state.readOnly) return true;
@@ -170,6 +212,7 @@ export class MarkdownEditor {
           return paste(view, event.dataTransfer, event);
         },
       }),
+      EditorView.inputHandler.of((view, from, to, text) => text === '#' && from === to && from === view.state.selection.main.from && sourceHeading(view, false)),
       EditorView.lineWrapping,
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name=style-nonce]')?.content ?? ''),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'false', tabindex: '0' }),
@@ -178,7 +221,7 @@ export class MarkdownEditor {
         { key: composer ? 'Enter' : 'Ctrl-Enter', run: view => { if (view.composing) return false; submit(); return true; } },
         { key: 'Enter', run: sourceNewline }, { key: 'Shift-Enter', run: sourceNewline },
         { key: 'Tab', run: view => sourceBulletIndent(view, false) },
-        { key: 'Backspace', run: view => sourceBulletIndent(view, true) },
+        { key: 'Backspace', run: view => sourceBulletIndent(view, true) || sourceHeading(view, true) },
         ...defaultKeymap, ...historyKeymap,
       ]),
       EditorView.updateListener.of(update => {
