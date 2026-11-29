@@ -78,8 +78,11 @@ try {
   const stored = async name => (await load()).templates?.find(t => t.name === name);
 
   // Startup focuses the new-task input only if nothing else took focus before the tasks first loaded.
-  await hold('snapshot'); await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await held();
+  // Armed once the reload commits, so the old page's poll cannot take the hold.
+  await app.evaluate(({BrowserWindow}) => { BrowserWindow.getAllWindows()[0].webContents.once('did-navigate', () => globalThis.__gate.hold.add('snapshot')); });
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await held();
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await settings.waitFor();
+  assert.equal(await page.locator('.task-title').count(), 0, 'Settings opens before the tasks first load');
   await release(); await page.locator('.task-title').filter({hasText:/^Autosave task$/}).waitFor({state:'attached'});
   assert.equal(await settings.evaluate(n => n.contains(document.activeElement)), true, 'The first task load keeps focus in Settings');
   await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
