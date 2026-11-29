@@ -875,7 +875,7 @@ function renderTasks(): void {
   }
   reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
   if (!wanted.size && !exiting.size) {
-    const empty = el('div', active.notes.length ? 'No tasks match this filter' : 'Add your first task below', 'empty');
+    const empty = el('div', active.notes.length ? 'No tasks match this filter' : 'Add your first task', 'empty');
     if (active.notes.length) empty.append(button('filter', 'Show all tasks', selectAll)); ordinary.append(empty);
   }
   checklist.classList.toggle('mixed', ordinaryRows.length > 0);

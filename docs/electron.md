@@ -84,7 +84,7 @@ Upgrading from older versions:
 ## Controls
 
 Rows are single-line. Click a task's play icon to start it, then its checkmark to
-complete it. The bottom **Menu** button holds scheduled reminders, Archive (with
+complete it. The toolbar's **Menu** button holds scheduled reminders, Archive (with
 restore), draft recovery and **Quit Pinote**.
 
 The cog beside it opens **Settings** in the window, with one tab per section:
