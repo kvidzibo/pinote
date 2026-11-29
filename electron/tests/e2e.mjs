@@ -864,13 +864,15 @@ try {
     await page.reload(); await composer.waitFor();
     assert.equal((await page.evaluate(()=>window.pinote.loadState())).composerStartAsMarkdown,false);
     assert.equal(await sourceValue(composer),'');
+    await page.waitForFunction(()=>document.activeElement?.id==='draft');
     // Editor at top: editor and toolbar, in-progress tasks, then the rest; kept across a reload.
     const order = () => page.evaluate(()=>[...document.querySelectorAll('#checklist,#ordinary,#pinned,#composer')].map(n=>n.id).join());
     const atTop = settings.getByRole('checkbox',{name:'Editor at top',exact:true});
     assert.equal(await order(),'checklist,ordinary,pinned,composer');
     await open(); await atTop.check(); await save();
     assert.equal(await order(),'composer,checklist,pinned,ordinary');
-    await page.reload(); await composer.waitFor();
+    // Start-up focuses the editor last: Settings opened earlier would lose the focus to it.
+    await page.reload(); await page.waitForFunction(()=>document.activeElement?.id==='draft');
     assert.equal(await order(),'composer,checklist,pinned,ordinary','The position survives reload');
     await page.screenshot({path:join(root,'composer-top.png')});
     await open(); await atTop.uncheck(); await save();
