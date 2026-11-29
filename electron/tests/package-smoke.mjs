@@ -83,6 +83,7 @@ try {
   assert.equal(absent.status,1); assert.match(absent.stdout,/Install Node/);
   console.log(`Packaged workflow artifacts: ${root}`);
 } catch(error) {
-  run('import',['-window',app && windowId ? windowId : 'root',join(root,'failure.png')]);
+  // The whole screen when the window is gone.
+  if(!windowId || run('import',['-window',windowId,join(root,'failure.png')]).status!==0) run('import',['-window','root',join(root,'failure.png')]);
   console.error(stderr); console.error(`Package failure artifacts: ${root}`); throw error; }
 finally { app?.kill('SIGTERM'); wm?.kill('SIGTERM'); }
