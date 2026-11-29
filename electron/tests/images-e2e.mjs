@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
@@ -261,4 +262,4 @@ try {
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);
 } catch (error) { console.error(`Failure artifacts: ${root}`); throw error; }
-finally { await app?.close().catch(() => {}); wm?.kill('SIGTERM'); }
+finally { await closeApp(app); wm?.kill('SIGTERM'); }

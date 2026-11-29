@@ -7,6 +7,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
 import { setAutosave } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
@@ -350,7 +351,7 @@ try {
 } finally {
   // A failed case may leave a write held: closing waits for it.
   await app?.evaluate(() => { const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); } }).catch(()=>{});
-  await app?.close().catch(()=>{});
+  const closed = await closeApp(app);
   // A failure keeps its artifacts for inspection and CI upload.
-  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

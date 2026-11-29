@@ -6,6 +6,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
 import { setAutosave } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
@@ -192,7 +193,7 @@ try {
   console.error(`Fields e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
-  await app?.close().catch(()=>{});
+  const closed = await closeApp(app);
   // A failure keeps its artifacts for inspection and CI upload.
-  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }
