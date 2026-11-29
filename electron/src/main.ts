@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -438,7 +438,12 @@ async function boot() {
         const result = await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: join(state.exportFolder ?? app.getPath('documents'), exportFileName(note)), filters: [{ name: 'Markdown', extensions: ['md'] }], properties: ['showOverwriteConfirmation'] });
         if (result.canceled || !result.filePath) return null;
         // Images go to `<file name without .md>.assets` beside the file, which links them by relative path. A deleted image keeps
-        // its reference; one that cannot be read fails the export. An image file is never replaced: one already there is the same image.
+        // its reference; one that cannot be read fails the export. An image file is never replaced: one already there must be the same image.
+        // Written beside the target and renamed over it: a failed write leaves neither a partial file nor a damaged earlier export.
+        const publish = async (target: string, content: string | Buffer) => {
+          const temp = `${target}.${randomUUID()}.tmp`;
+          try { await writeFile(temp, content, { flag: 'wx' }); await rename(temp, target); } finally { await rm(temp, { force: true }); }
+        };
         const path = result.filePath, assets = `${path.replace(/\.md$/i, '')}.assets`, files = new Map<string, string>();
         try {
           for (const hash of new Set(imageHashes(note.text))) {
@@ -446,12 +451,12 @@ async function boot() {
             if (!image) continue;
             const name = exportImageName(hash, image.mime);
             await mkdir(assets, { recursive: true });
-            await writeFile(join(assets, name), image.bytes, { flag: 'wx' }).catch(async (error: NodeJS.ErrnoException) => {
-              if (error.code !== 'EEXIST' || !(await readFile(join(assets, name))).equals(image.bytes)) throw error.code === 'EEXIST' ? new Error(`${join(assets, name)} is another file`) : error;
-            });
+            const existing = await readFile(join(assets, name)).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+            if (existing && !existing.equals(image.bytes)) throw new Error(`${join(assets, name)} is another file`);
+            if (!existing) await publish(join(assets, name), image.bytes);
             files.set(hash, name);
           }
-          await writeFile(path, linkExportedImages(exportMarkdown(note), basename(assets), files));
+          await publish(path, linkExportedImages(exportMarkdown(note), basename(assets), files));
         } catch (error) { throw new Error(`Could not export the note: ${error instanceof Error ? error.message : 'the file cannot be written'}`); }
         return path;
       } finally { exporting = false; }
