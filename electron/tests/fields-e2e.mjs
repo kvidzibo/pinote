@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
 import { setAutosave } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -31,7 +32,7 @@ let task = note('agent','add','--text=Typed fields');
 task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ PRs:`${pulls[0]}\n${pulls[1]}`, Notes:'Free **text**' }));
 const notes = () => note('agent','get',String(task.id)).agent_notes;
 
-let app; const errors = [];
+let app, passed = false; const errors = [];
 try {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
@@ -131,8 +132,7 @@ try {
     await closed;
   }
   // The task editor: a list is one entry per row and saves as an array.
-  await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+  await selectTaskAction(page, task.id, 'Edit text…');
   const editor = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true});
   const allSaved = () => editor.getByText('All changes saved',{exact:true}).waitFor();
   const group = name => editor.getByRole('group',{name:`Agent field ${name}`,exact:true});
@@ -187,11 +187,12 @@ try {
   assert.equal(await preview.locator('.agent strong').textContent(),'text','Text fields stay Markdown');
   await preview.screenshot({path:join(root,'preview-chips.png')});
   assert.deepEqual(errors,[]);
-  console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed');
+  console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
 } catch (error) {
   console.error(`Fields e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
   await app?.close().catch(()=>{});
-  if (!process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  // A failure keeps its artifacts for inspection and CI upload.
+  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

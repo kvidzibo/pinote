@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-placeholder') ? '' : Array.from(node.querySelectorAll('.cm-line'), line => line.textContent).join('\n'));
 
@@ -133,11 +134,6 @@ const selectNativeMenu = async (opener, id) => {
 const untilInPage = async (page, check, arg, text) => {
   for(let i=0;i<200;i++) { if(await page.evaluate(check,arg)) return; await page.waitForTimeout(10); }
   assert.fail(text);
-};
-
-const selectTaskAction = async (page, id, label) => {
-  await page.getByRole('button',{name:`Actions for task ${id}`,exact:true}).click();
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:label,exact:true}).click();
 };
 
 try {

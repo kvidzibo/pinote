@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
 import { setAutosave } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -35,7 +36,7 @@ const paused = note('agent','add','--text=Paused task');
 const untouched = note('agent','add','--text=Untouched task'), untouchedDraft = {text:'Untouched task edited',revision:untouched.updated_at,fields:{Links:'First line\n\n    indented code'}};
 await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at},[untouched.id]:untouchedDraft}}));
 
-let app; const errors = [];
+let app, passed = false; const errors = [];
 try {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
@@ -210,8 +211,7 @@ try {
   await setAutosave(page,false);
   const edit = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}), text = edit.getByRole('textbox',{name:'Task text',exact:true});
   const openEditor = async () => {
-    await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
-    await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+    await selectTaskAction(page, task.id, 'Edit text…');
     await edit.waitFor();
   };
   await openEditor(); await text.fill('Text A'); await hold('edit');
@@ -331,7 +331,7 @@ try {
   assert.deepEqual([kept.text, kept.fields?.Links], ['Paused task edited', ['https://example.test/quit']], 'A paused editor keeps the typed entry in its draft');
   assert.equal(note('agent','get',String(paused.id)).text, 'Paused task', 'and writes nothing');
   assert.deepEqual(errors,[]);
-  console.log('Autosave e2e passed');
+  console.log('Autosave e2e passed'); passed = true;
 } catch (error) {
   console.error(`Autosave e2e failed; artifacts in ${root}`);
   throw error;
@@ -339,5 +339,6 @@ try {
   // A failed case may leave a write held: closing waits for it.
   await app?.evaluate(() => { const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); } }).catch(()=>{});
   await app?.close().catch(()=>{});
-  if (!process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+  // A failure keeps its artifacts for inspection and CI upload.
+  if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

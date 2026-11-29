@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.equal(process.platform, 'darwin', 'This smoke test needs macOS');
 assert.ok(process.env.CI, 'This test opens real windows; run it on a disposable session with CI=1');
@@ -46,8 +47,7 @@ try {
 
   // The native folder dialog is supplied directly.
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, work);
-  await page.getByRole('button', { name: `Actions for task ${seeded}`, exact: true }).click();
-  await page.getByRole('toolbar', { name: new RegExp(`^Actions for task ${seeded}:`) }).getByRole('button', { name: 'Start in Kitty…', exact: true }).click();
+  await selectTaskAction(page, seeded, 'Start in Kitty…');
   await until(() => readdirSync(records).length === 1, 'Start in Kitty did not start Pi');
   const [cwd, launch] = readFileSync(join(records, readdirSync(records)[0]), 'utf8').split('\n');
   const started = task(seeded);

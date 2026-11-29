@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -130,8 +131,7 @@ try {
   const closed = preview.waitForEvent('close'); await preview.keyboard.press('Escape').catch(() => {}); await closed;
 
   // Backspace deletes the whole image; undo restores it while the editor is open; closing prunes it.
-  await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+  await selectTaskAction(page, task.id, 'Edit text…');
   const dialog = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true});
   const editorImage = dialog.locator('.cm-image img');
   await until(() => editorImage.evaluate(image => image.complete && image.naturalWidth > 0).catch(() => false), 'The editor shows the image');
@@ -194,8 +194,7 @@ try {
 
   // Opening a missing image in the editor shows a placeholder without changing the saved reference.
   const missingText = call('snapshot',{view:'active'}).notes.find(n => n.id === missing).text;
-  await page.getByRole('button',{name:`Actions for task ${missing}`,exact:true}).click();
-  await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${missing}:`)}).getByRole('button',{name:'Edit text…',exact:true}).click();
+  await selectTaskAction(page, missing, 'Edit text…');
   const missingDialog = page.getByRole('dialog',{name:`Edit task ${missing}`,exact:true});
   await missingDialog.locator('.cm-image.image-missing').getByText('Image unavailable').waitFor();
   await page.waitForTimeout(1200);
