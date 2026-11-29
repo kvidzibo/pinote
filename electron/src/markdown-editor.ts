@@ -54,7 +54,7 @@ function sourceHeading(view: EditorView, backspace: boolean): boolean {
   let from = line.from, to = from, insert = '', cursor: number;
   if (heading) {
     const level = heading[2].length, end = heading[0].length;
-    if (backspace ? at !== end || level < 2 : at > end) return false;
+    if (backspace ? at !== end || level < 2 : at > end || (at > 0 && at < heading[1].length)) return false;
     if (!backspace && level === 6) return true;
     from += heading[1].length;
     if (!backspace) { insert = '#'; cursor = range.from + 1; }
