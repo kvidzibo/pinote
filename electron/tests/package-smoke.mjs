@@ -31,14 +31,15 @@ await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fie
 const run = (command,args,options={})=>spawnSync(command,args,{env,encoding:'utf8',timeout:10000,...options});
 const call = bridgeCaller(process.execPath,[backend],env);
 const wait = async condition => { const until=Date.now()+10000; while(!await condition()){assert.ok(Date.now()<until,'Packaged workflow timed out');await new Promise(r=>setTimeout(r,60));} };
-let wm, app; let stderr='';
+let wm, app, windowId; let stderr='';
+const statePath=join(env.XDG_DATA_HOME,'pinote/electron/state.json');
+const savedDraft=()=>readFile(statePath,'utf8').then(text=>JSON.parse(text).draft,()=>undefined);
 const socket=join(root,'i3.sock'); await writeFile(join(root,'i3.conf'),`font pango:monospace 9\nipc-socket ${socket}\n`);
 try {
   wm=spawn('i3',['-a','-c',join(root,'i3.conf')],{env,stdio:'ignore'});
   await wait(()=>run('i3-msg',['-s',socket,'-t','get_tree']).status===0); env.I3SOCK=socket;
   call('add',{text:'Packaged Pinote keeps CLI available',tag:null});
   app=spawn(binary,[],{env,cwd:root,stdio:['ignore','ignore','pipe']}); app.stderr.on('data',b=>stderr+=b);
-  let windowId;
   await wait(()=>{ const p=run('xdotool',['search','--all','--pid',String(app.pid),'--name','^Pinote$']); windowId=p.stdout.trim().split('\n')[0]; return p.status===0&&!!windowId; });
   await new Promise(r=>setTimeout(r,650));
   await access(join(packaged,'resources/pinote-backend/service/watchers/github-pr.mjs'),constants.X_OK);
@@ -55,17 +56,21 @@ try {
   assert.equal(run('xdotool',['type','--clearmodifiers','Packaged workflow task']).status,0);
   assert.equal(run('xdotool',['key','Return']).status,0);
   await wait(()=>call('snapshot',{view:'active'}).notes.some(n=>n.text==='Packaged workflow task'));
+  // The draft was saved before the add was sent: an empty one is the composer cleared once the add returned.
+  await wait(async()=>await savedDraft()==='');
   if(run('which',['import']).status===0) { const capture=run('import',['-window',windowId,join(root,'packaged.png')]); assert.equal(capture.status,0,capture.stderr); }
-  await new Promise(r=>setTimeout(r,350));
-  run('xdotool',['windowfocus',windowId]);
+  // Click into the composer again, as for the first task: the window has grown since, and focus may have moved.
+  const grown=find(JSON.parse(run('i3-msg',['-s',socket,'-t','get_tree']).stdout)); assert.ok(grown);
+  assert.equal(run('xdotool',['windowfocus',windowId]).status,0);
+  assert.equal(run('xdotool',['mousemove','--window',windowId,'80',String(grown.rect.height-55),'click','1']).status,0);
   assert.equal(run('xdotool',['type','--clearmodifiers','Packaged unfinished draft']).status,0);
-  await new Promise(r=>setTimeout(r,200));
+  // Its autosave shows the composer took the text; closing must keep it.
+  await wait(async()=>await savedDraft()==='Packaged unfinished draft');
   const stopped=new Promise(r=>app.once('close',r));
   run('xdotool',['key','Escape']); await stopped; app=undefined;
   const logs=join(env.XDG_STATE_HOME,'pinote/electron'), log=await readFile(join(logs,(await readdir(logs))[0],'app.log'),'utf8');
   assert.match(log,/Pinote field watchers started/); assert.match(log,/Pinote field watchers stopped/); assert.doesNotMatch(log,/failed|did not/);
-  const statePath=join(env.XDG_DATA_HOME,'pinote/electron/state.json');
-  assert.equal(JSON.parse(await readFile(statePath,'utf8')).draft,'Packaged unfinished draft');
+  assert.equal(await savedDraft(),'Packaged unfinished draft');
   // Corrupt drafts must remain intact even if the read-only window is opened and closed.
   await writeFile(statePath,'unreadable draft JSON');
   app=spawn(binary,[],{env,cwd:root,stdio:['ignore','ignore','pipe']}); app.stderr.on('data',b=>stderr+=b);
@@ -77,5 +82,7 @@ try {
   const absent=spawnSync(binary,[],{env:{...env,PINOTE_NODE:join(root,'missing')},cwd:root,encoding:'utf8',timeout:10000});
   assert.equal(absent.status,1); assert.match(absent.stdout,/Install Node/);
   console.log(`Packaged workflow artifacts: ${root}`);
-} catch(error) { console.error(stderr); console.error(`Package failure artifacts: ${root}`); throw error; }
+} catch(error) {
+  if(app && windowId) run('import',['-window',windowId,join(root,'failure.png')]);
+  console.error(stderr); console.error(`Package failure artifacts: ${root}`); throw error; }
 finally { app?.kill('SIGTERM'); wm?.kill('SIGTERM'); }

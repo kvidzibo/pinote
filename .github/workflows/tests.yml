@@ -140,6 +140,18 @@ jobs:
         run: >-
           xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session --
           npm --prefix electron run test:package
+      # A failed smoke test keeps its temporary directory: screenshots, app logs and state.
+      - if: failure() && matrix.screen == '1280x900x24'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: electron-package-smoke
+          path: |
+            /tmp/pinote-electron-package-*/
+            !/tmp/pinote-electron-package-*/bin/
+            !/tmp/pinote-electron-package-*/cache/
+            !/tmp/pinote-electron-package-*/runtime/
+            !/tmp/pinote-electron-package-*/i3.sock
+          if-no-files-found: ignore
 
   # Basic macOS checks on a disposable runner session: backend unit tests, the
   # Electron workflow and Start in Kitty. Platform-neutral Pi unit tests run only on Linux. Hosted runners
