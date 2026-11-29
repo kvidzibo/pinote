@@ -126,12 +126,14 @@ The cog beside it opens **Settings** in the window, with one tab per section:
 - **Tab** indents a `-` bullet by two spaces. **Backspace** at the start of its
   text removes one level, then the bullet prefix. **Shift+Tab**, or Tab on a
   non-bullet line, moves focus.
-- **#** typed at the start of a line, or before its `-` bullet at any indent,
-  turns the line into a heading and removes the bullet. The heading takes the
-  level of the nearest heading above, or `##` without one. **#** typed in a
-  heading's marker adds a level, up to `######`; **Backspace** after the marker
-  removes a level, then the `## ` marker. The first line is the title and keeps
-  ordinary typing, as do fenced code and text that already starts with `#`.
+- **#** typed at the start of a line, before its `-` bullet at any indent, or
+  anywhere in an empty bullet turns the line into a heading and removes the
+  bullet. The heading takes the level of the nearest heading above, or `##`
+  without one. **#** typed in a heading's marker adds a level, up to `######`;
+  **Backspace** after the marker removes a level, then the `## ` marker. **-**
+  typed in a heading without text turns it into a `- ` bullet. The first line
+  is the title and keeps ordinary typing, as do fenced code and text that
+  already starts with `#`.
 - **Settings → Editor → Start as Markdown** (default off) starts new drafts
   with `# `. **Editor at top** (default off) shows the new-task editor and toolbar
   above the tasks, with in-progress tasks directly below them, and the window keeps

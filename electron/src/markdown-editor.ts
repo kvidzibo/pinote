@@ -63,7 +63,9 @@ function sourceHeading(view: EditorView, backspace: boolean): boolean {
   } else {
     const bullet = /^([ \t]*)(?:-(?:[ \t]+|$))?/.exec(line.text)!;
     // Text that already starts with `#` is typed as it is.
-    if (backspace || (bullet[0].length > bullet[1].length ? at > bullet[1].length : at > 0) || line.text[bullet[1].length] === '#') return false;
+    // An empty bullet converts wherever the caret is; a bullet with text only before its marker.
+    const limit = bullet[0].length === bullet[1].length ? 0 : bullet[0].length === line.length ? line.length : bullet[1].length;
+    if (backspace || at > limit || line.text[bullet[1].length] === '#') return false;
     let level = 2;
     for (let n = line.number - 1; n > 0; n--) {
       const above = state.doc.line(n), found = HEADING.exec(above.text)?.[2].length ?? 0;
@@ -75,6 +77,20 @@ function sourceHeading(view: EditorView, backspace: boolean): boolean {
     changes: { from, to, insert }, selection: EditorSelection.cursor(cursor),
     scrollIntoView: true, userEvent: backspace ? 'delete.backward' : 'input.type',
     annotations: isolateHistory.of('full'),
+  });
+  return true;
+}
+
+/** `-` typed in a heading without text makes the line a bullet. */
+function sourceHeadingBullet(view: EditorView): boolean {
+  if (view.composing || view.state.readOnly) return false;
+  const { state } = view, range = state.selection.main;
+  if (!range.empty || state.selection.ranges.length !== 1) return false;
+  const line = state.doc.lineAt(range.from);
+  if (line.number === 1 || HEADING.exec(line.text)?.[0].length !== line.length || inFencedCode(state, line.to)) return false;
+  view.dispatch({
+    changes: { from: line.from, to: line.to, insert: '- ' }, selection: EditorSelection.cursor(line.from + 2),
+    scrollIntoView: true, userEvent: 'input.type', annotations: isolateHistory.of('full'),
   });
   return true;
 }
@@ -212,7 +228,8 @@ export class MarkdownEditor {
           return paste(view, event.dataTransfer, event);
         },
       }),
-      EditorView.inputHandler.of((view, from, to, text) => text === '#' && from === to && from === view.state.selection.main.from && sourceHeading(view, false)),
+      EditorView.inputHandler.of((view, from, to, text) => from === to && from === view.state.selection.main.from
+        && (text === '#' ? sourceHeading(view, false) : text === '-' && sourceHeadingBullet(view))),
       EditorView.lineWrapping,
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name=style-nonce]')?.content ?? ''),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'false', tabindex: '0' }),
