@@ -290,9 +290,11 @@ try {
 
   // Without Autosave, closing a recovered draft left alone keeps it as it was.
   const openTask = async (id, through = false) => {
-    const press = target => through ? target.dispatchEvent('click') : target.click();
-    await press(page.getByRole('button',{name:`Actions for task ${id}`,exact:true}));
-    await press(page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}));
+    if (!through) await selectTaskAction(page, id, 'Edit text…');
+    else {
+      await page.getByRole('button',{name:`Actions for task ${id}`,exact:true}).dispatchEvent('click');
+      await page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${id}:`)}).getByRole('button',{name:'Edit text…',exact:true}).dispatchEvent('click');
+    }
     await page.getByRole('dialog',{name:`Edit task ${id}`,exact:true}).waitFor();
   };
   await openTask(untouched.id);

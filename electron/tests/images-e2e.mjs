@@ -236,8 +236,7 @@ try {
   await writeFile(join(exports,`${stem}.md`), 'old'); await chmod(join(exports,`${stem}.md`), 0o600);
   const exportedImage = join(exports,`${stem}.assets`,`${image.hash.slice(0,16)}.webp`);
   await utimes(exportedImage, 1e9, 1e9); const kept = await stat(exportedImage);
-  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
-  await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).click();
+  await selectTaskAction(page, note.id, 'Export to Markdown…');
   await until(async () => (await read(join(exports,`${stem}.md`))).startsWith(front), 'The task is exported again');
   assert.equal((await stat(join(exports,`${stem}.md`))).mode & 0o777, 0o600);
   assert.deepEqual([await readdir(exports), await readdir(join(exports,`${stem}.assets`))], [[`${stem}.assets`,`${stem}.md`], [`${image.hash.slice(0,16)}.webp`]]);
@@ -246,8 +245,7 @@ try {
   // The editor exports what it shows, before it is saved, to the file picked in the dialog.
   await setAutosave(page,false);
   await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, join(exports,'draft (1).md'));
-  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
-  await noteBar.getByRole('button',{name:'Edit text…',exact:true}).click();
+  await selectTaskAction(page, note.id, 'Edit text…');
   const noteDialog = page.getByRole('dialog',{name:`Edit task ${note.id}`,exact:true});
   await noteDialog.getByRole('textbox',{name:'Task text',exact:true}).click(); await page.keyboard.press('Control+Home'); await page.keyboard.type('Draft: ');
   await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).hover();
