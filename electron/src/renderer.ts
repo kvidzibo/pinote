@@ -53,6 +53,14 @@ let draftVersion = 0;
 const editFlushers = new Set<() => Promise<void>>();
 const closedEdits = new Map<number, Promise<void>>();
 let editEpoch = 0;
+// Top: editor and toolbar, in-progress tasks, then the rest. The window then keeps its top edge when its height changes.
+function placeComposer(): void {
+  const top = state.composerAtTop === true, app = $('app');
+  if (app.classList.contains('composer-top') === top) return;
+  app.classList.toggle('composer-top', top);
+  if (top) { checklist.before($('composer')); checklist.prepend(pinned); } else { checklist.after($('composer')); checklist.append(pinned); }
+  restoreScroll();
+}
 function restoreScroll(): void {
   ordinary.scrollTop = state.scroll?.ordinary ?? 0;
   pinned.scrollTop = state.scroll?.pinned ?? 0;
@@ -516,11 +524,12 @@ function configureComposer(modal: Pane): void {
     const input = el('input'); input.type = 'checkbox'; input.checked = checked; input.disabled = readonly;
     const label = el('label', undefined, 'setting-toggle'); label.append(input, el('span', text)); return { input, label };
   };
-  const markdown = checkbox('Start as Markdown', state.composerStartAsMarkdown === true), automatic = checkbox('Autosave', autosave()), toggle = markdown.input;
+  const markdown = checkbox('Start as Markdown', state.composerStartAsMarkdown === true), automatic = checkbox('Autosave', autosave()), atTop = checkbox('Editor at top', state.composerAtTop === true), toggle = markdown.input;
   modal.panel.append(markdown.label, el('p', 'Start new drafts with # and heading formatting. Off keeps the current plain-text start. Existing text is kept.'),
+    atTop.label, el('p', 'Show the new task editor and toolbar above the tasks, with in-progress tasks right below. Off keeps them at the bottom.'),
     automatic.label, el('p', 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.'));
-  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || automatic.input.checked !== autosave());
-  for (const input of [toggle, automatic.input]) input.addEventListener('change', () => { mark(); modal.edited(true); });
+  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.input.checked !== (state.composerAtTop === true) || automatic.input.checked !== autosave());
+  for (const input of [toggle, atTop.input, automatic.input]) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // A changed start is ready to type into once the page closes.
   let saving = false, applied = false;
   modal.close = () => { if (applied && !closing && !layers.length) composerEditor.view.focus(); };
@@ -528,18 +537,19 @@ function configureComposer(modal: Pane): void {
     if (readonly || stopped() || saving || !stateLoaded) return;
     // With Autosave the checkboxes stay enabled: a change made meanwhile is saved next.
     const quiet = autosave();
-    saving = true; save.disabled = true; if (!quiet) toggle.disabled = automatic.input.disabled = true; modal.busy(true);
-    const previous = [state.composerStartAsMarkdown, state.autosave] as const;
+    saving = true; save.disabled = true; if (!quiet) toggle.disabled = atTop.input.disabled = automatic.input.disabled = true; modal.busy(true);
+    const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop] as const;
     // Only a changed value is written.
     if (toggle.checked !== (previous[0] === true)) state.composerStartAsMarkdown = toggle.checked;
+    if (atTop.input.checked !== (previous[2] === true)) state.composerAtTop = atTop.input.checked;
     if (automatic.input.checked !== autosave()) state.autosave = automatic.input.checked ? undefined : false;
     try {
       await persist();
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      applied = true; mark(); modal.saved();
-    } catch (error) { [state.composerStartAsMarkdown, state.autosave] = previous; throw error; }
+      placeComposer(); applied = true; mark(); modal.saved();
+    } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop] = previous; throw error; }
     finally {
-      saving = false; save.disabled = toggle.disabled = automatic.input.disabled = readonly; modal.busy(false);
+      saving = false; save.disabled = toggle.disabled = atTop.input.disabled = automatic.input.disabled = readonly; modal.busy(false);
       // Open editors and the other tabs follow Autosave at once.
       if (previous[1] !== state.autosave) for (const open of layers) if (open.kind === 'edit' || open.kind === 'settings') open.update?.();
     }
@@ -2557,7 +2567,7 @@ async function init(): Promise<void> {
   composerEditor.readOnly = true;
   try { state = await api.loadState(); stateLoaded = true; if (state.warning) { readonly = true; report(`Read-only draft recovery: ${state.warning}`); } }
   catch (e) { readonly = true; report(`Read-only: local drafts could not be loaded: ${message(e)}. Existing state will not be overwritten.`); }
-  creationTag = state.creationTag ?? null; collapsed = state.collapsed ?? false; checklist.hidden = collapsed;
+  creationTag = state.creationTag ?? null; collapsed = state.collapsed ?? false; checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;

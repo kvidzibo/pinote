@@ -57,6 +57,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), creationTag: 'Work', collapsed: true, scroll: { ordinary: 42, pinned: 0 } }));
   assert.ok(validState({ ...initialState(), creationTag: null, collapsed: false }));
   for (const composerStartAsMarkdown of [false, true]) assert.ok(validState({ ...initialState(), composerStartAsMarkdown }));
+  for (const composerAtTop of [false, true]) assert.ok(validState({ ...initialState(), composerAtTop }));
   for (const autosave of [false, true]) assert.ok(validState({ ...initialState(), autosave }));
   assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}' }));
   for (const kittyStartPrompt of ['', 'Check scope\n\tthen wait 🌱', '🌱'.repeat(4000)]) assert.ok(validState({ ...initialState(), kittyStartPrompt }));
@@ -64,7 +65,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), settingsTab: 'window' }));
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const extra of [
-    ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })),
+    ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
     ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })),
     ...[1, null, '\x1b[31m', '\u202e', '\u200f', '\ud800', '🌱'.repeat(4001)].map(kittyStartPrompt => ({ kittyStartPrompt })), { creationTag: '' }, { creationTag: 1 }, { creationTag: 'x'.repeat(257) }, { collapsed: 'yes' },
     { scroll: null }, { scroll: { ordinary: 0 } }, { scroll: { ordinary: -1, pinned: 0 } },

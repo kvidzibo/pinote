@@ -6,7 +6,7 @@ editing, tags, progress, scheduled reminders, and archived tasks.
 
 ![Pinote Electron checklist: rows begin with Start, or an amber Complete checkmark for the two in-progress tasks, followed by tag, task title, Preview and Actions buttons; in-progress tasks sit above the add-task input and the tag, filter, collapse, move, menu and settings toolbar.](docs/images/electron-checklist.png)
 
-*In-progress tasks sit above the composer; the blue dot on an eye marks an unread
+*In-progress tasks sit above the composer (or below it with **Editor at top**); the blue dot on an eye marks an unread
 agent update.*
 
 <details>

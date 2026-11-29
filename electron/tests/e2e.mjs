@@ -864,6 +864,17 @@ try {
     await page.reload(); await composer.waitFor();
     assert.equal((await page.evaluate(()=>window.pinote.loadState())).composerStartAsMarkdown,false);
     assert.equal(await sourceValue(composer),'');
+    // Editor at top: editor and toolbar, in-progress tasks, then the rest; kept across a reload.
+    const order = () => page.evaluate(()=>[...document.querySelectorAll('#checklist,#ordinary,#pinned,#composer')].map(n=>n.id).join());
+    const atTop = settings.getByRole('checkbox',{name:'Editor at top',exact:true});
+    assert.equal(await order(),'checklist,ordinary,pinned,composer');
+    await open(); await atTop.check(); await save();
+    assert.equal(await order(),'composer,checklist,pinned,ordinary');
+    await page.reload(); await composer.waitFor();
+    assert.equal(await order(),'composer,checklist,pinned,ordinary','The position survives reload');
+    await page.screenshot({path:join(root,'composer-top.png')});
+    await open(); await atTop.uncheck(); await save();
+    assert.equal(await order(),'checklist,ordinary,pinned,composer');
     await composer.fill('Current plain behavior'); await composer.press('Shift+Enter');
     assert.equal(await sourceValue(composer),'# Current plain behavior\n- ','Off preserves the existing first-newline behavior');
     await composer.fill(''); await waitSavedDraft('');

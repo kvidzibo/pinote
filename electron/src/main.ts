@@ -286,7 +286,7 @@ async function boot() {
     if (!window) return;
     const current = window.getBounds(); changingSize = true;
     // Clamp against the height actually shown, which a first content fit may have changed.
-    window.setBounds({ x, y: Math.max(area.y, keepTop === undefined ? bottom - current.height : Math.min(keepTop, area.y + area.height - current.height)), width: current.width, height: current.height });
+    window.setBounds({ x, y: Math.max(area.y, keepTop === undefined && !state.composerAtTop ? bottom - current.height : Math.min(keepTop ?? y, area.y + area.height - current.height)), width: current.width, height: current.height });
     setTimeout(() => { changingSize = false; geometryReady = true; }, 150);
   }, 100));
   window.on('resize', () => {
@@ -430,9 +430,9 @@ async function boot() {
       const least = minimum ?? 0;
       if (!valid(content) || !valid(least)) throw new Error('Invalid height');
       const height = Math.max(content, least); contentHeight = height > content ? Math.max(MIN_WINDOW.height, Math.round(content)) : undefined;
-      const top = fixedTop; fixedTop = undefined; if (!manualSize && !collapsed && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,true,top);
+      const top = fixedTop; fixedTop = undefined; if (!manualSize && !collapsed && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
     },
-    collapse: (_event, value: unknown) => { if (typeof value !== 'boolean') throw new Error('Invalid collapse'); if (value === collapsed) return; fixedTop = undefined; if (value && window) { const [width,height] = window.getSize(); fullSize = {width,height}; } collapsed = value; resize(fullSize.width,value ? 132 : fullSize.height); },
+    collapse: (_event, value: unknown) => { if (typeof value !== 'boolean') throw new Error('Invalid collapse'); if (value === collapsed) return; fixedTop = undefined; if (value && window) { const [width,height] = window.getSize(); fullSize = {width,height}; } collapsed = value; resize(fullSize.width,value ? 132 : fullSize.height,!state.composerAtTop); },
     'cancel-close': () => { if (!exiting) closing = false; },
     'finish-close': async () => {
       if (!closing) throw new Error('Close was not requested.');
