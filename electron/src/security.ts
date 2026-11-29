@@ -72,20 +72,22 @@ function validTaskActionPreferences(value: unknown, ids: readonly string[], lega
   const uniqueList = (v: unknown, allowed: readonly string[]): v is string[] => Array.isArray(v) && v.length <= allowed.length &&
     [...v].every((entry, index) => Object.hasOwn(v, index) && typeof entry === 'string' && allowed.includes(entry)) && new Set(v).size === v.length;
   if (!record(value) || Object.keys(value).length !== 3 || !['order','hidden',legacy ? 'primary' : 'row'].every(k => Object.hasOwn(value, k))) return false;
-  if (!uniqueList(value.order, ids) || value.order.length !== ids.length || !uniqueList(value.hidden, ids)) return false;
+  // An order saved before Export existed lacks only it.
+  const order = value.order;
+  if (!uniqueList(order, ids) || !ids.every(id => id === 'export' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   return legacy ? action(value.primary) : uniqueList(value.row, [...ids, 'task-tag', 'task-text', 'actions']) &&
     value.row.includes('task-tag') && value.row.includes('task-text');
 }
 function validTaskActions(value: unknown): boolean {
   if (!record(value)) return false;
-  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview'), true);
+  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
   return Object.keys(value).length === TASK_ACTION_STATES.length && TASK_ACTION_STATES.every(state =>
-    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview'), legacy));
+    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export'), legacy));
 }
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','settingsTab','templates'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates'].includes(k))) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   if (Object.hasOwn(value, 'collapsed') && typeof value.collapsed !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerStartAsMarkdown') && typeof value.composerStartAsMarkdown !== 'boolean') return false;
@@ -94,6 +96,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'kittyTabTitle') && (typeof value.kittyTabTitle !== 'string' || !validKittyTabTitle(value.kittyTabTitle))) return false;
   if (Object.hasOwn(value, 'kittyStartPrompt') && (typeof value.kittyStartPrompt !== 'string' || !validKittyStartPrompt(value.kittyStartPrompt))) return false;
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;
+  if (Object.hasOwn(value, 'exportFolder') && (typeof value.exportFolder !== 'string' || !validTagBaseFolder(value.exportFolder))) return false;
   if (Object.hasOwn(value, 'settingsTab') && !(SETTINGS_TABS as readonly unknown[]).includes(value.settingsTab)) return false;
   const templates = value.templates;
   if (Object.hasOwn(value, 'templates') && (!Array.isArray(templates) || templates.length > TEMPLATE_LIMITS.count ||

@@ -106,10 +106,11 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   changes that are not saved. Tabs save one after another, also a save asked
   for with **Ctrl+S** or a Save button, so tabs sharing `pi-note.json` never
   refuse each other's save as stale.
-- **Data** is read-only: where `notes.db`, `pi-note.json` and the backend's
-  `app.log` are and their sizes, task counts by state, stored images and history
-  events. Icons copy the database path or show a file in its folder; reopen
-  Settings to refresh.
+- **Data** sets the **Export** folder (see [Export](#export)), saved when chosen
+  or cleared. The rest is read-only: where `notes.db`, `pi-note.json` and the
+  backend's `app.log` are and their sizes, task counts by state, stored images
+  and history events. Icons copy the database path or show a file in its folder;
+  reopen Settings to refresh.
 
 ### Composer and editor
 
@@ -200,11 +201,26 @@ once and shown on its own line; the text keeps a short
   **System viewer** (a temporary copy, removed when Pinote quits). A click or
   **Escape** closes Pinote's own views. Pictures inside links open the link.
 
+### Export
+
+**Export to Markdown…** in a task's actions saves that task as a Markdown file;
+the same button in the task editor exports the text as edited, saved or not.
+
+- The save dialog starts in **Settings → Data → Export** folder, or your
+  Documents folder when none is set, and suggests `<id>-<first line>.md`.
+- The file holds YAML front matter (`id`, `tag` unless untagged, `state`,
+  `created`, `updated`), then the task text. Agent fields are not exported.
+- Pictures are written to a `<file name>.assets` folder beside the file and
+  linked by relative path. A picture that was deleted keeps its
+  `pinote:sha256-…` reference.
+- Export works in a read-only window too. An action order saved by an earlier
+  version gets **Export** after **Copy**.
+
 ### Task actions
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar: **Start/Reset**, **Complete**, archive,
-  **Start in Kitty…**, **Copy**, **Edit**, **Reminder**, and **Tag**. Navigate
+  **Start in Kitty…**, **Copy**, **Export**, **Edit**, **Reminder**, and **Tag**. Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with **Close**, **Escape**, **Tab** or a click outside.
 - Right-click a row action (other than Preview): on an unstarted task it marks
@@ -317,7 +333,7 @@ external changes and refuses stale saves.
 
 Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
-settings, the tag base folder, the last Settings tab, agent read cursors, and
+settings, the tag base folder, the export folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.
 
 **Settings → Window** can instead start Pinote at a fixed position and/or size (at

@@ -63,11 +63,12 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}' }));
   for (const kittyStartPrompt of ['', 'Check scope\n\tthen wait 🌱', '🌱'.repeat(4000)]) assert.ok(validState({ ...initialState(), kittyStartPrompt }));
   assert.ok(validState({ ...initialState(), tagBaseFolder: '/home/me/projects' }));
+  assert.ok(validState({ ...initialState(), exportFolder: '/home/me/notes' }));
   assert.ok(validState({ ...initialState(), settingsTab: 'window' }));
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const extra of [
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
-    ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })),
+    ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })), ...[1, null, 'relative', '/a\nb'].map(exportFolder => ({ exportFolder })),
     ...[1, null, '\x1b[31m', '\u202e', '\u200f', '\ud800', '🌱'.repeat(4001)].map(kittyStartPrompt => ({ kittyStartPrompt })), { creationTag: '' }, { creationTag: 1 }, { creationTag: 'x'.repeat(257) }, { collapsed: 'yes' },
     { scroll: null }, { scroll: { ordinary: 0 } }, { scroll: { ordinary: -1, pinned: 0 } },
     { scroll: { ordinary: Infinity, pinned: 0 } }, { scroll: { ordinary: 0, pinned: 0, extra: 1 } },
@@ -107,7 +108,9 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
   }
 });
 
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview');
+// Formats saved before Preview and Export existed, and where Export joins a migrated order.
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export');
+const withExport = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'export'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -152,8 +155,11 @@ test('task action preferences accept exact old and new formats and reject malfor
         { ...preferences, primary: 'unknown' }, { ...preferences, primary: null },
         { ...preferences, primary: 'preview' }, { ...preferences, row: ['task-tag', 'task-text'] },
         { ...preferences, order: [...preferences.order, 'preview'] }, { ...preferences, hidden: ['preview'] },
+        { ...preferences, order: [...preferences.order, 'export'] }, { ...preferences, hidden: ['export'] },
       ] : [{ ...preferences, primary: 'start' }]),
     ]) assert.ok(!check(value), `${key}: ${JSON.stringify(value)}`);
+    // An order saved before Export existed stays readable.
+    if (!('primary' in preferences)) assert.ok(check({ ...preferences, order: preferences.order.filter(id => id !== 'export') }));
     if (key !== 'marked') {
       assert.ok(!check({ ...preferences, order: [...preferences.order.slice(1), 'unmark'] }));
       assert.ok(!check({ ...preferences, hidden: ['unmark'] }));
@@ -186,11 +192,11 @@ test('task row validation requires unique tag and text and allows optional reord
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','start','done','archive','edit','schedule','tag','preview']);
+  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','export','start','done','archive','edit','schedule','tag','preview']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
-    const ids = [...legacyIds, ...(state === 'marked' ? ['unmark'] : []), 'preview'];
+    const ids = withExport([...legacyIds, ...(state === 'marked' ? ['unmark'] : []), 'preview']);
     assert.deepEqual(taskActionIds(state), ids);
     assert.notStrictEqual(taskActionIds(state), taskActionIds(state));
     assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'active' ? 'start' : state === 'in_progress' ? 'done' : 'unmark', 'task-tag', 'task-text', 'preview', 'actions'] });
@@ -200,7 +206,7 @@ test('task action defaults and normalization migrate both legacy formats without
     const legacy: LegacyTaskActionSettings = { ...legacyShared(), primary };
     const migrated = normalizeTaskActions(legacy);
     for (const state of TASK_ACTION_STATES) {
-      assert.deepEqual(migrated[state].order, [...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']);
+      assert.deepEqual(migrated[state].order, withExport([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
       assert.deepEqual(migrated[state].hidden, legacy.hidden);
       assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'preview', 'actions']);
     }
@@ -209,7 +215,7 @@ test('task action defaults and normalization migrate both legacy formats without
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
-    assert.deepEqual(migrated[state], { order: [...old[state].order, 'preview'], hidden: old[state].hidden, row: [old[state].primary, 'task-tag', 'task-text', 'preview', 'actions'] });
+    assert.deepEqual(migrated[state], { order: withExport([...old[state].order, 'preview']), hidden: old[state].hidden, row: [old[state].primary, 'task-tag', 'task-text', 'preview', 'actions'] });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
   old.in_progress.primary = 'start';
@@ -220,6 +226,9 @@ test('task action defaults and normalization migrate both legacy formats without
   defaults.in_progress.hidden.push('copy');
   defaults.marked.row = ['task-text', 'edit', 'task-tag'];
   assert.deepEqual(normalizeTaskActions(defaults), defaults);
+  const before = defaultTaskActions();
+  for (const state of TASK_ACTION_STATES) before[state].order = before[state].order.filter(id => id !== 'export').reverse();
+  for (const state of TASK_ACTION_STATES) assert.deepEqual(normalizeTaskActions(before)[state].order, withExport(before[state].order));
   for (const input of [undefined, legacyShared(), old, defaults]) {
     const serialized = JSON.stringify(input);
     const result = normalizeTaskActions(input);

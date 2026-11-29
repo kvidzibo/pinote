@@ -3,10 +3,11 @@ import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Backend } from './backend.ts';
 import { imageHashes } from './image-refs.ts';
+import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
 import { backendCommand } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
@@ -27,7 +28,7 @@ let state = initialState();
 // The last state.json content known to be on disk: its drafts keep their images until a newer save succeeds.
 let durableState = state;
 let dataDir = ''; let logFile = ''; let readonly = false;
-let uncertain = false; let closing = false; let exiting = false;
+let uncertain = false; let closing = false; let exiting = false; let exporting = false;
 let watchers: Promise<{ close(): Promise<void> } | undefined> | undefined;
 let watchersStop: Promise<void> | undefined; let watchersStopped = false;
 // Folders picked in this session or saved as the tag base folder; only these can become it.
@@ -425,6 +426,28 @@ async function boot() {
       shell.showItemInFolder(dataPaths[which as DataFile]);
     },
     copy: (_event, text: unknown) => { if (typeof text !== 'string' || text.length > 1024*1024) throw new Error('Invalid clipboard text'); clipboard.writeText(text); },
+    // The save dialog starts in the default export folder; the user confirms the file, and replacing one, there.
+    'export-note': async (_event, note: unknown) => {
+      if (!validExportNote(note)) throw new Error('Invalid note');
+      if (closing || exporting) return null;
+      exporting = true;
+      try {
+        const result = await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: join(state.exportFolder ?? app.getPath('documents'), exportFileName(note)), filters: [{ name: 'Markdown', extensions: ['md'] }] });
+        if (result.canceled || !result.filePath) return null;
+        // Images go to `<file name without .md>.assets` beside the file, which links them by relative path.
+        const path = result.filePath, assets = `${path.replace(/\.md$/i, '')}.assets`, files = new Map<string, string>();
+        try {
+          for (const hash of new Set(imageHashes(note.text))) {
+            const image = await loadImage(hash).catch(() => null);
+            if (!image) continue;
+            const name = exportImageName(hash, image.mime);
+            await mkdir(assets, { recursive: true }); await writeFile(join(assets, name), image.bytes); files.set(hash, name);
+          }
+          await writeFile(path, linkExportedImages(exportMarkdown(note), basename(assets), files));
+        } catch (error) { throw new Error(`Could not export the note: ${error instanceof Error ? error.message : 'the file cannot be written'}`); }
+        return path;
+      } finally { exporting = false; }
+    },
     'open-link': async (_event, url: unknown) => { if (!safeLink(url)) throw new Error('Unsupported link'); await shell.openExternal(url); },
     fit: (_event, content: unknown, minimum: unknown) => {
       const valid = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100000;

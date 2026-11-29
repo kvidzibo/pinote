@@ -1,4 +1,5 @@
 import type { FieldType, FieldValue } from '../../pi/field-values.ts';
+import type { ExportNote } from './export.ts';
 export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -41,14 +42,14 @@ export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
-export const TASK_ACTION_IDS = ['kitty','copy','start','done','archive','edit','schedule','tag','preview'] as const;
+export const TASK_ACTION_IDS = ['kitty','copy','export','start','done','archive','edit','schedule','tag','preview'] as const;
 export type TaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 export type TaskRowElementId = TaskActionId | 'task-tag' | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[] };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<TaskActionId, 'preview'>;
+export type LegacyTaskActionId = Exclude<TaskActionId, 'preview' | 'export'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -59,19 +60,26 @@ export const defaultTaskActions = (): TaskActionSettings => ({
   in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow('done') },
   marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow('unmark') },
 });
+// An order saved before Export existed gets it after Copy.
+const withExport = (order: TaskActionId[]): TaskActionId[] => {
+  const at = order.indexOf('copy') + 1;
+  return order.includes('export') ? order : [...order.slice(0, at), 'export', ...order.slice(at)];
+};
 export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings): TaskActionSettings {
   if (!value) return defaultTaskActions();
-  if ('order' in value) return {
+  const all = (settings: TaskActionSettings): TaskActionSettings => ({ active: { ...settings.active, order: withExport(settings.active.order) },
+    in_progress: { ...settings.in_progress, order: withExport(settings.in_progress.order) }, marked: { ...settings.marked, order: withExport(settings.marked.order) } });
+  if ('order' in value) return all({
     active: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary) },
     in_progress: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary === 'start' ? 'done' : value.primary) },
     marked: { order: [...value.order, 'unmark', 'preview'], hidden: [...value.hidden], row: defaultTaskRow('unmark') },
-  };
+  });
   const clone = (preferences: TaskActionPreferences | LegacyTaskActionPreferences): TaskActionPreferences => ({
     order: 'row' in preferences ? [...preferences.order] : [...preferences.order, 'preview'],
     hidden: [...preferences.hidden],
     row: 'row' in preferences ? [...preferences.row] : defaultTaskRow(preferences.primary),
   });
-  return { active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) };
+  return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
@@ -79,7 +87,7 @@ export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;
-  creationTag?: string | null; collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  creationTag?: string | null; collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 };
@@ -186,7 +194,10 @@ export type PinoteApi = BackendApi & {
   kittySettings(): Promise<KittySettings>; saveKittySettings(oneTaskPerTab: boolean, onTaskComplete: TaskCompletionAction, raw: string | null): Promise<string>;
   windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView): Promise<void>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
-  chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>; openLink(url: string): Promise<void>;
+  chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;
+  /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
+  exportNote(note: ExportNote): Promise<string | null>;
+  openLink(url: string): Promise<void>;
   /** Opens a stored image; true means this window should show it itself. */
   viewImage(hash: string): Promise<boolean>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
