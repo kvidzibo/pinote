@@ -53,7 +53,8 @@ note export --all        # Active and done notes; removed/scheduled notes remain
 - Command names are reserved: use `note add "done"` for the literal text `done`,
   or `note add -- "--starts-with-a-dash"` for leading dashes. Quote shell
   metacharacters.
-- Notes can contain Unicode, quotes, and newlines, up to 4096 characters. Empty
+- Notes can contain Unicode, quotes, and newlines, up to 32768 characters (one
+  command-line argument holds at most 128 KiB). Empty
   notes and terminal control characters are rejected.
 
 ### Agent handoffs

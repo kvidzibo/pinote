@@ -34,7 +34,7 @@ test('lifecycle, revisions, private creation, no-ops and transactional rollback'
 test('Unicode normalization, whitespace, folding, length, codepoint ordering',t=>{
  const {store:s}=fixture(t);
  assert.equal(validate_text('\x1c x \x85'),'x'); assert.equal(validate_text('\ufeffx\ufeff'),'\ufeffx\ufeff');
- assert.equal(validate_text('🐦'.repeat(4096)).length,8192); assert.throws(()=>validate_text('🐦'.repeat(4097)),NoteError);
+ assert.equal(validate_text('🐦'.repeat(32768)).length,65536); assert.throws(()=>validate_text('🐦'.repeat(32769)),NoteError);
  for(const v of ['bad\n','bad\ud800','bad\u2028']) assert.throws(()=>validate_tag(v),NoteError);
  assert.equal(validate_tag(' Cafe\u0301 '),'Café'); assert.equal(validate_tag('🐦'.repeat(64)),'🐦'.repeat(64));
  assert.equal(s.create_tag('Straße'),'Straße'); assert.equal(s.create_tag('STRASSE'),'Straße');

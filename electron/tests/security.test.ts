@@ -7,6 +7,7 @@ import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, vali
 test('privileged boundary rejects malformed commands, unsafe links and corrupt draft state', () => {
   assert.ok(validParams('edit', { id: 1, revision: 'rev', text: 'literal <script>☘</script>' }));
   assert.ok(!validParams('__proto__', {}));
+  assert.ok(validParams('edit', { id: 1, revision: 'rev', text: '🌱'.repeat(32768) }) && !validParams('add', { text: 'x'.repeat(65537), tag: null }));
   assert.ok(!validParams('edit', { id: 1, revision: 'rev', text: 'x', executable: '/bin/sh' }));
   assert.ok(!validParams('edit', { id: true, revision: 'rev', text: 'x' }));
   assert.ok(validParams('agent', { id: 1, revision: 'rev', fields: { PRs: 'https://example.test/1', Worktree: null } }));
@@ -280,11 +281,11 @@ test('stats is a read-only operation with a validated result', () => {
 });
 test('templates are an optional list of unique single-line names with bounded text', () => {
   const bug = { name: 'Bug report', text: '# Bug:\n- Steps to reproduce' };
-  for (const templates of [[], [bug], [bug, { name: 'PR review', text: '# Review' }], [{ name: 'x'.repeat(64), text: '🌱'.repeat(4096) }],
+  for (const templates of [[], [bug], [bug, { name: 'PR review', text: '# Review' }], [{ name: 'x'.repeat(64), text: '🌱'.repeat(32768) }],
     Array.from({ length: 100 }, (_, i) => ({ name: `T${i}`, text: '#' }))]) assert.ok(validState({ ...initialState(), templates }));
   for (const templates of [null, {}, 'Bug', [null], [{ name: 'Bug' }], [{ ...bug, tag: 'Work' }], [{ name: 1, text: '#' }],
     [{ ...bug, name: '' }], [{ ...bug, name: ' Bug' }], [{ ...bug, name: 'Bug\nreport' }], [{ ...bug, name: 'x'.repeat(65) }],
-    [{ ...bug, text: '' }], [{ ...bug, text: ' \n' }], [{ ...bug, text: 'x'.repeat(4097) }], [bug, { ...bug, name: 'BUG REPORT' }], [{ ...bug, name: 'STRASSE' }, { ...bug, name: 'STRAẞE' }],
+    [{ ...bug, text: '' }], [{ ...bug, text: ' \n' }], [{ ...bug, text: 'x'.repeat(32769) }], [bug, { ...bug, name: 'BUG REPORT' }], [{ ...bug, name: 'STRASSE' }, { ...bug, name: 'STRAẞE' }],
     Array.from({ length: 101 }, (_, i) => ({ name: `T${i}`, text: '#' }))]) assert.ok(!validState({ ...initialState(), templates }), JSON.stringify(templates).slice(0, 80));
   assert.ok(validState({ ...initialState(), settingsTab: 'templates' }));
 });
