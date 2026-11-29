@@ -7,6 +7,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
 import { setAutosave } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -231,7 +232,7 @@ try {
   console.error(`Watchers e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
-  await app?.close().catch(()=>{});
+  await closeApp(app);
   // A failure keeps its artifacts for inspection and CI upload.
   if (passed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

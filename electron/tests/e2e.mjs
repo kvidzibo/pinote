@@ -5,6 +5,7 @@ import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { setAutosave } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
@@ -2256,7 +2257,7 @@ finally {
       dialog.showMessageBox=async()=>({response:2,checkboxChecked:false});
       globalThis.__e2eRecoveryPromptResolve?.({response:2,checkboxChecked:false});
     }).catch(()=>{});
-    await app.close().catch(()=>{});
+    await closeApp(app);
   }
   wm?.kill('SIGTERM');
 }
