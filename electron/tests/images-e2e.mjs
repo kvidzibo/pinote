@@ -1,6 +1,6 @@
 // Pasted images in the running desktop: real clipboard paste, conversion, preview, Backspace deletion and pruning.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
+import { setAutosave } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -201,6 +202,64 @@ try {
   await missingDialog.getByText('All changes saved',{exact:true}).waitFor();
   assert.equal(call('snapshot',{view:'active'}).notes.find(n => n.id === missing).text, missingText, 'The placeholder is not saved as text');
   await page.screenshot({ path:join(root,'missing-editor.png') });
+  await page.keyboard.press('Escape');
+  await missingDialog.waitFor({ state:'detached' });
+
+  // Export: Settings → Data sets the folder the save dialog starts in; a task's actions and its editor write Markdown with the image.
+  const exports = join(root,'exports'); await mkdir(exports);
+  await app.evaluate(({dialog}, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[folder] });
+    dialog.showSaveDialog = async (_window, options) => { globalThis.__saveOffered = options.defaultPath; return { canceled:false, filePath:globalThis.__saveAs ?? options.defaultPath }; };
+  }, exports);
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.locator('#settings-tab-data').click();
+  const data = page.locator('#settings-pane-data');
+  await data.getByRole('button',{name:'Show log in folder',exact:true}).waitFor();
+  assert.equal(await data.getByRole('button',{name:'Clear default export folder',exact:true}).isDisabled(), true);
+  await data.getByRole('button',{name:'Choose default export folder',exact:true}).click();
+  await data.getByText(exports,{exact:true}).waitFor();
+  await until(async () => (await page.evaluate(() => window.pinote.loadState())).exportFolder === exports, 'The export folder is saved');
+  await page.screenshot({ path:join(root,'export-settings.png') });
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({ state:'detached' });
+  const note = submitted(), image = images().find(i => note.text.includes(i.hash)), stem = `${note.id}-submitted-while-storing`;
+  const front = `---\nid: ${note.id}\nstate: ${note.state}\ncreated: ${note.created_at}\nupdated: ${note.updated_at}\n---\n\n`;
+  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
+  const noteBar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${note.id}:`)});
+  await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).hover();
+  await page.screenshot({ path:join(root,'export-action.png') });
+  await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).click();
+  const read = path => readFile(path,'utf8').catch(() => '');
+  await until(() => read(join(exports,`${stem}.md`)), 'The task is exported');
+  assert.equal(await app.evaluate(() => globalThis.__saveOffered), join(exports,`${stem}.md`), 'The save dialog starts in the default export folder');
+  assert.equal(await read(join(exports,`${stem}.md`)), `${front}Submitted while storing\n![image](${stem}.assets/${image.hash.slice(0,16)}.webp)`);
+  assert.equal((await readFile(join(exports,`${stem}.assets`,`${image.hash.slice(0,16)}.webp`))).length, image.size, 'The image is exported beside the file');
+  // Exporting again replaces the Markdown file, keeps its permissions and reuses the image file.
+  await writeFile(join(exports,`${stem}.md`), 'old'); await chmod(join(exports,`${stem}.md`), 0o600);
+  const exportedImage = join(exports,`${stem}.assets`,`${image.hash.slice(0,16)}.webp`);
+  await utimes(exportedImage, 1e9, 1e9); const kept = await stat(exportedImage);
+  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
+  await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).click();
+  await until(async () => (await read(join(exports,`${stem}.md`))).startsWith(front), 'The task is exported again');
+  assert.equal((await stat(join(exports,`${stem}.md`))).mode & 0o777, 0o600);
+  assert.deepEqual([await readdir(exports), await readdir(join(exports,`${stem}.assets`))], [[`${stem}.assets`,`${stem}.md`], [`${image.hash.slice(0,16)}.webp`]]);
+  assert.deepEqual([(await stat(exportedImage)).ino, (await stat(exportedImage)).mtimeMs], [kept.ino, kept.mtimeMs], 'The image file is reused, not replaced or rewritten');
+  assert.equal(await page.locator('#notice').isVisible(), false);
+  // The editor exports what it shows, before it is saved, to the file picked in the dialog.
+  await setAutosave(page,false);
+  await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, join(exports,'draft (1).md'));
+  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
+  await noteBar.getByRole('button',{name:'Edit text…',exact:true}).click();
+  const noteDialog = page.getByRole('dialog',{name:`Edit task ${note.id}`,exact:true});
+  await noteDialog.getByRole('textbox',{name:'Task text',exact:true}).click(); await page.keyboard.press('Control+Home'); await page.keyboard.type('Draft: ');
+  await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).hover();
+  await page.screenshot({ path:join(root,'export-editor.png') });
+  await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).click();
+  await until(() => read(join(exports,'draft (1).md')), 'The edit draft is exported');
+  assert.equal(await app.evaluate(() => globalThis.__saveOffered), join(exports,`${note.id}-draft-submitted-while-storing.md`));
+  assert.equal(await read(join(exports,'draft (1).md')), `${front}Draft: Submitted while storing\n![image](draft%20%281%29.assets/${image.hash.slice(0,16)}.webp)`);
+  assert.equal(submitted().text, note.text, 'Exporting does not save the edit');
+  assert.equal((await readFile(join(exports,'draft (1).assets',`${image.hash.slice(0,16)}.webp`))).length, image.size);
+  await page.keyboard.press('Control+s'); await noteDialog.getByText('All changes saved',{exact:true}).waitFor();
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);

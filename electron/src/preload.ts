@@ -25,6 +25,7 @@ const api: PinoteApi = {
   showDataFile: which => ipcRenderer.invoke('show-data-file', which),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   copy: text => ipcRenderer.invoke('copy', text),
+  exportNote: note => ipcRenderer.invoke('export-note', note),
   openLink: url => ipcRenderer.invoke('open-link', url),
   viewImage: hash => ipcRenderer.invoke('view-image', hash),
   collapse: collapsed => ipcRenderer.invoke('collapse', collapsed),

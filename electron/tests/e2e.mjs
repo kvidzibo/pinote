@@ -441,7 +441,7 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Start','Complete','Remove to archive','Edit text…','Set reminder…','Change tag…','Preview','Close task actions']);
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Export to Markdown…','Start','Complete','Remove to archive','Edit text…','Set reminder…','Change tag…','Preview','Close task actions']);
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.title===n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon, tooltip and accessible name');
     assert.equal(await title.isVisible(),false);
     assert.deepEqual(await row.boundingBox(),rowBox,'Opening actions must not move or resize the row');
@@ -564,12 +564,13 @@ try {
     const save = async () => { await settings.getByRole('button',{name:'Save task actions',exact:true}).click(); await settingsSaved(page,'Actions'); await closeSettings(page); };
     const add = label => picker.getByRole('button',{name:`Add ${label} to row`,exact:true}).click();
     const remove = label => settings.getByRole('button',{name:`Remove ${label} from row`,exact:true}).click();
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'];
+    // Legacy orders have no Export: migration adds it after Copy.
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','copy','export',...original.slice(2)];
     const defaultRow = primary => [primary,'task-tag','task-text','preview','actions'];
     const defaults = {
-      active:{order:[...original,'preview'],hidden:[],row:defaultRow('start')},
-      in_progress:{order:[...original,'preview'],hidden:[],row:defaultRow('done')},
-      marked:{order:[...original,'unmark','preview'],hidden:[],row:defaultRow('unmark')},
+      active:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
+      in_progress:{order:[...current,'preview'],hidden:[],row:defaultRow('done')},
+      marked:{order:[...current,'unmark','preview'],hidden:[],row:defaultRow('unmark')},
     };
     const load = () => page.evaluate(async()=> (await window.pinote.loadState()).taskActions);
     const row = page.locator(`[data-id="${first}"]`);
@@ -635,7 +636,7 @@ try {
     assert.deepEqual(await rowOrder(),defaultRow('copy'));
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),defaultRow('start'));
     await tab('Marked for deletion').click(); await available();
-    assert.deepEqual(await menuOrder(),[...original,'unmark','preview']);
+    assert.deepEqual(await menuOrder(),[...current,'unmark','preview']);
     assert.equal(await picker.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
     await closePicker();
     for(const name of ['Not started','In progress','Marked for deletion']) {
@@ -652,14 +653,14 @@ try {
     assert.deepEqual(await rowOrder(),['task-text','task-tag','start','preview','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text',exact:true}).evaluate(n=>n===document.activeElement));
     await remove('Preview'); await remove('Actions'); await available();
-    for(const label of ['Copy note','Start in Kitty…','Complete','Remove to archive','Edit text…','Set reminder…','Change tag…','Preview']) await add(label);
+    for(const label of ['Copy note','Export to Markdown…','Start in Kitty…','Complete','Remove to archive','Edit text…','Set reminder…','Change tag…','Preview']) await add(label);
     assert.ok(await picker.getByRole('button',{name:'Copy note already in row',exact:true}).isDisabled());
     await add('Actions');
     assert.ok(await picker.getByRole('button',{name:'Add Actions to row',exact:true}).isDisabled());
     await picker.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(picker.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await picker.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
-    const customMenu=['copy','kitty','start','done','archive','tag','edit','schedule','preview'];
+    const customMenu=['copy','kitty','export','start','done','archive','tag','edit','schedule','preview'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await picker.getByRole('checkbox').all()) await checkbox.uncheck();
@@ -716,7 +717,7 @@ try {
     assert.ok(hidden.length>0);
     await checkRowDecoration(row);
     await action('actions').click();
-    const labels={kitty:'Start in Kitty…',copy:'Copy note',start:'Start',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Set reminder…',tag:'Change tag…',preview:'Preview'};
+    const labels={kitty:'Start in Kitty…',copy:'Copy note',export:'Export to Markdown…',start:'Start',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Set reminder…',tag:'Change tag…',preview:'Preview'};
     for(const id of hidden) assert.equal(await bar.getByRole('button',{name:labels[id],exact:true}).count(),1,`Overflow ${id} must remain reachable`);
     await page.screenshot({path:join(root,'task-actions-row-narrow.png')});
     await page.keyboard.press('Escape');
@@ -1542,11 +1543,12 @@ try {
   await page.getByRole('dialog').getByRole('button',{name:/^Untagged \(/}).click();
   await page.getByRole('dialog').waitFor({state:'detached'});
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===tagged.id).tag,null);
-  // Settings → Data: read-only counts from the shared database; viewing them never marks the tab unsaved.
+  // Settings → Data: read-only counts from the shared database, below the export folder; viewing them never marks the tab unsaved.
   {
     const data = page.locator('#settings-pane-data'), stats = call('stats',{});
     await openSettingsTab(page,'data');
-    const location = data.locator('.data-path').first();
+    assert.equal(await data.locator('.data-path').first().textContent(),'Documents folder');
+    const location = data.locator('.data-path').nth(1);
     await location.filter({hasText:stats.database.path}).waitFor();
     assert.equal(await location.getAttribute('title'),stats.database.path);
     await data.getByText(`${stats.tasks.active} active · ${stats.tasks.in_progress} in progress ·`).waitFor();
@@ -1995,15 +1997,17 @@ try {
   assert.equal(await reopened.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).count(),1);
   assert.equal(await reopened.getByRole('button',{name:'Dismiss notice',exact:true}).count(),0);
   await reopened.screenshot({path:join(root,'recovery.png')});
-  // Recovery keeps copy/private editing available, but disables all write actions.
+  // Recovery keeps copy, export and private editing available, but disables all write actions.
   const readonlyActions=reopened.getByRole('button',{name:`Actions for task ${added.id}`,exact:true});
   await readonlyActions.click();
   const readonlyBar=reopened.getByRole('toolbar');
   for(const name of ['Start in Kitty…','Reset progress','Complete','Remove to archive','Change tag…','Set reminder…']) {
     assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isDisabled(),true,`${name} must be disabled during recovery`);
   }
-  for(const name of ['Copy note','Edit text…']) assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isEnabled(),true);
+  for(const name of ['Copy note','Export to Markdown…','Edit text…']) assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isEnabled(),true);
   assert.ok(await readonlyBar.getByRole('button',{name:'Copy note',exact:true}).evaluate(n=>n===document.activeElement));
+  await reopened.keyboard.press('ArrowRight');
+  assert.ok(await readonlyBar.getByRole('button',{name:'Export to Markdown…',exact:true}).evaluate(n=>n===document.activeElement));
   await reopened.keyboard.press('ArrowRight');
   assert.ok(await readonlyBar.getByRole('button',{name:'Edit text…',exact:true}).evaluate(n=>n===document.activeElement),'Arrow navigation must skip disabled actions');
   await reopened.keyboard.press('Escape');

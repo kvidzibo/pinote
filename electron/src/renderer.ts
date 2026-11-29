@@ -74,7 +74,7 @@ for (const list of [ordinary, pinned]) list.addEventListener('scroll', () => {
 const busyTasks = new Set<number>();
 let pointerInside = false;
 const icons = {
-  add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy',
+  add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', export: 'document-export',
   reset: 'document-revert', start: 'media-playback-start', done: 'task-complete',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
@@ -711,9 +711,24 @@ const formatBytes = (bytes: number) => {
   while (value >= 999.95 && unit < units.length - 1) { value /= 1000; unit++; }
   return unit ? `${value.toFixed(1)} ${units[unit]}` : `${bytes} B`;
 };
-// Read-only: never dirty or busy, and loaded once per Settings page.
+// The statistics are read-only and loaded once per Settings page. The export folder is saved when chosen or cleared,
+// so the tab is never dirty.
 function configureData(modal: Pane): void {
   const grid = el('div', undefined, 'data-grid'), status = el('p', 'Loading…', 'tag-hint'); status.setAttribute('role', 'status');
+  const folder = el('span', undefined, 'data-path');
+  let saving = false;
+  const setFolder = async (next: string | undefined) => {
+    const previous = state.exportFolder; state.exportFolder = next; saving = true; draw();
+    try { await persist(); } catch (error) { state.exportFolder = previous; throw error; } finally { saving = false; draw(); }
+  };
+  const choose = button('folder', 'Choose default export folder', async () => { const chosen = await api.chooseFolder(); if (chosen !== null) await setFolder(chosen); });
+  const clear = button('clear', 'Clear default export folder', () => setFolder(undefined));
+  const draw = () => {
+    folder.textContent = state.exportFolder ?? 'Documents folder'; folder.title = state.exportFolder ?? '';
+    choose.disabled = readonly || saving || !stateLoaded; clear.disabled = choose.disabled || state.exportFolder === undefined;
+  };
+  grid.append(el('h3', 'Export'), el('span', 'Folder', 'data-label'), folder, choose, clear, el('hr'));
+  draw(); modal.update = draw;
   modal.panel.append(grid, status);
   void api.dataStats().then(stats => {
     const short = (path: string) => path === stats.home || path.startsWith(`${stats.home}/`) ? `~${path.slice(stats.home.length)}` : path;
@@ -733,7 +748,7 @@ function configureData(modal: Pane): void {
       el('hr'), el('h3', 'Other files'),
       label('Settings'), path(stats.settings.path), size(stats.settings.bytes), button('folder', 'Show settings file in folder', () => api.showDataFile('settings')),
       label('Log'), path(stats.log.path), size(stats.log.bytes), button('folder', 'Show log in folder', () => api.showDataFile('log')));
-    status.textContent = 'Read-only. Reopen Settings to refresh.';
+    status.textContent = 'Statistics are read-only. Reopen Settings to refresh.';
   }, error => { status.className = 'warning'; status.textContent = `Could not load data: ${ipcMessage(error)}`; });
 }
 function dueLabel(task: Task): string {
@@ -951,7 +966,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
 }
 type TaskAction = TaskActionId | 'reset';
 const actionChoices: Record<TaskActionId, { icon: Icon; label: string }> = {
-  kitty: { icon: 'kitty', label: 'Start in Kitty…' }, copy: { icon: 'copy', label: 'Copy note' },
+  kitty: { icon: 'kitty', label: 'Start in Kitty…' }, copy: { icon: 'copy', label: 'Copy note' }, export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
   schedule: { icon: 'schedule', label: 'Set reminder…' }, tag: { icon: 'tag', label: 'Change tag…' },
@@ -969,7 +984,7 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: Icon;
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
-  return id !== 'copy' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id));
+  return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id));
 }
 function configureTaskActions(modal: Pane): void {
   modal.panel.classList.add('action-settings');
@@ -1142,6 +1157,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
   switch (action) {
     case 'kitty': await startKitty(task); break;
     case 'copy': await api.copy(task.text); break;
+    case 'export': await exportNote(task); break;
     case 'preview': await preview(task, point, source); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
     case 'start': case 'reset': case 'done': await transition(task, action); break;
@@ -1150,6 +1166,11 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
   }
+}
+/** Saves the task as a Markdown file the user picks; `text` and `tag` replace the saved ones for an edit in progress. */
+async function exportNote(task: Task, text = task.text, tag = task.tag): Promise<void> {
+  try { await api.exportNote({ id: task.id, text, tag, state: task.state, created_at: task.created_at, updated_at: task.updated_at }); }
+  catch (error) { throw new Error(ipcMessage(error)); }
 }
 async function startKitty(task: Task): Promise<void> {
   if (readonly || busyTasks.has(task.id)) return;
@@ -1383,7 +1404,8 @@ async function edit(task: Task): Promise<void> {
   const retryButton = button('save', 'Retry saving changes (Ctrl+Enter)', () => retry());
   // Disabled once saved: the text keeps the keyboard focus.
   const saveButton = button('save', 'Save changes (Ctrl+S)', () => retry().then(() => { if (!detached && layers[layers.length - 1] === modal && !modal.panel.contains(document.activeElement)) editor.view.focus(); }));
-  actions.append(retryButton, saveButton, undoButton, button('copy', 'Copy edit draft', () => api.copy(editor.value)));
+  actions.append(retryButton, saveButton, undoButton, button('copy', 'Copy edit draft', () => api.copy(editor.value)),
+    button('export', 'Export edit draft to Markdown…', () => exportNote(active?.notes.find(t => t.id === task.id) ?? task, editor.value, queuedTag === undefined ? tag : queuedTag)));
   modal.panel.addEventListener('keydown', event => {
     if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     if (event.key === 'Enter') { event.preventDefault(); finish(); }
