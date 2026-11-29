@@ -77,6 +77,13 @@ try {
   const editorPane = page.locator('#settings-pane-editor'), autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true});
   const stored = async name => (await load()).templates?.find(t => t.name === name);
 
+  // Startup focuses the new-task input only if nothing else took focus before the tasks first loaded.
+  await hold('snapshot'); await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await held();
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await settings.waitFor();
+  await release(); await page.locator('.task-title').filter({hasText:/^Autosave task$/}).waitFor({state:'attached'});
+  assert.equal(await settings.evaluate(n => n.contains(document.activeElement)), true, 'The first task load keeps focus in Settings');
+  await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
+
   // Fields, Autosave on: a save whose file differs from the draft keeps the input being typed in, and the tab is saved.
   await openTab('fields');
   await fields.getByRole('group',{name:'Fields',exact:true}).getByRole('button',{name:/^Notes:/}).click();
