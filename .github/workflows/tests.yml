@@ -69,6 +69,7 @@ jobs:
 
   electron:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -108,7 +109,8 @@ jobs:
           SCREEN: ${{ matrix.screen }}
         run: |
           npm run build
-          run() { xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$RUNNER_TEMP/e2e-$1.log" 2>&1; }
+          # A hung sequence is stopped after 10 minutes (a run takes about 2), so its log and artifacts are kept.
+          run() { timeout -k 15 600 xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$RUNNER_TEMP/e2e-$1.log" 2>&1 || { code=$?; echo "Sequence on display :$1 exited with status $code (124: timed out)" >> "$RUNNER_TEMP/e2e-$1.log"; return "$code"; }; }
           run 101 'node tests/e2e.mjs --part=1' & lifecycle=$!
           run 102 'node tests/images-e2e.mjs && node tests/autosave-e2e.mjs && node tests/e2e.mjs --part=2' & workflows=$!
           run 103 'node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/e2e.mjs --part=3' & editor=$!
