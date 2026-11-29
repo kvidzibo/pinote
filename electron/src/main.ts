@@ -446,15 +446,15 @@ async function boot() {
             if (!image) continue;
             const name = exportImageName(hash, image.mime), file = join(assets, name);
             await mkdir(assets, { recursive: true });
-            // Created exclusively, so nothing is ever replaced: a file already there must be the same image. A failed write removes its own file.
+            // Created exclusively, so nothing is ever replaced: a file already there must be the same image. A failed write or close removes its own file.
             const created = await open(file, 'wx').catch((error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return null; throw error; });
             if (!created) { if (!(await readFile(file)).equals(image.bytes)) throw new Error(`${file} is another file`); }
-            else await created.writeFile(image.bytes).then(() => created.close(), async error => { await created.close().catch(() => {}); await rm(file, { force: true }); throw error; });
+            else try { await created.writeFile(image.bytes); await created.close(); } catch (error) { await created.close().catch(() => {}); await rm(file, { force: true }); throw error; }
             files.set(hash, name);
           }
           // The dialog confirmed replacing the Markdown file. It is written beside the target, with the replaced file's permissions, and
           // renamed over it: a failed write leaves the earlier export intact.
-          const mode = await stat(path).then(file => file.mode & 0o777, () => undefined), temp = join(dirname(path), `.${randomUUID()}.tmp`);
+          const mode = await stat(path).then(file => file.mode & 0o777, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; }), temp = join(dirname(path), `.${randomUUID()}.tmp`);
           try {
             await writeFile(temp, linkExportedImages(exportMarkdown(note), basename(assets), files), { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
             if (mode !== undefined) await chmod(temp, mode);
