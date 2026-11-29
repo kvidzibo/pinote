@@ -84,7 +84,7 @@ Upgrading from older versions:
 ## Controls
 
 Rows are single-line. Click a task's play icon to start it, then its checkmark to
-complete it. The bottom **Menu** button holds scheduled reminders, Archive (with
+complete it. The toolbar's **Menu** button holds scheduled reminders, Archive (with
 restore), draft recovery and **Quit Pinote**.
 
 The cog beside it opens **Settings** in the window, with one tab per section:
@@ -126,7 +126,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   text removes one level, then the bullet prefix. **Shift+Tab**, or Tab on a
   non-bullet line, moves focus.
 - **Settings → Editor → Start as Markdown** (default off) starts new drafts
-  with `# `. **Autosave** (default on) applies to Settings and the task editor at
+  with `# `. **Editor at top** (default off) shows the new-task editor and toolbar
+  above the tasks, with in-progress tasks directly below them, and the window keeps
+  its top edge when its height changes. **Autosave** (default on) applies to Settings and the task editor at
   once, including ones already open; turning it on saves their pending changes.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
