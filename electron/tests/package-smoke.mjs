@@ -59,10 +59,10 @@ try {
   // The draft was saved before the add was sent: an empty one is the composer cleared once the add returned.
   await wait(async()=>await savedDraft()==='');
   if(run('which',['import']).status===0) { const capture=run('import',['-window',windowId,join(root,'packaged.png')]); assert.equal(capture.status,0,capture.stderr); }
-  // Click into the composer again, as for the first task: the window has grown since, and focus may have moved.
-  const grown=find(JSON.parse(run('i3-msg',['-s',socket,'-t','get_tree']).stdout)); assert.ok(grown);
+  // Click into the composer again, as focus may have moved. The window grows upwards with its bottom fixed,
+  // so the pointer left by the first click stays over the composer whether or not the resize has landed.
   assert.equal(run('xdotool',['windowfocus',windowId]).status,0);
-  assert.equal(run('xdotool',['mousemove','--window',windowId,'80',String(grown.rect.height-55),'click','1']).status,0);
+  assert.equal(run('xdotool',['click','1']).status,0);
   assert.equal(run('xdotool',['type','--clearmodifiers','Packaged unfinished draft']).status,0);
   // Its autosave shows the composer took the text; closing must keep it.
   await wait(async()=>await savedDraft()==='Packaged unfinished draft');
@@ -83,6 +83,6 @@ try {
   assert.equal(absent.status,1); assert.match(absent.stdout,/Install Node/);
   console.log(`Packaged workflow artifacts: ${root}`);
 } catch(error) {
-  if(app && windowId) run('import',['-window',windowId,join(root,'failure.png')]);
+  run('import',['-window',app && windowId ? windowId : 'root',join(root,'failure.png')]);
   console.error(stderr); console.error(`Package failure artifacts: ${root}`); throw error; }
 finally { app?.kill('SIGTERM'); wm?.kill('SIGTERM'); }
