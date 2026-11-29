@@ -1,6 +1,6 @@
 // Pasted images in the running desktop: real clipboard paste, conversion, preview, Backspace deletion and pruning.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -233,6 +233,14 @@ try {
   assert.equal(await app.evaluate(() => globalThis.__saveOffered), join(exports,`${stem}.md`), 'The save dialog starts in the default export folder');
   assert.equal(await read(join(exports,`${stem}.md`)), `${front}Submitted while storing\n![image](${stem}.assets/${image.hash.slice(0,16)}.webp)`);
   assert.equal((await readFile(join(exports,`${stem}.assets`,`${image.hash.slice(0,16)}.webp`))).length, image.size, 'The image is exported beside the file');
+  // Exporting again replaces the Markdown file, keeps its permissions and reuses the image file.
+  await writeFile(join(exports,`${stem}.md`), 'old'); await chmod(join(exports,`${stem}.md`), 0o600);
+  await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
+  await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).click();
+  await until(async () => (await read(join(exports,`${stem}.md`))).startsWith(front), 'The task is exported again');
+  assert.equal((await stat(join(exports,`${stem}.md`))).mode & 0o777, 0o600);
+  assert.deepEqual([await readdir(exports), await readdir(join(exports,`${stem}.assets`))], [[`${stem}.assets`,`${stem}.md`], [`${image.hash.slice(0,16)}.webp`]]);
+  assert.equal(await page.locator('#notice').isVisible(), false);
   // The editor exports what it shows, before it is saved, to the file picked in the dialog.
   await setAutosave(page,false);
   await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, join(exports,'draft (1).md'));

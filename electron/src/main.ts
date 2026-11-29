@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -438,25 +438,28 @@ async function boot() {
         const result = await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: join(state.exportFolder ?? app.getPath('documents'), exportFileName(note)), filters: [{ name: 'Markdown', extensions: ['md'] }], properties: ['showOverwriteConfirmation'] });
         if (result.canceled || !result.filePath) return null;
         // Images go to `<file name without .md>.assets` beside the file, which links them by relative path. A deleted image keeps
-        // its reference; one that cannot be read fails the export. An image file is never replaced: one already there must be the same image.
-        // Written beside the target and renamed over it: a failed write leaves neither a partial file nor a damaged earlier export.
-        const publish = async (target: string, content: string | Buffer) => {
-          const temp = `${target}.${randomUUID()}.tmp`;
-          try { await writeFile(temp, content, { flag: 'wx' }); await rename(temp, target); } finally { await rm(temp, { force: true }); }
-        };
+        // its reference; one that cannot be read fails the export.
         const path = result.filePath, assets = `${path.replace(/\.md$/i, '')}.assets`, files = new Map<string, string>();
         try {
           for (const hash of new Set(imageHashes(note.text))) {
             const image = await loadImage(hash, true);
             if (!image) continue;
-            const name = exportImageName(hash, image.mime);
+            const name = exportImageName(hash, image.mime), file = join(assets, name);
             await mkdir(assets, { recursive: true });
-            const existing = await readFile(join(assets, name)).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
-            if (existing && !existing.equals(image.bytes)) throw new Error(`${join(assets, name)} is another file`);
-            if (!existing) await publish(join(assets, name), image.bytes);
+            // Created exclusively, so nothing is ever replaced: a file already there must be the same image. A failed write removes its own file.
+            const created = await open(file, 'wx').catch((error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return null; throw error; });
+            if (!created) { if (!(await readFile(file)).equals(image.bytes)) throw new Error(`${file} is another file`); }
+            else await created.writeFile(image.bytes).then(() => created.close(), async error => { await created.close().catch(() => {}); await rm(file, { force: true }); throw error; });
             files.set(hash, name);
           }
-          await publish(path, linkExportedImages(exportMarkdown(note), basename(assets), files));
+          // The dialog confirmed replacing the Markdown file. It is written beside the target, with the replaced file's permissions, and
+          // renamed over it: a failed write leaves the earlier export intact.
+          const mode = await stat(path).then(file => file.mode & 0o777, () => undefined), temp = join(dirname(path), `.${randomUUID()}.tmp`);
+          try {
+            await writeFile(temp, linkExportedImages(exportMarkdown(note), basename(assets), files), { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
+            if (mode !== undefined) await chmod(temp, mode);
+            await rename(temp, path);
+          } finally { await rm(temp, { force: true }); }
         } catch (error) { throw new Error(`Could not export the note: ${error instanceof Error ? error.message : 'the file cannot be written'}`); }
         return path;
       } finally { exporting = false; }
