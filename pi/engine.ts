@@ -89,8 +89,8 @@ async function executable(command: string): Promise<string | null> {
 }
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   signal.throwIfAborted();
-  // A stored image is at most 4 MiB, about 5.6 MiB as base64.
-  const options = { signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024 };
+  // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
+  const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 };
   const command = noteCommand(), identity = await executable(command);
   if (identity === null || !supported.has(identity)) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
@@ -414,7 +414,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     // Keep the longest beginning of the text that fits, and say so beside it.
     const characters = [...task.text];
     const cut = (shown: number): AgentTask => ({ ...data, text: characters.slice(0, shown).join(''),
-      textTruncated: `text holds the first ${shown} of ${characters.length} characters; \`note agent get ${task.id}\` prints the complete task.` });
+      textTruncated: `text holds the first ${shown} of ${characters.length} characters, as saved at ${task.updated_at}; \`note agent get ${task.id}\` prints the complete task.` });
     let shown = 0;
     for (let low = 1, high = characters.length - 1; low <= high;) {
       const middle = (low + high) >> 1;

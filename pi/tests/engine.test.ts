@@ -542,7 +542,7 @@ test('agent context is the selected task only, read-only and fails closed; propo
     state = { selectedId: large.id };
     // Text that does not fit is cut from its end, with a note beside it.
     const cut = JSON.parse(await read()).task;
-    assert.match(cut.textTruncated, new RegExp(`^text holds the first ${cut.text.length} of 65000 characters; \`note agent get ${large.id}\``));
+    assert.match(cut.textTruncated, new RegExp(`^text holds the first ${cut.text.length} of 65000 characters, as saved at \\S+; \`note agent get ${large.id}\``));
     assert.ok(cut.text.length > 63000 && /^x+$/.test(cut.text));
     // Markup is escaped to six characters each in the delivered message: a task of 20000 raw characters exceeds it.
     await promisify(execFile)(process.execPath, ['-e', `const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync(process.argv[1]); db.prepare('UPDATE notes SET text = ? WHERE id = ?').run('<b>&'.repeat(5000),BigInt(process.argv[2])); db.close();`, join(dir, 'pinote/notes.db'), String(large.id)]);

@@ -37,7 +37,8 @@ export class Backend {
       child.stdout.on('data', chunk => {
         if (stopping || done) return;
         bytes += Buffer.byteLength(chunk);
-        if (bytes > 8 * 1024 * 1024) stop('Backend response exceeded the size limit.');
+        // Sized for full lists: note text grew eightfold from the 4096 characters the earlier 8 MiB allowed for.
+        if (bytes > 64 * 1024 * 1024) stop('Backend response exceeded the size limit.');
         else chunks.push(chunk);
       });
       child.on('close', () => {
