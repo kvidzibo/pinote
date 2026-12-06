@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
+import './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';

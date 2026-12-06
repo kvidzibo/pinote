@@ -107,13 +107,16 @@ jobs:
         working-directory: electron
         env:
           SCREEN: ${{ matrix.screen }}
+          # Each suite logs its Playwright calls here; the sequence logs join them. Uploaded below.
+          E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
         run: |
           npm run build
+          mkdir -p "$E2E_LOG_DIR"
           # A hung sequence is killed after 10 minutes (a run takes about 2), so its log and artifacts are kept. SIGKILL:
           # Playwright handles SIGTERM by closing gracefully, which is what may hang.
-          run() { timeout -s KILL 600 xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$RUNNER_TEMP/e2e-$1.log" 2>&1 || { code=$?; echo "Sequence on display :$1 exited with status $code (137: killed at the time limit)" >> "$RUNNER_TEMP/e2e-$1.log"; return "$code"; }; }
+          run() { timeout -s KILL 600 xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$E2E_LOG_DIR/sequence-$1.log" 2>&1 || { code=$?; echo "Sequence on display :$1 exited with status $code (137: killed at the time limit)" >> "$E2E_LOG_DIR/sequence-$1.log"; return "$code"; }; }
           # The processes still running 30 seconds before that, to show what a hung sequence waits on.
-          ( sleep 570; ps -eo pid,ppid,pgid,user,stat,etime,args > "$RUNNER_TEMP/e2e-processes.log" ) < /dev/null > /dev/null 2>&1 & watchdog=$!
+          ( sleep 570; ps -eo pid,ppid,pgid,user,stat,etime,args > "$E2E_LOG_DIR/processes.log" ) < /dev/null > /dev/null 2>&1 & watchdog=$!
           run 101 'node tests/e2e.mjs --part=1' & lifecycle=$!
           run 102 'node tests/images-e2e.mjs && node tests/autosave-e2e.mjs && node tests/e2e.mjs --part=2' & workflows=$!
           run 103 'node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/e2e.mjs --part=3' & editor=$!
@@ -122,9 +125,17 @@ jobs:
           wait "$workflows" || status=1
           wait "$editor" || status=1
           pkill -P "$watchdog" 2>/dev/null || true; kill "$watchdog" 2>/dev/null || true
-          for n in 101 102 103; do echo "--- e2e display :$n ---"; cat "$RUNNER_TEMP/e2e-$n.log"; done
-          if [ -s "$RUNNER_TEMP/e2e-processes.log" ]; then echo "--- processes 9.5 minutes in ---"; cat "$RUNNER_TEMP/e2e-processes.log"; fi
+          for n in 101 102 103; do echo "--- e2e display :$n ---"; cat "$E2E_LOG_DIR/sequence-$n.log"; done
+          if [ -s "$E2E_LOG_DIR/processes.log" ]; then echo "--- processes 9.5 minutes in ---"; cat "$E2E_LOG_DIR/processes.log"; fi
           exit "$status"
+      # Kept for every run, also a cancelled one whose sequence logs were never printed: a passing run's call times
+      # are what a slow or hung one is compared with.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: electron-e2e-logs-${{ matrix.screen }}
+          path: ${{ runner.temp }}/e2e-logs/
+          if-no-files-found: ignore
       # A failed e2e script keeps its temporary directory: screenshots, app state and backend data.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -190,10 +201,14 @@ jobs:
       - name: Electron workflow
         if: ${{ !cancelled() }}
         working-directory: electron
+        env:
+          E2E_LOG_DIR: ${{ runner.temp }}
         run: npm run build && npm run test:macos
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-screenshots
-          path: ${{ runner.temp }}/*.png
+          path: |
+            ${{ runner.temp }}/*.png
+            ${{ runner.temp }}/*.api.log
           if-no-files-found: ignore
