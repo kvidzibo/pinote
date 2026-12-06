@@ -3,7 +3,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rm
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseFieldWatchers, watcherEntries, type FieldWatcherConfig } from "./field-watchers.ts";
-import { fieldTypes, type FieldType } from "./field-values.ts";
+import { fieldTypes, type FieldOption, type FieldType } from "./field-values.ts";
 
 export const defaultHandoffPrompt = "Read the current Pinote task. Summarize your understanding, but don’t start work yet.";
 export const defaultNewSessionPrompt = defaultHandoffPrompt;
@@ -35,7 +35,9 @@ export function parseTaskCompletion(root: Record<string, unknown>): TaskCompleti
 }
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
-export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType };
+export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
+  /** A choice field's options, and whether the desktop offers the field beside the new-task input. */
+  options?: FieldOption[]; composer?: boolean };
 export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null };
 export const defaultFooterConfig: FooterConfig = { titleWidth: 60, fieldWidth: 60, maxFields: 4, fields: null, bar: null };
 export const defaultFooterField = (name: string): FooterField => ({
@@ -53,6 +55,24 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const width = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 3 && Number(value) <= 1000;
 const safeText = (value: unknown): value is string => typeof value === "string" && !/[\x00-\x1f\x7f-\x9f]/u.test(value);
+
+/** A choice field's options: up to 64 distinct single-line values, each with an optional label. A bare string is a value. */
+function parseOptions(value: unknown): FieldOption[] {
+  if (!Array.isArray(value) || value.length > 64) throw new Error("options must be an array of at most 64 options");
+  const seen = new Set<string>();
+  return value.map((entry): FieldOption => {
+    const option = typeof entry === "string" ? { value: entry } : entry;
+    if (!object(option) || !safeText(option.value)) throw new Error("each option needs a value on one line");
+    const text = option.value.normalize("NFC").trim();
+    // What a task can store: one line of well-formed text.
+    if (!text || [...text].length > 256 || /[\u2028\u2029\p{Cs}]/u.test(text)) throw new Error("an option value takes 1 to 256 characters on one line");
+    if (seen.has(text)) throw new Error("duplicate option value");
+    seen.add(text);
+    if (option.label !== undefined && (!safeText(option.label) || [...option.label].length > 64 || /[\u2028\u2029\p{Cs}]/u.test(option.label))) throw new Error("invalid option label");
+    const label = (option.label as string | undefined)?.trim();
+    return { value: text, ...(label ? { label } : {}) };
+  });
+}
 
 export function parseFooterConfig(value: unknown): FooterConfig {
   if (!object(value)) throw new Error("expected an object");
@@ -89,12 +109,15 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (field.enabled !== undefined && typeof field.enabled !== "boolean") throw new Error("enabled must be a boolean");
       if (field.instructions !== undefined && (typeof field.instructions !== "string" || field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions))) throw new Error("instructions must be at most 4096 characters without control characters (except tabs/newlines)");
       if (field.link !== undefined && typeof field.link !== "boolean") throw new Error("link must be a boolean");
-      if (field.type !== undefined && !fieldTypes.includes(field.type as FieldType)) throw new Error("type must be text, list or unique-list");
+      if (field.type !== undefined && !fieldTypes.includes(field.type as FieldType)) throw new Error("type must be text, list, unique-list or choice");
+      const options = field.options === undefined ? undefined : parseOptions(field.options);
+      if (field.composer !== undefined && typeof field.composer !== "boolean") throw new Error("composer must be a boolean");
       if (field.width !== undefined && !width(field.width)) throw new Error("field width must be an integer from 3 to 1000");
       return { name, label, ...(field.enabled === undefined ? {} : { enabled: field.enabled as boolean }),
         ...(field.instructions === undefined ? {} : { instructions: field.instructions as string }), link: field.link as boolean | undefined ?? true, format,
         ...(field.width === undefined ? {} : { width: field.width as number }),
-        ...(field.type === undefined ? {} : { type: field.type as FieldType }) };
+        ...(field.type === undefined ? {} : { type: field.type as FieldType }),
+        ...(options === undefined ? {} : { options }), ...(field.composer === undefined ? {} : { composer: field.composer as boolean }) };
     });
   }
   let bar: string[] | null = null;

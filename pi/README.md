@@ -157,7 +157,7 @@ The agent sees one of two tool sets, swapped when the selection changes:
   given references a pasted image, and one tool per enabled
   [field](#field-types) with **Agent instructions**:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
-  replaces a text field. `<name>` is the field name in lowercase, with other
+  replaces a text field or sets a choice field to one of its options. `<name>` is the field name in lowercase, with other
   characters replaced by `_`. A field without instructions gets no tool, so
   field names taken from task data never become tools. Fields without a
   distinct name of at most 64 characters get no tool; Pi warns once.
@@ -212,6 +212,16 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
 | `text` (default) | Markdown string | `pinote_set_<name>` replaces the value |
 | `list` | JSON array | `pinote_add_<name>` appends one single-line entry |
 | `unique-list` (default for `PRs`, `Worktrees`) | JSON array | `pinote_add_<name>` appends an entry, skipping one already present |
+| `choice` | String: the option's value | `pinote_set_<name>` sets one of the options |
+
+- A `choice` definition lists its `options`: up to 64 entries, each a `value`
+  (up to 256 characters on one line, no repeats) with an optional `label` of
+  up to 64 characters, or a bare string. Tasks store the value; the footer,
+  the desktop and the tool's description show the label. The tool accepts only
+  the options saved when it writes, and a choice without options gets no tool.
+  `"composer": true` adds the desktop's
+  [new-task picker](../docs/electron.md#composer-and-editor). `note agent
+  update` does not read definitions, so it stores any text.
 
 - Agents cannot remove fields or entries; edit them in the desktop app or CLI.
 - Text saved before a field became a list is split into lines on the next write.

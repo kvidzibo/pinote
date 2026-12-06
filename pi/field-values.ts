@@ -1,8 +1,14 @@
 // No Node imports: the desktop's renderer bundles this file too.
 /** A handoff field holds Markdown text or a list of single-line items. */
 export type FieldValue = string | string[];
-export const fieldTypes = ['text', 'list', 'unique-list'] as const;
+export const fieldTypes = ['text', 'list', 'unique-list', 'choice'] as const;
 export type FieldType = typeof fieldTypes[number];
+/** Whether a type holds entries, one per line. Text and choice hold one value. */
+export const isListType = (type: FieldType): boolean => type === 'list' || type === 'unique-list';
+/** One option of a choice field: tasks store the value and show the label, where it has one. */
+export type FieldOption = { value: string; label?: string };
+export const optionLabel = (options: readonly FieldOption[] | undefined, value: string): string =>
+  options?.find((option) => option.value === value)?.label || value;
 
 /** A field's type when its definition names none. */
 export const defaultFieldType = (name: string): FieldType =>

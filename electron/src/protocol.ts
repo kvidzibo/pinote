@@ -1,7 +1,7 @@
-import type { FieldType, FieldValue } from '../../pi/field-values.ts';
+import type { FieldOption, FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { ExportNote } from './export.ts';
 import type { PhoneStatus } from './phone-link.ts';
-export type { FieldType, FieldValue };
+export type { FieldOption, FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
 export type Task = {
@@ -90,7 +90,10 @@ export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;
-  creationTag?: string | null; collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  creationTag?: string | null;
+  /** The value last picked beside the new-task input for each choice field shown there. */
+  creationFields?: Record<string, string>;
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 };
@@ -165,14 +168,16 @@ export const IMAGE_VIEWS = ['window', 'overlay', 'system'] as const;
 export type ImageView = typeof IMAGE_VIEWS[number];
 export type WindowSettings = { startup: WindowStartup; imageView: ImageView; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
-export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean };
+export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
+  /** A choice field's options, and whether it has a picker beside the new-task input. */
+  options?: FieldOption[]; composer?: boolean };
 export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
 /** Fields settings shared with Pi in pi-note.json. */
 export type FieldSettings = { raw: string | null; footer: FooterSettings };
 /** What Pi's parser accepts for a saved footer. */
 export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined'> & { bar?: string[]; fields?: Omit<FieldDefinition, 'saved'>[] };
-/** How a field is shown: its type, and for list entries the definition's format and whether URLs are links. */
-export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format'>;
+/** How a field is shown: its type, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
+export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'options'>;
 export type PreviewData = { task: Task; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
 export type PreviewRequest = { token: number; data: PreviewData; point: MenuPoint };
 export type PreviewApi = {

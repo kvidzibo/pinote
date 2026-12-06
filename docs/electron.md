@@ -147,6 +147,12 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
   replacing. Nothing is added until you press **Enter**.
+- **Choice pickers**, beside Template, appear for each choice field with
+  **Show in composer** on under **Settings → Fields**. A picker shows its
+  current option (an icon only in narrow windows); a new task gets the picked
+  value right after it is added. Right-click a picker, or pick **Not set**, to
+  clear it. Definitions changed outside the window are read again when it
+  regains focus.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 32768
   characters). The menu's **New template…** and **Manage templates…** open it,
@@ -173,13 +179,17 @@ The cog beside it opens **Settings** in the window, with one tab per section:
 - **Agent fields**, below the text, lists the task's saved handoff fields plus
   those configured under **Settings → Fields**. A text field is one Markdown value;
   a list is one entry per row, added with **Enter** or **+** (pasting several
-  lines adds several). A unique list refuses repeats. Edits save like the text; clearing a
+  lines adds several). A unique list refuses repeats. A choice is a dropdown of
+  its options, shown by label; a value whose option was removed stays, marked,
+  until you change it. Edits save like the text; clearing a
   value or removing every entry removes the field. Your own edit does not mark
   the task as an unread agent update.
 - **Settings → Fields** edits the field definitions shared with Pi
   (`pi-note.json`): name, [type](../pi/README.md#field-types), whether agents
   maintain it and their instructions, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
+  A **Choice** field also has its options (label and value; tasks store the
+  value) and **Show in composer**; another type is saved without them.
   **Pi footer layout** sets the title and field widths, the maximum number of
   fields and the bar order. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
@@ -352,7 +362,7 @@ Invalid configuration reports an error; Pinote never creates or overwrites the f
 Electron, the CLI, and Pi share `notes.db` and the display lock. Electron refreshes
 external changes and refuses stale saves.
 
-Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
+Restarting restores the new-task tag and choice picks, task templates, tag filters, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
 settings, the tag base folder, the export folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.

@@ -8,7 +8,7 @@ import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues } from './pull-requests.js';
-import { fieldItems, fieldTexts, fieldType, fieldTypes, type FieldValue } from './field-values.ts';
+import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
 import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
@@ -314,7 +314,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     const notes = fieldTexts(task.agent_notes);
     for (const field of footerDisplayFields(config.config, fields(config.config, task.agent_notes))) {
       if (fieldCount >= config.config.maxFields || footer.length >= slots) break;
-      const prs = field.name === 'PRs' ? parsePullRequests(pullRequestValues(notes)) : [];
+      const prs = field.name === 'PRs' && fieldType(field) !== 'choice' ? parsePullRequests(pullRequestValues(notes)) : [];
       const legacy = field.name === 'PRs' ? notes.PR : undefined;
       const legacyRemainder = (legacy ?? '').split(/\r?\n/).filter((line) => !parsePullRequests(line).length).join('\n');
       const legacyExtra = Boolean(prs.length && legacyRemainder.trim());
@@ -341,13 +341,14 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
       if (footer.length >= slots) break;
       // Preserve custom legacy text/links alongside valid plural URLs, using
       // the same field slot and the group's remaining column budget.
-      let raw: string | undefined = notes[field.name];
+      let raw: string | undefined = Object.hasOwn(notes, field.name) ? notes[field.name] : undefined;
       if (field.name === 'PRs') raw = legacyExtra ? legacyRemainder : raw?.trim() ? raw : legacy;
       if (!raw) continue;
       const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
       const url = link?.[2] ?? (/^https?:\/\/[^\s]+$/.test(raw) ? raw : undefined);
-      const value = link?.[1] ?? raw;
-      const number = parsePR(raw)?.number ?? (/^\d+$/.test(value) ? value : undefined);
+      // A choice shows its option's label.
+      const text = link?.[1] ?? raw, value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : text;
+      const number = parsePR(raw)?.number ?? (/^\d+$/.test(text) ? text : undefined);
       if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) continue;
       const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
       const rendered = ` · ${field.label ? `${field.label}: ` : ''}${field.format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
@@ -611,12 +612,15 @@ return {
       catch (error) { if ((error as { code?: unknown }).code !== 2) throw error; result = { unsupported: true }; }
     } else if (name === 'tags') result = JSON.parse(await note(['agent', 'tags'], signal));
     else if (name === 'update_field') {
-      // A list type appends one entry, text replaces the value: the semantics of the type the tool was registered with,
+      // A list type appends one entry, text and choice replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
       const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
-      const type = fieldType(fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field });
+      const definition = fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field };
+      const type = fieldType(definition);
       if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
-      const add = args.type !== 'text', entry = args.value.trim();
+      const add = isListType(args.type), entry = args.value.trim();
+      // The options as saved now, not as the tool listed them at session start; read again for each attempt.
+      const offered = () => fields(readFooterDocument().config).find((field) => field.name === args.field)?.options?.some((option) => option.value === args.value);
       if (add && (!entry || /[\r\n]/.test(args.value))) throw new Error('value must be one nonblank line');
       {
         // An earlier CLI reads no lists, so even its text update would rewrite the task without them.
@@ -628,6 +632,7 @@ return {
         const task = await selected(state, signal);
         if (!task) throw new Error('No task is selected');
         if (task.id !== args.task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
+        if (type === 'choice' && !offered()) throw new Error(`value must be one of the options of ${JSON.stringify(args.field)}; reload Pi if they changed.`);
         const existing = Object.hasOwn(task.agent_notes, args.field) ? task.agent_notes[args.field] : undefined;
         // Text saved before a field became a list is split into lines here; a unique list skips an existing entry.
         const value: FieldValue = add ? fieldItems([...fieldItems(existing), entry], args.type === 'unique-list') : args.value;

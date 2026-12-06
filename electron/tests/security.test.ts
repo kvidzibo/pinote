@@ -28,6 +28,10 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   // A list field arrives as an array, with the definitions that format its entries.
   assert.ok(validPreviewData({ ...data, task: { ...task, agent_notes: { PRs: ['https://example.test/1'], Notes: 'text' } }, fields: [{ name: 'PRs', type: 'unique-list', link: true, format: '#<number>' }] }));
   for (const fields of [null, {}, [{ name: 'PRs' }], [{ name: 'PRs', link: true, format: '' }], [{ name: 'PRs', type: 'set', link: true, format: '' }], [{ name: 'PRs', type: 'list', link: 'yes', format: '' }], [{ name: 'PRs', type: 'list', link: true, format: '', extra: 1 }]]) assert.ok(!validPreviewData({ ...data, fields }));
+  // A choice field carries the options whose labels it shows.
+  const choice = (options: unknown) => validPreviewData({ ...data, fields: [{ name: 'Model', type: 'choice', link: true, format: '<value>', options }] });
+  assert.ok(choice([{ value: 'a', label: 'A' }, { value: 'b' }]));
+  for (const options of [null, 'a', ['a'], [{ label: 'A' }], [{ value: 'a', extra: 1 }], Array(65).fill({ value: 'a' })]) assert.ok(!choice(options));
   assert.ok(!validPreviewData({ ...data, task: { ...task, agent_notes: { PRs: [1] } } }));
   assert.ok(validPreviewRequest(request));
   const snapshot = (pi_sessions: unknown) => ({ protocol: 1, ok: true, result: {
@@ -57,6 +61,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(validState(initialState())); // Legacy state without working-state fields remains readable.
   assert.ok(validState({ ...initialState(), creationTag: 'Work', collapsed: true, scroll: { ordinary: 42, pinned: 0 } }));
   assert.ok(validState({ ...initialState(), creationTag: null, collapsed: false }));
+  assert.ok(validState({ ...initialState(), creationFields: { Model: 'opus:high' } }));
+  for (const creationFields of [null, [], { Model: 1 }, { Model: 'x'.repeat(1025) }]) assert.ok(!validState({ ...initialState(), creationFields }));
   for (const composerStartAsMarkdown of [false, true]) assert.ok(validState({ ...initialState(), composerStartAsMarkdown }));
   for (const composerAtTop of [false, true]) assert.ok(validState({ ...initialState(), composerAtTop }));
   for (const autosave of [false, true]) assert.ok(validState({ ...initialState(), autosave }));

@@ -1,5 +1,5 @@
 import type { FieldDisplay, Task } from './protocol';
-import { fieldItems } from '../../pi/field-values.ts';
+import { fieldItems, fieldText, isListType, optionLabel } from '../../pi/field-values.ts';
 import { parsePR } from '../../pi/pr-url.js';
 import MarkdownIt from 'markdown-it';
 import { imageElement, imageSource } from './image-refs';
@@ -85,8 +85,10 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
     for (const [key, value] of Object.entries(task.agent_notes)) {
       agent.append(el('h4', key));
       // The definition's type decides, whatever shape is stored: a value changes shape only when next edited.
-      const display = options.fields?.find(field => field.name === key), list = display ? display.type !== 'text' : Array.isArray(value);
+      const display = options.fields?.find(field => field.name === key), list = display ? isListType(display.type) : Array.isArray(value);
       if (list) { agent.append(fieldChips(fieldItems(value), display, options)); continue; }
+      // A choice shows its option's label; a value whose option was removed shows as saved.
+      if (display?.type === 'choice') { agent.append(el('p', optionLabel(display.options, fieldText(value)))); continue; }
       const body = el('div'); markdownDOM(Array.isArray(value) ? value.map(item => `- ${item}`).join('\n') : value, body, options, false, false); agent.append(body);
     }
     parent.append(agent);

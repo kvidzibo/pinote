@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
 import { parseFooterConfig } from '../footer-config.ts';
-import { fieldItems, fieldText, fieldType } from '../field-values.ts';
+import { fieldItems, fieldText, fieldType, optionLabel } from '../field-values.ts';
+import { fieldTools } from '../extension/tools.ts';
 import { fieldSettings, saveFieldSettings } from '../watcher-host.ts';
 
 async function profile(t: { after(fn: () => unknown): void }) {
@@ -24,7 +25,17 @@ test('a field type is validated, kept, and defaults by name', () => {
   const { fields } = parseFooterConfig({ footer: { fields: ['PRs', 'Worktrees', 'Notes', { name: 'Links', type: 'list' }, { name: 'PR', type: 'text' }] } });
   assert.deepEqual(fields!.map((field) => [field.type, fieldType(field)]),
     [[undefined, 'unique-list'], [undefined, 'unique-list'], [undefined, 'text'], ['list', 'list'], ['text', 'text']]);
-  for (const type of ['array', '', null, 1]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', type }] } }), /type must be text, list or unique-list/);
+  for (const type of ['array', '', null, 1]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', type }] } }), /type must be text, list, unique-list or choice/);
+  // A choice field's options: distinct values, each with an optional label; a bare string is a value.
+  const choice = (options: unknown) => parseFooterConfig({ footer: { fields: [{ name: 'Model', type: 'choice', composer: true, options }] } }).fields![0];
+  assert.deepEqual(choice([' a ', { value: 'b', label: ' B ' }, { value: 'c', label: '' }]),
+    { name: 'Model', label: 'Model', link: true, format: '<value>', type: 'choice', options: [{ value: 'a' }, { value: 'b', label: 'B' }, { value: 'c' }], composer: true });
+  for (const options of ['a', ['a', 'a'], [''], ['a\nb'], ['a\u2028b'], ['\ud800'], [{ label: 'A' }], [{ value: 'a', label: 1 }], [{ value: 'a', label: 'A\u2028B' }], Array(65).fill(0).map((_, index) => String(index))]) assert.throws(() => choice(options), /option/);
+  assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'b'), 'B');
+  assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'gone'), 'gone');
+  // Its tool sets one option; without options there is nothing to set.
+  const tool = (options: string[]) => ({ ...choice(options), instructions: 'Pick one.' });
+  assert.deepEqual(fieldTools([tool(['a']), { ...tool([]), name: 'Empty' }]).tools.map(({ name, type }) => [name, type]), [['pinote_set_model', 'choice']]);
   assert.deepEqual(fieldItems(' a \r\n\nb\na '), ['a', 'b', 'a']);
   assert.deepEqual(fieldItems(['a\nb', ' a '], true), ['a', 'b']);
   assert.equal(fieldText(['a', 'b']), 'a\nb');
@@ -92,6 +103,12 @@ test('field tools add one list entry or set text, skip existing unique entries a
   // Text saved before the field was a list becomes an array on the next write.
   await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes', type: 'unique-list' }] } }));
   assert.deepEqual(await field('Notes', 'unique-list', 'c'), ['replaced', 'c']);
+  // A choice replaces the value with one of the options saved now.
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes', type: 'unique-list' }, { name: 'Model', type: 'choice', options: ['fast', { value: 'deep', label: 'Deep' }] }] } }));
+  assert.equal(await field('Model', 'choice', 'deep'), 'deep');
+  assert.equal(await field('Model', 'choice', 'fast'), 'fast');
+  assert.match(await field('Model', 'choice', 'Deep'), /must be one of the options of "Model"/);
+  assert.equal((await notes()).Model, 'fast');
   state = {};
   assert.match(await field('Notes', 'unique-list', 'd'), /No task is selected/);
 });
