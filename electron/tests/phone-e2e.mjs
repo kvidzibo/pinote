@@ -73,8 +73,11 @@ const openPhone = async page => {
 const switchOn = async page => {
   const opened = await openPhone(page);
   assert.equal(await opened.toggle.isChecked(), false);
-  await answer(app, 1); await opened.toggle.click();
+  await answer(app, 1);
+  const asked = () => app.evaluate(() => globalThis.__phoneDialogs.filter(message => message === 'Allow a paired phone to connect?').length), before = await asked();
+  await opened.toggle.click();
   await opened.pane.getByText(/:\d+$|^Port \d+$/).waitFor();
+  assert.equal(await asked(), before + 1);
   return opened;
 };
 let app, passed = false; const errors = [];

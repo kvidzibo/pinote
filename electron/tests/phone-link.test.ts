@@ -74,6 +74,15 @@ test('phone link reports when no sealed request arrives for the idle time', asyn
     assert.equal(idle, 0);
     await pause(); assert.equal(idle, 1);
   } finally { await link.close(); }
+  // The limit holds by the clock, as after a suspended computer wakes; a request with a stale timestamp does not extend it.
+  let clock = Date.now(), late = 0;
+  const timed = await startPhoneLink({ port: 0, key: () => key, handle: async () => ({ ok: true }), now: () => clock, idleMs: 60_000, onIdle: () => { late++; } });
+  const at = (ts: number) => fetch(`http://127.0.0.1:${timed.port}/v1`, { method: 'POST', body: seal(key, { v: 1, ts, op: 'list' }) as BodyInit }).then(response => response.status);
+  try {
+    clock += 30_000; assert.equal(await at(clock), 200);
+    clock += 50_000; assert.equal(await at(clock - PHONE_CLOCK_SKEW_MS - 1), 200);
+    clock += 15_000; assert.deepEqual([await at(clock), late], [404, 1]);
+  } finally { await timed.close(); }
 });
 
 test('phone link settings and pairing code', () => {

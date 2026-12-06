@@ -46,6 +46,8 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 // The pairing is kept, but the port is open only while `phoneOn`: never at startup, and no longer after PHONE_IDLE_MS
 // without a request from the phone.
 let phoneOn = false; const PHONE_IDLE_MS = 10 * 60 * 1000;
+// Switches off a link that is on but could not listen, so it does not stay on without the idle limit.
+let phoneUnheard: ReturnType<typeof setTimeout> | undefined;
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
@@ -378,12 +380,13 @@ async function boot() {
   const listenPhone = async () => {
     if (!phoneOn || !phone || phoneServer) return;
     const port = phone.port;
+    clearTimeout(phoneUnheard);
     try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
-    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); }
+    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = setTimeout(() => void stopPhone(), PHONE_IDLE_MS); }
   };
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
-    phoneOn = false; phoneProblem = '';
+    phoneOn = false; phoneProblem = ''; clearTimeout(phoneUnheard);
     const server = phoneServer; phoneServer = undefined; await server?.close(); log('Phone link stopped');
   };
   const phoneStatus = (): PhoneStatus => {

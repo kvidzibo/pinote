@@ -86,19 +86,25 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
 }
 /**
  * Listens on every interface. Anything but a frame sealed with the current key gets an empty 404; a sealed request gets
- * a sealed reply. `port` 0 picks a free port. `onIdle` is called once `idleMs` pass without a sealed request.
+ * a sealed reply. `port` 0 picks a free port. `onIdle` is called once `idleMs` pass without a
+ * valid request; from then on nothing is answered, also when a suspended computer delayed that call.
  */
 export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
-  let pending = 0, closed = false, idle: ReturnType<typeof setTimeout> | undefined;
-  const rest = () => { clearTimeout(idle); if (!closed && options.idleMs && options.onIdle) idle = setTimeout(options.onIdle, options.idleMs).unref(); };
+  const now = options.now ?? Date.now;
+  let pending = 0, closed = false, deadline = Infinity, idle: ReturnType<typeof setTimeout> | undefined;
+  const rest = () => {
+    clearTimeout(idle);
+    if (!closed && options.idleMs && options.onIdle) { deadline = now() + options.idleMs; idle = setTimeout(options.onIdle, options.idleMs).unref(); }
+  };
   const server: Server = createServer((request, response) => {
     const refuse = () => { response.writeHead(404, { 'Content-Length': 0, Connection: 'close' }).end(); };
     void (async () => {
       if (request.method !== 'POST' || request.url !== '/v1') { request.resume(); refuse(); return; }
+      if (now() >= deadline) { request.resume(); refuse(); options.onIdle?.(); return; }
       const frame = await body(request), key = options.key(), opened = frame && unseal(key, frame);
       if (!opened) { refuse(); return; }
-      rest();
-      const parsed = parsePhoneRequest(opened.payload, (options.now ?? Date.now)());
+      const parsed = parsePhoneRequest(opened.payload, now());
+      if (typeof parsed !== 'string') rest();
       let reply: PhoneReply;
       if (typeof parsed === 'string') reply = { ok: false, error: parsed };
       else if (pending >= MAX_PHONE_PENDING) reply = { ok: false, error: 'Pinote is busy; try again shortly.' };
