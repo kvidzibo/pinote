@@ -18,7 +18,8 @@ The phone app is not released yet: until it is, leave the link off.
    phone stays paired while the link is off.
 3. The link switches off when you turn it off, after 10 minutes without a
    request from the paired phone, and when Pinote closes. Turn it on again, and
-   confirm, before sending from the phone.
+   confirm, before sending from the phone. A new pairing code starts the 10
+   minutes again, to leave time for the scan.
 4. **New pairing code** replaces the key and the port. Phones paired before stop
    working until they scan the new code.
 

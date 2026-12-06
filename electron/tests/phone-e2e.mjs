@@ -150,6 +150,12 @@ try {
   await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(phone(pairing,{op:'list'}));
   await switchOn(page, again);
+  // Ten minutes without a request, here by a clock moved on as when a suspended computer wakes: the port closes and Settings shows it.
+  await app.evaluate(() => { globalThis.__realNow = Date.now; Date.now = () => globalThis.__realNow() + 11 * 60 * 1000; });
+  await again.toggle.and(page.locator(':not(:checked)')).waitFor();
+  await assert.rejects(phone(pairing,{op:'list'}));
+  await app.evaluate(() => { Date.now = globalThis.__realNow; });
+  await switchOn(page, again);
   assert.deepEqual(await phone(pairing,note), { ok:true, task:added.task, duplicate:true });
   // The window is lost after it saved a note, before main hears of it: the note is remembered as unconfirmed.
   await app.evaluate(({ipcMain}) => { ipcMain.removeHandler('phone-added'); ipcMain.handle('phone-added', () => { globalThis.__phoneAnswerHeld = true; return new Promise(() => {}); }); });

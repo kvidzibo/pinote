@@ -81,7 +81,7 @@ export const pairingUri = (config: Pick<PhoneConfig, 'port' | 'key'>, hosts: str
  * by the running time, whichever is over first: the running time stops while the computer is suspended, and the clock
  * can be set back.
  */
-export function idleTimer(ms: number, then: () => void, now: () => number = Date.now) {
+export function idleTimer(ms: number, then: () => void, now: () => number = () => Date.now()) {
   let wall = 0, run = 0, done = false;
   const again = () => { wall = now() + ms; run = performance.now() + ms; };
   const over = () => {
@@ -106,7 +106,7 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
  * a valid request; from then on nothing is answered.
  */
 export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => Date.now());
   let pending = 0, idle: ReturnType<typeof idleTimer> | undefined;
   const server: Server = createServer((request, response) => {
     const refuse = () => { response.writeHead(404, { 'Content-Length': 0, Connection: 'close' }).end(); };
