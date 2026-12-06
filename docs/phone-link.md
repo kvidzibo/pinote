@@ -49,9 +49,10 @@ The phone app is not released yet: until it is, leave the link off.
   readable only by your user, and on the phone.
 - A captured request cannot be read. It can be replayed only while its
   timestamp is within five minutes of the computer's clock, so for at most ten
-  minutes. Replaying a note that was added adds nothing while its ID is
-  remembered (see `add` below for when it is not). A replayed note that was
-  refused is judged again, like a new one.
+  minutes. Replaying a note that was added, or whose outcome was reported as
+  uncertain, adds nothing while its ID is remembered (see `add` below for when
+  it is not). A replayed note that was refused outright is judged again, like a
+  new one.
 
 ## Protocol
 
@@ -117,9 +118,10 @@ the computer's clock by more than five minutes is refused.
 - A `tag` that is not saved on the computer at that moment is refused; `list`
   returns the current ones. As with a task typed in the window, a tag deleted
   in the instant between that check and the add is created again.
-- Pinote accepts at most eight connections and drops further ones without a
-  reply, so a client should send its notes one at a time. It drops a connection
-  that stops reading a reply for 30 seconds.
+- Pinote answers at most four requests at once and refuses further ones with a
+  failure to retry. It accepts at most eight connections and drops further ones
+  without a reply, so a client should send its notes one at a time. It drops a
+  connection that stops reading a reply for 30 seconds.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.
 - A failed `add` with `"uncertain":true` means the computer could not confirm
   the outcome, or its window did not answer within 45 seconds: the task may
