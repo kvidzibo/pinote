@@ -101,6 +101,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   changes survive switching tabs; a dot marks their tab.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
+- **Phone** always applies its switch and **New pairing code** at once.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
   changes first, also when Pinote quits; Pinote asks before discarding only
   changes that are not saved. Tabs save one after another, also a save asked
