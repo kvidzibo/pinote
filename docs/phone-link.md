@@ -9,7 +9,7 @@ only part of Pinote that accepts network connections.
 
 ## Use
 
-The phone app is not released yet: until it is, leave the link off.
+The phone app is not released yet ([plan](android-plan.md)): until it is, leave the link off.
 
 1. Open **Settings → Phone** in the Electron window and turn on **Allow a paired
    phone to connect**. Pinote asks for confirmation before it opens the port.
