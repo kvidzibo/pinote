@@ -190,8 +190,11 @@ Notes go one at a time, oldest first, as the protocol advises.
    - `ok: false` with `uncertain`: the note becomes "to check"; the run continues.
    - `ok: false` otherwise: the note shows the computer's message and returns
      to the state it had before this request; the run continues.
-   - No valid reply: the note stays "sent, no reply" and the run stops, as the
+   - No address accepted a connection: nothing left the phone, so the note
+     returns to the state it had before this request; the run stops, as the
      next request would fail the same way.
+   - Connected, but no valid reply: the note stays "sent, no reply" and the run
+     stops.
 4. Send `list` again so the task list shows what was added, then report the
    counts: sent, refused, to check, not sent.
 
@@ -252,9 +255,9 @@ remedies, the usual one first, without naming one cause as fact.
 | Connected, but status 404, another error status or a reply that does not open | "*Name* gave no usable answer. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
 | Sealed failure from the computer | The computer's own message, for example the clock or busy message |
 
-When any of the first three happens to an `add`, the message ends with "The note
-may have been added; it stays marked Sent, no reply." None of them shows that the
-computer refused the note.
+When an `add` connected and got no valid reply, by the third row or by a timeout
+after connecting, the message ends with "The note may have been added; it stays
+marked Sent, no reply." Neither shows that the computer refused the note.
 
 The message stays above the list until the next attempt. Writing notes, the note
 list and the last task list keep working throughout: the task list shows
