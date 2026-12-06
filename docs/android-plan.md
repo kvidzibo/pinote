@@ -88,7 +88,8 @@ app says which one failed and stays as it was:
 - `n` is shown only, cut to 64 characters.
 
 A valid code replaces the previous pairing. The cached tags and tasks are
-cleared, as they belong to the previous computer. Notes waiting on the phone are
+cleared, as they belong to the previous computer, and a `list` reply is kept
+only if the pairing is still the one it was requested under. Notes waiting on the phone are
 kept, and those already sent without an answer change state, as described under
 [Notes on the phone](#notes-on-the-phone).
 
@@ -146,13 +147,15 @@ Rules behind the table:
 - Editing a "to send" note that was sent before, and refused, gives it a new
   ID. The refused request could still be accepted if it were replayed, and the
   computer would then answer the old ID as a duplicate while holding the old
-  text.
+  text. Such a replay, by someone who captured the request within the ten
+  minutes [Phone link](phone-link.md) describes, would add the old text as a
+  task of its own; the phone cannot learn of it.
 - "Sent, no reply" is saved before each request leaves, so it also holds after
   the app is killed mid-request.
 - A refusal outright returns the note to the state it had before that request.
   So does a request for which no connection was made.
-  A note that was "to send" is "to send" again: every request for its ID is
-  accounted for and none added it, however many there were. A note that was
+  A note that was "to send" is "to send" again: every request the phone
+  sent for its ID was answered and none added it, however many there were. A note that was
   already "sent, no reply" stays so: the refusal, for example a busy or clock
   message that the computer sends before it looks at the ID, proves nothing
   about the earlier request whose answer never came.
@@ -254,14 +257,14 @@ names the groups, for example "3 to send · 1 to check".
 ### Link off or computer unreachable
 
 The phone cannot ask the computer why it does not answer, and the same signal
-has several causes: a refused connection means the link is off, or a new pairing
-code moved the port; an empty 404 means a wrong key, or a link that reached its
+has several causes: a refused connection means the link is off, a new pairing
+code moved the port, or the address now belongs to another device; an empty 404 means a wrong key, or a link that reached its
 10 idle minutes a moment ago. So each message says what happened and lists the
 remedies, the usual one first, without naming one cause as fact.
 
 | What happened | Shown |
 | --- | --- |
-| Every address refused the connection | "*Name* refused the connection. The phone link is off when Pinote starts and after 10 minutes without use: on the computer open Settings → Phone and switch it on, then try again. If a new pairing code was created there, scan it." |
+| Every address refused the connection | "The connection to *name* was refused. The phone link is off when Pinote starts and after 10 minutes without use: on the computer open Settings → Phone and switch it on, then try again. If a new pairing code was created there or the computer's address changed, scan the code again." |
 | No address answered in time, or no route | "Could not reach *name*. Check that the phone is on the same Wi-Fi as the computer and that the link is on in Settings → Phone. If the computer's address changed, scan the code again." |
 | Connected, but no answer in time, status 404 or another error status, or a reply that does not open | "*Name* gave no usable answer. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
 | Sealed failure from the computer | The computer's own message, for example the clock or busy message |
