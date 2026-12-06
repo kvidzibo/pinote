@@ -81,6 +81,29 @@ function sourceHeading(view: EditorView, backspace: boolean): boolean {
   return true;
 }
 
+/** Tab anywhere on a heading line below the title adds a level, up to six. Only a parsed heading counts, not one in code or HTML. */
+function sourceHeadingDeeper(view: EditorView): boolean {
+  if (view.composing || view.state.readOnly) return false;
+  const { state } = view, range = state.selection.main;
+  if (!range.empty || state.selection.ranges.length !== 1) return false;
+  const line = state.doc.lineAt(range.from), tree = line.number > 1 && ensureSyntaxTree(state, line.to, 100);
+  if (!tree) return false;
+  // The parser also finds a heading after a quote or list marker.
+  let marker = -1, level = 0;
+  tree.iterate({ from: line.from, to: line.to, enter: node => {
+    const found = /^ATXHeading(\d)$/.exec(node.name);
+    if (found) { marker = node.from; level = Number(found[1]); }
+    return !found;
+  } });
+  if (marker < 0) return false;
+  // Inserted before the marker, so a caret at its start stays there and any other follows its text.
+  if (level < 6) view.dispatch({
+    changes: { from: marker, insert: '#' },
+    scrollIntoView: true, userEvent: 'input.indent', annotations: isolateHistory.of('full'),
+  });
+  return true;
+}
+
 /** `-` typed in a heading without text makes the line a bullet. */
 function sourceHeadingBullet(view: EditorView): boolean {
   if (view.composing || view.state.readOnly) return false;
@@ -237,7 +260,7 @@ export class MarkdownEditor {
       keymap.of([
         { key: composer ? 'Enter' : 'Ctrl-Enter', run: view => { if (view.composing) return false; submit(); return true; } },
         { key: 'Enter', run: sourceNewline }, { key: 'Shift-Enter', run: sourceNewline },
-        { key: 'Tab', run: view => sourceBulletIndent(view, false) },
+        { key: 'Tab', run: view => sourceBulletIndent(view, false) || sourceHeadingDeeper(view) },
         { key: 'Backspace', run: view => sourceBulletIndent(view, true) || sourceHeading(view, true) },
         ...defaultKeymap, ...historyKeymap,
       ]),
