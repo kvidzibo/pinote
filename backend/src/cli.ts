@@ -8,8 +8,8 @@ import * as markdown from './markdown.ts';
 import { validImageHash } from './images.ts';
 import * as notify from './notify.ts';
 
-const COMMANDS = new Set(['add', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'import', 'export', 'schedule', 'reminders', 'agent']);
-const MUTATIONS = new Set(['add', 'done', 'start', 'rm', 'restore', 'import', 'schedule']);
+const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'import', 'export', 'schedule', 'reminders', 'agent']);
+const MUTATIONS = new Set(['add', 'edit', 'done', 'start', 'rm', 'restore', 'import', 'schedule']);
 class ArgumentError extends Error {}
 export function positive_id(value: string): bigint {
   // int() accepts signs, surrounding whitespace and digit separators.
@@ -106,6 +106,10 @@ export function arguments_(input: string[]): Arguments {
   const requireOption = (key: keyof Arguments, name: string) => { if (args[key] === undefined) throw new ArgumentError(`the following arguments are required: ${name}`); };
   let count = 0, optional = false;
   if (args.command === 'add') { if (!positionals.length) throw new ArgumentError('the following arguments are required: text'); args.text = positionals; return args; }
+  if (args.command === 'edit') {
+    if (positionals.length < 2) throw new ArgumentError(`the following arguments are required: ${positionals.length ? 'text' : 'id'}`);
+    args.id = positive_id(positionals[0]); args.text = positionals.slice(1); return args;
+  }
   if (['done', 'start', 'rm', 'restore', 'history', 'schedule'].includes(args.command)) { count = args.command === 'schedule' ? 2 : 1; optional = args.command === 'history'; }
   if (args.command === 'import') count = 1;
   if (args.command === 'agent') {
@@ -137,7 +141,7 @@ function parseAgentFields(value: string): unknown {
   try { return JSON.parse(value); } catch { throw new NoteError('--set-json must contain a JSON object of label: Markdown or list pairs.'); }
 }
 function validateCommand(args: Arguments): void {
-  if (args.command === 'add') validate_text(args.text!.join(' '));
+  if (['add', 'edit'].includes(args.command)) validate_text(args.text!.join(' '));
   if (args.command === 'schedule' && parse_reminder_time(args.when!) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   if (args.command !== 'agent') return;
   validatePiSession(args.pi_session_id);
@@ -205,6 +209,12 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
       switch (args.command) {
         case 'agent': execute_agent(args, store); break;
         case 'add': print(`Added note ${store.add(args.text!.join(' '))}.`); break;
+        case 'edit': {
+          const note = store.get(args.id!);
+          if (!['active', 'in_progress'].includes(note.state)) throw new NoteError(`Note ${args.id} is ${note.state}; restore it first.`);
+          const changed = store.edit(args.id!, args.text!.join(' '), { expected_updated_at: note.updated_at });
+          print(changed ? `Note ${args.id} edited.` : `Note ${args.id} is unchanged.`); break;
+        }
         case 'schedule': { const changed = store.schedule(args.id!, scheduled!); print(`Note ${args.id} ${changed ? 'scheduled' : 'already scheduled'} for ${scheduledLabel}.`); break; }
         case 'reminders': {
           const notes = store.scheduled_notes();
@@ -264,6 +274,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
     add: 'add a note (also the default for text arguments)\n  text ...  note text; quote shell metacharacters',
+    edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: 'list active notes\n  --json  emit notes as a JSON array\n  --all   include all states',
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress\n  id  positive note ID',
     rm: 'archive a note without erasing history\n  id  positive note ID',

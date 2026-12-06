@@ -30,6 +30,7 @@ npm install -g ./backend   # optional global installation
 ```sh
 note "check backups"     # Add, save, then refresh/reopen the desktop reminder
 note                     # List active notes in the terminal
+note edit 2 "new text"   # Replace the text of active or in-progress note 2
 note done 2              # Complete note 2
 note rm 3                # Archive note 3; never erase it
 note restore 3           # Reactivate a note, clear progress, or bring a reminder back early
