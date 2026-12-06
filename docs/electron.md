@@ -151,7 +151,8 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   **Show in composer** on under **Settings → Fields**. A picker shows its
   current option (an icon only in narrow windows); a new task gets the picked
   value right after it is added. Right-click a picker, or pick **Not set**, to
-  clear it.
+  clear it. Definitions changed outside the window are read again when it
+  regains focus.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 32768
   characters). The menu's **New template…** and **Manage templates…** open it,

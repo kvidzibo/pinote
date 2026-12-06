@@ -41,6 +41,11 @@ async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   return fieldDefinitions;
 }
 void loadFieldDefinitions();
+// Definitions change outside this window (Pi, an editor): returning to it reads them again.
+window.addEventListener('focus', () => void api.agentFields().then(read => {
+  // Only a change redraws: a redraw closes open task actions.
+  if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) void loadFieldDefinitions();
+}, () => undefined));
 let readonly = false, closing = false, collapsed = false, polling = false, baseline = false, stateLoaded = false;
 // While closing, only the Settings autosaves pending then still run (see openSettings).
 let drainingSettings = false;
@@ -278,26 +283,28 @@ async function addTask(): Promise<void> {
     if (result.id !== undefined && picked.length) {
       // Checked against the definitions as saved now: an option removed elsewhere is not written.
       const saved = composerChoices(await loadFieldDefinitions());
-      await setCreationFields(result.id, Object.fromEntries(picked.filter(([name, value]) => saved.find(field => field.name === name)?.options?.some(option => option.value === value))));
+      // A failed write has said why: the notice stays.
+      if (!await setCreationFields(result.id, Object.fromEntries(picked.filter(([name, value]) => saved.find(field => field.name === name)?.options?.some(option => option.value === value))))) return;
     }
     showSaved(result.id);
   } finally { adding = false; renderToolbar(); if (!layers.length && !closing) composerEditor.view.focus(); }
 }
 // The values picked beside the new-task input, written to the task just added. A failure is reported by the write;
 // the task then exists without them.
-async function setCreationFields(id: number, fields: Record<string, string>): Promise<void> {
-  if (!Object.keys(fields).length) return;
+async function setCreationFields(id: number, fields: Record<string, string>): Promise<boolean> {
+  if (!Object.keys(fields).length) return true;
   const task = active?.notes.find(task => task.id === id) ?? (await call('snapshot', { view: 'active' }))?.notes.find(task => task.id === id);
-  if (!task) { report(`Task ${id} was added without ${Object.keys(fields).join(', ')}: set it in the task editor.`); return; }
+  if (!task) { report(`Task ${id} was added without ${Object.keys(fields).join(', ')}: set it in the task editor.`); return false; }
   // A value another client has set on the new task meanwhile is kept.
   const missing = Object.fromEntries(Object.entries(fields).filter(([name]) => !Object.hasOwn(task.agent_notes, name)));
-  if (!Object.keys(missing).length) return;
+  if (!Object.keys(missing).length) return true;
   // Part of the add already accepted: closing waits for it instead of refusing it.
   const result = await call('agent', { id, revision: task.updated_at, fields: missing }, true);
-  if (!result) return;
+  if (!result) return false;
   // Your own values are not an unread agent update, unless an agent update came first.
   if (task.agent_event_id === 0 && result.agentEvent !== undefined) { state.read[String(id)] = Math.max(state.read[String(id)] ?? 0, result.agentEvent); saveSoon(); }
   await refresh();
+  return true;
 }
 let adding = false;
 let nativeMenuOpen = false;
