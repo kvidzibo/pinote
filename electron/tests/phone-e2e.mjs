@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 
@@ -167,7 +168,8 @@ try {
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Phone link E2E passed');
-} finally {
+} catch (error) { await saveFailure(app, root); throw error; }
+finally {
   const closed = await closeApp(app);
   // A failure keeps its artifacts for inspection and CI upload.
   if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true}); else console.error(`Artifacts kept in ${root}`);
