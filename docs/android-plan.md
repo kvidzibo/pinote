@@ -124,8 +124,9 @@ computer must refuse never enters the list:
    character set as `strip` there.
 3. What remains is not empty, has at most 32768 code points, and holds no
    control character other than tab and newline and no unpaired surrogate.
-4. It is not made of U+FEFF characters only: the link's own emptiness check
-   (`trim()` in `parsePhoneRequest`) counts that character as whitespace.
+4. The text is also not empty by the link's own check, `trim()` in
+   `parsePhoneRequest`, which removes the same whitespace and U+FEFF as well:
+   for example U+FEFF, space, U+FEFF is refused.
 
 The text being typed is saved as it changes, so it survives the app being closed.
 
@@ -176,15 +177,12 @@ Notes go one at a time, oldest first, as the protocol advises.
 
 1. Send `list`. It proves that the computer is reachable, the key is right and
    the clocks agree before any note leaves, and it refreshes tags and tasks. If
-   it fails, nothing was sent and the reason is shown. One exception: a reply
-   over the size limit below leaves the old lists in place, says that the task
-   list is too large to show, and the run continues without step 2.
-2. Among the "to send" notes, mark those whose tag is not in the list just
-   received "This tag no longer exists on the computer" and skip them: the user
-   picks another tag. Without a list just received nothing is skipped, and the
-   computer refuses an unknown tag itself. "Sent, no reply" notes are never
-   skipped, since the computer answers for an ID it remembers before it looks
-   at the tag.
+   it fails, nothing was sent and the reason is shown.
+2. Among the "to send" notes that have a tag, mark those whose tag is not in
+   the list just received "This tag no longer exists on the computer" and skip
+   them: the user picks another tag or none. Notes without a tag are always
+   sent. "Sent, no reply" notes are never skipped, since the computer answers
+   for an ID it remembers before it looks at the tag.
 3. Send each remaining note with `add`:
    - `ok: true`, with or without `duplicate`: the note is deleted from the phone.
    - `ok: false` with `uncertain`: the note becomes "to check"; the run continues.
@@ -215,8 +213,11 @@ Transport rules:
   address and port from the pairing code.
 - A reply counts as valid only with status 200, a frame that opens under the key
   and the request's nonce, and a JSON object with a boolean `ok`.
-- Reading a reply stops at 16 MiB, to bound memory. A longer one is no valid
-  reply; only for `list` is it reported as a task list too large to show.
+- Reading a reply stops at 64 MiB, and a longer one is no valid reply. The
+  computer cannot send a longer task list: its own backend refuses to hand the
+  window more than 64 MiB (`electron/src/backend.ts`), and the reply holds a
+  part of that. The manifest sets `android:largeHeap="true"` so that such a
+  list fits in memory.
 
 ### "May already be on the computer"
 
