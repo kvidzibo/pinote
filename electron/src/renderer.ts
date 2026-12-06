@@ -2159,8 +2159,8 @@ function configureFields(modal: Pane): void {
       toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
         if (!draft) return;
         const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
-        draft.bar = checked ? [...bar, item.name] : bar; draw();
-      }), el('p', 'Shows the value in Pi\'s bottom bar. Order it under Pi footer layout.', 'tag-hint'), order);
+        draft.bar = checked ? [...bar, item.name] : bar; touch();
+      }), el('p', `Shows the value in Pi's bottom bar. Order it under Pi footer layout.${draft?.fieldsDefined || fields.some(other => other.saved) ? '' : ' No field is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`, 'tag-hint'), order);
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
