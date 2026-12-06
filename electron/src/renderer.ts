@@ -2599,6 +2599,7 @@ function setClosing(value: boolean): void {
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();
 }
+api.onRecoveryWarning(text => { if (typeof text === 'string' && text && !readonly) recoveryWarning(text, true); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

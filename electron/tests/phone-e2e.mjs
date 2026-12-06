@@ -83,6 +83,9 @@ try {
   assert.deepEqual((await saved()).seen, [[note.id, added.task]]);
   // The backend's own refusal reaches the phone; nothing is added.
   assert.equal((await phone(pairing,{op:'add',id:randomUUID(),text:'   ',tag:null})).ok, false);
+  // A tag the computer does not have is refused instead of created.
+  assert.deepEqual(await phone(pairing,{op:'add',id:randomUUID(),text:'Stale tag',tag:'Gone'}), { ok:false, error:'This tag no longer exists on the computer.' });
+  assert.deepEqual((await phone(pairing,{op:'list'})).tags, []);
   assert.equal(await phone({ ...pairing, key:randomBytes(32).toString('base64url') },{op:'hello'}), 404);
   await page.getByRole('button',{name:'Back',exact:true}).click();
   await page.getByText('From the phone').first().waitFor();
@@ -94,7 +97,8 @@ try {
   await assert.doesNotReject(async () => { for (let i=0;i<100;i++) { pairing = await saved(); if (pairing.key !== old.key) return; await new Promise(r=>setTimeout(r,100)); } assert.fail('The pairing key did not change'); });
   await page.waitForFunction(() => globalThis.document.querySelector('#settings-pane-phone input').disabled === false);
   assert.equal((await phone(pairing,{op:'hello'})).ok, true);
-  if (pairing.port === old.port) assert.equal(await phone(old,{op:'hello'}), 404); else await assert.rejects(phone(old,{op:'hello'}));
+  assert.notEqual(pairing.port, old.port); await assert.rejects(phone(old,{op:'hello'}));
+  assert.equal(await phone({ ...old, port:pairing.port },{op:'hello'}), 404);
   assert.deepEqual(pairing.seen, [[note.id, added.task]]);
 
   // The link returns with the application, and ends when switched off.
@@ -106,6 +110,9 @@ try {
   await pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(phone(pairing,{op:'hello'}));
   assert.equal((await saved()).enabled, false);
+  // A warning raised by a phone's note reaches the window, with its recovery control.
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.send('recovery-warning','Check saved tasks before retrying.'));
+  await page.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).waitFor();
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Phone link E2E passed');

@@ -32,6 +32,7 @@ const api: PinoteApi = {
   viewImage: hash => ipcRenderer.invoke('view-image', hash),
   collapse: collapsed => ipcRenderer.invoke('collapse', collapsed),
   fit: (height, minimum) => ipcRenderer.invoke('fit', height, minimum),
+  onRecoveryWarning: callback => { ipcRenderer.removeAllListeners('recovery-warning'); ipcRenderer.on('recovery-warning', (_event, text) => callback(text)); },
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: () => ipcRenderer.invoke('finish-close'),
   cancelClose: () => ipcRenderer.invoke('cancel-close'),

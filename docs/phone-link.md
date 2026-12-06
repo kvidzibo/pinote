@@ -22,6 +22,8 @@ Pinote that accepts network connections.
   computer must allow the port shown under **Address**.
 - A new address, for example after the router assigns another one, needs a new
   scan.
+- The code lists this computer's private addresses (`10.*`, `172.16–31.*`,
+  `192.168.*`), or its other IPv4 addresses when it has none.
 - The phone can add tasks and list open tasks and tags. It cannot edit, complete
   or delete tasks, and it cannot read archived or scheduled ones.
 - Images are not transferred.
@@ -37,7 +39,8 @@ Pinote that accepts network connections.
   `404` and reveals nothing.
 - The key is stored unencrypted in `electron/phone.json` beside `notes.db`,
   readable only by your user, and on the phone.
-- A captured request cannot be read. It can be replayed for at most five
+- A captured request cannot be read. It can be replayed only while its
+  timestamp is within five minutes of the computer's clock, so for at most ten
   minutes, which adds nothing: a note already added is recognised by its ID.
 
 ## Protocol
@@ -91,5 +94,10 @@ the computer's clock by more than five minutes is refused.
   at most 32768 characters; and `tag`, an existing tag name or `null`.
 - Sending the same `id` again adds nothing and returns the same `task` with
   `"duplicate":true`. Pinote remembers the last 1000 IDs, so a phone can retry
-  until it gets a reply.
+  until it gets a reply. The IDs are saved after the task: if Pinote is
+  interrupted in between, or cannot write `phone.json`, and is then restarted, a
+  retry adds the note again.
+- An unknown `tag` is refused; `list` returns the current ones.
+- Pinote answers at most four requests at once and refuses further ones with a
+  failure to retry.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.

@@ -354,10 +354,23 @@ async function boot() {
     const params = { text: request.text, tag: request.tag };
     if (!validParams('add', params)) return { ok: false, error: 'Invalid note.' };
     // Queued with desktop changes; a note the phone sends again after a lost reply is not added twice.
+    const key = phone?.key;
     const work = tasks.then(async (): Promise<PhoneReply> => {
-      const known = phone?.seen.find(([id]) => id === request.id);
+      // The link may have been switched off or re-paired while this note waited its turn.
+      if (!phone?.enabled || phone.key !== key) return { ok: false, error: 'The phone link was switched off or paired again.' };
+      const known = phone.seen.find(([id]) => id === request.id);
       if (known) return { ok: true, task: known[1], duplicate: true };
+      // An operation whose journal could not be written leaves `uncertain` set before any warning is saved.
+      if (uncertain || readonly || state.warning) return { ok: false, error: 'Pinote on the computer needs attention before it can save tasks.' };
+      // The backend would create an unknown tag, such as one renamed or deleted since the phone listed them.
+      if (request.tag !== null) {
+        const listed = await backend.call('snapshot', { view: 'active' });
+        if (!listed.ok) return { ok: false, error: listed.error.message };
+        if (!(listed.result as Snapshot).tags.some(tag => tag.name === request.tag)) return { ok: false, error: 'This tag no longer exists on the computer.' };
+      }
       const response = await execute('add', params);
+      // The window learns of a warning this note caused, and offers its recovery controls.
+      if (state.warning && !closing) window?.webContents.send('recovery-warning', state.warning);
       if (!response.ok) return { ok: false, error: response.error.message };
       const task = (response.result as Mutation).id!;
       if (phone) { phone = { ...phone, seen: [...phone.seen, [request.id, task] as [string, number]].slice(-MAX_PHONE_SEEN) }; await savePhone().catch(() => log('Cannot save phone link state.')); }
@@ -400,14 +413,20 @@ async function boot() {
             buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
           if (result.response !== 1) return phoneStatus();
         }
-        const previous = phone, fresh = renew || !previous;
-        phone = { enabled, port: fresh ? 49152 + randomInt(16384) : previous!.port, key: fresh ? newPhoneKey() : previous!.key, seen: previous?.seen ?? [] };
-        try { await savePhone(); }
-        catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
-        if (phoneServer && (!enabled || phoneServer.port !== phone.port)) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
-        phoneProblem = '';
-        await listenPhone();
-        return phoneStatus();
+        const original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
+        // A new code moves to another port; one that turns out to be in use is replaced, a few times.
+        for (;;) {
+          const previous = phone;
+          let port = original?.port ?? 0;
+          if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
+          phone = { enabled, port, key, seen: previous?.seen ?? [] };
+          try { await savePhone(); }
+          catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
+          if (phoneServer && (!enabled || phoneServer.port !== port)) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
+          phoneProblem = '';
+          await listenPhone();
+          if (phoneServer || !enabled || !fresh || tried.size > 5) return phoneStatus();
+        }
       } finally { phoneSaving = false; }
     },
     'open-preview': (_event, request: unknown) => closing ? false : preview.open(request),
@@ -560,7 +579,10 @@ async function boot() {
     'cancel-close': () => { if (!exiting) closing = false; },
     'finish-close': async () => {
       if (!closing) throw new Error('Close was not requested.');
-      await phoneServer?.close(); await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {});
+      // No note arrives once its turn could no longer be awaited; a close that fails listens again.
+      const server = phoneServer; phoneServer = undefined; await server?.close();
+      try { await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {}); }
+      catch (error) { await listenPhone(); throw error; }
       exiting = true; window?.destroy(); app.quit();
     },
   };
