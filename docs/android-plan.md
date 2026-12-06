@@ -124,6 +124,8 @@ computer must refuse never enters the list:
    character set as `strip` there.
 3. What remains is not empty, has at most 32768 code points, and holds no
    control character other than tab and newline and no unpaired surrogate.
+4. It is not made of U+FEFF characters only: the link's own emptiness check
+   (`trim()` in `parsePhoneRequest`) counts that character as whitespace.
 
 The text being typed is saved as it changes, so it survives the app being closed.
 
@@ -131,7 +133,7 @@ A note is in one of three states:
 
 | State | Meaning | Sent by Send all | Editable |
 | --- | --- | --- | --- |
-| To send | No request for this ID was ever sent, or the only one was refused outright | Yes | Yes |
+| To send | Every request sent for this ID, if any, was refused outright | Yes | Yes |
 | Sent, no reply | A request for this ID went out and its outcome is unknown | Yes, unchanged, with the same ID | No |
 | To check | The computer answered "may already be on the computer", or the phone was paired again after "sent, no reply" | No | No |
 
@@ -139,12 +141,14 @@ Rules behind the table:
 
 - **An ID never stands for two different texts.** A note that may have reached
   the computer is frozen: text, tag and ID.
-- "Sent, no reply" is saved before the request leaves, so it also holds after the
-  app is killed mid-request.
-- Only the first request of an ID can return a note to "to send": refused
-  outright then, it was never added. A refusal of a later attempt proves nothing
-  about the earlier ones, for example a busy or clock message that the computer
-  sends before it looks at the ID, so the note stays "sent, no reply".
+- "Sent, no reply" is saved before each request leaves, so it also holds after
+  the app is killed mid-request.
+- A refusal outright returns the note to the state it had before that request.
+  A note that was "to send" is "to send" again: every request for its ID is
+  accounted for and none added it, however many there were. A note that was
+  already "sent, no reply" stays so: the refusal, for example a busy or clock
+  message that the computer sends before it looks at the ID, proves nothing
+  about the earlier request whose answer never came.
 - Notes in "sent, no reply" and "to check" remember the name of the computer
   they were sent to and when. A new pairing moves "sent, no reply" notes to "to
   check": only the computer that received a note remembers its ID, and the phone
@@ -154,12 +158,13 @@ Rules behind the table:
   way to edit such a note or to drop it.
 
 Sending "sent, no reply" notes again under the same ID is what the protocol
-provides the ID for. It has the two gaps that [Phone link](phone-link.md) names:
-the computer remembers the last 1000 IDs, and a computer interrupted between
-saving the task and saving the ID forgets it. In those cases the retry adds the
-task a second time. The first needs 1000 other notes in between; the second is
-accepted for this version, and the note's "Sent, no reply" label with its time
-lets the user check on the computer first.
+provides the ID for. It has the gaps that [Phone link](phone-link.md) names: the
+computer remembers the last 1000 IDs, and it forgets an ID when Pinote restarts
+after it could not write `phone.json` or was interrupted between saving the task
+and saving the ID. In those cases the retry adds the task a second time. The
+first needs 1000 other notes in between; the others are accepted for this
+version, and the note's "Sent, no reply" label with its time lets the user check
+on the computer first.
 
 The tag chooser lists the tags from the last successful refresh, plus "no tag",
 so a note can be tagged while the link is off. Before any refresh it offers only
@@ -173,17 +178,18 @@ Notes go one at a time, oldest first, as the protocol advises.
    the clocks agree before any note leaves, and it refreshes tags and tasks. If
    it fails, nothing was sent and the reason is shown. One exception: a reply
    over the size limit below leaves the old lists in place, says that the task
-   list is too large to show, and the run continues.
-2. Among the "to send" notes, mark those whose tag is no longer in that list
-   "This tag no longer exists on the computer" and skip them: the user picks
-   another tag. "Sent, no reply" notes are not skipped, since the computer
-   answers for an ID it remembers before it looks at the tag.
+   list is too large to show, and the run continues without step 2.
+2. Among the "to send" notes, mark those whose tag is not in the list just
+   received "This tag no longer exists on the computer" and skip them: the user
+   picks another tag. Without a list just received nothing is skipped, and the
+   computer refuses an unknown tag itself. "Sent, no reply" notes are never
+   skipped, since the computer answers for an ID it remembers before it looks
+   at the tag.
 3. Send each remaining note with `add`:
    - `ok: true`, with or without `duplicate`: the note is deleted from the phone.
    - `ok: false` with `uncertain`: the note becomes "to check"; the run continues.
-   - `ok: false` otherwise: the note shows the computer's message and the run
-     continues. It returns to "to send" if this was the first request for its
-     ID, and stays "sent, no reply" otherwise.
+   - `ok: false` otherwise: the note shows the computer's message and returns
+     to the state it had before this request; the run continues.
    - No valid reply: the note stays "sent, no reply" and the run stops, as the
      next request would fail the same way.
 4. Send `list` again so the task list shows what was added, then report the
@@ -227,7 +233,8 @@ The user looks on that computer and picks one of two actions:
 "Sent, no reply" notes show the same two actions, for the user who would rather
 check than send again.
 
-Both states survive restarts and a new pairing. The count beside **Send all**
+Both states survive restarts. "To check" also survives a new pairing, which
+turns "sent, no reply" into "to check". The count beside **Send all**
 names the groups, for example "3 to send · 1 to check".
 
 ### Link off or computer unreachable
@@ -242,8 +249,12 @@ remedies, the usual one first, without naming one cause as fact.
 | --- | --- |
 | Every address refused the connection | "*Name* refused the connection. The phone link is off when Pinote starts and after 10 minutes without use: on the computer open Settings → Phone and switch it on, then try again. If a new pairing code was created there, scan it." |
 | No address answered in time, or no route | "Could not reach *name*. Check that the phone is on the same Wi-Fi as the computer and that the link is on in Settings → Phone. If the computer's address changed, scan the code again." |
-| Connected, but status 404, another error status or a reply that does not open | "*Name* did not accept the request. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
+| Connected, but status 404, another error status or a reply that does not open | "*Name* gave no usable answer. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
 | Sealed failure from the computer | The computer's own message, for example the clock or busy message |
+
+When any of the first three happens to an `add`, the message ends with "The note
+may have been added; it stays marked Sent, no reply." None of them shows that the
+computer refused the note.
 
 The message stays above the list until the next attempt. Writing notes, the note
 list and the last task list keep working throughout: the task list shows
@@ -327,7 +338,7 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
 1. Download the Gradle distribution to `/tmp` and compare its SHA-256 with the
    one Gradle publishes.
 2. Run that copy once: `gradle wrapper --gradle-version <version>
-   --distribution-sha256-sum <sum>` in `android/`.
+   --gradle-distribution-sha256-sum <sum>` in `android/`.
 3. Compare `gradle-wrapper.jar` with Gradle's published wrapper checksum, then
    commit `gradlew`, the jar and `gradle-wrapper.properties`.
 
