@@ -227,6 +227,11 @@ Transport rules:
 - Addresses are tried in the order of the code, the one that last worked first.
 - Redirects are not followed and no proxy is used, so a request goes only to an
   address and port from the pairing code.
+- A request is written once. `HttpURLConnection` can silently send a POST again
+  when the connection drops before an answer; the body is therefore sent in
+  fixed-length streaming mode, which cannot be replayed, and a test with a
+  server that drops the first connection checks that no second request
+  arrives.
 - A reply counts as valid only with status 200, a frame that opens under the key
   and the request's nonce, and a JSON object with a boolean `ok`.
 - Reading a reply stops at 64 MiB, the most the computer's backend hands the
