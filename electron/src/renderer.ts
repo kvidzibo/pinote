@@ -395,7 +395,11 @@ function choiceMenu(field: FieldDefinition): void {
   const name = field.label || field.name, menu = layer(name, 'choice'), current = creationValue(field);
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', `${name} options`);
   const add = (text: string, value?: string) => {
-    const b = button('list', text, () => { pickCreationField(field, value); menu.close(); composer.focus(); });
+    // An option removed elsewhere while this menu is open is not remembered.
+    const b = button('list', text, () => {
+      if (value === undefined || composerChoices().find(other => other.name === field.name)?.options?.some(option => option.value === value)) pickCreationField(field, value);
+      menu.close(); composer.focus();
+    });
     b.className = `tag-choice${value === current ? ' chosen' : ''}`; b.setAttribute('aria-pressed', String(value === current)); b.append(el('span', text));
     list.append(b); return b;
   };
@@ -1506,8 +1510,10 @@ async function edit(task: Task): Promise<void> {
       for (const option of choices) add(option.value, option.label || option.value);
       // A value whose option was removed is kept until changed, and cannot be picked again.
       if (current && !choices.some(option => option.value === current)) add(current, `${current} (removed option)`).disabled = true;
-      select.value = current; select.addEventListener('change', changed);
-      // An option removed elsewhere while the editor is open can no longer be picked.
+      select.value = current;
+      // An option removed elsewhere while the editor is open can no longer be picked: a pick of one returns to the value before it.
+      let kept = current;
+      select.addEventListener('change', () => { sync(); if (select.selectedOptions[0]?.disabled && select.value !== kept) select.value = kept; else kept = select.value; changed(); });
       const sync = () => {
         const now = fieldDefinitions.find(field => field.name === name); if (now?.type !== 'choice') return;
         for (const option of select.options) if (option.value) option.disabled = !now.options?.some(other => other.value === option.value);
