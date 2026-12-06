@@ -13,6 +13,9 @@ The first version does:
 - Pair by scanning the QR code from **Settings → Phone**.
 - Write a note and pick an existing tag. Notes stay on the phone until sent.
 - **Send all**, started by hand, after the link is switched on at the computer.
+  The link is off whenever Pinote starts and switches itself off after 10
+  minutes without a request, so this is needed before most sends. The pairing
+  is kept: switching on again needs no new scan.
 - Show the open task list, read-only, refreshed by hand while the link is on.
 
 It does not:
@@ -67,7 +70,9 @@ ship inside the APK.
   unit tests cannot load.
 
 The scanner asks for the camera permission when it opens. A refusal shows why the
-camera is needed and a button that asks again.
+camera is needed and a button that asks again. Android stops showing its dialog
+after a second refusal, so the button then opens the app's page in the system
+settings instead, where the permission can be granted.
 
 ### Pairing
 
@@ -82,8 +87,10 @@ app says which one failed and stays as it was:
 - `k` is 43 base64url characters that decode to 32 bytes.
 - `n` is shown only, cut to 64 characters.
 
-A valid code replaces the previous pairing. Notes waiting on the phone are kept;
-the cached tags and tasks are cleared, as they belong to the previous computer.
+A valid code replaces the previous pairing. The cached tags and tasks are
+cleared, as they belong to the previous computer. Notes waiting on the phone are
+kept, and those already sent without an answer change state, as described under
+[Notes on the phone](#notes-on-the-phone).
 
 No other application can start pairing: the app registers no handler for
 `pinote://` links, because a link from elsewhere could pair the phone with
@@ -108,10 +115,15 @@ Addresses, port and computer name are not secret and go into a private file.
 
 ### Notes on the phone
 
-A note gets its lowercase UUID when it is kept, and is checked then against the
-protocol's text rules, so a note the computer must refuse never enters the list:
-not empty after trimming, at most 32768 code points after CRLF becomes LF, at
-most 65536 UTF-16 units as typed, no control characters except tab and newline.
+A note gets its lowercase UUID when it is kept, and is checked then the way the
+computer checks it (`validate_text` in `backend/src/compat.ts`), so a note the
+computer must refuse never enters the list:
+
+1. At most 65536 UTF-16 units as typed.
+2. CRLF becomes LF, then surrounding whitespace is removed, using the same
+   character set as `strip` there.
+3. What remains is not empty, has at most 32768 code points, and holds no
+   control character other than tab and newline and no unpaired surrogate.
 
 The text being typed is saved as it changes, so it survives the app being closed.
 
@@ -119,15 +131,35 @@ A note is in one of three states:
 
 | State | Meaning | Sent by Send all | Editable |
 | --- | --- | --- | --- |
-| To send | Never sent, or refused outright by the computer | Yes | Yes |
-| Sent, no reply | A request went out and no valid reply came back | Yes, with the same ID | No |
-| To check | The computer answered "may already be on the computer" | No | No |
+| To send | No request for this ID was ever sent, or the only one was refused outright | Yes | Yes |
+| Sent, no reply | A request for this ID went out and its outcome is unknown | Yes, unchanged, with the same ID | No |
+| To check | The computer answered "may already be on the computer", or the phone was paired again after "sent, no reply" | No | No |
 
-The rule behind the table: **an ID never stands for two different texts.** The
-state "sent, no reply" is saved before the request leaves, so it also holds after
-the app is killed mid-request. Such a note is sent again unchanged under the same
-ID, which the computer recognises. A note refused outright was not added, so
-editing it is safe and gives it a new ID.
+Rules behind the table:
+
+- **An ID never stands for two different texts.** A note that may have reached
+  the computer is frozen: text, tag and ID.
+- "Sent, no reply" is saved before the request leaves, so it also holds after the
+  app is killed mid-request.
+- Only the first request of an ID can return a note to "to send": refused
+  outright then, it was never added. A refusal of a later attempt proves nothing
+  about the earlier ones, for example a busy or clock message that the computer
+  sends before it looks at the ID, so the note stays "sent, no reply".
+- Notes in "sent, no reply" and "to check" remember the name of the computer
+  they were sent to and when. A new pairing moves "sent, no reply" notes to "to
+  check": only the computer that received a note remembers its ID, and the phone
+  cannot tell a new code from the same computer apart from another computer.
+- Both of these states offer the two actions described under
+  ["May already be on the computer"](#may-already-be-on-the-computer), the only
+  way to edit such a note or to drop it.
+
+Sending "sent, no reply" notes again under the same ID is what the protocol
+provides the ID for. It has the two gaps that [Phone link](phone-link.md) names:
+the computer remembers the last 1000 IDs, and a computer interrupted between
+saving the task and saving the ID forgets it. In those cases the retry adds the
+task a second time. The first needs 1000 other notes in between; the second is
+accepted for this version, and the note's "Sent, no reply" label with its time
+lets the user check on the computer first.
 
 The tag chooser lists the tags from the last successful refresh, plus "no tag",
 so a note can be tagged while the link is off. Before any refresh it offers only
@@ -139,57 +171,78 @@ Notes go one at a time, oldest first, as the protocol advises.
 
 1. Send `list`. It proves that the computer is reachable, the key is right and
    the clocks agree before any note leaves, and it refreshes tags and tasks. If
-   it fails, nothing was sent and the reason is shown.
-2. Mark notes whose tag is no longer in that list "This tag no longer exists on
-   the computer" and skip them: the user picks another tag.
+   it fails, nothing was sent and the reason is shown. One exception: a reply
+   over the size limit below leaves the old lists in place, says that the task
+   list is too large to show, and the run continues.
+2. Among the "to send" notes, mark those whose tag is no longer in that list
+   "This tag no longer exists on the computer" and skip them: the user picks
+   another tag. "Sent, no reply" notes are not skipped, since the computer
+   answers for an ID it remembers before it looks at the tag.
 3. Send each remaining note with `add`:
    - `ok: true`, with or without `duplicate`: the note is deleted from the phone.
    - `ok: false` with `uncertain`: the note becomes "to check"; the run continues.
-   - `ok: false` otherwise: the note stays "to send" and shows the computer's
-     message; the run continues.
+   - `ok: false` otherwise: the note shows the computer's message and the run
+     continues. It returns to "to send" if this was the first request for its
+     ID, and stays "sent, no reply" otherwise.
    - No valid reply: the note stays "sent, no reply" and the run stops, as the
      next request would fail the same way.
 4. Send `list` again so the task list shows what was added, then report the
    counts: sent, refused, to check, not sent.
 
+A "sent, no reply" note that the computer keeps refusing, for example because
+its tag was deleted, is resolved by hand with the two actions below.
+
 **Stop** ends the run after the note in progress. Leaving the app does not
 cancel the request in progress, but nothing is scheduled: if Android kills the
 app, the remaining notes wait for the next **Send all**.
 
-Timeouts: 3 seconds to connect to each address, 30 seconds for a `list` reply and
-150 seconds for an `add` reply, since the computer may take 90 seconds and longer
-behind other notes. Addresses are tried in the order of the code, the one that
-last worked first. A reply counts as valid only with status 200, a frame that
-opens under the key and the request's nonce, and a JSON object with a boolean
-`ok`. Reading stops at 32 MiB, far above any real task list.
+Transport rules:
+
+- Timeouts: 3 seconds to connect to each address, 30 seconds for a `list` reply
+  and 150 seconds for an `add` reply, since the computer may take 90 seconds and
+  longer behind other notes.
+- Addresses are tried in the order of the code, the one that last worked first.
+- Redirects are not followed and no proxy is used, so a request goes only to an
+  address and port from the pairing code.
+- A reply counts as valid only with status 200, a frame that opens under the key
+  and the request's nonce, and a JSON object with a boolean `ok`.
+- Reading a reply stops at 16 MiB, to bound memory. A longer one is no valid
+  reply; only for `list` is it reported as a task list too large to show.
 
 ### "May already be on the computer"
 
 Such a note moves to its own group, **To check on the computer**, above the notes
-to send. It shows the note, when it was sent and the computer's message. It is
-never sent by **Send all**, because the same ID only gets the same reply, and
-the task list does not settle it: the task may be completed, scheduled or saved a
-moment later.
+to send. It shows the note, when it was sent, the name of the computer it was
+sent to and the computer's message. It is never sent by **Send all**, because
+the same ID only gets the same reply, and the task list does not settle it: the
+task may be completed, scheduled or saved a moment later.
 
-The user looks on the computer and picks one of two actions:
+The user looks on that computer and picks one of two actions:
 
 - **It is there**: deletes the note from the phone.
 - **It is not there**: asks "If the task is on the computer after all, this adds
-  it a second time", then gives the note a new ID and the state "to send".
+  it a second time", then makes it a new note: a new ID, the state "to send",
+  editable again.
 
-The state survives restarts and a new pairing. The count beside **Send all**
-names both groups, for example "3 to send · 1 to check".
+"Sent, no reply" notes show the same two actions, for the user who would rather
+check than send again.
+
+Both states survive restarts and a new pairing. The count beside **Send all**
+names the groups, for example "3 to send · 1 to check".
 
 ### Link off or computer unreachable
 
-The phone cannot ask the computer why it does not answer, so the message follows
-from what the connection did:
+The phone cannot ask the computer why it does not answer, and the same signal
+has several causes: a refused connection means the link is off, or a new pairing
+code moved the port; an empty 404 means a wrong key, or a link that reached its
+10 idle minutes a moment ago. So each message says what happened and lists the
+remedies, the usual one first, without naming one cause as fact.
 
 | What happened | Shown |
 | --- | --- |
-| Every address refused the connection | "*Name* is reachable, but the phone link is off. On the computer open Settings → Phone, switch the link on, then try again." |
-| No address answered in time, or no route | "Could not reach *name*. Check that the phone is on the same Wi-Fi and that the link is on in Settings → Phone. If the computer's address changed, scan the code again." |
-| Connected, but status 404 or a reply that does not open | "*Name* did not accept this phone's pairing. Scan the code in Settings → Phone again." |
+| Every address refused the connection | "*Name* refused the connection. The phone link is off when Pinote starts and after 10 minutes without use: on the computer open Settings → Phone and switch it on, then try again. If a new pairing code was created there, scan it." |
+| No address answered in time, or no route | "Could not reach *name*. Check that the phone is on the same Wi-Fi as the computer and that the link is on in Settings → Phone. If the computer's address changed, scan the code again." |
+| Connected, but status 404, another error status or a reply that does not open | "*Name* did not accept the request. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
 | Sealed failure from the computer | The computer's own message, for example the clock or busy message |
 
 The message stays above the list until the next attempt. Writing notes, the note
@@ -247,20 +300,24 @@ own like `pi/`. JSON through `kotlinx.serialization`, as Android's built-in
 
 | Needed | Found |
 | --- | --- |
-| JDK | OpenJDK 25 only. There is **no JDK 21** |
+| JDK | Temurin 21 in `~/Android/jdk-21`. The system Java is an OpenJDK 25 runtime without a compiler and is not used |
 | Android SDK | `~/Android/Sdk`: platform `android-35`, build-tools 35.0.1, platform-tools, command-line tools, emulator |
 | Emulator | Image `android-35` `google_apis` `x86_64`; `/dev/kvm` is writable; no virtual device yet |
 | Gradle | Not installed; no `~/.gradle` |
 
+Neither JDK 21 nor the SDK tools are on `PATH`. Every command below runs with:
+
+```sh
+export JAVA_HOME=~/Android/jdk-21 ANDROID_HOME=~/Android/Sdk
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+```
+
 ### Toolchain
 
-- Android Gradle plugin 9.5.0, which needs Gradle 9.6.0 or later and bundles
-  Kotlin support; Gradle 9.9.3 is current. Gradle runs on Java 25 from 9.1.0.
-  The plugin documents JDK 17 as its minimum and names no maximum; its release
-  notes list a fixed JDK 25 issue. So the first step of the implementation is to prove that
-  `./gradlew assembleDebug` works on JDK 25.
-- If it does not: Gradle's toolchain support downloads JDK 21 into the Gradle
-  home for the compile tasks. Nothing is installed system-wide either way.
+- Android Gradle plugin 9.5.0, which needs Gradle 9.6.0 or later and JDK 17 or
+  later, and bundles Kotlin support. Gradle 9.9.3 is current.
+- Gradle and the compile tasks both run on JDK 21 from `JAVA_HOME`. No toolchain
+  download is configured; CI installs JDK 21 with `actions/setup-java`.
 - All versions are pinned in `gradle/libs.versions.toml`; no dynamic versions.
 - Newer build-tools or a newer platform that the plugin or CameraX require are
   installed into the existing `~/Android/Sdk` with `sdkmanager`.
@@ -280,8 +337,8 @@ After that, `./gradlew` is the only entry point.
 
 | Kind | Covers | Runs |
 | --- | --- | --- |
-| JVM unit | Frames against the fixed vectors; request and reply JSON; pairing URI checks; text rules; the note states above, including "killed mid-request" | CI and locally: `./gradlew testDebugUnitTest` |
-| JVM unit with a local HTTP server | Refused, timeout, 404, unreadable reply, wrong reply nonce, oversized reply; **Send all** order and stop rules | Same |
+| JVM unit | Frames against the fixed vectors; request and reply JSON; pairing URI checks; text rules; the note states above, including "killed mid-request", a refused retry and a new pairing | CI and locally: `./gradlew testDebugUnitTest` |
+| JVM unit with a local HTTP server | Refused, timeout, 404, redirect, unreadable reply, wrong reply nonce, oversized reply; **Send all** order and stop rules | Same |
 | QR decoding | A generated QR image of a pairing URI through the same decoder | Same |
 | Emulator | The screens, driven by Compose tests; screenshots with `adb exec-out screencap` into `/tmp` | Locally: headless emulator (`-no-window`) |
 | End to end | The app in the emulator against the real Electron window | Locally, one script |
@@ -342,7 +399,7 @@ its own signing key removes that and is left for the version that is published.
 Each step is one pull request.
 
 1. **Vectors**: `electron/tests/phone-vectors.json` and the desktop test.
-2. **Build and core**: the wrapper, the JDK 25 proof, `link/` and `store/` with
+2. **Build and core**: the wrapper, `link/` and `store/` with
    their unit tests, an empty activity, the CI job.
 3. **App**: scanner, the four screens, emulator tests and screenshots; the
    end-to-end script; this document replaced by a section in
