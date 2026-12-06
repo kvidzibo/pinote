@@ -1214,8 +1214,9 @@ try {
     assert.equal(await sourceValue(composer),'# Title\n  - first\nx###### plain','Tab stops at six levels, keeps focus and leaves a caret at the line start there');
     for (let i=0;i<4;i++) await composer.press('Control+z');
     assert.equal(await sourceValue(composer),'# Title\n  - first\n### plain','Each Tab level is undoable');
-    await composer.fill('# Title\n<!--\n## draft'); await composer.press('Control+End'); await composer.press('Tab');
-    assert.equal(await sourceValue(composer),'# Title\n<!--\n## draft','Tab leaves heading-like text in an HTML comment alone');
+    await composer.fill('# Title\n<!--\n## draft\n-->\n> ## quote'); await composer.press('Control+End'); await composer.press('Tab');
+    await composer.press('ArrowUp'); await composer.press('ArrowUp'); await composer.press('Tab');
+    assert.equal(await sourceValue(composer),'# Title\n<!--\n## draft\n-->\n> ### quote','Tab follows the parser: a quoted heading gains a level, heading-like text in an HTML comment does not');
     await composer.fill('# Title\n  - first\n### plain');
     await composer.press('ArrowUp'); await composer.press('Home'); await page.keyboard.type('#x');
     assert.equal(await sourceValue(composer),'# Title\n## xfirst\n### plain','# before a bullet replaces it, at any indent');

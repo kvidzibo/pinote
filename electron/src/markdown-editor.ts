@@ -86,12 +86,18 @@ function sourceHeadingDeeper(view: EditorView): boolean {
   if (view.composing || view.state.readOnly) return false;
   const { state } = view, range = state.selection.main;
   if (!range.empty || state.selection.ranges.length !== 1) return false;
-  const line = state.doc.lineAt(range.from), heading = HEADING.exec(line.text);
-  if (!heading || line.number === 1) return false;
-  const marker = line.from + heading[1].length, tree = ensureSyntaxTree(state, line.to, 100);
-  if (!tree || !tree.resolveInner(marker + 1, -1).parent?.name.startsWith('ATXHeading')) return false;
+  const line = state.doc.lineAt(range.from), tree = line.number > 1 && ensureSyntaxTree(state, line.to, 100);
+  if (!tree) return false;
+  // The parser also finds a heading after a quote or list marker.
+  let marker = -1, level = 0;
+  tree.iterate({ from: line.from, to: line.to, enter: node => {
+    const found = /^ATXHeading(\d)$/.exec(node.name);
+    if (found) { marker = node.from; level = Number(found[1]); }
+    return !found;
+  } });
+  if (marker < 0) return false;
   // Inserted before the marker, so a caret at its start stays there and any other follows its text.
-  if (heading[2].length < 6) view.dispatch({
+  if (level < 6) view.dispatch({
     changes: { from: marker, insert: '#' },
     scrollIntoView: true, userEvent: 'input.indent', annotations: isolateHistory.of('full'),
   });
