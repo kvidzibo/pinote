@@ -72,8 +72,8 @@ const log = (message: string) => {
 
 async function atomic(path: string, content: unknown) {
   const temp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temp, JSON.stringify(content), { mode: 0o600 });
-  await rename(temp, path);
+  try { await writeFile(temp, JSON.stringify(content), { mode: 0o600 }); await rename(temp, path); }
+  catch (error) { await rm(temp, { force: true }).catch(() => {}); throw error; }
 }
 // `state.templates` is the list written last. A proposed list joins it only once written, so a write queued
 // meanwhile never carries a rejected list: every write reads the templates when it runs.

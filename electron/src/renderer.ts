@@ -201,8 +201,9 @@ async function pruneImages(): Promise<void> {
   } catch (e) { report(`Unused images were not deleted: ${message(e)}`); }
   finally { pruning = false; if (pruneQueued) void pruneImages(); }
 }
-// `submit`, asked last before a write is dispatched, can still withhold it: nothing awaits between its yes and the dispatch.
-async function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, submit?: () => Promise<boolean>): Promise<Operations[K]['result'] | null> {
+// `gate.submit`, asked last before a write is dispatched, can still withhold it: nothing awaits between its yes and the
+// dispatch. `gate.unknown` is set when this write, not another, ended with an unknown outcome.
+async function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, gate?: { submit(): Promise<boolean>; unknown?: boolean }): Promise<Operations[K]['result'] | null> {
   const write = name !== 'snapshot' && name !== 'completions';
   if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
   // Flush the submitted text before dispatch; debounce alone cannot protect fast failures.
@@ -210,20 +211,20 @@ async function call<K extends RendererOperation>(name: K, params: Operations[K][
     try { await persist(); } catch { report('Drafts could not be saved; the operation was not submitted. Keep this window open or copy your text.'); return null; }
     // Closing drains accepted callbacks, but recovery must stop writes not yet dispatched.
     if (readonly) return null;
-    if (submit && !await submit()) return null;
+    if (gate && !await gate.submit()) return null;
   }
   try {
     const fn = api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>;
     const result = await track(fn(params));
     if (!result.ok) {
       report(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
-      if (result.error.code === 'unknown') recoveryWarning(result.error.message, true);
+      if (result.error.code === 'unknown') { if (gate) gate.unknown = true; recoveryWarning(result.error.message, true); }
       return null;
     }
     if (result.warning) recoveryWarning(result.warning, true);
     return result.result;
   } catch (e) {
-    if (write) recoveryWarning(`Outcome unknown; inspect tasks before retrying. ${message(e)}`, true);
+    if (write) { if (gate) gate.unknown = true; recoveryWarning(`Outcome unknown; inspect tasks before retrying. ${message(e)}`, true); }
     else report(`Refresh failed: ${message(e)}`);
     return null;
   }
@@ -2624,9 +2625,9 @@ api.onPhoneAdd((token, text, tag) => {
     if (tags && !tags.ok) return refuse(tags.error.message);
     if (tags && !tags.result.tags.some(known => known.name === tag)) return refuse('This tag no longer exists on the computer.');
     // Claimed as the last step before the add is dispatched: nothing is submitted for a note main has stopped waiting for.
-    let claimed = false;
-    const writable = !readonly, result = await call('add', { text, tag }, false, async () => claimed = await api.phoneClaim(token));
-    await api.phoneAdded(token, result?.id ? { id: result.id } : { error: 'Pinote on the computer could not save this note; its window shows why.', uncertain: claimed && writable && readonly });
+    const gate: { submit(): Promise<boolean>; unknown?: boolean } = { submit: () => api.phoneClaim(token) };
+    const result = await call('add', { text, tag }, false, gate);
+    await api.phoneAdded(token, result?.id ? { id: result.id } : { error: 'Pinote on the computer could not save this note; its window shows why.', uncertain: !!gate.unknown });
     if (result) void track(refresh());
   })()).catch(e => console.error(message(e)));
 });

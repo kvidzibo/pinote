@@ -114,7 +114,8 @@ the computer's clock by more than five minutes is refused.
   returns the current ones. As with a task typed in the window, a tag deleted
   in the instant between that check and the add is created again.
 - Pinote answers at most four requests at once and refuses further ones with a
-  failure to retry. It drops a connection that stops reading a reply for 30
+  failure to retry. It accepts at most eight connections and drops further
+  ones without a reply, so a client should send its notes one at a time. It drops a connection that stops reading a reply for 30
   seconds.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.
 - A failed `add` with `"uncertain":true` means the note was submitted and the
