@@ -103,12 +103,12 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
       // Counted until answered, even if the phone has gone: the work stays queued.
       else { pending++; reply = await options.handle(parsed).catch((): PhoneReply => ({ ok: false, error: 'Pinote could not complete the request.' })).finally(() => { pending--; }); }
       const sealed = seal(key, reply, opened.nonce);
+      // A phone that stops reading its reply is dropped, so it cannot hold a connection.
+      request.socket.setTimeout(30000, () => request.socket.destroy());
       response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': sealed.length, 'Cache-Control': 'no-store', Connection: 'close' }).end(sealed);
     })().catch(() => { if (!response.headersSent) refuse(); else response.destroy(); });
   });
   server.maxConnections = 8; server.headersTimeout = 5000; server.requestTimeout = 15000; server.keepAliveTimeout = 1000; server.maxHeadersCount = 32;
-  // A connection idle this long is dropped, such as a phone that stopped reading its reply; longer than any answer takes.
-  server.timeout = 120000;
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(options.port, '0.0.0.0', () => {

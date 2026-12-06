@@ -112,10 +112,12 @@ the computer's clock by more than five minutes is refused.
   returns the current ones. As with a task typed in the window, a tag deleted
   in the instant between that check and the add is created again.
 - Pinote answers at most four requests at once and refuses further ones with a
-  failure to retry. It drops a connection idle for two minutes.
+  failure to retry. It drops a connection that stops reading a reply for 30
+  seconds.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.
 - A failed `add` with `"uncertain":true` means the note was submitted and the
   computer could not confirm the outcome, or did not within 45 seconds: the
-  task may exist. Sending the same `id` again gets the same
+  task may exist. An `add` can take up to 90 seconds to be answered, longer
+  behind other notes. Sending the same `id` again gets the same
   reply and adds nothing. After checking on the computer, the user either
   discards the note or sends it under a new `id`.

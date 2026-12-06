@@ -23,11 +23,9 @@ test('phone link answers only frames sealed with the pairing key', async () => {
     assert.equal((await post(added.bytes)).status, 404);
 
     // Without the key, or outside the one endpoint, the port says nothing and the handler never runs.
-    const refused = [await call(note, randomBytes(32)), { status: (await post(seal(key, note), '/v2')).status, bytes: Buffer.alloc(0) },
-      { status: (await post(new Uint8Array(), '/v1', 'GET')).status, bytes: Buffer.alloc(0) }, { status: (await post(Buffer.from('{"op":"list"}'))).status, bytes: Buffer.alloc(0) }];
     const tampered = Buffer.from(seal(key, note)); tampered[20] ^= 1;
-    refused.push({ status: (await post(tampered)).status, bytes: Buffer.alloc(0) });
-    for (const { status, bytes } of refused) assert.deepEqual([status, bytes.length], [404, 0]);
+    const refused = [post(seal(randomBytes(32), note)), post(seal(key, note), '/v2'), post(new Uint8Array(), '/v1', 'GET'), post(Buffer.from('{"op":"list"}')), post(tampered)];
+    for (const response of await Promise.all(refused)) assert.deepEqual([response.status, (await response.arrayBuffer()).byteLength], [404, 0]);
     // A correctly sealed request over the size limit is cut off or refused, never handled.
     const large = seal(key, { ...note, text: 'x'.repeat(MAX_PHONE_REQUEST) });
     assert.equal(await post(large).then(response => response.status, () => 404), 404);
