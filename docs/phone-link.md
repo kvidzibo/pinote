@@ -96,7 +96,8 @@ the computer's clock by more than five minutes is refused.
 | `list` | none | `{"ok":true,"tasks":[{"id":7,"text":"…","state":"active","tag":null}],"tags":["Work"]}` |
 | `add` | `id`, `text`, `tag` | `{"ok":true,"task":7,"duplicate":false}` |
 
-- `list` returns the open tasks, `active` or `in_progress`.
+- `list` returns the open tasks, `active` or `in_progress`, once the saves in
+  progress on the computer have finished.
 - `add` takes `id`, a lowercase UUID chosen by the phone for this note; `text`;
   and `tag`, an existing tag name or `null`.
 - `text` is saved with CRLF turned into LF and surrounding whitespace removed.
@@ -122,5 +123,5 @@ the computer's clock by more than five minutes is refused.
   computer could not confirm the outcome, or did not within 45 seconds: the
   task may exist. An `add` can take up to 90 seconds to be answered, longer
   behind other notes. Sending the same `id` again gets the same
-  reply and adds nothing. After checking on the computer, the user either
-  discards the note or sends it under a new `id`.
+  reply and adds nothing. After checking for the task with `list` or on the
+  computer, the user either discards the note or sends it under a new `id`.

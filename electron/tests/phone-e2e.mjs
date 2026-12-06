@@ -51,10 +51,12 @@ const phone = async ({ key, port }, payload) => {
   return JSON.parse(Buffer.concat([decipher.update(frame.subarray(12,frame.length-16)), decipher.final()]).toString());
 };
 // `app` is set at once, so a launch that never becomes ready is still closed.
-const launch = async () => {
+const launch = async (recover = false) => {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
+  // After a lost window the next one starts in recovery, which is acknowledged here.
+  if (recover) { await answer(app, 1); await page.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).click(); }
   await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.getByText('On the computer').first().waitFor();
   return page;
 };
@@ -130,18 +132,33 @@ try {
   // The link returns with the application, and ends when switched off.
   assert.ok(await closeApp(app)); page = await launch();
   assert.deepEqual(await phone(pairing,note), { ok:true, task:added.task, duplicate:true });
+  // The window is lost after it saved a note, before main hears of it: the note is remembered as unconfirmed.
+  await app.evaluate(({ipcMain}) => { ipcMain.removeHandler('phone-added'); ipcMain.handle('phone-added', () => { globalThis.__phoneAnswerHeld = true; return new Promise(() => {}); }); });
+  const dropped = { op:'add', id:randomUUID(), text:'Window lost', tag:null }, cut = phone(pairing,dropped).then(() => 'answered', () => 'cut off');
+  for (let i=0; !await app.evaluate(() => globalThis.__phoneAnswerHeld === true); i++) { assert.ok(i < 200, 'The window did not answer'); await new Promise(r=>setTimeout(r,50)); }
+  const lostWindow = app.waitForEvent('close');
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer());
+  await lostWindow; assert.equal(await cut, 'cut off');
+  assert.deepEqual((await saved()).seen.at(-1), [dropped.id, 0]);
+  page = await launch(true);
+  const unconfirmed = { ok:false, uncertain:true, error:'This note may already be on the computer. Check there before sending it again.' };
+  assert.deepEqual(await phone(pairing,dropped), unconfirmed);
+  assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), ['On the computer', note.text, dropped.text]);
   ({ pane, toggle } = await openPhone(page));
   assert.equal(await toggle.isChecked(), true);
   // An add whose reply is lost puts the window into recovery. The phone is told the outcome is unknown, and the same
   // note sent again is refused instead of added twice.
   await writeFile(faultFile,'');
   const lost = { op:'add', id:randomUUID(), text:'Reply lost', tag:null };
-  for (let i=0;i<2;i++) assert.deepEqual(await phone(pairing,lost), { ok:false, uncertain:true, error:'This note may already be on the computer. Check there before sending it again.' });
+  for (let i=0;i<2;i++) assert.deepEqual(await phone(pairing,lost), unconfirmed);
   await rm(faultFile);
-  assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), ['On the computer', note.text, lost.text]);
+  assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), ['On the computer', note.text, dropped.text, lost.text]);
   assert.deepEqual((await saved()).seen.at(-1), [lost.id, 0]);
   // Recovery refuses further notes and a new code, but the link can still be switched off.
-  assert.equal((await phone(pairing,{op:'add',id:randomUUID(),text:'During recovery',tag:null})).ok, false);
+  // A note refused in recovery was never submitted: it is a plain failure, and its ID is not remembered.
+  const refused = { op:'add', id:randomUUID(), text:'During recovery', tag:null };
+  assert.deepEqual(await phone(pairing,refused), { ok:false, error:'Pinote on the computer could not save this note; its window shows why.' });
+  assert.ok(!(await saved()).seen.some(entry => entry[0] === refused.id));
   await pane.getByRole('button',{name:'New pairing code',exact:true}).and(page.locator(':disabled')).waitFor();
   await toggle.click();
   await pane.locator('.phone-address').waitFor({ state:'hidden' });

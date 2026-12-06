@@ -334,6 +334,8 @@ async function boot() {
     if (exiting) return { ok: false, error: 'Pinote is closing.' };
     if (request.op === 'hello') return { ok: true, name: hostname() };
     if (request.op === 'list') {
+      // After the saves in progress, so a phone checking on an unconfirmed note sees whether it was saved.
+      await tasks;
       const response = await backend.call('snapshot', { view: 'active' });
       if (!response.ok) return { ok: false, error: response.error.message };
       const { notes, tags } = response.result as Snapshot;
