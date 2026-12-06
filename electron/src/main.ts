@@ -45,7 +45,7 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 // Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
 // The pairing is kept, but the port is open only while `phoneOn`: never at startup, and no longer after PHONE_IDLE_MS
 // without a request from the phone.
-let phoneOn = false; const PHONE_IDLE_MS = 10 * 60 * 1000;
+let phoneOn = false; let phoneStops = 0; const PHONE_IDLE_MS = 10 * 60 * 1000;
 // Switches off a link that is on but could not listen, so it does not stay on without the idle limit.
 let phoneUnheard: ReturnType<typeof idleTimer> | undefined;
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
@@ -386,7 +386,7 @@ async function boot() {
   };
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
-    phoneOn = false; phoneProblem = ''; phoneUnheard?.stop();
+    phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
     const server = phoneServer; phoneServer = undefined; await server?.close(); log('Phone link stopped');
   };
   const phoneStatus = (): PhoneStatus => {
@@ -428,7 +428,7 @@ async function boot() {
           if (result.response !== 1) return phoneStatus();
         }
         if (!enabled) { await stopPhone(); await phoneAdds; return phoneStatus(); }
-        const original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
+        const stops = phoneStops, original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
         // A new code moves to another port; one that turns out to be in use is replaced, a few times.
         for (;;) {
           const previous = phone;
@@ -438,6 +438,8 @@ async function boot() {
           // An existing pairing is switched on without writing anything.
           if (fresh) try { await savePhone(); }
           catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
+          // The idle time may have ended meanwhile: the link then stays off until it is switched on and confirmed again.
+          if (stops !== phoneStops) return phoneStatus();
           phoneOn = true;
           if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
           phoneProblem = '';

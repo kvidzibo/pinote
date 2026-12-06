@@ -758,6 +758,8 @@ function configurePhone(modal: Pane): void {
     }, error => { if (!status) { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
   };
   modal.update = load; update(); load();
+  // Also by itself, until Settings closes: the link switches itself off whether or not the tasks refresh.
+  const poll = setInterval(() => { if (modal.panel.isConnected) load(); else clearInterval(poll); }, 2000);
 }
 const formatBytes = (bytes: number) => {
   const units = ['B', 'kB', 'MB', 'GB']; let value = bytes, unit = 0;
