@@ -70,8 +70,8 @@ const openPhone = async page => {
   return { pane, toggle };
 };
 // Every switch-on is confirmed, and reuses the saved pairing.
-const switchOn = async page => {
-  const opened = await openPhone(page);
+const switchOn = async (page, opened) => {
+  opened ??= await openPhone(page);
   assert.equal(await opened.toggle.isChecked(), false);
   await answer(app, 1);
   const asked = () => app.evaluate(() => globalThis.__phoneDialogs.filter(message => message === 'Allow a paired phone to connect?').length), before = await asked();
@@ -144,8 +144,12 @@ try {
   // The application starts with the port closed. Switched on again, it serves the same pairing.
   assert.ok(await closeApp(app)); page = await launch();
   await assert.rejects(phone(pairing,{op:'list'}));
-  await switchOn(page);
+  const again = await switchOn(page);
   assert.deepEqual(await saved(), pairing);
+  // Off and on again in the same session is confirmed again.
+  await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
+  await assert.rejects(phone(pairing,{op:'list'}));
+  await switchOn(page, again);
   assert.deepEqual(await phone(pairing,note), { ok:true, task:added.task, duplicate:true });
   // The window is lost after it saved a note, before main hears of it: the note is remembered as unconfirmed.
   await app.evaluate(({ipcMain}) => { ipcMain.removeHandler('phone-added'); ipcMain.handle('phone-added', () => { globalThis.__phoneAnswerHeld = true; return new Promise(() => {}); }); });

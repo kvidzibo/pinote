@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { Backend } from './backend.ts';
-import { MAX_PHONE_SEEN, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
+import { MAX_PHONE_SEEN, idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
@@ -47,7 +47,7 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 // without a request from the phone.
 let phoneOn = false; const PHONE_IDLE_MS = 10 * 60 * 1000;
 // Switches off a link that is on but could not listen, so it does not stay on without the idle limit.
-let phoneUnheard: ReturnType<typeof setTimeout> | undefined;
+let phoneUnheard: ReturnType<typeof idleTimer> | undefined;
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
@@ -380,13 +380,13 @@ async function boot() {
   const listenPhone = async () => {
     if (!phoneOn || !phone || phoneServer) return;
     const port = phone.port;
-    clearTimeout(phoneUnheard);
+    phoneUnheard?.stop();
     try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
-    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = setTimeout(() => void stopPhone(), PHONE_IDLE_MS); }
+    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
   };
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
-    phoneOn = false; phoneProblem = ''; clearTimeout(phoneUnheard);
+    phoneOn = false; phoneProblem = ''; phoneUnheard?.stop();
     const server = phoneServer; phoneServer = undefined; await server?.close(); log('Phone link stopped');
   };
   const phoneStatus = (): PhoneStatus => {
