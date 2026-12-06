@@ -109,11 +109,13 @@ the computer's clock by more than five minutes is refused.
   interrupted in between, or cannot write `phone.json`, and is then restarted, a
   retry adds the note again.
 - A `tag` that is not saved on the computer at that moment is refused; `list`
-  returns the current ones.
+  returns the current ones. As with a task typed in the window, a tag deleted
+  in the instant between that check and the add is created again.
 - Pinote answers at most four requests at once and refuses further ones with a
-  failure to retry.
+  failure to retry. It drops a connection idle for two minutes.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.
-- A failed `add` with `"uncertain":true` means the computer could not confirm
-  the outcome, or did not finish within 45 seconds: the task may exist. Sending the same `id` again gets the same
+- A failed `add` with `"uncertain":true` means the note was submitted and the
+  computer could not confirm the outcome, or did not within 45 seconds: the
+  task may exist. Sending the same `id` again gets the same
   reply and adds nothing. After checking on the computer, the user either
   discards the note or sends it under a new `id`.

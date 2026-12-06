@@ -50,23 +50,27 @@ const phone = async ({ key, port }, payload) => {
   decipher.setAAD(Buffer.concat([Buffer.from('pinote-phone/1 response'), nonce])); decipher.setAuthTag(frame.subarray(frame.length-16));
   return JSON.parse(Buffer.concat([decipher.update(frame.subarray(12,frame.length-16)), decipher.final()]).toString());
 };
+// `app` is set at once, so a launch that never becomes ready is still closed.
 const launch = async () => {
-  const app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.getByText('On the computer').first().waitFor();
-  return { app, page };
+  return page;
 };
 const openPhone = async page => {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Phone',exact:true}).click();
   const pane = page.locator('#settings-pane-phone');
-  return { pane, toggle: pane.getByRole('checkbox',{name:'Allow a paired phone to connect',exact:true}) };
+  const toggle = pane.getByRole('checkbox',{name:'Allow a paired phone to connect',exact:true});
+  // Enabled once the saved status has arrived.
+  await toggle.and(page.locator(':enabled')).waitFor();
+  return { pane, toggle };
 };
+let app, passed = false; const errors = [];
 const answer = (app, response) => app.evaluate(({dialog},response)=>{globalThis.__phoneDialogs ??= []; dialog.showMessageBox=async(_window,options)=>{globalThis.__phoneDialogs.push(options.message); return {response,checkboxChecked:false};};},response);
 
-let app, passed = false; const errors = [];
 try {
-  let page; ({ app, page } = await launch());
+  let page = await launch();
   let { pane, toggle } = await openPhone(page);
   // Off until allowed: nothing is saved and nothing listens.
   await assert.rejects(stat(phoneFile));
@@ -124,7 +128,7 @@ try {
   assert.deepEqual(pairing.seen, [[note.id, added.task]]);
 
   // The link returns with the application, and ends when switched off.
-  assert.ok(await closeApp(app)); ({ app, page } = await launch());
+  assert.ok(await closeApp(app)); page = await launch();
   assert.deepEqual(await phone(pairing,note), { ok:true, task:added.task, duplicate:true });
   ({ pane, toggle } = await openPhone(page));
   assert.equal(await toggle.isChecked(), true);

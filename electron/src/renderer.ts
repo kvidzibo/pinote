@@ -2614,20 +2614,17 @@ function setClosing(value: boolean): void {
 // any failure here. Entering recovery during the add means its outcome is unknown.
 api.onPhoneAdd((token, text, tag) => {
   void track((async () => {
-    let added: PhoneAdded;
-    if (closing) added = { error: 'Pinote is closing.', uncertain: false };
-    else {
-      // The backend would create an unknown tag: check the saved ones now, not this window's last refresh.
-      const tags = tag === null ? null : await api.snapshot({ view: 'active' });
-      if (tags && !tags.ok) added = { error: tags.error.message, uncertain: false };
-      else if (tags && !tags.result.tags.some(known => known.name === tag)) added = { error: 'This tag no longer exists on the computer.', uncertain: false };
-      else {
-      const writable = !readonly, result = await call('add', { text, tag });
-      added = result?.id ? { id: result.id } : { error: 'Pinote on the computer could not save this note; its window shows why.', uncertain: writable && readonly };
-      if (result) void track(refresh());
-      }
-    }
-    await api.phoneAdded(token, added);
+    const refuse = (error: string) => api.phoneAdded(token, { error: error.slice(0, 500), uncertain: false });
+    if (closing) return refuse('Pinote is closing.');
+    // The backend would create an unknown tag: check the saved ones now, not this window's last refresh.
+    const tags = tag === null ? null : await api.snapshot({ view: 'active' });
+    if (tags && !tags.ok) return refuse(tags.error.message);
+    if (tags && !tags.result.tags.some(known => known.name === tag)) return refuse('This tag no longer exists on the computer.');
+    // Nothing is submitted for a note main has stopped waiting for.
+    if (!await api.phoneClaim(token)) return;
+    const writable = !readonly, result = await call('add', { text, tag });
+    await api.phoneAdded(token, result?.id ? { id: result.id } : { error: 'Pinote on the computer could not save this note; its window shows why.', uncertain: writable && readonly });
+    if (result) void track(refresh());
   })()).catch(e => console.error(message(e)));
 });
 api.onCloseRequested(() => {

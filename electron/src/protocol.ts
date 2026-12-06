@@ -207,9 +207,10 @@ export type PinoteApi = BackendApi & {
   /** Opens a stored image; true means this window should show it itself. */
   viewImage(hash: string): Promise<boolean>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
-  /** A note from the paired phone to add as a task; answered once with `phoneAdded` under the same token. */
+  /** A note from the paired phone to add as a task: claimed with `phoneClaim` just before it is submitted, which is false
+   * once main no longer waits for it, and answered once with `phoneAdded` under the same token. */
   onPhoneAdd(callback: (token: number, text: string, tag: string | null) => void): void;
-  phoneAdded(token: number, added: PhoneAdded): Promise<void>;
+  phoneAdded(token: number, added: PhoneAdded): Promise<void>; phoneClaim(token: number): Promise<boolean>;
   onCloseRequested(callback: () => void): void; finishClose(): Promise<void>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi; pinotePreview: PreviewApi } }

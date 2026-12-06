@@ -107,6 +107,8 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
     })().catch(() => { if (!response.headersSent) refuse(); else response.destroy(); });
   });
   server.maxConnections = 8; server.headersTimeout = 5000; server.requestTimeout = 15000; server.keepAliveTimeout = 1000; server.maxHeadersCount = 32;
+  // A connection idle this long is dropped, such as a phone that stopped reading its reply; longer than any answer takes.
+  server.timeout = 120000;
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(options.port, '0.0.0.0', () => {

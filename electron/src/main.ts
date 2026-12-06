@@ -46,9 +46,9 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
-let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, (added: PhoneAdded) => void>();
+let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { claimed: boolean; claim(): void; answer(added: PhoneAdded): void }>();
 const unconfirmed = 'This note may already be on the computer. Check there before sending it again.';
-// Longer than the backend's own limits for the tag check and the add together.
+// Each wait for the window, before and after it claims a note, outlasts the backend's own limits.
 const PHONE_ADD_TIMEOUT_MS = 45000;
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
@@ -347,10 +347,14 @@ async function boot() {
       if (known) return known[1] ? { ok: true, task: known[1], duplicate: true } : { ok: false, uncertain: true, error: unconfirmed };
       if (closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
       const token = ++phoneToken;
-      // A window that does not answer in time leaves the outcome unknown; its late answer is then refused.
+      // The window claims the note just before submitting it. A window silent before that has submitted nothing and can
+      // no longer claim it; one silent after it leaves the outcome unknown.
       const added = await new Promise<PhoneAdded>(resolve => {
-        const timer = setTimeout(() => { phoneWaiting.delete(token); resolve({ error: unconfirmed, uncertain: true }); }, PHONE_ADD_TIMEOUT_MS);
-        phoneWaiting.set(token, answer => { clearTimeout(timer); resolve(answer); });
+        const waiting = { claimed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined,
+          expire: () => { waiting.timer = setTimeout(() => { phoneWaiting.delete(token); resolve(waiting.claimed ? { error: unconfirmed, uncertain: true } : { error: 'Pinote on the computer did not respond. Try again.', uncertain: false }); }, PHONE_ADD_TIMEOUT_MS); },
+          claim: () => { waiting.claimed = true; clearTimeout(waiting.timer); waiting.expire(); },
+          answer: (answer: PhoneAdded) => { clearTimeout(waiting.timer); resolve(answer); } };
+        phoneWaiting.set(token, waiting); waiting.expire();
         window!.webContents.send('phone-add', token, text, tag);
       });
       if ('error' in added && !added.uncertain) return { ok: false, error: added.error };
@@ -382,9 +386,14 @@ async function boot() {
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
     'phone-link': () => phoneStatus(),
     'phone-added': (_event, token: unknown, added: unknown) => {
-      const done = phoneWaiting.get(token as number);
-      if (!done || !validPhoneAdded(added)) throw new Error('Invalid phone note result');
-      phoneWaiting.delete(token as number); done(added);
+      const waiting = phoneWaiting.get(token as number);
+      if (!waiting || !validPhoneAdded(added)) throw new Error('Invalid phone note result');
+      phoneWaiting.delete(token as number); waiting.answer(added);
+    },
+    'phone-claim': (_event, token: unknown) => {
+      const waiting = phoneWaiting.get(token as number);
+      if (!waiting || waiting.claimed) return false;
+      waiting.claim(); return true;
     },
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.
