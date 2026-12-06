@@ -1507,6 +1507,12 @@ async function edit(task: Task): Promise<void> {
       // A value whose option was removed is kept until changed, and cannot be picked again.
       if (current && !choices.some(option => option.value === current)) add(current, `${current} (removed option)`).disabled = true;
       select.value = current; select.addEventListener('change', changed);
+      // An option removed elsewhere while the editor is open can no longer be picked.
+      const sync = () => {
+        const now = fieldDefinitions.find(field => field.name === name); if (now?.type !== 'choice') return;
+        for (const option of select.options) if (option.value) option.disabled = !now.options?.some(other => other.value === option.value);
+      };
+      select.addEventListener('focus', sync); select.addEventListener('pointerdown', sync);
       const row = el('label'), label = el('span', name); label.title = `${name} (choice)`; row.append(label, select); fieldList.append(row);
       fieldValues.set(name, { read: () => select.value, saved: () => fieldText(savedFields.get(name) ?? '') });
       continue;

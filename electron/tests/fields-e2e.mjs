@@ -261,6 +261,14 @@ try {
   assert.deepEqual(await select.locator('option:disabled').allTextContents(),['gone (removed option)']);
   await select.selectOption('');
   await until(() => !Object.hasOwn(chosenNotes(),'Model'),'Not set removes the value');
+  // Definitions changed outside the window are read when it regains focus: the picker forgets a removed option,
+  // and the open editor no longer offers it.
+  const changed = await saved(); changed.footer.fields.find(field => field.name === 'Model').options.shift();
+  await writeFile(settingsFile,JSON.stringify(changed));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByRole('button',{name:'Model for the new task: Not set',exact:true}).waitFor();
+  await select.focus();
+  assert.deepEqual(await select.locator('option:disabled').allTextContents(),['Opus high','gone (removed option)']);
   await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
