@@ -341,14 +341,14 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
       if (footer.length >= slots) break;
       // Preserve custom legacy text/links alongside valid plural URLs, using
       // the same field slot and the group's remaining column budget.
-      let raw: string | undefined = notes[field.name];
+      let raw: string | undefined = Object.hasOwn(notes, field.name) ? notes[field.name] : undefined;
       if (field.name === 'PRs') raw = legacyExtra ? legacyRemainder : raw?.trim() ? raw : legacy;
       if (!raw) continue;
       const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
       const url = link?.[2] ?? (/^https?:\/\/[^\s]+$/.test(raw) ? raw : undefined);
       // A choice shows its option's label.
-      const value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : link?.[1] ?? raw;
-      const number = parsePR(raw)?.number ?? (/^\d+$/.test(value) ? value : undefined);
+      const text = link?.[1] ?? raw, value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : text;
+      const number = parsePR(raw)?.number ?? (/^\d+$/.test(text) ? text : undefined);
       if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) continue;
       const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
       const rendered = ` · ${field.label ? `${field.label}: ` : ''}${field.format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;

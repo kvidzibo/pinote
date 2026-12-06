@@ -29,7 +29,9 @@ let active: Snapshot | null = null;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [];
-const fieldDisplays = (): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, options }) => ({ name, type, link, format, ...(type === 'choice' && options ? { options } : {}) }));
+/** How a task's fields are shown. A choice carries only the option the task holds, for its label. */
+const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, options }) => ({ name, type, link, format,
+  ...(type === 'choice' && Object.hasOwn(task.agent_notes, name) ? { options: (options ?? []).filter(option => option.value === fieldText(task.agent_notes[name])) } : {}) }));
 async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   fieldDefinitions = await api.agentFields().catch(() => []);
   renderComposerFields();
@@ -260,10 +262,9 @@ async function addTask(): Promise<void> {
   await composerEditor.imagesSettled();
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion;
+  // What the pickers show at submission.
+  const shown = fieldDefinitions, picks = creationFields;
   adding = true; renderToolbar();
-  // The definitions as saved now: an option removed elsewhere is not written.
-  await loadFieldDefinitions();
-  const fields = Object.fromEntries(composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value]]; }));
   try {
     const result = await call('add', { text, tag });
     if (!result) return;
@@ -272,20 +273,29 @@ async function addTask(): Promise<void> {
     // Commit success is independent of the following read/cache operations.
     scrollToId = result.id;
     await refresh();
-    if (result.id !== undefined && Object.keys(fields).length) await setCreationFields(result.id, fields);
+    if (result.id !== undefined && composerChoices(shown).some(field => creationValue(field, picks) !== undefined)) {
+      // The definitions as saved now, so an option removed elsewhere is not written. An unreadable settings file
+      // gives none (a readable one always lists the presets): what the pickers showed still applies.
+      const saved = await loadFieldDefinitions();
+      await setCreationFields(result.id, Object.fromEntries(composerChoices(saved.length ? saved : shown).flatMap(field => { const value = creationValue(field, picks); return value === undefined ? [] : [[field.name, value]]; })));
+    }
     showSaved(result.id);
   } finally { adding = false; renderToolbar(); if (!layers.length && !closing) composerEditor.view.focus(); }
 }
 // The values picked beside the new-task input, written to the task just added. A failure is reported by the write;
 // the task then exists without them.
 async function setCreationFields(id: number, fields: Record<string, string>): Promise<void> {
-  const revision = active?.notes.find(task => task.id === id)?.updated_at ?? (await call('snapshot', { view: 'active' }))?.notes.find(task => task.id === id)?.updated_at;
-  if (revision === undefined) { report(`Task ${id} was added without ${Object.keys(fields).join(', ')}: set it in the task editor.`); return; }
+  if (!Object.keys(fields).length) return;
+  const task = active?.notes.find(task => task.id === id) ?? (await call('snapshot', { view: 'active' }))?.notes.find(task => task.id === id);
+  if (!task) { report(`Task ${id} was added without ${Object.keys(fields).join(', ')}: set it in the task editor.`); return; }
+  // A value another client has set on the new task meanwhile is kept.
+  const missing = Object.fromEntries(Object.entries(fields).filter(([name]) => !Object.hasOwn(task.agent_notes, name)));
+  if (!Object.keys(missing).length) return;
   // Part of the add already accepted: closing waits for it instead of refusing it.
-  const result = await call('agent', { id, revision, fields }, true);
+  const result = await call('agent', { id, revision: task.updated_at, fields: missing }, true);
   if (!result) return;
-  // Your own values are not an unread agent update.
-  if (result.agentEvent !== undefined) { state.read[String(id)] = Math.max(state.read[String(id)] ?? 0, result.agentEvent); saveSoon(); }
+  // Your own values are not an unread agent update, unless an agent update came first.
+  if (task.agent_event_id === 0 && result.agentEvent !== undefined) { state.read[String(id)] = Math.max(state.read[String(id)] ?? 0, result.agentEvent); saveSoon(); }
   await refresh();
 }
 let adding = false;
@@ -344,22 +354,22 @@ templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'))
 // One picker per choice field that Settings → Fields shows in the composer. A new task gets the picked values.
 let creationFields: Record<string, string> = {};
 const composerFields = el('div', undefined, 'composer-fields');
-const composerChoices = () => fieldDefinitions.filter(field => field.saved && field.type === 'choice' && field.composer);
+const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.saved && field.type === 'choice' && field.composer);
 /** The remembered pick, while the field still offers it. */
-const creationValue = (field: FieldDefinition): string | undefined => {
-  const value = Object.hasOwn(creationFields, field.name) ? creationFields[field.name] : undefined;
+const creationValue = (field: FieldDefinition, picks = creationFields): string | undefined => {
+  const value = Object.hasOwn(picks, field.name) ? picks[field.name] : undefined;
   return field.options?.some(option => option.value === value) ? value : undefined;
 };
 const pickCreationField = (field: FieldDefinition, value?: string) => {
-  // Rebuilt, so any field name is an own key, and without picks for fields that no longer exist.
-  const known = new Set(fieldDefinitions.map(other => other.name));
+  // Rebuilt, so any field name is an own key, and without picks for fields that no longer have a picker.
+  const known = new Set(composerChoices().map(other => other.name));
   creationFields = Object.fromEntries([...Object.entries(creationFields).filter(([name]) => name !== field.name && known.has(name)), ...(value === undefined ? [] : [[field.name, value]])]);
   saveSoon(); renderComposerFields();
 };
 // Rebuilt only when a definition or pick changes: polling must not steal keyboard focus.
 let composerFieldsKey = '';
 function renderComposerFields(): void {
-  const fields = composerChoices(), key = JSON.stringify([fields, fields.map(creationValue)]);
+  const fields = composerChoices(), key = JSON.stringify([fields, fields.map(field => creationValue(field))]);
   if (key === composerFieldsKey) return;
   composerFieldsKey = key;
   composerFields.replaceChildren(...fields.map(field => {
@@ -1327,7 +1337,7 @@ async function startKitty(task: Task): Promise<void> {
 let previewToken = 0;
 let openedPreview: { token: number; data: PreviewData; source: HTMLElement } | undefined;
 async function preview(task: Task, point: MenuPoint, source: HTMLElement): Promise<void> {
-  const entry = { token: ++previewToken, data: { task, markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays() }, source };
+  const entry = { token: ++previewToken, data: { task, markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
   // Formats changed in Pi since the last read reach the open preview.
   void loadFieldDefinitions();
   openedPreview = entry; renderSelected();
@@ -1346,7 +1356,7 @@ function updatePreview(): void {
   if (!entry) return;
   const task = active?.notes.find(t => t.id === entry.data.task.id);
   if (!task || !visible(task)) { openedPreview = undefined; void api.updatePreview(entry.token, null).catch(e => report(message(e))); return; }
-  const data = { ...entry.data, task, markdown: active?.config.markdownPreview !== false, fields: fieldDisplays() };
+  const data = { ...entry.data, task, markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
   if (JSON.stringify(data) === JSON.stringify(entry.data)) return;
   entry.data = data;
   void api.updatePreview(entry.token, data).catch(e => report(message(e)));
@@ -2162,7 +2172,7 @@ function footerProblem(footer: FooterSettings): string | undefined {
       if (values.length > 64) return `${field.name}: at most 64 options.`;
       if (values.some(value => !value || control.test(value) || /[\u2028\u2029\p{Cs}]/u.test(value) || Array.from(value).length > 256)) return `${field.name}: each option needs a value of at most 256 characters on one line.`;
       if (new Set(values).size !== values.length) return `${field.name}: option values must differ.`;
-      if (field.options.some(option => option.label !== undefined && (control.test(option.label) || Array.from(option.label).length > 64))) return `${field.name}: an option label takes at most 64 characters on one line.`;
+      if (field.options.some(option => option.label !== undefined && (control.test(option.label) || /[\u2028\u2029\p{Cs}]/u.test(option.label) || Array.from(option.label).length > 64))) return `${field.name}: an option label takes at most 64 characters on one line.`;
     }
   }
   if (footer.bar && footer.bar.length > 64) return 'At most 64 fields can be visible in Pi.';
@@ -2671,7 +2681,7 @@ function auxiliary(view: 'archive' | 'scheduled'): void {
       if (view === 'archive') metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), readonly || busyTasks.has(task.id)));
       else metadata.append(button('schedule', 'Change reminder time', () => schedule(task), readonly), button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', 'No tasks here.', 'empty')); list.scrollTop = top;

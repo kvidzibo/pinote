@@ -68,7 +68,7 @@ function parseOptions(value: unknown): FieldOption[] {
     if (!text || [...text].length > 256 || /[\u2028\u2029\p{Cs}]/u.test(text)) throw new Error("an option value takes 1 to 256 characters on one line");
     if (seen.has(text)) throw new Error("duplicate option value");
     seen.add(text);
-    if (option.label !== undefined && (!safeText(option.label) || [...option.label].length > 64)) throw new Error("invalid option label");
+    if (option.label !== undefined && (!safeText(option.label) || [...option.label].length > 64 || /[\u2028\u2029\p{Cs}]/u.test(option.label))) throw new Error("invalid option label");
     const label = (option.label as string | undefined)?.trim();
     return { value: text, ...(label ? { label } : {}) };
   });

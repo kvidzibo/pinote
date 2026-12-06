@@ -79,6 +79,8 @@ textarea { resize: none; line-height: 1.5; }
 .template-control span { white-space: nowrap; }
 /* Narrow windows show the template action as an icon only. */
 @media (max-width: 380px) { .template-control span, .composer-field span { display: none; } }
+/* The collapsed window has a fixed height: icons keep the pickers on one row. */
+body:has(#checklist[hidden]) .composer-field span { display: none; }
 .creation-tag span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty { padding: 13px 6px; color: #b7c0ce; text-align: center; }
 .overlay { position: fixed; inset: 0; padding: calc(var(--notice-height, 0px) + 7px) 7px 7px; display: flex; align-items: center; justify-content: center; background: #10151c99; z-index: 10; }
