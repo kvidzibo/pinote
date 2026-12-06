@@ -387,7 +387,8 @@ async function boot() {
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
     phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
-    const server = phoneServer; phoneServer = undefined; await server?.close(); log('Phone link stopped');
+    const server = phoneServer; phoneServer = undefined;
+    if (server) { await server.close(); log('Phone link stopped'); }
   };
   const phoneStatus = (): PhoneStatus => {
     const hosts = lanAddresses(networkInterfaces()), problem = phoneProblem || (phoneOn && !hosts.length ? 'This computer has no local network address.' : '');
