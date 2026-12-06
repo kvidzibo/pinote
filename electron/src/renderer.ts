@@ -1510,17 +1510,18 @@ async function edit(task: Task): Promise<void> {
       for (const option of choices) add(option.value, option.label || option.value);
       // A value whose option was removed is kept until changed, and cannot be picked again.
       if (current && !choices.some(option => option.value === current)) add(current, `${current} (removed option)`).disabled = true;
-      select.value = current;
-      // An option removed elsewhere while the editor is open can no longer be picked: a pick of one returns to the value before it.
-      let kept = current;
-      select.addEventListener('change', () => { sync(); if (select.selectedOptions[0]?.disabled && select.value !== kept) select.value = kept; else kept = select.value; changed(); });
-      const sync = () => {
-        const now = fieldDefinitions.find(field => field.name === name); if (now?.type !== 'choice') return;
-        for (const option of select.options) if (option.value) option.disabled = !now.options?.some(other => other.value === option.value);
-      };
+      select.value = current; select.addEventListener('change', changed);
+      // Checked against the definitions as last read, when picking and when saving: an option or a field removed
+      // elsewhere while the editor is open is not written. What cannot be saved returns to the saved value.
+      const saved = () => fieldText(savedFields.get(name) ?? '');
+      const offered = (value: string) => { const now = fieldDefinitions.find(field => field.name === name); return now?.type === 'choice' && !!now.options?.some(option => option.value === value); };
+      const sync = () => { for (const option of select.options) if (option.value) option.disabled = !offered(option.value); };
       select.addEventListener('focus', sync); select.addEventListener('pointerdown', sync);
       const row = el('label'), label = el('span', name); label.title = `${name} (choice)`; row.append(label, select); fieldList.append(row);
-      fieldValues.set(name, { read: () => select.value, saved: () => fieldText(savedFields.get(name) ?? '') });
+      fieldValues.set(name, { read: () => {
+        if (select.value && select.value !== saved() && !offered(select.value)) { sync(); select.value = saved(); }
+        return select.value;
+      }, saved });
       continue;
     }
     if (type !== 'text') { listField(name, type === 'unique-list'); continue; }

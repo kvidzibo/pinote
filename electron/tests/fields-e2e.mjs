@@ -267,8 +267,12 @@ try {
   await writeFile(settingsFile,JSON.stringify(changed));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByRole('button',{name:'Model for the new task: Not set',exact:true}).waitFor();
-  await select.focus();
+  // Picked by keyboard without a new focus, the removed option is refused; the open editor then shows it disabled.
+  await select.evaluate(node => { node.value = 'opus:high'; node.dispatchEvent(new Event('change',{bubbles:true})); });
+  assert.equal(await select.inputValue(),'','A removed option returns to the saved value');
   assert.deepEqual(await select.locator('option:disabled').allTextContents(),['Opus high','gone (removed option)']);
+  await page.waitForTimeout(900);
+  assert.equal(Object.hasOwn(chosenNotes(),'Model'),false,'A removed option is not written');
   await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
