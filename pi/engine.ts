@@ -8,7 +8,7 @@ import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues } from './pull-requests.js';
-import { fieldItems, fieldTexts, fieldType, fieldTypes, type FieldValue } from './field-values.ts';
+import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
 import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
@@ -346,7 +346,8 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
       if (!raw) continue;
       const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
       const url = link?.[2] ?? (/^https?:\/\/[^\s]+$/.test(raw) ? raw : undefined);
-      const value = link?.[1] ?? raw;
+      // A choice shows its option's label.
+      const value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : link?.[1] ?? raw;
       const number = parsePR(raw)?.number ?? (/^\d+$/.test(value) ? value : undefined);
       if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) continue;
       const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
@@ -611,12 +612,15 @@ return {
       catch (error) { if ((error as { code?: unknown }).code !== 2) throw error; result = { unsupported: true }; }
     } else if (name === 'tags') result = JSON.parse(await note(['agent', 'tags'], signal));
     else if (name === 'update_field') {
-      // A list type appends one entry, text replaces the value: the semantics of the type the tool was registered with,
+      // A list type appends one entry, text and choice replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
       const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
-      const type = fieldType(fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field });
+      const definition = fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field };
+      const type = fieldType(definition);
       if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
-      const add = args.type !== 'text', entry = args.value.trim();
+      const add = isListType(args.type), entry = args.value.trim();
+      // The options as saved now, not as the tool listed them at session start.
+      if (type === 'choice' && !('options' in definition && definition.options?.some((option) => option.value === args.value))) throw new Error(`value must be one of the options of ${JSON.stringify(args.field)}; reload Pi if they changed.`);
       if (add && (!entry || /[\r\n]/.test(args.value))) throw new Error('value must be one nonblank line');
       {
         // An earlier CLI reads no lists, so even its text update would rewrite the task without them.

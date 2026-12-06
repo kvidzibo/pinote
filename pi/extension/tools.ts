@@ -2,7 +2,7 @@ import { Type, type TSchema } from 'typebox';
 import { proposalTitleOptions, proposalDescriptionOptions, proposalText } from '../proposal.ts';
 import { formatDimensionNote, resizeImage, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { defaultFieldInstructions, type FooterField } from '../footer-config.ts';
-import { fieldType, type FieldType } from '../field-values.ts';
+import { fieldType, isListType, type FieldType } from '../field-values.ts';
 import type { PinoteSession } from './session.ts';
 
 const namespace = { name: 'pinote', description: 'Pinote tasks and handoff fields.' };
@@ -34,14 +34,16 @@ async function imageContent(image: unknown): Promise<({ type: 'text'; text: stri
   return [{ type: 'text', text: [`Task image [${resized.mimeType}]`, formatDimensionNote(resized)].filter(Boolean).join('\n') }, { type: 'image', data: resized.data, mimeType: resized.mimeType }];
 }
 
-/** One tool per enabled field with agent instructions: lists get pinote_add_<slug>, text pinote_set_<slug>.
+/** One tool per enabled field with agent instructions: lists get pinote_add_<slug>, text and choice pinote_set_<slug>.
+ * A choice field without options gets none: there is nothing to set.
  * Fields without instructions get none: saving legacy Bar display names must not promote those task-derived
  * names into trusted tool names, snippets or rules. Fields whose name gives no slug, a name over 64 characters,
  * or a name another field also gets are skipped. */
 export function fieldTools(fields: readonly FooterField[]): { tools: { field: FooterField; type: FieldType; name: string }[]; skipped: string[] } {
-  const named = fields.filter((field) => field.enabled !== false && (field.instructions ?? defaultFieldInstructions(field.name)).trim()).map((field) => {
+  const named = fields.filter((field) => field.enabled !== false && (field.instructions ?? defaultFieldInstructions(field.name)).trim()
+    && (fieldType(field) !== 'choice' || field.options?.length)).map((field) => {
     const type = fieldType(field), slug = field.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-    return { field, type, name: slug ? `pinote_${type === 'text' ? 'set' : 'add'}_${slug}` : '' };
+    return { field, type, name: slug ? `pinote_${isListType(type) ? 'add' : 'set'}_${slug}` : '' };
   });
   const usable = named.filter((tool) => tool.name && tool.name.length <= 64 && named.filter((other) => other.name === tool.name).length === 1);
   return { tools: usable, skipped: named.filter((tool) => !usable.includes(tool)).map((tool) => tool.field.name) };
@@ -80,14 +82,16 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, ta
   });
   const { tools, skipped } = fieldTools(fields);
   for (const { field, type, name } of tools) {
-    const add = type !== 'text', instructions = (field.instructions ?? defaultFieldInstructions(field.name)).trim();
+    const add = isListType(type), choice = type === 'choice', instructions = (field.instructions ?? defaultFieldInstructions(field.name)).trim();
     pi.registerTool<TSchema>({
       name, label: `Pinote ${add ? 'add' : 'set'} ${field.name}`, namespace, defaultActive: false,
-      description: add ? `Add one entry to ${field.name}.${type === 'unique-list' ? ' Existing entries are skipped.' : ''}` : `Set ${field.name}, replacing its current value.`,
+      description: add ? `Add one entry to ${field.name}.${type === 'unique-list' ? ' Existing entries are skipped.' : ''}` : choice ? `Set ${field.name} to one of its options, replacing its current value.` : `Set ${field.name}, replacing its current value.`,
       promptSnippet: add ? `Add an entry to the active task's ${field.name} field` : `Set the active task's ${field.name} field`,
       promptGuidelines: [`${name}: ${instructions}`],
       parameters: Type.Object({ value: add
         ? Type.String({ minLength: 1, pattern: '^[^\\r\\n]*\\S[^\\r\\n]*(?![\\s\\S])', description: 'One entry: a single nonblank line.' })
+        : choice ? Type.Unsafe<string>({ type: 'string', enum: field.options!.map((option) => option.value),
+          description: `One of: ${field.options!.map((option) => option.label ? `${option.value} (${option.label})` : option.value).join(', ')}.` })
         : Type.String({ description: 'Markdown text.' }) }, { additionalProperties: false }),
       annotations: { readOnlyHint: false, destructiveHint: !add, openWorldHint: false },
       async execute(_id, args, signal, _update, ctx) {

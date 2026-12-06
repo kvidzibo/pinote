@@ -1,5 +1,6 @@
 import { SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { Template } from './protocol.ts';
+import { fieldTypes } from '../../pi/field-values.ts';
 import type { MenuRequest, Operation, PhoneAdded, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
 
 export const MAX_STATE_PAYLOAD_BYTES = 1024 * 1024;
@@ -58,11 +59,14 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
     (value.position === undefined || ints(value.position, ['x', 'y'], () => -100000)) &&
     (value.size === undefined || ints(value.size, ['width', 'height'], k => MIN_WINDOW[k as 'width' | 'height']));
 }
+const fieldOptions = (v: unknown) => Array.isArray(v) && v.length <= 64 && [...v].every(option => record(option) && Object.keys(option).every(k => ['value', 'label'].includes(k)) &&
+  str(option.value, 1024) && (option.label === undefined || str(option.label, 256)));
 export function validPreviewData(value: unknown): value is PreviewData {
   return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields'].includes(k)) &&
     validTask(value.task) && typeof value.markdown === 'boolean' && typeof value.unread === 'boolean' &&
     (value.fields === undefined || Array.isArray(value.fields) && value.fields.length <= 128 && [...value.fields].every(field => record(field) &&
-      Object.keys(field).length === 4 && str(field.name, 256) && ['text', 'list', 'unique-list'].includes(field.type as string) && typeof field.link === 'boolean' && str(field.format, 4096))) &&
+      Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'options'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
+      (field.options === undefined || fieldOptions(field.options)))) &&
     Buffer.byteLength(JSON.stringify(value)) <= MAX_STATE_PAYLOAD_BYTES;
 }
 export function validPreviewRequest(value: unknown): value is PreviewRequest {
@@ -91,8 +95,11 @@ function validTaskActions(value: unknown): boolean {
     Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export'), legacy));
 }
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates'].includes(k))) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
+  const creationFields = value.creationFields;
+  if (Object.hasOwn(value, 'creationFields') && (!record(creationFields) || Object.keys(creationFields).length > 64 ||
+    !Object.entries(creationFields).every(([name, picked]) => str(name, 256) && str(picked, 1024)))) return false;
   if (Object.hasOwn(value, 'collapsed') && typeof value.collapsed !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerStartAsMarkdown') && typeof value.composerStartAsMarkdown !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerAtTop') && typeof value.composerAtTop !== 'boolean') return false;
