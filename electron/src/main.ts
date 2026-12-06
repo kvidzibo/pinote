@@ -46,9 +46,9 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
-let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { answer(added: PhoneAdded): void; expire(): void }>();
+let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { claimed: boolean; claim(): void; answer(added: PhoneAdded): void; expire(): void }>();
 const unconfirmed = 'This note may already be on the computer. Check there before sending it again.';
-// The wait for the window's answer outlasts the backend's own limits.
+// Each wait for the window, before and after it claims a note, outlasts the backend's own limits.
 const PHONE_ADD_TIMEOUT_MS = 45000;
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
@@ -288,7 +288,7 @@ async function boot() {
     state.warning = warning; uncertain = true; closing = true;
     void (async () => {
       await tasks;
-      // The lost window answers no note: one sent to it may have been saved, and is remembered as such before quitting.
+      // The lost window answers no note: a claimed one may have been saved, and is remembered as such before quitting.
       const server = phoneServer; phoneServer = undefined; await server?.close();
       for (const waiting of [...phoneWaiting.values()]) waiting.expire();
       await phoneAdds; await phoneWrites.catch(() => {});
@@ -352,12 +352,15 @@ async function boot() {
       if (known) return known[1] ? { ok: true, task: known[1], duplicate: true } : { ok: false, uncertain: true, error: unconfirmed };
       if (closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
       const token = ++phoneToken;
-      // A window that stays silent may still add the note, so the outcome is then unknown.
+      // The window claims the note just before submitting it. A window silent before that has submitted nothing and can
+      // no longer claim it; one silent after it leaves the outcome unknown.
       const added = await new Promise<PhoneAdded>(resolve => {
-        const answer = (answer: PhoneAdded) => { clearTimeout(timer); phoneWaiting.delete(token); resolve(answer); };
-        const expire = () => answer({ error: unconfirmed, uncertain: true });
-        const timer = setTimeout(expire, PHONE_ADD_TIMEOUT_MS);
-        phoneWaiting.set(token, { answer, expire });
+        const waiting = { claimed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined,
+          expire: () => { clearTimeout(waiting.timer); phoneWaiting.delete(token); resolve(waiting.claimed ? { error: unconfirmed, uncertain: true } : { error: 'Pinote on the computer did not respond. Try again.', uncertain: false }); },
+          wait: () => { clearTimeout(waiting.timer); waiting.timer = setTimeout(waiting.expire, PHONE_ADD_TIMEOUT_MS); },
+          claim: () => { waiting.claimed = true; waiting.wait(); },
+          answer: (answer: PhoneAdded) => { clearTimeout(waiting.timer); resolve(answer); } };
+        phoneWaiting.set(token, waiting); waiting.wait();
         window!.webContents.send('phone-add', token, text, tag);
       });
       if ('error' in added && !added.uncertain) return { ok: false, error: added.error };
@@ -391,7 +394,12 @@ async function boot() {
     'phone-added': (_event, token: unknown, added: unknown) => {
       const waiting = phoneWaiting.get(token as number);
       if (!waiting || !validPhoneAdded(added)) throw new Error('Invalid phone note result');
-      waiting.answer(added);
+      phoneWaiting.delete(token as number); waiting.answer(added);
+    },
+    'phone-claim': (_event, token: unknown) => {
+      const waiting = phoneWaiting.get(token as number);
+      if (!waiting || waiting.claimed) return false;
+      waiting.claim(); return true;
     },
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.

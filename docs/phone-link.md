@@ -123,10 +123,10 @@ the computer's clock by more than five minutes is refused.
   without a reply, so a client should send its notes one at a time. It drops a
   connection that stops reading a reply for 30 seconds.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.
-- A failed `add` with `"uncertain":true` means the computer could not confirm
-  the outcome, or its window did not answer within 45 seconds: the task may
-  exist. An `add` can take up to 45 seconds to be answered, longer behind
-  other notes. Sending the same `id` again gets the same
+- A failed `add` with `"uncertain":true` means the note was submitted and the
+  computer could not confirm the outcome, or did not within 45 seconds: the
+  task may exist. An `add` can take up to 90 seconds to be answered, longer
+  behind other notes. Sending the same `id` again gets the same
   reply and adds nothing. The user checks for the task on the
   computer, then either discards the note or sends it under a new `id`. `list`
   cannot settle this: it omits a task already completed or scheduled, and a
