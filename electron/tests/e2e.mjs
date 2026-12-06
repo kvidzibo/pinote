@@ -1207,12 +1207,16 @@ try {
     assert.equal(await sourceValue(composer),'# Title\n  - first\n## plain','# at a line start makes a second-level heading');
     await page.keyboard.type('##'); await composer.press('Backspace');
     assert.equal(await sourceValue(composer),'# Title\n  - first\n### plain','# adds a heading level and Backspace removes one');
+    await composer.press('ArrowRight'); await composer.press('ArrowRight');
     await composer.press('Tab'); await composer.press('Home'); await composer.press('Tab');
     assert.equal(await sourceValue(composer),'# Title\n  - first\n##### plain','Tab anywhere on a heading line adds a level');
     await composer.press('Tab'); await composer.press('Tab'); await page.keyboard.type('x');
     assert.equal(await sourceValue(composer),'# Title\n  - first\nx###### plain','Tab stops at six levels, keeps focus and leaves a caret at the line start there');
     for (let i=0;i<4;i++) await composer.press('Control+z');
     assert.equal(await sourceValue(composer),'# Title\n  - first\n### plain','Each Tab level is undoable');
+    await composer.fill('# Title\n<!--\n## draft'); await composer.press('Control+End'); await composer.press('Tab');
+    assert.equal(await sourceValue(composer),'# Title\n<!--\n## draft','Tab leaves heading-like text in an HTML comment alone');
+    await composer.fill('# Title\n  - first\n### plain');
     await composer.press('ArrowUp'); await composer.press('Home'); await page.keyboard.type('#x');
     assert.equal(await sourceValue(composer),'# Title\n## xfirst\n### plain','# before a bullet replaces it, at any indent');
     await composer.press('Control+End'); await composer.press('Shift+Enter'); await page.keyboard.type('#');
