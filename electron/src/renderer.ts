@@ -33,7 +33,9 @@ let fieldDefinitions: FieldDefinition[] = [];
 const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, options }) => ({ name, type, link, format,
   ...(type === 'choice' && Object.hasOwn(task.agent_notes, name) ? { options: (options ?? []).filter(option => option.value === fieldText(task.agent_notes[name])) } : {}) }));
 async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
-  fieldDefinitions = await api.agentFields().catch(() => []);
+  // An unreadable settings file gives none, a readable one always lists the presets: the last definitions read stay.
+  const read = await api.agentFields().catch(() => []);
+  if (read.length) fieldDefinitions = read;
   renderComposerFields();
   if (active) { renderTasks(); updatePreview(); }
   return fieldDefinitions;
@@ -263,7 +265,7 @@ async function addTask(): Promise<void> {
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion;
   // What the pickers show at submission.
-  const shown = fieldDefinitions, picks = creationFields;
+  const picked = composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value] as const]; });
   adding = true; renderToolbar();
   try {
     const result = await call('add', { text, tag });
@@ -273,11 +275,10 @@ async function addTask(): Promise<void> {
     // Commit success is independent of the following read/cache operations.
     scrollToId = result.id;
     await refresh();
-    if (result.id !== undefined && composerChoices(shown).some(field => creationValue(field, picks) !== undefined)) {
-      // The definitions as saved now, so an option removed elsewhere is not written. An unreadable settings file
-      // gives none (a readable one always lists the presets): what the pickers showed still applies.
-      const saved = await loadFieldDefinitions();
-      await setCreationFields(result.id, Object.fromEntries(composerChoices(saved.length ? saved : shown).flatMap(field => { const value = creationValue(field, picks); return value === undefined ? [] : [[field.name, value]]; })));
+    if (result.id !== undefined && picked.length) {
+      // Checked against the definitions as saved now: an option removed elsewhere is not written.
+      const saved = composerChoices(await loadFieldDefinitions());
+      await setCreationFields(result.id, Object.fromEntries(picked.filter(([name, value]) => saved.find(field => field.name === name)?.options?.some(option => option.value === value))));
     }
     showSaved(result.id);
   } finally { adding = false; renderToolbar(); if (!layers.length && !closing) composerEditor.view.focus(); }
@@ -356,8 +357,8 @@ let creationFields: Record<string, string> = {};
 const composerFields = el('div', undefined, 'composer-fields');
 const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.saved && field.type === 'choice' && field.composer);
 /** The remembered pick, while the field still offers it. */
-const creationValue = (field: FieldDefinition, picks = creationFields): string | undefined => {
-  const value = Object.hasOwn(picks, field.name) ? picks[field.name] : undefined;
+const creationValue = (field: FieldDefinition): string | undefined => {
+  const value = Object.hasOwn(creationFields, field.name) ? creationFields[field.name] : undefined;
   return field.options?.some(option => option.value === value) ? value : undefined;
 };
 const pickCreationField = (field: FieldDefinition, value?: string) => {
