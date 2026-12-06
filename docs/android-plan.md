@@ -124,9 +124,9 @@ computer must refuse never enters the list:
    character set as `strip` there.
 3. What remains is not empty, has at most 32768 code points, and holds no
    control character other than tab and newline and no unpaired surrogate.
-4. The text is also not empty by the link's own check, `trim()` in
-   `parsePhoneRequest`, which removes the same whitespace and U+FEFF as well:
-   for example U+FEFF, space, U+FEFF is refused.
+4. The text as typed is also not empty by the link's own check, JavaScript
+   `trim()` in `parsePhoneRequest`. Its whitespace set is ECMAScript's, which
+   includes U+FEFF: for example U+FEFF, space, U+FEFF is refused.
 
 The text being typed is saved as it changes, so it survives the app being closed.
 
@@ -134,7 +134,7 @@ A note is in one of three states:
 
 | State | Meaning | Sent by Send all | Editable |
 | --- | --- | --- | --- |
-| To send | Every request sent for this ID, if any, was refused outright | Yes | Yes |
+| To send | Every request sent for this ID, if any, was refused outright | Yes | Yes, see below |
 | Sent, no reply | A request for this ID went out and its outcome is unknown | Yes, unchanged, with the same ID | No |
 | To check | The computer answered "may already be on the computer", or the phone was paired again after "sent, no reply" | No | No |
 
@@ -142,9 +142,15 @@ Rules behind the table:
 
 - **An ID never stands for two different texts.** A note that may have reached
   the computer is frozen: text, tag and ID.
+- Editing a "to send" note that was sent before, and refused, gives it a new
+  ID. The refused request could still be accepted if it were replayed, and the
+  computer would then answer the old ID as a duplicate while holding the old
+  text.
 - "Sent, no reply" is saved before each request leaves, so it also holds after
   the app is killed mid-request.
 - A refusal outright returns the note to the state it had before that request.
+  So does any HTTP status other than 200, with which the computer answers only
+  what it did not open, and a request for which no connection was made.
   A note that was "to send" is "to send" again: every request for its ID is
   accounted for and none added it, however many there were. A note that was
   already "sent, no reply" stays so: the refusal, for example a busy or clock
@@ -169,39 +175,37 @@ on the computer first.
 
 The tag chooser lists the tags from the last successful refresh, plus "no tag",
 so a note can be tagged while the link is off. Before any refresh it offers only
-"no tag".
+"no tag". A tag deleted on the computer since is refused there when the note is
+sent; the note then shows the computer's message and the user picks another tag
+or none.
 
 ### Send all
 
-Notes go one at a time, oldest first, as the protocol advises.
+Notes go one at a time, oldest first, as the protocol advises. Nothing is sent
+ahead of the notes: each reply already tells whether the computer is reachable,
+the key right, the clocks in agreement and the tag known, and none of these
+failures leaves a note in doubt.
 
-1. Send `list`. It proves that the computer is reachable, the key is right and
-   the clocks agree before any note leaves, and it refreshes tags and tasks. If
-   it fails, nothing was sent and the reason is shown.
-2. Among the "to send" notes that have a tag, mark those whose tag is not in
-   the list just received "This tag no longer exists on the computer" and skip
-   them: the user picks another tag or none. Notes without a tag are always
-   sent. "Sent, no reply" notes are never skipped, since the computer answers
-   for an ID it remembers before it looks at the tag.
-3. Send each remaining note with `add`:
+1. Send each "to send" and "sent, no reply" note with `add`:
    - `ok: true`, with or without `duplicate`: the note is deleted from the phone.
    - `ok: false` with `uncertain`: the note becomes "to check"; the run continues.
    - `ok: false` otherwise: the note shows the computer's message and returns
      to the state it had before this request; the run continues.
-   - No address accepted a connection: nothing left the phone, so the note
-     returns to the state it had before this request; the run stops, as the
-     next request would fail the same way.
-   - Connected, but no valid reply: the note stays "sent, no reply" and the run
-     stops.
-4. Send `list` again so the task list shows what was added, then report the
-   counts: sent, refused, to check, not sent.
+   - No address accepted a connection, or the answer has a status other than
+     200: the note returns to the state it had before this request. The run
+     stops, as the next request would fail the same way.
+   - Connected, but no answer, or a 200 answer that is no valid reply: the note
+     stays "sent, no reply" and the run stops.
+2. Report the counts: sent, refused, to check, not sent.
+3. If the run was not stopped, send `list` so that the task list and the tags
+   are current. Its failure is shown and changes no note.
 
 A "sent, no reply" note that the computer keeps refusing, for example because
 its tag was deleted, is resolved by hand with the two actions below.
 
-**Stop** ends the run after the note in progress. Leaving the app does not
-cancel the request in progress, but nothing is scheduled: if Android kills the
-app, the remaining notes wait for the next **Send all**.
+**Stop** ends the run after the note in progress, and so does the app leaving
+the screen: the request in progress is not cancelled, but no further note and no
+`list` is sent until the user starts **Send all** again. Nothing is scheduled.
 
 Transport rules:
 
@@ -213,19 +217,21 @@ Transport rules:
   address and port from the pairing code.
 - A reply counts as valid only with status 200, a frame that opens under the key
   and the request's nonce, and a JSON object with a boolean `ok`.
-- Reading a reply stops at 64 MiB, and a longer one is no valid reply. The
-  computer cannot send a longer task list: its own backend refuses to hand the
-  window more than 64 MiB (`electron/src/backend.ts`), and the reply holds a
-  part of that. The manifest sets `android:largeHeap="true"` so that such a
-  list fits in memory.
+- Reading a reply stops at 64 MiB, the most the computer's backend hands the
+  window for a task list (`electron/src/backend.ts`); a longer one is no valid
+  reply. A `list` reply that the phone cannot hold in memory is caught and
+  shown as "The task list is too large for this phone". It affects only the
+  task list and the tag chooser: sending notes needs no `list`.
 
 ### "May already be on the computer"
 
 Such a note moves to its own group, **To check on the computer**, above the notes
 to send. It shows the note, when it was sent, the name of the computer it was
-sent to and the computer's message. It is never sent by **Send all**, because
-the same ID only gets the same reply, and the task list does not settle it: the
-task may be completed, scheduled or saved a moment later.
+sent to, and why it is there: the computer's message, or "No answer came before
+this phone was paired again". It is never sent by **Send all**. After the
+computer's message the same ID only gets the same reply; after a new pairing the
+phone may be talking to another computer. The task list does not settle either:
+the task may be completed, scheduled or saved a moment later.
 
 The user looks on that computer and picks one of two actions:
 
@@ -253,12 +259,14 @@ remedies, the usual one first, without naming one cause as fact.
 | --- | --- |
 | Every address refused the connection | "*Name* refused the connection. The phone link is off when Pinote starts and after 10 minutes without use: on the computer open Settings → Phone and switch it on, then try again. If a new pairing code was created there, scan it." |
 | No address answered in time, or no route | "Could not reach *name*. Check that the phone is on the same Wi-Fi as the computer and that the link is on in Settings → Phone. If the computer's address changed, scan the code again." |
-| Connected, but status 404, another error status or a reply that does not open | "*Name* gave no usable answer. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
+| Connected, but no answer in time, status 404 or another error status, or a reply that does not open | "*Name* gave no usable answer. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
 | Sealed failure from the computer | The computer's own message, for example the clock or busy message |
 
-When an `add` connected and got no valid reply, by the third row or by a timeout
-after connecting, the message ends with "The note may have been added; it stays
-marked Sent, no reply." Neither shows that the computer refused the note.
+When an `add` connected and got no answer, or a 200 answer that does not open,
+the message ends with "The note may have been added; it stays marked Sent, no
+reply."
+
+The same messages answer a failed refresh of the task list.
 
 The message stays above the list until the next attempt. Writing notes, the note
 list and the last task list keep working throughout: the task list shows
@@ -352,7 +360,7 @@ After that, `./gradlew` is the only entry point.
 
 | Kind | Covers | Runs |
 | --- | --- | --- |
-| JVM unit | Frames against the fixed vectors; request and reply JSON; pairing URI checks; text rules; the note states above, including "killed mid-request", a refused retry and a new pairing | CI and locally: `./gradlew testDebugUnitTest` |
+| JVM unit | Frames against the fixed vectors; request and reply JSON; pairing URI checks; text rules; the note states above, including "killed mid-request", a refused retry, an edit after a refusal and a new pairing | CI and locally: `./gradlew testDebugUnitTest` |
 | JVM unit with a local HTTP server | Refused, timeout, 404, redirect, unreadable reply, wrong reply nonce, oversized reply; **Send all** order and stop rules | Same |
 | QR decoding | A generated QR image of a pairing URI through the same decoder | Same |
 | Emulator | The screens, driven by Compose tests; screenshots with `adb exec-out screencap` into `/tmp` | Locally: headless emulator (`-no-window`) |
