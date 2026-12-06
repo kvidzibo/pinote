@@ -152,6 +152,11 @@ Rules behind the table:
   task of its own; the phone cannot learn of it.
 - "Sent, no reply" is saved before each request leaves, so it also holds after
   the app is killed mid-request.
+- While a request for a note is under way, the note shows "Sending" and offers
+  no action at all: neither editing nor the two actions below. They return when
+  the request has ended, with or without a reply. Otherwise a note that is
+  merely slow could be declared missing, sent under a new ID, and then be added
+  twice.
 - A refusal outright returns the note to the state it had before that request.
   So does a request for which no connection was made.
   A note that was "to send" is "to send" again: every request the phone
