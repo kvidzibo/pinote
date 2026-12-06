@@ -8,11 +8,12 @@ Pinote that accepts network connections.
 
 ## Use
 
+The phone app is not released yet: until it is, leave the link off.
+
 1. Open **Settings → Phone** in the Electron window and turn on **Allow a paired
    phone to connect**. Pinote asks for confirmation before it opens the port.
 2. Scan the QR code with Pinote on the phone. The code holds this computer's
-   local addresses, the port and the pairing key. The phone app is not
-   released yet: until it is, leave the link off.
+   local addresses, the port and the pairing key.
 3. **New pairing code** replaces the key and the port. Phones paired before stop
    working until they scan the new code.
 
@@ -48,8 +49,9 @@ Pinote that accepts network connections.
   readable only by your user, and on the phone.
 - A captured request cannot be read. It can be replayed only while its
   timestamp is within five minutes of the computer's clock, so for at most ten
-  minutes. Replaying a note that was added adds nothing: it is recognised by
-  its ID. A replayed note that was refused is judged again, like a new one.
+  minutes. Replaying a note that was added adds nothing while its ID is
+  remembered (see `add` below for when it is not). A replayed note that was
+  refused is judged again, like a new one.
 
 ## Protocol
 
