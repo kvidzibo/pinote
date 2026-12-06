@@ -30,7 +30,7 @@ test('a field type is validated, kept, and defaults by name', () => {
   const choice = (options: unknown) => parseFooterConfig({ footer: { fields: [{ name: 'Model', type: 'choice', composer: true, options }] } }).fields![0];
   assert.deepEqual(choice([' a ', { value: 'b', label: ' B ' }, { value: 'c', label: '' }]),
     { name: 'Model', label: 'Model', link: true, format: '<value>', type: 'choice', options: [{ value: 'a' }, { value: 'b', label: 'B' }, { value: 'c' }], composer: true });
-  for (const options of ['a', ['a', 'a'], [''], ['a\nb'], [{ label: 'A' }], [{ value: 'a', label: 1 }], Array(65).fill(0).map((_, index) => String(index))]) assert.throws(() => choice(options), /option/);
+  for (const options of ['a', ['a', 'a'], [''], ['a\nb'], ['a\u2028b'], ['\ud800'], [{ label: 'A' }], [{ value: 'a', label: 1 }], Array(65).fill(0).map((_, index) => String(index))]) assert.throws(() => choice(options), /option/);
   assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'b'), 'B');
   assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'gone'), 'gone');
   // Its tool sets one option; without options there is nothing to set.

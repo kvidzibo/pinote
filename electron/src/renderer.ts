@@ -260,8 +260,10 @@ async function addTask(): Promise<void> {
   await composerEditor.imagesSettled();
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion;
-  const fields = Object.fromEntries(composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value]]; }));
   adding = true; renderToolbar();
+  // The definitions as saved now: an option removed elsewhere is not written.
+  await loadFieldDefinitions();
+  const fields = Object.fromEntries(composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value]]; }));
   try {
     const result = await call('add', { text, tag });
     if (!result) return;
@@ -279,7 +281,8 @@ async function addTask(): Promise<void> {
 async function setCreationFields(id: number, fields: Record<string, string>): Promise<void> {
   const revision = active?.notes.find(task => task.id === id)?.updated_at ?? (await call('snapshot', { view: 'active' }))?.notes.find(task => task.id === id)?.updated_at;
   if (revision === undefined) { report(`Task ${id} was added without ${Object.keys(fields).join(', ')}: set it in the task editor.`); return; }
-  const result = await call('agent', { id, revision, fields });
+  // Part of the add already accepted: closing waits for it instead of refusing it.
+  const result = await call('agent', { id, revision, fields }, true);
   if (!result) return;
   // Your own values are not an unread agent update.
   if (result.agentEvent !== undefined) { state.read[String(id)] = Math.max(state.read[String(id)] ?? 0, result.agentEvent); saveSoon(); }
@@ -348,7 +351,9 @@ const creationValue = (field: FieldDefinition): string | undefined => {
   return field.options?.some(option => option.value === value) ? value : undefined;
 };
 const pickCreationField = (field: FieldDefinition, value?: string) => {
-  if (value === undefined) delete creationFields[field.name]; else creationFields[field.name] = value;
+  // Rebuilt, so any field name is an own key, and without picks for fields that no longer exist.
+  const known = new Set(fieldDefinitions.map(other => other.name));
+  creationFields = Object.fromEntries([...Object.entries(creationFields).filter(([name]) => name !== field.name && known.has(name)), ...(value === undefined ? [] : [[field.name, value]])]);
   saveSoon(); renderComposerFields();
 };
 // Rebuilt only when a definition or pick changes: polling must not steal keyboard focus.
@@ -2155,7 +2160,7 @@ function footerProblem(footer: FooterSettings): string | undefined {
     if (field.type === 'choice' && field.options) {
       const values = field.options.map(option => option.value.normalize('NFC').trim());
       if (values.length > 64) return `${field.name}: at most 64 options.`;
-      if (values.some(value => !value || control.test(value) || Array.from(value).length > 256)) return `${field.name}: each option needs a value of at most 256 characters on one line.`;
+      if (values.some(value => !value || control.test(value) || /[\u2028\u2029\p{Cs}]/u.test(value) || Array.from(value).length > 256)) return `${field.name}: each option needs a value of at most 256 characters on one line.`;
       if (new Set(values).size !== values.length) return `${field.name}: option values must differ.`;
       if (field.options.some(option => option.label !== undefined && (control.test(option.label) || Array.from(option.label).length > 64))) return `${field.name}: an option label takes at most 64 characters on one line.`;
     }

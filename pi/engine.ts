@@ -314,7 +314,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     const notes = fieldTexts(task.agent_notes);
     for (const field of footerDisplayFields(config.config, fields(config.config, task.agent_notes))) {
       if (fieldCount >= config.config.maxFields || footer.length >= slots) break;
-      const prs = field.name === 'PRs' ? parsePullRequests(pullRequestValues(notes)) : [];
+      const prs = field.name === 'PRs' && fieldType(field) !== 'choice' ? parsePullRequests(pullRequestValues(notes)) : [];
       const legacy = field.name === 'PRs' ? notes.PR : undefined;
       const legacyRemainder = (legacy ?? '').split(/\r?\n/).filter((line) => !parsePullRequests(line).length).join('\n');
       const legacyExtra = Boolean(prs.length && legacyRemainder.trim());
@@ -619,8 +619,8 @@ return {
       const type = fieldType(definition);
       if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
       const add = isListType(args.type), entry = args.value.trim();
-      // The options as saved now, not as the tool listed them at session start.
-      if (type === 'choice' && !('options' in definition && definition.options?.some((option) => option.value === args.value))) throw new Error(`value must be one of the options of ${JSON.stringify(args.field)}; reload Pi if they changed.`);
+      // The options as saved now, not as the tool listed them at session start; read again for each attempt.
+      const offered = () => fields(readFooterDocument().config).find((field) => field.name === args.field)?.options?.some((option) => option.value === args.value);
       if (add && (!entry || /[\r\n]/.test(args.value))) throw new Error('value must be one nonblank line');
       {
         // An earlier CLI reads no lists, so even its text update would rewrite the task without them.
@@ -632,6 +632,7 @@ return {
         const task = await selected(state, signal);
         if (!task) throw new Error('No task is selected');
         if (task.id !== args.task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
+        if (type === 'choice' && !offered()) throw new Error(`value must be one of the options of ${JSON.stringify(args.field)}; reload Pi if they changed.`);
         const existing = Object.hasOwn(task.agent_notes, args.field) ? task.agent_notes[args.field] : undefined;
         // Text saved before a field became a list is split into lines here; a unique list skips an existing entry.
         const value: FieldValue = add ? fieldItems([...fieldItems(existing), entry], args.type === 'unique-list') : args.value;

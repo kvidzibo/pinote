@@ -64,7 +64,8 @@ function parseOptions(value: unknown): FieldOption[] {
     const option = typeof entry === "string" ? { value: entry } : entry;
     if (!object(option) || !safeText(option.value)) throw new Error("each option needs a value on one line");
     const text = option.value.normalize("NFC").trim();
-    if (!text || [...text].length > 256) throw new Error("an option value takes 1 to 256 characters");
+    // What a task can store: one line of well-formed text.
+    if (!text || [...text].length > 256 || /[\u2028\u2029\p{Cs}]/u.test(text)) throw new Error("an option value takes 1 to 256 characters on one line");
     if (seen.has(text)) throw new Error("duplicate option value");
     seen.add(text);
     if (option.label !== undefined && (!safeText(option.label) || [...option.label].length > 64)) throw new Error("invalid option label");
