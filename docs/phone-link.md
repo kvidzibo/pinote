@@ -123,5 +123,7 @@ the computer's clock by more than five minutes is refused.
   computer could not confirm the outcome, or did not within 45 seconds: the
   task may exist. An `add` can take up to 90 seconds to be answered, longer
   behind other notes. Sending the same `id` again gets the same
-  reply and adds nothing. After checking for the task with `list` or on the
-  computer, the user either discards the note or sends it under a new `id`.
+  reply and adds nothing. The user checks for the task on the
+  computer, then either discards the note or sends it under a new `id`. `list`
+  cannot settle this: it omits a task already completed or scheduled, and a
+  note unconfirmed after 45 seconds may still be saved a moment later.
