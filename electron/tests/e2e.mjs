@@ -1808,7 +1808,8 @@ try {
     await preview.getByRole('button',{name:'Copy note',exact:true}).click();
     assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),latest.text);
     const closed = preview.waitForEvent('close');
-    await preview.getByRole('button',{name:'Edit text…',exact:true}).click();
+    // The click closes this popup, so the rest of the click may race its closure.
+    await preview.getByRole('button',{name:'Edit text…',exact:true}).click().catch(error => { if (!preview.isClosed()) throw error; });
     await closed;
     await page.getByRole('textbox',{name:'Task text',exact:true}).waitFor();
     assert.equal(page.isClosed(),false);
