@@ -718,7 +718,7 @@ function configurePhone(modal: Pane): void {
   const apply = async (enabled: boolean, renew: boolean) => {
     if (busy || stopped()) return;
     busy = true; update();
-    try { status = await api.setPhoneLink(enabled, renew); shown = JSON.stringify(status); issue.textContent = status.problem ?? ''; }
+    try { status = await api.setPhoneLink(enabled, renew); shown = JSON.stringify([status, readonly]); issue.textContent = status.problem ?? ''; }
     catch (error) { issue.textContent = ipcMessage(error); }
     finally { busy = false; update(); }
   };
@@ -749,7 +749,7 @@ function configurePhone(modal: Pane): void {
     if (loading || busy || modal.panel.hidden) return;
     loading = true;
     void api.phoneLink().then(loaded => {
-      const next = JSON.stringify(loaded);
+      const next = JSON.stringify([loaded, readonly]);
       if (busy || next === shown) return;
       shown = next; status = loaded; issue.textContent = loaded.problem ?? ''; update();
     }, error => { if (!status) { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
@@ -2616,11 +2616,16 @@ api.onPhoneAdd((token, text, tag) => {
   void track((async () => {
     let added: PhoneAdded;
     if (closing) added = { error: 'Pinote is closing.', uncertain: false };
-    else if (tag !== null && active && !active.tags.some(known => known.name === tag)) added = { error: 'This tag no longer exists on the computer.', uncertain: false };
     else {
+      // The backend would create an unknown tag: check the saved ones now, not this window's last refresh.
+      const tags = tag === null ? null : await api.snapshot({ view: 'active' });
+      if (tags && !tags.ok) added = { error: tags.error.message, uncertain: false };
+      else if (tags && !tags.result.tags.some(known => known.name === tag)) added = { error: 'This tag no longer exists on the computer.', uncertain: false };
+      else {
       const writable = !readonly, result = await call('add', { text, tag });
       added = result?.id ? { id: result.id } : { error: 'Pinote on the computer could not save this note; its window shows why.', uncertain: writable && readonly };
       if (result) void track(refresh());
+      }
     }
     await api.phoneAdded(token, added);
   })()).catch(e => console.error(message(e)));

@@ -44,23 +44,25 @@ test('phone link answers only frames sealed with the pairing key', async () => {
   await assert.rejects(post(seal(key, { v: 1, ts: now, op: 'hello' })));
 });
 
-test('phone link answers a bounded number of requests at once', { timeout: 20000 }, async () => {
+test('phone link answers a bounded number of requests at once', async () => {
   const key = randomBytes(32), waiting: (() => void)[] = [];
   const link = await startPhoneLink({ port: 0, key: () => key, handle: () => new Promise(resolve => { waiting.push(() => resolve({ ok: true })); }) });
+  // Every wait has a deadline, so a wrong limit fails here and the listener still closes.
+  const until = async (ready: () => boolean) => { for (let i = 0; !ready(); i++) { assert.ok(i < 500, 'Timed out'); await new Promise(resolve => setTimeout(resolve, 10)); } };
   const call = async () => {
-    const frame = seal(key, { v: 1, ts: Date.now(), op: 'list' }), response = await fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: frame as BodyInit });
+    const frame = seal(key, { v: 1, ts: Date.now(), op: 'list' }), response = await fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: frame as BodyInit, signal: AbortSignal.timeout(5000) });
     return unseal(key, Buffer.from(await response.arrayBuffer()), frame.subarray(0, 12))?.payload as { ok: boolean };
   };
   try {
     // Abandoned requests still count: their work stays queued behind the desktop's.
     const held = Array.from({ length: MAX_PHONE_PENDING }, () => call());
-    while (waiting.length < MAX_PHONE_PENDING) await new Promise(resolve => setTimeout(resolve, 10));
+    await until(() => waiting.length >= MAX_PHONE_PENDING);
     assert.equal((await call()).ok, false);
     for (const release of waiting.splice(0)) release();
     assert.ok((await Promise.all(held)).every(reply => reply.ok));
-    const next = call(); while (!waiting.length) await new Promise(resolve => setTimeout(resolve, 10));
+    const next = call(); await until(() => waiting.length > 0);
     waiting[0](); assert.equal((await next).ok, true);
-  } finally { await link.close(); }
+  } finally { for (const release of waiting) release(); await link.close(); }
 });
 
 test('phone link settings and pairing code', () => {

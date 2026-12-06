@@ -30,15 +30,17 @@ Pinote that accepts network connections.
 - A note from the phone is added as if typed in the window. While the window is
   read-only, shows a saved-state warning or is closing, notes are refused and
   stay on the phone. A note the computer cannot save is explained in the window.
-- The link can always be switched off, also while the window is read-only.
+- The link can always be switched off, also while the window is read-only. If
+  that cannot be saved, the port still closes and the tab says the link returns
+  when Pinote restarts.
 
 ## Security
 
 - Anyone who sees the QR code can pair. Treat it like a password and create a
   new code if it was exposed.
 - Every request and reply is encrypted and authenticated with the 256-bit
-  pairing key. Without the key the port answers every request with an empty
-  `404` and reveals nothing.
+  pairing key. Without the key the port gives only an empty error or closes
+  the connection, and reveals nothing.
 - The key is stored unencrypted in `electron/phone.json` beside `notes.db`,
   readable only by your user, and on the phone.
 - A captured request cannot be read. It can be replayed only while its
@@ -69,7 +71,8 @@ pinote://pair?v=1&h=192.168.1.20,10.0.0.5&p=51234&k=<key>&n=<computer name>
 
 Each request is `POST http://<host>:<port>/v1` with a sealed frame as the body.
 The reply is `200` with a sealed frame. Any other request, an unreadable frame,
-or a body over 256 KiB gets an empty `404` or a closed connection.
+or a body over 256 KiB gets no sealed reply: an empty `404`, another HTTP error
+status, or a closed connection.
 
 A frame is `nonce (12 bytes) | ciphertext | tag (16 bytes)`: AES-256-GCM under
 the pairing key, with a fresh random nonce, over UTF-8 JSON. The additional
@@ -96,7 +99,8 @@ the computer's clock by more than five minutes is refused.
   and `tag`, an existing tag name or `null`.
 - `text` is saved with CRLF turned into LF and surrounding whitespace removed.
   What remains must not be empty, must have at most 32768 Unicode code points,
-  and must contain no control characters other than tab and newline. A client
+  and must contain no control characters other than tab and newline. The text
+  as sent must not exceed 65536 UTF-16 code units. A client
   should check this itself: the reply to such a note only says that the
   computer could not save it.
 - Sending the same `id` again adds nothing and returns the same `task` with
@@ -104,11 +108,12 @@ the computer's clock by more than five minutes is refused.
   until it gets a reply. The IDs are saved after the task: if Pinote is
   interrupted in between, or cannot write `phone.json`, and is then restarted, a
   retry adds the note again.
-- An unknown `tag` is refused; `list` returns the current ones.
+- A `tag` that is not saved on the computer at that moment is refused; `list`
+  returns the current ones.
 - Pinote answers at most four requests at once and refuses further ones with a
   failure to retry.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.
 - A failed `add` with `"uncertain":true` means the computer could not confirm
-  the outcome: the task may exist. Sending the same `id` again gets the same
+  the outcome, or did not finish within 45 seconds: the task may exist. Sending the same `id` again gets the same
   reply and adds nothing. After checking on the computer, the user either
   discards the note or sends it under a new `id`.

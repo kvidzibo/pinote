@@ -2,7 +2,7 @@
 // The phone below implements docs/phone-link.md on its own, as the Android app does.
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -22,6 +22,19 @@ const dataDir = join(env.XDG_DATA_HOME,'pinote/electron'), phoneFile = join(data
 await mkdir(dataDir,{recursive:true,mode:0o700});
 await writeFile(join(dataDir,'window.json'),JSON.stringify({width:520,height:640}));
 const saved = async () => JSON.parse(await readFile(phoneFile,'utf8'));
+// While the fault file exists, the window's backend commits an add but loses its reply.
+const faultFile = join(root,'lose-add-reply'), realBackend = env.PINOTE_BRIDGE_COMMAND;
+env.PINOTE_BRIDGE_COMMAND = join(root,'backend.mjs');
+await writeFile(env.PINOTE_BRIDGE_COMMAND, `#!${process.execPath}
+import { existsSync } from 'node:fs'; import { spawnSync } from 'node:child_process';
+let input = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk => input += chunk);
+process.stdin.on('end', () => {
+  const run = spawnSync(${JSON.stringify(realBackend)}, [], { input, encoding: 'utf8' });
+  if (!(existsSync(${JSON.stringify(faultFile)}) && JSON.parse(input).operation === 'add')) process.stdout.write(run.stdout);
+  process.exitCode = run.status ?? 1;
+});
+`);
+await chmod(env.PINOTE_BRIDGE_COMMAND, 0o700);
 
 // One sealed request: nonce | ciphertext | tag, the reply bound to the request's nonce. Resolves to the reply, or the HTTP status.
 const phone = async ({ key, port }, payload) => {
@@ -95,8 +108,12 @@ try {
   const old = pairing;
   await pane.getByRole('button',{name:'New pairing code',exact:true}).click();
   // The saved port is final only once the change has been reported: a port in use is replaced first.
-  await pane.getByText(new RegExp(`:${old.port}$`)).waitFor({ state:'detached' }); await pane.getByText(/:\d+$|^Port \d+$/).waitFor();
-  pairing = await saved(); assert.notEqual(pairing.key, old.key);
+  const renew = pane.getByRole('button',{name:'New pairing code',exact:true});
+  for (let i=0;;i++) {
+    pairing = await saved(); const status = await page.evaluate(() => window.pinote.phoneLink());
+    if (pairing.key !== old.key && status.listening && status.port === pairing.port && await renew.isEnabled()) break;
+    assert.ok(i < 100, 'The pairing code was not replaced'); await new Promise(r=>setTimeout(r,100));
+  }
   assert.equal((await phone(pairing,{op:'hello'})).ok, true);
   assert.notEqual(pairing.port, old.port); await assert.rejects(phone(old,{op:'hello'}));
   assert.equal(await phone({ ...old, port:pairing.port },{op:'hello'}), 404);
@@ -107,6 +124,17 @@ try {
   assert.deepEqual(await phone(pairing,note), { ok:true, task:added.task, duplicate:true });
   ({ pane, toggle } = await openPhone(page));
   assert.equal(await toggle.isChecked(), true);
+  // An add whose reply is lost puts the window into recovery. The phone is told the outcome is unknown, and the same
+  // note sent again is refused instead of added twice.
+  await writeFile(faultFile,'');
+  const lost = { op:'add', id:randomUUID(), text:'Reply lost', tag:null };
+  for (let i=0;i<2;i++) assert.deepEqual(await phone(pairing,lost), { ok:false, uncertain:true, error:'This note may already be on the computer. Check there before sending it again.' });
+  await rm(faultFile);
+  assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), [note.text, lost.text]);
+  assert.deepEqual((await saved()).seen.at(-1), [lost.id, 0]);
+  // Recovery refuses further notes and a new code, but the link can still be switched off.
+  assert.equal((await phone(pairing,{op:'add',id:randomUUID(),text:'During recovery',tag:null})).ok, false);
+  await pane.getByRole('button',{name:'New pairing code',exact:true}).and(page.locator(':disabled')).waitFor();
   await toggle.click();
   await pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(phone(pairing,{op:'hello'}));

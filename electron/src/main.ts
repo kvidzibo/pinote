@@ -48,6 +48,8 @@ let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolv
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
 let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, (added: PhoneAdded) => void>();
 const unconfirmed = 'This note may already be on the computer. Check there before sending it again.';
+// Longer than the backend's own limits for the tag check and the add together.
+const PHONE_ADD_TIMEOUT_MS = 45000;
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
 let manualSize = false; let changingSize = false; let geometryReady = false; let collapsed = false; let fullSize = { width: 420, height: 360 };
@@ -345,7 +347,12 @@ async function boot() {
       if (known) return known[1] ? { ok: true, task: known[1], duplicate: true } : { ok: false, uncertain: true, error: unconfirmed };
       if (closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
       const token = ++phoneToken;
-      const added = await new Promise<PhoneAdded>(resolve => { phoneWaiting.set(token, resolve); window!.webContents.send('phone-add', token, text, tag); });
+      // A window that does not answer in time leaves the outcome unknown; its late answer is then refused.
+      const added = await new Promise<PhoneAdded>(resolve => {
+        const timer = setTimeout(() => { phoneWaiting.delete(token); resolve({ error: unconfirmed, uncertain: true }); }, PHONE_ADD_TIMEOUT_MS);
+        phoneWaiting.set(token, answer => { clearTimeout(timer); resolve(answer); });
+        window!.webContents.send('phone-add', token, text, tag);
+      });
       if ('error' in added && !added.uncertain) return { ok: false, error: added.error };
       // An unconfirmed note is remembered too, as task 0: sent again, it is refused instead of added twice.
       const task = 'id' in added ? added.id : 0;
@@ -372,7 +379,6 @@ async function boot() {
     }
     return { enabled: true, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  await listenPhone();
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
     'phone-link': () => phoneStatus(),
     'phone-added': (_event, token: unknown, added: unknown) => {
@@ -395,21 +401,29 @@ async function boot() {
             buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
           if (result.response !== 1) return phoneStatus();
         }
+        // Switching off closes the port first: it must work even when the choice cannot be saved.
+        if (!enabled) {
+          const server = phoneServer; phoneServer = undefined; await server?.close(); log('Phone link stopped');
+          phone = { ...phone!, enabled: false }; phoneProblem = '';
+          await phoneAdds;
+          await savePhone().catch(() => { phoneProblem = 'The link is off, but that could not be saved: it will be on again when Pinote restarts.'; });
+          return phoneStatus();
+        }
         const original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
         // A new code moves to another port; one that turns out to be in use is replaced, a few times.
         for (;;) {
           const previous = phone;
           let port = original?.port ?? 0;
           if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
-          phone = { enabled, port, key, seen: previous?.seen ?? [] };
+          phone = { enabled: true, port, key, seen: previous?.seen ?? [] };
           try { await savePhone(); }
           catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
-          if (phoneServer && (!enabled || phoneServer.port !== port)) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
+          if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
           phoneProblem = '';
           // A note already with the window finishes before the change is reported; those behind it are refused.
           await phoneAdds;
           await listenPhone();
-          if (phoneServer || !enabled || !fresh || tried.size > 5) return phoneStatus();
+          if (phoneServer || !fresh || tried.size > 5) return phoneStatus();
         }
       } finally { phoneSaving = false; }
     },
@@ -591,6 +605,8 @@ async function boot() {
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
   await window.loadURL(`${origin}/index.html`);
+  // Only a loaded window can answer a phone's note.
+  await listenPhone();
 }
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', event => {
