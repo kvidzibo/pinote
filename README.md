@@ -41,7 +41,7 @@ existing reminders.
   It runs as a separate process, not a service, on the same task database. Only
   Linux/X11/i3 is a validation target.
 - **Phone:** the optional [phone link](docs/phone-link.md) lets a paired phone on
-  your network add tasks while Electron is open. It is off by default.
+  your network add tasks while it is switched on in Electron. It is off by default.
 - **Pi:** `pi install npm:pi-note`, then open **`/pinote`**. The
   [pi-note extension](pi/README.md) adds task menus, footer status, suggestions
   and handoff fields through the `note` CLI; it needs Pi 1.4.0+ and `note` on
