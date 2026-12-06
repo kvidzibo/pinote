@@ -149,8 +149,7 @@ Rules behind the table:
 - "Sent, no reply" is saved before each request leaves, so it also holds after
   the app is killed mid-request.
 - A refusal outright returns the note to the state it had before that request.
-  So does any HTTP status other than 200, with which the computer answers only
-  what it did not open, and a request for which no connection was made.
+  So does a request for which no connection was made.
   A note that was "to send" is "to send" again: every request for its ID is
   accounted for and none added it, however many there were. A note that was
   already "sent, no reply" stays so: the refusal, for example a busy or clock
@@ -183,19 +182,19 @@ or none.
 
 Notes go one at a time, oldest first, as the protocol advises. Nothing is sent
 ahead of the notes: each reply already tells whether the computer is reachable,
-the key right, the clocks in agreement and the tag known, and none of these
-failures leaves a note in doubt.
+the key right, the clocks in agreement and the tag known.
 
 1. Send each "to send" and "sent, no reply" note with `add`:
    - `ok: true`, with or without `duplicate`: the note is deleted from the phone.
    - `ok: false` with `uncertain`: the note becomes "to check"; the run continues.
    - `ok: false` otherwise: the note shows the computer's message and returns
      to the state it had before this request; the run continues.
-   - No address accepted a connection, or the answer has a status other than
-     200: the note returns to the state it had before this request. The run
-     stops, as the next request would fail the same way.
-   - Connected, but no answer, or a 200 answer that is no valid reply: the note
-     stays "sent, no reply" and the run stops.
+   - No address accepted a connection: nothing left the phone, so the note
+     returns to the state it had before this request. The run stops, as the
+     next request would fail the same way.
+   - Connected, but no valid reply: the note stays "sent, no reply" and the run
+     stops. This includes an error status such as 404: the computer sends it for
+     what it could not open, but the phone does not rely on that.
 2. Report the counts: sent, refused, to check, not sent.
 3. If the run was not stopped, send `list` so that the task list and the tags
    are current. Its failure is shown and changes no note.
@@ -262,8 +261,7 @@ remedies, the usual one first, without naming one cause as fact.
 | Connected, but no answer in time, status 404 or another error status, or a reply that does not open | "*Name* gave no usable answer. Switch the link off and on in Settings → Phone and try again. If this repeats, scan the code again." |
 | Sealed failure from the computer | The computer's own message, for example the clock or busy message |
 
-When an `add` connected and got no answer, or a 200 answer that does not open,
-the message ends with "The note may have been added; it stays marked Sent, no
+When an `add` connected and got no valid reply, the message ends with "The note may have been added; it stays marked Sent, no
 reply."
 
 The same messages answer a failed refresh of the task list.
