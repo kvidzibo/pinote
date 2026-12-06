@@ -115,18 +115,19 @@ Addresses, port and computer name are not secret and go into a private file.
 
 ### Notes on the phone
 
-A note gets its lowercase UUID when it is kept, and is checked then the way the
-computer checks it (`validate_text` in `backend/src/compat.ts`), so a note the
-computer must refuse never enters the list:
+A note gets its lowercase UUID when it is kept. The phone then normalises the
+text the way the computer does (`validate_text` in `backend/src/compat.ts`):
+CRLF becomes LF and surrounding whitespace is removed, using the same character
+set as `strip` there. It keeps, shows and sends the normalised text, and keeps
+it only if the computer would accept it:
 
-1. At most 65536 UTF-16 units as typed.
-2. CRLF becomes LF, then surrounding whitespace is removed, using the same
-   character set as `strip` there.
-3. What remains is not empty, has at most 32768 code points, and holds no
-   control character other than tab and newline and no unpaired surrogate.
-4. The text as typed is also not empty by the link's own check, JavaScript
-   `trim()` in `parsePhoneRequest`. Its whitespace set is ECMAScript's, which
-   includes U+FEFF: for example U+FEFF, space, U+FEFF is refused.
+1. It is not empty, also by the link's own check, JavaScript `trim()` in
+   `parsePhoneRequest`. Its whitespace set is ECMAScript's, which includes
+   U+FEFF: for example U+FEFF, space, U+FEFF is refused.
+2. It has at most 32768 code points. That also keeps it under the protocol's
+   65536 UTF-16 units and the sealed request under 256 KiB.
+3. It holds no control character other than tab and newline and no unpaired
+   surrogate.
 
 The text being typed is saved as it changes, so it survives the app being closed.
 
@@ -155,10 +156,14 @@ Rules behind the table:
   already "sent, no reply" stays so: the refusal, for example a busy or clock
   message that the computer sends before it looks at the ID, proves nothing
   about the earlier request whose answer never came.
-- Notes in "sent, no reply" and "to check" remember the name of the computer
-  they were sent to and when. A new pairing moves "sent, no reply" notes to "to
-  check": only the computer that received a note remembers its ID, and the phone
-  cannot tell a new code from the same computer apart from another computer.
+- Notes in "sent, no reply" and "to check" remember when they were sent and to
+  which pairing: the computer's name and a random number that each scan stores
+  with the pairing. A "sent, no reply" note of another pairing than the current
+  one counts as "to check": only the computer that received a note remembers
+  its ID, and the phone cannot tell a new code from the same computer apart
+  from another computer. This is read from the note each time, not rewritten
+  when the code is scanned, so an interrupted scan cannot leave such a note
+  ready to send.
 - Both of these states offer the two actions described under
   ["May already be on the computer"](#may-already-be-on-the-computer), the only
   way to edit such a note or to drop it.
@@ -181,8 +186,8 @@ or none.
 ### Send all
 
 Notes go one at a time, oldest first, as the protocol advises. Nothing is sent
-ahead of the notes: each reply already tells whether the computer is reachable,
-the key right, the clocks in agreement and the tag known.
+ahead of the notes: an unreachable computer, a wrong key, clocks that disagree
+or a deleted tag show in the answer to a note, as described below.
 
 1. Send each "to send" and "sent, no reply" note with `add`:
    - `ok: true`, with or without `duplicate`: the note is deleted from the phone.
