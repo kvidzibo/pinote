@@ -1,6 +1,6 @@
 import { SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { Template } from './protocol.ts';
-import type { MenuRequest, Operation, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
+import type { MenuRequest, Operation, PhoneAdded, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
 
 export const MAX_STATE_PAYLOAD_BYTES = 1024 * 1024;
 // JSON escaping can use six bytes per warning code unit; reserve it separately from drafts.
@@ -40,6 +40,10 @@ export function validParams(op: unknown, value: unknown): op is Operation {
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
   const spec = specs[op as Operation];
   return Object.keys(value).every(k => Object.hasOwn(spec, k)) && Object.entries(spec).every(([k, check]) => check(value[k]));
+}
+/** The window's answer to a note from the phone: the new task, or why there is none and whether it may exist anyway. */
+export function validPhoneAdded(value: unknown): value is PhoneAdded {
+  return exact(value, ['id']) ? id(value.id) : exact(value, ['error', 'uncertain']) && str(value.error, 500) && typeof value.uncertain === 'boolean';
 }
 export function validMenuRequest(value: unknown): value is MenuRequest {
   if (!record(value) || !['x', 'y'].every(k => typeof value[k] === 'number' && Number.isSafeInteger(value[k]) && value[k] >= 0 && value[k] <= 100000)) return false;

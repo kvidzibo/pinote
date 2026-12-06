@@ -40,6 +40,8 @@ existing reminders.
 - **Electron:** see [installation, controls and limitations](docs/electron.md).
   It runs as a separate process, not a service, on the same task database. Only
   Linux/X11/i3 is a validation target.
+- **Phone:** the optional [phone link](docs/phone-link.md) lets a paired phone on
+  your network add tasks while Electron is open. It is off by default.
 - **Pi:** `pi install npm:pi-note`, then open **`/pinote`**. The
   [pi-note extension](pi/README.md) adds task menus, footer status, suggestions
   and handoff fields through the `note` CLI; it needs Pi 1.4.0+ and `note` on
@@ -76,8 +78,8 @@ for desktop actions.
 - Data is saved before notification delivery. Do not repeat an add just because
   Dunst failed. Quote shell metacharacters; use `note add "done"` for reserved names.
 - Notes default to `~/.local/share/pinote/notes.db`; logs to
-  `~/.local/state/pinote/app.log` (XDG overrides supported). Data stays local but
-  is **not encrypted**, and desktop notifications may remain in Dunst history.
+  `~/.local/state/pinote/app.log` (XDG overrides supported). Data stays local, apart
+  from the phone link if you turn it on, but is **not encrypted**, and desktop notifications may remain in Dunst history.
 - **Markdown exports are not backups:** they omit IDs, tags, schedules, agent
   fields, project selections, and history. Close Electron and stop CLI writes
   before copying `notes.db` and the `electron/` directory beside it; see
