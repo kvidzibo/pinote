@@ -1683,7 +1683,8 @@ try {
     await app.evaluate(({dialog},folder)=>{globalThis.__baseFolderDialog=dialog.showOpenDialog; dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},base);
     try { await manage.getByRole('button',{name:'Choose base folder for new tags',exact:true}).click(); await basePath.filter({hasText:base}).waitFor(); }
     finally { await app.evaluate(({dialog})=>{dialog.showOpenDialog=globalThis.__baseFolderDialog;}); }
-    assert.equal((await page.evaluate(()=>window.pinote.loadState())).tagBaseFolder,base);
+    // The path shows as soon as it is chosen, before it is saved.
+    await untilInPage(page,async base=>(await window.pinote.loadState()).tagBaseFolder===base,base,'The base folder must reach the saved state');
     const tagName=create.getByRole('textbox',{name:'Name',exact:true}), tagFolder=create.locator('.folder-path');
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     await tagName.fill('web/app');

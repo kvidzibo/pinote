@@ -101,7 +101,8 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   changes survive switching tabs; a dot marks their tab.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
-- **Phone** always applies its switch and **New pairing code** at once.
+- **Phone** always applies its switch and **New pairing code** at once. The
+  switch is not a saved setting: it is off whenever Pinote starts.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
   changes first, also when Pinote quits; Pinote asks before discarding only
   changes that are not saved. Tabs save one after another, also a save asked
@@ -323,8 +324,8 @@ Pi tabs get Pinote's `PATH`, because Kitty opened from the Dock lacks `node`.
 ## Phone link
 
 **Settings → Phone** lets a paired phone on the local network add tasks and read the
-open task list while the window is open. It is off by default and asks for
-confirmation before listening. See [Phone link](phone-link.md) for pairing, limits,
+open task list while it is switched on. It is off whenever Pinote starts and asks
+for confirmation before listening. See [Phone link](phone-link.md) for pairing, limits,
 security and the protocol.
 
 ## Configuration

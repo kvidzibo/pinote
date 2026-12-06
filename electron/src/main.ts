@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { Backend } from './backend.ts';
-import { MAX_PHONE_SEEN, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
+import { MAX_PHONE_SEEN, idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
@@ -43,6 +43,11 @@ const stopWatchers = () => watchersStop ??= Promise.race([
 ]).then(() => { watchersStopped = true; });
 let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let tasks = Promise.resolve();
 // Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
+// The pairing is kept, but the port is open only while `phoneOn`: never at startup, and no longer after PHONE_IDLE_MS
+// without a request from the phone.
+let phoneOn = false; let phoneStops = 0; const PHONE_IDLE_MS = 10 * 60 * 1000;
+// Switches off a link that is on but could not listen, so it does not stay on without the idle limit.
+let phoneUnheard: ReturnType<typeof idleTimer> | undefined;
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
@@ -190,7 +195,7 @@ async function boot() {
     if (!validPhoneConfig(value)) throw new Error('Invalid phone link settings');
     phone = value;
   } catch (error) {
-    // The link stays off; turning it on again writes a new pairing code.
+    // Turning the link on writes a new pairing code.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { phoneProblem = 'The saved phone link settings could not be read, so the link is off.'; log('Cannot read phone link settings.'); }
   }
   await app.whenReady();
@@ -347,7 +352,7 @@ async function boot() {
     const key = phone?.key;
     const work = phoneAdds.then(async (): Promise<PhoneReply> => {
       // The link may have been switched off or paired again while this note waited its turn.
-      if (!phone?.enabled || phone.key !== key) return { ok: false, error: 'The phone link was switched off or paired again.' };
+      if (!phoneOn || !phone || phone.key !== key) return { ok: false, error: 'The phone link was switched off or paired again.' };
       const known = phone.seen.find(entry => entry[0] === id);
       if (known) return known[1] ? { ok: true, task: known[1], duplicate: true } : { ok: false, uncertain: true, error: unconfirmed };
       if (closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
@@ -373,14 +378,21 @@ async function boot() {
     return work;
   };
   const listenPhone = async () => {
-    if (!phone?.enabled || phoneServer) return;
+    if (!phoneOn || !phone || phoneServer) return;
     const port = phone.port;
-    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle }); phoneProblem = ''; log('Phone link listening'); }
-    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); }
+    phoneUnheard?.stop();
+    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
+    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
+  };
+  // By the switch, or after the idle time: the pairing stays.
+  const stopPhone = async () => {
+    phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
+    const server = phoneServer; phoneServer = undefined;
+    if (server) { await server.close(); log('Phone link stopped'); }
   };
   const phoneStatus = (): PhoneStatus => {
-    const hosts = lanAddresses(networkInterfaces()), problem = phoneProblem || (phone?.enabled && !hosts.length ? 'This computer has no local network address.' : '');
-    if (!phone?.enabled) return { enabled: false, listening: false, hosts, ...(problem ? { problem } : {}) };
+    const hosts = lanAddresses(networkInterfaces()), problem = phoneProblem || (phoneOn && !hosts.length ? 'This computer has no local network address.' : '');
+    if (!phoneOn || !phone) return { enabled: false, listening: false, hosts, ...(problem ? { problem } : {}) };
     let qr: string[] | undefined;
     if (phoneServer && hosts.length) {
       const code = qrcode(0, 'M'); code.addData(pairingUri(phone, hosts, hostname())); code.make();
@@ -404,35 +416,33 @@ async function boot() {
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.
     'set-phone-link': async (_event, enabled: unknown, renew: unknown) => {
-      // Switching the link off stays possible in recovery: it writes only phone.json.
+      // Switching the link off stays possible in recovery: it writes nothing.
       if ((readonly || state.warning) && enabled !== false) throw new Error('Resolve the saved-state warning before changing the phone link.');
       if (exiting || phoneSaving || typeof enabled !== 'boolean' || typeof renew !== 'boolean') throw new Error('Invalid phone link settings');
-      if (!enabled && !phone) return phoneStatus();
+      // A new pairing code is for a link that is on: asked of one that switched itself off, it changes nothing.
+      if (!phoneOn && (!enabled || renew)) return phoneStatus();
       phoneSaving = true;
       try {
-        if (enabled && !phone?.enabled) {
+        if (enabled && !phoneOn) {
           const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Allow a paired phone to connect?',
-            detail: 'While Pinote is open, it will accept connections from the local network. Only a phone that scanned the pairing code can add tasks or read the open task list.',
+            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Only a phone that scanned the pairing code can add tasks or read the open task list.',
             buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
           if (result.response !== 1) return phoneStatus();
         }
-        // Switching off closes the port first: it must work even when the choice cannot be saved.
-        if (!enabled) {
-          const server = phoneServer; phoneServer = undefined; await server?.close(); log('Phone link stopped');
-          phone = { ...phone!, enabled: false }; phoneProblem = '';
-          await phoneAdds;
-          await savePhone().catch(() => { phoneProblem = 'The link is off, but that could not be saved: it will be on again when Pinote restarts.'; });
-          return phoneStatus();
-        }
-        const original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
+        if (!enabled) { await stopPhone(); await phoneAdds; return phoneStatus(); }
+        const stops = phoneStops, original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
         // A new code moves to another port; one that turns out to be in use is replaced, a few times.
         for (;;) {
           const previous = phone;
           let port = original?.port ?? 0;
           if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
-          phone = { enabled: true, port, key, seen: previous?.seen ?? [] };
-          try { await savePhone(); }
+          phone = { port, key, seen: previous?.seen ?? [] };
+          // An existing pairing is switched on without writing anything.
+          if (fresh) try { await savePhone(); }
           catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
+          // The idle time may have ended meanwhile: the link then stays off until it is switched on and confirmed again.
+          if (stops !== phoneStops) return phoneStatus();
+          phoneOn = true;
           if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
           phoneProblem = '';
           // A note already with the window finishes before the change is reported; those behind it are refused.
@@ -611,17 +621,14 @@ async function boot() {
     'cancel-close': () => { if (!exiting) closing = false; },
     'finish-close': async () => {
       if (!closing) throw new Error('Close was not requested.');
-      // No note arrives once its turn could no longer be awaited; a close that fails listens again.
-      const server = phoneServer; phoneServer = undefined; await server?.close();
-      try { await phoneAdds; await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {}); }
-      catch (error) { await listenPhone(); throw error; }
+      // No note arrives once its turn could no longer be awaited; after a close that fails, the link stays off.
+      await stopPhone();
+      await phoneAdds; await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {});
       exiting = true; window?.destroy(); app.quit();
     },
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
   await window.loadURL(`${origin}/index.html`);
-  // Only a loaded window can answer a phone's note.
-  await listenPhone();
 }
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', event => {

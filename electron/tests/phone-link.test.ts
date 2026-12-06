@@ -63,10 +63,32 @@ test('phone link answers a bounded number of requests at once', async () => {
   } finally { for (const release of waiting) release(); await link.close(); }
 });
 
+test('phone link reports when no sealed request arrives for the idle time', async () => {
+  const key = randomBytes(32); let idle = 0;
+  const link = await startPhoneLink({ port: 0, key: () => key, handle: async () => ({ ok: true }), idleMs: 1000, onIdle: () => { idle++; } });
+  const send = (with_: Buffer) => fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: seal(with_, { v: 1, ts: Date.now(), op: 'list' }) as BodyInit });
+  const pause = () => new Promise(resolve => setTimeout(resolve, 600));
+  try {
+    // A sealed request starts the time again; one without the key does not.
+    await pause(); await send(key); await pause(); await send(randomBytes(32));
+    assert.equal(idle, 0);
+    await pause(); assert.equal(idle, 1);
+  } finally { await link.close(); }
+  // The limit holds by the clock, as when a suspended computer wakes; a request with a stale timestamp does not extend it.
+  let clock = Date.now(), late = 0;
+  const timed = await startPhoneLink({ port: 0, key: () => key, handle: async () => ({ ok: true }), now: () => clock, idleMs: 60_000, onIdle: () => { late++; } });
+  const at = (ts: number) => fetch(`http://127.0.0.1:${timed.port}/v1`, { method: 'POST', body: seal(key, { v: 1, ts, op: 'list' }) as BodyInit }).then(response => response.status);
+  try {
+    clock += 30_000; assert.equal(await at(clock), 200);
+    clock += 50_000; assert.equal(await at(clock - PHONE_CLOCK_SKEW_MS - 1), 200);
+    clock += 15_000; assert.deepEqual([await at(clock), late], [404, 1]);
+  } finally { await timed.close(); }
+});
+
 test('phone link settings and pairing code', () => {
-  const key = newPhoneKey(), config = { enabled: true, port: 50000, key, seen: [['0b0e7a52-3c1d-4f6a-9a51-6c8f5e2d1b70', 7]] };
+  const key = newPhoneKey(), config = { port: 50000, key, seen: [['0b0e7a52-3c1d-4f6a-9a51-6c8f5e2d1b70', 7]] };
   assert.ok(validPhoneConfig(config) && validPhoneConfig({ ...config, seen: [[config.seen[0][0], 0]] }));
-  for (const bad of [null, { ...config, port: 80 }, { ...config, key: key.slice(1) }, { ...config, key: `${key}=` }, { ...config, seen: [['x', 7]] }, { ...config, seen: [[config.seen[0][0], -1]] }, { ...config, enabled: 'yes' }, { ...config, extra: 1 }]) assert.ok(!validPhoneConfig(bad));
+  for (const bad of [null, { ...config, port: 80 }, { ...config, key: key.slice(1) }, { ...config, key: `${key}=` }, { ...config, seen: [['x', 7]] }, { ...config, seen: [[config.seen[0][0], -1]] }, { ...config, enabled: true }, { ...config, extra: 1 }]) assert.ok(!validPhoneConfig(bad));
   const uri = new URL(pairingUri(config, ['192.168.1.20', '10.0.0.5'], 'desk'));
   assert.equal(uri.protocol, 'pinote:');
   assert.deepEqual(Object.fromEntries(uri.searchParams), { v: '1', h: '192.168.1.20,10.0.0.5', p: '50000', k: key, n: 'desk' });

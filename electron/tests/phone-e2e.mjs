@@ -69,6 +69,17 @@ const openPhone = async page => {
   await toggle.and(page.locator(':enabled')).waitFor();
   return { pane, toggle };
 };
+// Every switch-on is confirmed, and reuses the saved pairing.
+const switchOn = async (page, opened) => {
+  opened ??= await openPhone(page);
+  assert.equal(await opened.toggle.isChecked(), false);
+  await answer(app, 1);
+  const asked = () => app.evaluate(() => globalThis.__phoneDialogs.filter(message => message === 'Allow a paired phone to connect?').length), before = await asked();
+  await opened.toggle.click();
+  await opened.pane.getByText(/:\d+$|^Port \d+$/).waitFor();
+  assert.equal(await asked(), before + 1);
+  return opened;
+};
 let app, passed = false; const errors = [];
 const answer = (app, response) => app.evaluate(({dialog},response)=>{globalThis.__phoneDialogs ??= []; dialog.showMessageBox=async(_window,options)=>{globalThis.__phoneDialogs.push(options.message); return {response,checkboxChecked:false};};},response);
 
@@ -88,7 +99,7 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), ['Allow a paired phone to connect?', 'Allow a paired phone to connect?']);
   assert.equal(await toggle.isChecked(), true);
   let pairing = await saved();
-  assert.equal(pairing.enabled, true); assert.equal((await stat(phoneFile)).mode & 0o777, 0o600);
+  assert.deepEqual(Object.keys(pairing).sort(), ['key','port','seen']); assert.equal((await stat(phoneFile)).mode & 0o777, 0o600);
   const status = await page.evaluate(() => window.pinote.phoneLink());
   assert.ok(status.listening && status.port === pairing.port && !JSON.stringify(status).includes(pairing.key));
   // The code is drawn whenever this computer has an address to put in it.
@@ -130,8 +141,21 @@ try {
   assert.equal(await phone({ ...old, port:pairing.port },{op:'list'}), 404);
   assert.deepEqual(pairing.seen, [[note.id, added.task]]);
 
-  // The link returns with the application, and ends when switched off.
+  // The application starts with the port closed. Switched on again, it serves the same pairing.
   assert.ok(await closeApp(app)); page = await launch();
+  await assert.rejects(phone(pairing,{op:'list'}));
+  const again = await switchOn(page);
+  assert.deepEqual(await saved(), pairing);
+  // Off and on again in the same session is confirmed again.
+  await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
+  await assert.rejects(phone(pairing,{op:'list'}));
+  await switchOn(page, again);
+  // Ten minutes without a request, here by a clock moved on as when a suspended computer wakes: the port closes and Settings shows it.
+  await app.evaluate(() => { globalThis.__realNow = Date.now; Date.now = () => globalThis.__realNow() + 11 * 60 * 1000; });
+  await again.toggle.and(page.locator(':not(:checked)')).waitFor();
+  await assert.rejects(phone(pairing,{op:'list'}));
+  await app.evaluate(() => { Date.now = globalThis.__realNow; });
+  await switchOn(page, again);
   assert.deepEqual(await phone(pairing,note), { ok:true, task:added.task, duplicate:true });
   // The window is lost after it saved a note, before main hears of it: the note is remembered as unconfirmed.
   await app.evaluate(({ipcMain}) => { ipcMain.removeHandler('phone-added'); ipcMain.handle('phone-added', () => { globalThis.__phoneAnswerHeld = true; return new Promise(() => {}); }); });
@@ -142,22 +166,11 @@ try {
   await lostWindow; assert.equal(await cut, 'cut off');
   assert.deepEqual((await saved()).seen.at(-1), [dropped.id, 0]);
   page = await launch(true);
+  await assert.rejects(phone(pairing,{op:'list'}));
+  ({ pane, toggle } = await switchOn(page));
   const unconfirmed = { ok:false, uncertain:true, error:'This note may already be on the computer. Check there before sending it again.' };
   assert.deepEqual(await phone(pairing,dropped), unconfirmed);
   assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), ['On the computer', note.text, dropped.text]);
-  ({ pane, toggle } = await openPhone(page));
-  assert.equal(await toggle.isChecked(), true);
-  // Switching off closes the port even when that cannot be saved, and says the link will return.
-  await chmod(dataDir, 0o500);
-  try {
-    await toggle.click();
-    await pane.getByText('The link is off, but that could not be saved: it will be on again when Pinote restarts.').waitFor();
-    await assert.rejects(phone(pairing,{op:'list'}));
-    assert.equal((await saved()).enabled, true);
-  } finally { await chmod(dataDir, 0o700); }
-  await answer(app, 1); await toggle.click();
-  await pane.locator('.phone-address').waitFor();
-  assert.equal((await phone(pairing,{op:'list'})).ok, true);
   // An add whose reply is lost puts the window into recovery. The phone is told the outcome is unknown, and the same
   // note sent again is refused instead of added twice.
   await writeFile(faultFile,'');
@@ -175,7 +188,7 @@ try {
   await toggle.click();
   await pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(phone(pairing,{op:'list'}));
-  assert.equal((await saved()).enabled, false);
+  assert.equal((await saved()).key, pairing.key);
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Phone link E2E passed');

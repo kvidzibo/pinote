@@ -18,7 +18,7 @@ const REQUEST = Buffer.from(`pinote-phone/${PHONE_PROTOCOL} request`), RESPONSE 
 const NONCE = 12, TAG = 16;
 
 /** `seen` pairs a phone-side note ID with the task it became, or 0 when the add's outcome is unknown; oldest first. */
-export type PhoneConfig = { enabled: boolean; port: number; key: string; seen: [string, number][] };
+export type PhoneConfig = { port: number; key: string; seen: [string, number][] };
 export type PhoneTask = { id: number; text: string; state: string; tag: string | null };
 export type PhoneRequest = { op: 'list' } | { op: 'add'; id: string; text: string; tag: string | null };
 /** `uncertain`: the note may have been added; sending the same ID again is refused the same way. */
@@ -31,7 +31,7 @@ const noteId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{
 export const newPhoneKey = () => randomBytes(32).toString('base64url');
 const validKey = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v) && Buffer.from(v, 'base64url').length === 32;
 export function validPhoneConfig(value: unknown): value is PhoneConfig {
-  return record(value) && Object.keys(value).every(k => ['enabled', 'port', 'key', 'seen'].includes(k)) && typeof value.enabled === 'boolean' &&
+  return record(value) && Object.keys(value).every(k => ['port', 'key', 'seen'].includes(k)) &&
     Number.isInteger(value.port) && (value.port as number) >= 1024 && (value.port as number) <= 65535 && validKey(value.key) &&
     Array.isArray(value.seen) && value.seen.length <= MAX_PHONE_SEEN &&
     value.seen.every(entry => Array.isArray(entry) && entry.length === 2 && noteId(entry[0]) && Number.isSafeInteger(entry[1]) && entry[1] >= 0);
@@ -76,6 +76,22 @@ export function lanAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): s
 export const pairingUri = (config: Pick<PhoneConfig, 'port' | 'key'>, hosts: string[], name: string) =>
   `pinote://pair?${new URLSearchParams({ v: String(PHONE_PROTOCOL), h: hosts.join(','), p: String(config.port), k: config.key, n: name.slice(0, 64) })}`;
 
+/**
+ * Calls `then` once when `ms` have passed since the last `again()`. Looked at every second and judged by the clock and
+ * by the running time, whichever is over first: the running time stops while the computer is suspended, and the clock
+ * can be set back.
+ */
+export function idleTimer(ms: number, then: () => void, now: () => number = () => Date.now()) {
+  let wall = 0, run = 0, done = false;
+  const again = () => { wall = now() + ms; run = performance.now() + ms; };
+  const over = () => {
+    if (!done && now() < wall && performance.now() < run) return false;
+    clearInterval(watch); if (!done) { done = true; then(); }
+    return true;
+  };
+  again(); const watch = setInterval(over, Math.min(1000, ms / 10)).unref();
+  return { again, over, stop: () => clearInterval(watch) };
+}
 function body(request: IncomingMessage): Promise<Buffer | undefined> {
   return new Promise(resolve => {
     const chunks: Buffer[] = []; let size = 0;
@@ -86,17 +102,20 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
 }
 /**
  * Listens on every interface. Anything but a frame sealed with the current key gets an empty 404; a sealed request gets
- * a sealed reply. `port` 0 picks a free port.
+ * a sealed reply. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without
+ * a valid request; from then on nothing is answered.
  */
-export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; now?: () => number }): Promise<{ port: number; close(): Promise<void> }> {
-  let pending = 0;
+export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
+  const now = options.now ?? (() => Date.now());
+  let pending = 0, idle: ReturnType<typeof idleTimer> | undefined;
   const server: Server = createServer((request, response) => {
     const refuse = () => { response.writeHead(404, { 'Content-Length': 0, Connection: 'close' }).end(); };
     void (async () => {
       if (request.method !== 'POST' || request.url !== '/v1') { request.resume(); refuse(); return; }
       const frame = await body(request), key = options.key(), opened = frame && unseal(key, frame);
-      if (!opened) { refuse(); return; }
-      const parsed = parsePhoneRequest(opened.payload, (options.now ?? Date.now)());
+      if (!opened || idle?.over()) { refuse(); return; }
+      const parsed = parsePhoneRequest(opened.payload, now());
+      if (typeof parsed !== 'string') idle?.again();
       let reply: PhoneReply;
       if (typeof parsed === 'string') reply = { ok: false, error: parsed };
       else if (pending >= MAX_PHONE_PENDING) reply = { ok: false, error: 'Pinote is busy; try again shortly.' };
@@ -113,9 +132,10 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
     server.once('error', reject);
     server.listen(options.port, '0.0.0.0', () => {
       server.off('error', reject); server.on('error', () => {});
+      if (options.idleMs && options.onIdle) idle = idleTimer(options.idleMs, options.onIdle, now);
       const address = server.address();
       resolve({ port: typeof address === 'object' && address ? address.port : options.port,
-        close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }) });
+        close: () => new Promise<void>(done => { idle?.stop(); server.close(() => done()); server.closeAllConnections(); }) });
     });
   });
 }

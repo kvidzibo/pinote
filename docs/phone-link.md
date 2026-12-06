@@ -3,8 +3,9 @@
 [Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
 
 The phone link lets one paired phone add tasks to Pinote and read the open task
-list over the local network. It is **off by default**. It is the only part of
-Pinote that accepts network connections.
+list over the local network. It is **off by default** and off again whenever
+Pinote starts: you switch it on when you want to send from the phone. It is the
+only part of Pinote that accepts network connections.
 
 ## Use
 
@@ -13,15 +14,20 @@ The phone app is not released yet: until it is, leave the link off.
 1. Open **Settings → Phone** in the Electron window and turn on **Allow a paired
    phone to connect**. Pinote asks for confirmation before it opens the port.
 2. Scan the QR code with Pinote on the phone. The code holds this computer's
-   local addresses, the port and the pairing key.
-3. **New pairing code** replaces the key and the port. Phones paired before stop
+   local addresses, the port and the pairing key. This is needed once: the
+   phone stays paired while the link is off.
+3. The link switches off when you turn it off, after 10 minutes without a
+   request from the paired phone, and when Pinote closes. Turn it on again, and
+   confirm, before sending from the phone. A new pairing code starts the 10
+   minutes again, to leave time for the scan.
+4. **New pairing code** replaces the key and the port. Phones paired before stop
    working until they scan the new code.
 
 ## Limits
 
-- The link works only while the Electron window is open, and only when the phone
-  can reach this computer directly, normally on the same Wi-Fi. A firewall on the
-  computer must allow the port shown under **Address**.
+- The link works only while it is switched on in the open Electron window, and
+  only when the phone can reach this computer directly, normally on the same
+  Wi-Fi. A firewall on the computer must allow the port shown under **Address**.
 - A new address, for example after the router assigns another one, needs a new
   scan.
 - The code lists this computer's private addresses (`10.*`, `172.16–31.*`,
@@ -34,9 +40,7 @@ The phone app is not released yet: until it is, leave the link off.
   stay on the phone. A note that the window refuses or cannot save is explained
   there; one refused before it reaches the window, such as empty text, is
   explained only to the phone.
-- The link can always be switched off, also while the window is read-only. If
-  that cannot be saved, the port still closes and the tab says the link returns
-  when Pinote restarts.
+- The link can always be switched off, also while the window is read-only.
 
 ## Security
 

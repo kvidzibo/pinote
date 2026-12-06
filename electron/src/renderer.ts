@@ -745,7 +745,7 @@ function configurePhone(modal: Pane): void {
     } else code.replaceChildren();
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
-  modal.panel.append(label, el('p', 'While Pinote is open, a phone on the same network that scanned the pairing code can add tasks and read the open task list. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
+  modal.panel.append(label, el('p', 'While this is on, a phone on the same network that scanned the pairing code can add tasks and read the open task list. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, shown = '';
   const load = () => {
@@ -758,6 +758,8 @@ function configurePhone(modal: Pane): void {
     }, error => { if (!status) { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
   };
   modal.update = load; update(); load();
+  // Also by itself, until Settings closes: the link switches itself off whether or not the tasks refresh.
+  const poll = setInterval(() => { if (modal.panel.isConnected) load(); else clearInterval(poll); }, 2000);
 }
 const formatBytes = (bytes: number) => {
   const units = ['B', 'kB', 'MB', 'GB']; let value = bytes, unit = 0;
