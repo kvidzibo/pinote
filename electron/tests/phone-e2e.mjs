@@ -96,7 +96,7 @@ try {
   if (status.hosts.length) await page.screenshot({ path: join(root,'phone-link.png') });
 
   // A phone adds a note once, however often it sends it, and reads the open tasks and tags.
-  assert.equal((await phone(pairing,{op:'hello'})).ok, true);
+  assert.equal((await phone(pairing,{op:'list'})).ok, true);
   const note = { op:'add', id:randomUUID(), text:'# From the phone\n- sent over Wi-Fi ☘', tag:null };
   const added = await phone(pairing,note);
   assert.ok(added.ok && added.task > 0 && added.duplicate === false, JSON.stringify(added));
@@ -110,7 +110,7 @@ try {
   // A tag the computer does not have is refused instead of created.
   assert.deepEqual(await phone(pairing,{op:'add',id:randomUUID(),text:'Stale tag',tag:'Gone'}), { ok:false, error:'This tag no longer exists on the computer.' });
   assert.deepEqual((await phone(pairing,{op:'list'})).tags, []);
-  assert.equal(await phone({ ...pairing, key:randomBytes(32).toString('base64url') },{op:'hello'}), 404);
+  assert.equal(await phone({ ...pairing, key:randomBytes(32).toString('base64url') },{op:'list'}), 404);
   await page.getByRole('button',{name:'Back',exact:true}).click();
   await page.getByText('From the phone').first().waitFor();
 
@@ -118,16 +118,16 @@ try {
   ({ pane, toggle } = await openPhone(page));
   const old = pairing;
   await pane.getByRole('button',{name:'New pairing code',exact:true}).click();
-  // The saved port is final only once the change has been reported: a port in use is replaced first.
+  // The change is complete once it has been reported.
   const renew = pane.getByRole('button',{name:'New pairing code',exact:true});
   for (let i=0;;i++) {
     pairing = await saved(); const status = await page.evaluate(() => window.pinote.phoneLink());
     if (pairing.key !== old.key && status.listening && status.port === pairing.port && await renew.isEnabled()) break;
     assert.ok(i < 100, 'The pairing code was not replaced'); await new Promise(r=>setTimeout(r,100));
   }
-  assert.equal((await phone(pairing,{op:'hello'})).ok, true);
-  assert.notEqual(pairing.port, old.port); await assert.rejects(phone(old,{op:'hello'}));
-  assert.equal(await phone({ ...old, port:pairing.port },{op:'hello'}), 404);
+  assert.equal((await phone(pairing,{op:'list'})).ok, true);
+  assert.notEqual(pairing.port, old.port); await assert.rejects(phone(old,{op:'list'}));
+  assert.equal(await phone({ ...old, port:pairing.port },{op:'list'}), 404);
   assert.deepEqual(pairing.seen, [[note.id, added.task]]);
 
   // The link returns with the application, and ends when switched off.
@@ -152,12 +152,12 @@ try {
   try {
     await toggle.click();
     await pane.getByText('The link is off, but that could not be saved: it will be on again when Pinote restarts.').waitFor();
-    await assert.rejects(phone(pairing,{op:'hello'}));
+    await assert.rejects(phone(pairing,{op:'list'}));
     assert.equal((await saved()).enabled, true);
   } finally { await chmod(dataDir, 0o700); }
   await answer(app, 1); await toggle.click();
   await pane.locator('.phone-address').waitFor();
-  assert.equal((await phone(pairing,{op:'hello'})).ok, true);
+  assert.equal((await phone(pairing,{op:'list'})).ok, true);
   // An add whose reply is lost puts the window into recovery. The phone is told the outcome is unknown, and the same
   // note sent again is refused instead of added twice.
   await writeFile(faultFile,'');
@@ -174,7 +174,7 @@ try {
   await pane.getByRole('button',{name:'New pairing code',exact:true}).and(page.locator(':disabled')).waitFor();
   await toggle.click();
   await pane.locator('.phone-address').waitFor({ state:'hidden' });
-  await assert.rejects(phone(pairing,{op:'hello'}));
+  await assert.rejects(phone(pairing,{op:'list'}));
   assert.equal((await saved()).enabled, false);
   assert.deepEqual(errors, []);
   passed = true;

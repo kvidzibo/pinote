@@ -34,7 +34,6 @@ const api: PinoteApi = {
   fit: (height, minimum) => ipcRenderer.invoke('fit', height, minimum),
   onPhoneAdd: callback => { ipcRenderer.removeAllListeners('phone-add'); ipcRenderer.on('phone-add', (_event, token, text, tag) => callback(token, text, tag)); },
   phoneAdded: (token, added) => ipcRenderer.invoke('phone-added', token, added),
-  phoneClaim: token => ipcRenderer.invoke('phone-claim', token),
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: () => ipcRenderer.invoke('finish-close'),
   cancelClose: () => ipcRenderer.invoke('cancel-close'),

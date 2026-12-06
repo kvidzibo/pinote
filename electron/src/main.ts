@@ -46,9 +46,9 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
-let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { claimed: boolean; claim(): void; answer(added: PhoneAdded): void; expire(): void }>();
+let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { answer(added: PhoneAdded): void; expire(): void }>();
 const unconfirmed = 'This note may already be on the computer. Check there before sending it again.';
-// Each wait for the window, before and after it claims a note, outlasts the backend's own limits.
+// The wait for the window's answer outlasts the backend's own limits.
 const PHONE_ADD_TIMEOUT_MS = 45000;
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
@@ -288,7 +288,7 @@ async function boot() {
     state.warning = warning; uncertain = true; closing = true;
     void (async () => {
       await tasks;
-      // The lost window answers no note: a claimed one may have been saved, and is remembered as such before quitting.
+      // The lost window answers no note: one sent to it may have been saved, and is remembered as such before quitting.
       const server = phoneServer; phoneServer = undefined; await server?.close();
       for (const waiting of [...phoneWaiting.values()]) waiting.expire();
       await phoneAdds; await phoneWrites.catch(() => {});
@@ -332,7 +332,6 @@ async function boot() {
   const savePhone = () => phoneWrites = phoneWrites.catch(() => {}).then(() => atomic(join(dataDir, 'phone.json'), phone));
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting) return { ok: false, error: 'Pinote is closing.' };
-    if (request.op === 'hello') return { ok: true, name: hostname() };
     if (request.op === 'list') {
       // After the saves in progress, so a phone checking on an unconfirmed note sees whether it was saved.
       await tasks;
@@ -353,15 +352,12 @@ async function boot() {
       if (known) return known[1] ? { ok: true, task: known[1], duplicate: true } : { ok: false, uncertain: true, error: unconfirmed };
       if (closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
       const token = ++phoneToken;
-      // The window claims the note just before submitting it. A window silent before that has submitted nothing and can
-      // no longer claim it; one silent after it leaves the outcome unknown.
+      // A window that stays silent may still add the note, so the outcome is then unknown.
       const added = await new Promise<PhoneAdded>(resolve => {
-        const waiting = { claimed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined,
-          expire: () => { clearTimeout(waiting.timer); phoneWaiting.delete(token); resolve(waiting.claimed ? { error: unconfirmed, uncertain: true } : { error: 'Pinote on the computer did not respond. Try again.', uncertain: false }); },
-          wait: () => { clearTimeout(waiting.timer); waiting.timer = setTimeout(waiting.expire, PHONE_ADD_TIMEOUT_MS); },
-          claim: () => { waiting.claimed = true; waiting.wait(); },
-          answer: (answer: PhoneAdded) => { clearTimeout(waiting.timer); resolve(answer); } };
-        phoneWaiting.set(token, waiting); waiting.wait();
+        const answer = (answer: PhoneAdded) => { clearTimeout(timer); phoneWaiting.delete(token); resolve(answer); };
+        const expire = () => answer({ error: unconfirmed, uncertain: true });
+        const timer = setTimeout(expire, PHONE_ADD_TIMEOUT_MS);
+        phoneWaiting.set(token, { answer, expire });
         window!.webContents.send('phone-add', token, text, tag);
       });
       if ('error' in added && !added.uncertain) return { ok: false, error: added.error };
@@ -395,12 +391,7 @@ async function boot() {
     'phone-added': (_event, token: unknown, added: unknown) => {
       const waiting = phoneWaiting.get(token as number);
       if (!waiting || !validPhoneAdded(added)) throw new Error('Invalid phone note result');
-      phoneWaiting.delete(token as number); waiting.answer(added);
-    },
-    'phone-claim': (_event, token: unknown) => {
-      const waiting = phoneWaiting.get(token as number);
-      if (!waiting || waiting.claimed) return false;
-      waiting.claim(); return true;
+      waiting.answer(added);
     },
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.
@@ -425,22 +416,19 @@ async function boot() {
           await savePhone().catch(() => { phoneProblem = 'The link is off, but that could not be saved: it will be on again when Pinote restarts.'; });
           return phoneStatus();
         }
-        const original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
-        // A new code moves to another port; one that turns out to be in use is replaced, a few times.
-        for (;;) {
-          const previous = phone;
-          let port = original?.port ?? 0;
-          if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
-          phone = { enabled: true, port, key, seen: previous?.seen ?? [] };
-          try { await savePhone(); }
-          catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
-          if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
-          phoneProblem = '';
-          // A note already with the window finishes before the change is reported; those behind it are refused.
-          await phoneAdds;
-          await listenPhone();
-          if (phoneServer || !fresh || tried.size > 5) return phoneStatus();
-        }
+        const previous = phone;
+        let port = previous?.port ?? 0, key = previous?.key ?? '';
+        // A new code is a new key on another port, picked at random.
+        if (renew || !previous) { key = newPhoneKey(); do port = 49152 + randomInt(16384); while (port === previous?.port); }
+        phone = { enabled: true, port, key, seen: previous?.seen ?? [] };
+        try { await savePhone(); }
+        catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
+        if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
+        phoneProblem = '';
+        // A note already with the window finishes before the change is reported; those behind it are refused.
+        await phoneAdds;
+        await listenPhone();
+        return phoneStatus();
       } finally { phoneSaving = false; }
     },
     'open-preview': (_event, request: unknown) => closing ? false : preview.open(request),

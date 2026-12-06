@@ -10,8 +10,6 @@ export const PHONE_PROTOCOL = 1;
 export const MAX_PHONE_REQUEST = 256 * 1024;
 /** How far a request's clock may differ, which also bounds how long a captured request can be replayed. */
 export const PHONE_CLOCK_SKEW_MS = 5 * 60 * 1000;
-/** Requests being answered at once, fewer than the connection limit; further ones are told to retry, so a phone cannot queue unbounded backend work. */
-export const MAX_PHONE_PENDING = 4;
 /** Sent notes remembered by their phone-side ID, so a retried send adds nothing twice. */
 export const MAX_PHONE_SEEN = 1000;
 const REQUEST = Buffer.from(`pinote-phone/${PHONE_PROTOCOL} request`), RESPONSE = Buffer.from(`pinote-phone/${PHONE_PROTOCOL} response`);
@@ -20,7 +18,7 @@ const NONCE = 12, TAG = 16;
 /** `seen` pairs a phone-side note ID with the task it became, or 0 when the add's outcome is unknown; oldest first. */
 export type PhoneConfig = { enabled: boolean; port: number; key: string; seen: [string, number][] };
 export type PhoneTask = { id: number; text: string; state: string; tag: string | null };
-export type PhoneRequest = { op: 'hello' } | { op: 'list' } | { op: 'add'; id: string; text: string; tag: string | null };
+export type PhoneRequest = { op: 'list' } | { op: 'add'; id: string; text: string; tag: string | null };
 /** `uncertain`: the note may have been added; sending the same ID again is refused the same way. */
 export type PhoneReply = { ok: true; [key: string]: unknown } | { ok: false; error: string; uncertain?: true };
 /** What Settings shows; `qr` is the pairing code as rows of `0` and `1` modules. */
@@ -59,7 +57,7 @@ export function unseal(key: Buffer, frame: Buffer, requestNonce?: Buffer): { pay
 export function parsePhoneRequest(payload: unknown, now: number): PhoneRequest | string {
   if (!record(payload) || payload.v !== PHONE_PROTOCOL) return 'Unsupported phone link version; update Pinote on the phone or the computer.';
   if (typeof payload.ts !== 'number' || !Number.isFinite(payload.ts) || Math.abs(now - payload.ts) > PHONE_CLOCK_SKEW_MS) return 'The phone and computer clocks differ by more than five minutes.';
-  if (payload.op === 'hello' || payload.op === 'list') return { op: payload.op };
+  if (payload.op === 'list') return { op: 'list' };
   if (payload.op === 'add' && noteId(payload.id) && typeof payload.text === 'string' && (payload.tag === null || typeof payload.tag === 'string'))
     return !payload.text.trim() ? 'Note text cannot be empty.' : { op: 'add', id: payload.id, text: payload.text, tag: payload.tag };
   return 'Invalid phone link request.';
@@ -89,7 +87,6 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
  * a sealed reply. `port` 0 picks a free port.
  */
 export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; now?: () => number }): Promise<{ port: number; close(): Promise<void> }> {
-  let pending = 0;
   const server: Server = createServer((request, response) => {
     const refuse = () => { response.writeHead(404, { 'Content-Length': 0, Connection: 'close' }).end(); };
     void (async () => {
@@ -97,11 +94,8 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
       const frame = await body(request), key = options.key(), opened = frame && unseal(key, frame);
       if (!opened) { refuse(); return; }
       const parsed = parsePhoneRequest(opened.payload, (options.now ?? Date.now)());
-      let reply: PhoneReply;
-      if (typeof parsed === 'string') reply = { ok: false, error: parsed };
-      else if (pending >= MAX_PHONE_PENDING) reply = { ok: false, error: 'Pinote is busy; try again shortly.' };
-      // Counted until answered, even if the phone has gone: the work stays queued.
-      else { pending++; reply = await options.handle(parsed).catch((): PhoneReply => ({ ok: false, error: 'Pinote could not complete the request.' })).finally(() => { pending--; }); }
+      const reply: PhoneReply = typeof parsed === 'string' ? { ok: false, error: parsed }
+        : await options.handle(parsed).catch((): PhoneReply => ({ ok: false, error: 'Pinote could not complete the request.' }));
       const sealed = seal(key, reply, opened.nonce);
       // A phone that stops reading its reply is dropped, so it cannot hold a connection.
       request.socket.setTimeout(30000, () => request.socket.destroy());
