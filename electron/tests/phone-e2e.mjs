@@ -147,6 +147,17 @@ try {
   assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), ['On the computer', note.text, dropped.text]);
   ({ pane, toggle } = await openPhone(page));
   assert.equal(await toggle.isChecked(), true);
+  // Switching off closes the port even when that cannot be saved, and says the link will return.
+  await chmod(dataDir, 0o500);
+  try {
+    await toggle.click();
+    await pane.getByText('The link is off, but that could not be saved: it will be on again when Pinote restarts.').waitFor();
+    await assert.rejects(phone(pairing,{op:'hello'}));
+    assert.equal((await saved()).enabled, true);
+  } finally { await chmod(dataDir, 0o700); }
+  await answer(app, 1); await toggle.click();
+  await pane.locator('.phone-address').waitFor();
+  assert.equal((await phone(pairing,{op:'hello'})).ok, true);
   // An add whose reply is lost puts the window into recovery. The phone is told the outcome is unknown, and the same
   // note sent again is refused instead of added twice.
   await writeFile(faultFile,'');
