@@ -424,19 +424,22 @@ async function boot() {
           await savePhone().catch(() => { phoneProblem = 'The link is off, but that could not be saved: it will be on again when Pinote restarts.'; });
           return phoneStatus();
         }
-        const previous = phone;
-        let port = previous?.port ?? 0, key = previous?.key ?? '';
-        // A new code is a new key on another port, picked at random.
-        if (renew || !previous) { key = newPhoneKey(); do port = 49152 + randomInt(16384); while (port === previous?.port); }
-        phone = { enabled: true, port, key, seen: previous?.seen ?? [] };
-        try { await savePhone(); }
-        catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
-        if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
-        phoneProblem = '';
-        // A note already with the window finishes before the change is reported; those behind it are refused.
-        await phoneAdds;
-        await listenPhone();
-        return phoneStatus();
+        const original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
+        // A new code moves to another port; one that turns out to be in use is replaced, a few times.
+        for (;;) {
+          const previous = phone;
+          let port = original?.port ?? 0;
+          if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
+          phone = { enabled: true, port, key, seen: previous?.seen ?? [] };
+          try { await savePhone(); }
+          catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
+          if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
+          phoneProblem = '';
+          // A note already with the window finishes before the change is reported; those behind it are refused.
+          await phoneAdds;
+          await listenPhone();
+          if (phoneServer || !fresh || tried.size > 5) return phoneStatus();
+        }
       } finally { phoneSaving = false; }
     },
     'open-preview': (_event, request: unknown) => closing ? false : preview.open(request),

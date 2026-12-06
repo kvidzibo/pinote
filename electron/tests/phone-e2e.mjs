@@ -118,7 +118,7 @@ try {
   ({ pane, toggle } = await openPhone(page));
   const old = pairing;
   await pane.getByRole('button',{name:'New pairing code',exact:true}).click();
-  // The change is complete once it has been reported.
+  // The saved port is final only once the change has been reported: a port in use is replaced first.
   const renew = pane.getByRole('button',{name:'New pairing code',exact:true});
   for (let i=0;;i++) {
     pairing = await saved(); const status = await page.evaluate(() => window.pinote.phoneLink());
