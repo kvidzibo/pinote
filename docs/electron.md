@@ -176,9 +176,10 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   the task as an unread agent update.
 - **Settings → Fields** edits the field definitions shared with Pi
   (`pi-note.json`): name, [type](../pi/README.md#field-types), whether agents
-  maintain it and their instructions, label, format, footer width, link and
-  order. **Pi footer layout** sets the title and field widths, the maximum
-  number of fields and an optional bar order. Task values are kept when a
+  maintain it and their instructions, label, format, footer width, link,
+  order and **Visible in Pi**, which shows the field in Pi's bottom bar.
+  **Pi footer layout** sets the title and field widths, the maximum number of
+  fields and the bar order. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its disabled
   default. Saving is refused if the file changed meanwhile, also between two

@@ -2154,7 +2154,13 @@ function configureFields(modal: Pane): void {
       instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint'),
       el('p', 'Display', 'tag-editor-label'), display,
       el('p', 'Format placeholders: <value>, <url>, <number>. Used for Pi\'s footer and for list entries in previews.', 'tag-hint'),
-      toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }), order);
+      toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
+      // Without a bar the fields agents maintain are shown: the first choice made here writes that bar down.
+      toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
+        if (!draft) return;
+        const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
+        draft.bar = checked ? [...bar, item.name] : bar; draw();
+      }), el('p', 'Shows the value in Pi\'s bottom bar. Order it under Pi footer layout.', 'tag-hint'), order);
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
@@ -2174,7 +2180,7 @@ function configureFields(modal: Pane): void {
     editor.append(el('h3', 'Pi footer'), widths, el('p', 'Widths in terminal cells (3–1000). Max fields caps the bottom bar (0–64); empty values stay hidden.', 'tag-hint'),
       toggle('Custom bar order', target.bar !== null, checked => {
         target.bar = checked ? target.fields.filter(item => item.enabled).map(item => item.name) : null; draw();
-      }), el('p', 'Off: enabled fields in definition order.', 'tag-hint'));
+      }), el('p', 'Off: the fields agents maintain, in definition order.', 'tag-hint'));
     const bar = target.bar; if (!bar) return;
     const rows = el('div', undefined, 'field-bar'); rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Bar order');
     bar.forEach((name, index) => {
@@ -2183,14 +2189,7 @@ function configureFields(modal: Pane): void {
         button('close', `Hide ${name} from the bar`, () => { bar.splice(index, 1); draw(); }));
       rows.append(row);
     });
-    const hidden = target.fields.map(item => item.name).filter(name => !bar.includes(name));
-    if (hidden.length) {
-      const select = el('select'); select.setAttribute('aria-label', 'Show a field in the bar');
-      for (const name of ['', ...hidden]) { const option = el('option', name || 'Show a field…'); option.value = name; select.append(option); }
-      select.addEventListener('change', () => { if (select.value) { bar.push(select.value); draw(); } });
-      rows.append(select);
-    }
-    editor.append(rows);
+    editor.append(rows, el('p', 'Each field\'s Visible in Pi adds it here.', 'tag-hint'));
   };
   // Without rebuilding controls: typing must keep its focus.
   const update = () => {
