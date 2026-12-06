@@ -53,6 +53,7 @@ existing reminders.
 note "check backups"                     # save and refresh the Dunst reminder
 note                                    # list active notes
 note list --json                        # machine-readable tasks for integrations
+note edit 2 "check offsite backups"      # replace a task's text
 note start 2                            # mark a task in progress
 note done 2                             # complete a task
 note rm 3                               # archive, never erase

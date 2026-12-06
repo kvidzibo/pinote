@@ -45,7 +45,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.33.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.34.0\n');
   assert.match(f.ok('--help'),/durable history/);
   for(const args of [['done','0'],['show','unexpected'],['done'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','add','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
@@ -223,4 +223,14 @@ test('agent image returns stored bytes as base64 JSON, null when missing, and re
   assert.equal(image.mime,'image/png'); assert.ok(Buffer.from(image.data,'base64').equals(png));
   assert.equal(f.ok('agent','image','0'.repeat(64)),'null\n');
   for(const args of [['agent','image'],['agent','image','1'],['agent','image',hash.toUpperCase()],['agent','image',hash,'extra']]) assert.equal(f.cli(...args).status,2);
+});
+test('edit replaces the text of a live note and records history',t=>{
+  const f=fixture(t); f.ok('--no-notify','first draft');
+  assert.equal(f.ok('edit','1','final','text','--no-notify'),'Note 1 edited.\n');
+  assert.equal(f.ok(),'1. final text\n'); assert.match(f.ok('history','1'),/edit  active -> active  'first draft' -> 'final text'/);
+  assert.equal(f.ok('edit','1','final text','--no-notify'),'Note 1 is unchanged.\n');
+  assert.equal(f.cli('edit','1').status,2); assert.equal(f.cli('edit','1',' ','--no-notify').status,1);
+  const missing=f.cli('edit','2','x','--no-notify'); assert.equal(missing.status,1); assert.match(missing.stdout+missing.stderr,/No note with ID 2/);
+  f.ok('rm','1','--no-notify'); const removed=f.cli('edit','1','x','--no-notify');
+  assert.equal(removed.status,1); assert.match(removed.stdout+removed.stderr,/Note 1 is removed; restore it first/);
 });
