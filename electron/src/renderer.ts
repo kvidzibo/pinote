@@ -1519,7 +1519,12 @@ async function edit(task: Task): Promise<void> {
       select.addEventListener('focus', sync); select.addEventListener('pointerdown', sync);
       const row = el('label'), label = el('span', name); label.title = `${name} (choice)`; row.append(label, select); fieldList.append(row);
       fieldValues.set(name, { read: () => {
-        if (select.value && select.value !== saved() && !offered(select.value)) { sync(); select.value = saved(); }
+        if (select.value && select.value !== saved() && !offered(select.value)) {
+          // The saved value may itself be a removed option the dropdown does not list yet.
+          const back = saved(); sync();
+          if (back && !Array.from(select.options).some(option => option.value === back)) add(back, `${back} (removed option)`).disabled = true;
+          select.value = back;
+        }
         return select.value;
       }, saved });
       continue;
