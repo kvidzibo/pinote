@@ -124,8 +124,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   and fenced code are unchanged. An empty nested bullet steps out one level; an
   empty top-level bullet ends the list.
 - **Tab** indents a `-` bullet by two spaces. **Backspace** at the start of its
-  text removes one level, then the bullet prefix. **Shift+Tab**, or Tab on a
-  non-bullet line, moves focus.
+  text removes one level, then the bullet prefix. On a heading line below the
+  first, Tab adds a level instead, up to `######`, wherever the caret is.
+  **Shift+Tab**, or Tab on any other line, moves focus.
 - **#** typed at the start of a line, before its `-` bullet at any indent, or
   anywhere in an empty bullet turns the line into a heading and removes the
   bullet. The heading takes the level of the nearest heading above, or `##`

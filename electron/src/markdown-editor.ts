@@ -81,6 +81,21 @@ function sourceHeading(view: EditorView, backspace: boolean): boolean {
   return true;
 }
 
+/** Tab anywhere on a heading line below the title adds a level, up to six. */
+function sourceHeadingDeeper(view: EditorView): boolean {
+  if (view.composing || view.state.readOnly) return false;
+  const { state } = view, range = state.selection.main;
+  if (!range.empty || state.selection.ranges.length !== 1) return false;
+  const line = state.doc.lineAt(range.from), heading = HEADING.exec(line.text);
+  if (!heading || line.number === 1 || inFencedCode(state, line.to)) return false;
+  // Inserted before the marker, so a caret at its start stays there and any other follows its text.
+  if (heading[2].length < 6) view.dispatch({
+    changes: { from: line.from + heading[1].length, insert: '#' },
+    scrollIntoView: true, userEvent: 'input.indent', annotations: isolateHistory.of('full'),
+  });
+  return true;
+}
+
 /** `-` typed in a heading without text makes the line a bullet. */
 function sourceHeadingBullet(view: EditorView): boolean {
   if (view.composing || view.state.readOnly) return false;
@@ -237,7 +252,7 @@ export class MarkdownEditor {
       keymap.of([
         { key: composer ? 'Enter' : 'Ctrl-Enter', run: view => { if (view.composing) return false; submit(); return true; } },
         { key: 'Enter', run: sourceNewline }, { key: 'Shift-Enter', run: sourceNewline },
-        { key: 'Tab', run: view => sourceBulletIndent(view, false) },
+        { key: 'Tab', run: view => sourceBulletIndent(view, false) || sourceHeadingDeeper(view) },
         { key: 'Backspace', run: view => sourceBulletIndent(view, true) || sourceHeading(view, true) },
         ...defaultKeymap, ...historyKeymap,
       ]),
