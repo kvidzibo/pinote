@@ -2148,7 +2148,11 @@ function configureFields(modal: Pane): void {
     orderButtons = () => { up.disabled = at() <= 0; down.disabled = at() === fields.length - 1; }; orderButtons();
     order.append(up, down,
       el('span', 'Order in the task editor and, without a custom bar, in Pi\'s footer.', 'tag-hint'));
-    editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing it saves it.', 'tag-hint')], typeLabel,
+    // The bar is not part of a definition: choosing it leaves a preset unsaved.
+    const visibleText = 'Shows the value in Pi\'s bottom bar. Order it under Pi footer layout.';
+    const visibleHint = el('p', draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? visibleText
+      : `${visibleText} Nothing is saved yet, so Pi shows the fields each task's Bar names; choosing here replaces that.`, 'tag-hint');
+    editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')], typeLabel,
       el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. A saved value changes shape the next time it is edited.', 'tag-hint'),
       toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
       instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint'),
@@ -2159,8 +2163,8 @@ function configureFields(modal: Pane): void {
       toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
         if (!draft) return;
         const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
-        draft.bar = checked ? [...bar, item.name] : bar; touch();
-      }), el('p', `Shows the value in Pi's bottom bar. Order it under Pi footer layout.${draft?.fieldsDefined || fields.some(other => other.saved) ? '' : ' No field is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`, 'tag-hint'), order);
+        draft.bar = checked ? [...bar, item.name] : bar; visibleHint.textContent = visibleText; update();
+      }), visibleHint, order);
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
