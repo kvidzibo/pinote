@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { setAutosave } from './autosave.mjs';
@@ -346,6 +347,7 @@ try {
   assert.deepEqual(errors,[]);
   console.log('Autosave e2e passed'); passed = true;
 } catch (error) {
+  await saveFailure(app, root);
   console.error(`Autosave e2e failed; artifacts in ${root}`);
   throw error;
 } finally {

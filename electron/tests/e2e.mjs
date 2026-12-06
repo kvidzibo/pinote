@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
@@ -2259,7 +2260,7 @@ try {
   }
   console.log(`Electron UI validation artifacts: ${root}`);
   }
-} catch(error) { console.error(logs.join('\n')); if(app) { try { await (await app.firstWindow()).screenshot({path:join(root,'failure.png')}); }catch{} } console.error(`Failure artifacts: ${root}`); throw error; }
+} catch(error) { console.error(logs.join('\n')); await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }
 finally {
   if(app) {
     // A held native recovery prompt must not deadlock cleanup after an assertion fails.
