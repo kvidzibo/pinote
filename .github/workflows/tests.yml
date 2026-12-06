@@ -128,8 +128,8 @@ jobs:
           for n in 101 102 103; do echo "--- e2e display :$n ---"; cat "$E2E_LOG_DIR/sequence-$n.log"; done
           if [ -s "$E2E_LOG_DIR/processes.log" ]; then echo "--- processes 9.5 minutes in ---"; cat "$E2E_LOG_DIR/processes.log"; fi
           exit "$status"
-      # Kept for every run, also a cancelled one whose sequence logs were never printed: a passing run's call times
-      # are what a slow or hung one is compared with.
+      # Uploaded after every run, and after a cancelled one if the runner still gets to this step: a passing run's
+      # call times are what a slow or hung one is compared with.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

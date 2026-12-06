@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 // the last lines show what a hung suite waited on, the times which waits were slow. Playwright reads these
 // variables when it loads, so the suites import this module before it.
 if (process.env.E2E_LOG_DIR) {
-  process.env.DEBUG = [process.env.DEBUG, 'pw:api'].filter(Boolean).join(',');
+  process.env.DEBUG = 'pw:api'; // Replaces any filter: an inherited one could exclude the calls.
   // Arguments name the file but never a path.
   process.env.DEBUG_FILE = join(process.env.E2E_LOG_DIR, `${[basename(process.argv[1], '.mjs'), ...process.argv.slice(2)].join('').replace(/[^\w=-]/g, '_')}.api.log`);
 }
