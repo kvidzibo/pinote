@@ -6,6 +6,7 @@ import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 
@@ -22,6 +23,8 @@ const dataDir = join(env.XDG_DATA_HOME,'pinote/electron'), phoneFile = join(data
 await mkdir(dataDir,{recursive:true,mode:0o700});
 await writeFile(join(dataDir,'window.json'),JSON.stringify({width:520,height:640}));
 const saved = async () => JSON.parse(await readFile(phoneFile,'utf8'));
+// A task saved beforehand shows when the window has loaded its tasks: until then it refuses a phone's note.
+execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add','On the computer'],{env});
 // While the fault file exists, the window's backend commits an add but loses its reply.
 const faultFile = join(root,'lose-add-reply'), realBackend = env.PINOTE_BRIDGE_COMMAND;
 env.PINOTE_BRIDGE_COMMAND = join(root,'backend.mjs');
@@ -51,7 +54,7 @@ const launch = async () => {
   const app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
-  await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.getByText('On the computer').first().waitFor();
   return { app, page };
 };
 const openPhone = async page => {
@@ -92,7 +95,8 @@ try {
   assert.ok(added.ok && added.task > 0 && added.duplicate === false, JSON.stringify(added));
   assert.deepEqual(await phone(pairing,note), { ok:true, task:added.task, duplicate:true });
   const listed = await phone(pairing,{op:'list'});
-  assert.deepEqual(listed.tasks, [{ id:added.task, text:note.text, state:'active', tag:null }]); assert.deepEqual(listed.tags, []);
+  assert.deepEqual(listed.tasks.at(-1), { id:added.task, text:note.text, state:'active', tag:null }); assert.deepEqual(listed.tags, []);
+  assert.deepEqual(listed.tasks.map(task => task.text), ['On the computer', note.text]);
   assert.deepEqual((await saved()).seen, [[note.id, added.task]]);
   // The backend's own refusal reaches the phone; nothing is added.
   assert.equal((await phone(pairing,{op:'add',id:randomUUID(),text:'   ',tag:null})).ok, false);
@@ -130,7 +134,7 @@ try {
   const lost = { op:'add', id:randomUUID(), text:'Reply lost', tag:null };
   for (let i=0;i<2;i++) assert.deepEqual(await phone(pairing,lost), { ok:false, uncertain:true, error:'This note may already be on the computer. Check there before sending it again.' });
   await rm(faultFile);
-  assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), [note.text, lost.text]);
+  assert.deepEqual((await phone(pairing,{op:'list'})).tasks.map(task => task.text), ['On the computer', note.text, lost.text]);
   assert.deepEqual((await saved()).seen.at(-1), [lost.id, 0]);
   // Recovery refuses further notes and a new code, but the link can still be switched off.
   assert.equal((await phone(pairing,{op:'add',id:randomUUID(),text:'During recovery',tag:null})).ok, false);
