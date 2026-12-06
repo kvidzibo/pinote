@@ -94,8 +94,9 @@ try {
   ({ pane, toggle } = await openPhone(page));
   const old = pairing;
   await pane.getByRole('button',{name:'New pairing code',exact:true}).click();
-  await assert.doesNotReject(async () => { for (let i=0;i<100;i++) { pairing = await saved(); if (pairing.key !== old.key) return; await new Promise(r=>setTimeout(r,100)); } assert.fail('The pairing key did not change'); });
-  await page.waitForFunction(() => globalThis.document.querySelector('#settings-pane-phone input').disabled === false);
+  // The saved port is final only once the change has been reported: a port in use is replaced first.
+  await pane.getByText(new RegExp(`:${old.port}$`)).waitFor({ state:'detached' }); await pane.getByText(/:\d+$|^Port \d+$/).waitFor();
+  pairing = await saved(); assert.notEqual(pairing.key, old.key);
   assert.equal((await phone(pairing,{op:'hello'})).ok, true);
   assert.notEqual(pairing.port, old.port); await assert.rejects(phone(old,{op:'hello'}));
   assert.equal(await phone({ ...old, port:pairing.port },{op:'hello'}), 404);
@@ -110,9 +111,6 @@ try {
   await pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(phone(pairing,{op:'hello'}));
   assert.equal((await saved()).enabled, false);
-  // A warning raised by a phone's note reaches the window, with its recovery control.
-  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.send('recovery-warning','Check saved tasks before retrying.'));
-  await page.getByRole('button',{name:'I checked saved tasks; enable writes',exact:true}).waitFor();
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Phone link E2E passed');

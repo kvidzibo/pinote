@@ -17,11 +17,12 @@ export const MAX_PHONE_SEEN = 1000;
 const REQUEST = Buffer.from(`pinote-phone/${PHONE_PROTOCOL} request`), RESPONSE = Buffer.from(`pinote-phone/${PHONE_PROTOCOL} response`);
 const NONCE = 12, TAG = 16;
 
-/** `seen` pairs a phone-side note ID with the task it became, oldest first. */
+/** `seen` pairs a phone-side note ID with the task it became, or 0 when the add's outcome is unknown; oldest first. */
 export type PhoneConfig = { enabled: boolean; port: number; key: string; seen: [string, number][] };
 export type PhoneTask = { id: number; text: string; state: string; tag: string | null };
 export type PhoneRequest = { op: 'hello' } | { op: 'list' } | { op: 'add'; id: string; text: string; tag: string | null };
-export type PhoneReply = { ok: true; [key: string]: unknown } | { ok: false; error: string };
+/** `uncertain`: the note may have been added; sending the same ID again is refused the same way. */
+export type PhoneReply = { ok: true; [key: string]: unknown } | { ok: false; error: string; uncertain?: true };
 /** What Settings shows; `qr` is the pairing code as rows of `0` and `1` modules. */
 export type PhoneStatus = { enabled: boolean; listening: boolean; port?: number; hosts: string[]; qr?: string[]; problem?: string };
 
@@ -33,7 +34,7 @@ export function validPhoneConfig(value: unknown): value is PhoneConfig {
   return record(value) && Object.keys(value).every(k => ['enabled', 'port', 'key', 'seen'].includes(k)) && typeof value.enabled === 'boolean' &&
     Number.isInteger(value.port) && (value.port as number) >= 1024 && (value.port as number) <= 65535 && validKey(value.key) &&
     Array.isArray(value.seen) && value.seen.length <= MAX_PHONE_SEEN &&
-    value.seen.every(entry => Array.isArray(entry) && entry.length === 2 && noteId(entry[0]) && Number.isSafeInteger(entry[1]) && entry[1] > 0);
+    value.seen.every(entry => Array.isArray(entry) && entry.length === 2 && noteId(entry[0]) && Number.isSafeInteger(entry[1]) && entry[1] >= 0);
 }
 
 /** frame = nonce (12) | ciphertext | tag (16). A reply is bound to its request's nonce, so it answers no other request. */
@@ -60,7 +61,7 @@ export function parsePhoneRequest(payload: unknown, now: number): PhoneRequest |
   if (typeof payload.ts !== 'number' || !Number.isFinite(payload.ts) || Math.abs(now - payload.ts) > PHONE_CLOCK_SKEW_MS) return 'The phone and computer clocks differ by more than five minutes.';
   if (payload.op === 'hello' || payload.op === 'list') return { op: payload.op };
   if (payload.op === 'add' && noteId(payload.id) && typeof payload.text === 'string' && (payload.tag === null || typeof payload.tag === 'string'))
-    return { op: 'add', id: payload.id, text: payload.text, tag: payload.tag };
+    return !payload.text.trim() ? 'Note text cannot be empty.' : { op: 'add', id: payload.id, text: payload.text, tag: payload.tag };
   return 'Invalid phone link request.';
 }
 

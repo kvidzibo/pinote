@@ -16,8 +16,8 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, initialState, tagFolderPath } from './protocol.ts';
-import type { DataFile, DataStats, ImageView, MenuAction, MenuRequest, Mutation, Operation, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
+import type { DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, PhoneAdded, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
+import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validMenuRequest, validParams, validPhoneAdded, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -45,6 +45,9 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 // Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
+// Notes from the phone, one at a time, each waiting for the window's answer under its token.
+let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, (added: PhoneAdded) => void>();
+const unconfirmed = 'This note may already be on the computer. Check there before sending it again.';
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
 let manualSize = false; let changingSize = false; let geometryReady = false; let collapsed = false; let fullSize = { width: 420, height: 360 };
@@ -320,27 +323,6 @@ async function boot() {
     event.preventDefault();
     if (!closing) { closing = true; activeMenu?.closePopup(window); window?.webContents.send('close-requested'); }
   });
-  // One backend operation in its turn of the `tasks` queue, journaled like every task change.
-  const execute = async (op: Operation, params: unknown) => {
-    // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
-    const journaled = mutating(op) && op !== 'image_prune';
-    if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
-    // Drafts last written to disk keep their images too, sampled after any write in flight.
-    if (op === 'image_prune') {
-      await stateWrites.catch(() => {});
-      const saved = [durableState.draft, ...Object.values(durableState.edits).map(edit => edit.text), ...(durableState.templates ?? []).map(t => t.text)].flatMap(imageHashes);
-      params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
-    }
-    if (journaled) { uncertain = true; await persist(); }
-    const response = await backend.call(op,params);
-    if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
-    if (journaled) {
-      uncertain = !response.ok && response.error.code === 'unknown';
-      if (uncertain) state.warning = warning;
-      await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
-    }
-    return journaled && response.ok && state.warning ? { ...response, warning: state.warning } : response;
-  };
   const savePhone = () => phoneWrites = phoneWrites.catch(() => {}).then(() => atomic(join(dataDir, 'phone.json'), phone));
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting) return { ok: false, error: 'Pinote is closing.' };
@@ -351,32 +333,26 @@ async function boot() {
       const { notes, tags } = response.result as Snapshot;
       return { ok: true, tasks: notes.map(({ id, text, state, tag }) => ({ id, text, state, tag })), tags: tags.map(tag => tag.name) };
     }
-    const params = { text: request.text, tag: request.tag };
-    if (!validParams('add', params)) return { ok: false, error: 'Invalid note.' };
-    // Queued with desktop changes; a note the phone sends again after a lost reply is not added twice.
+    const { id, text, tag } = request;
+    if (!validParams('add', { text, tag })) return { ok: false, error: 'Invalid note.' };
+    // One note at a time. The window adds it exactly as it adds a typed task, so its read-only, recovery and closing
+    // rules apply; a note the phone sends again is not added twice.
     const key = phone?.key;
-    const work = tasks.then(async (): Promise<PhoneReply> => {
-      // The link may have been switched off or re-paired while this note waited its turn.
+    const work = phoneAdds.then(async (): Promise<PhoneReply> => {
+      // The link may have been switched off or paired again while this note waited its turn.
       if (!phone?.enabled || phone.key !== key) return { ok: false, error: 'The phone link was switched off or paired again.' };
-      const known = phone.seen.find(([id]) => id === request.id);
-      if (known) return { ok: true, task: known[1], duplicate: true };
-      // An operation whose journal could not be written leaves `uncertain` set before any warning is saved.
-      if (uncertain || readonly || state.warning) return { ok: false, error: 'Pinote on the computer needs attention before it can save tasks.' };
-      // The backend would create an unknown tag, such as one renamed or deleted since the phone listed them.
-      if (request.tag !== null) {
-        const listed = await backend.call('snapshot', { view: 'active' });
-        if (!listed.ok) return { ok: false, error: listed.error.message };
-        if (!(listed.result as Snapshot).tags.some(tag => tag.name === request.tag)) return { ok: false, error: 'This tag no longer exists on the computer.' };
-      }
-      const response = await execute('add', params);
-      // The window learns of a warning this note caused, and offers its recovery controls.
-      if (state.warning && !closing) window?.webContents.send('recovery-warning', state.warning);
-      if (!response.ok) return { ok: false, error: response.error.message };
-      const task = (response.result as Mutation).id!;
-      if (phone) { phone = { ...phone, seen: [...phone.seen, [request.id, task] as [string, number]].slice(-MAX_PHONE_SEEN) }; await savePhone().catch(() => log('Cannot save phone link state.')); }
-      return { ok: true, task, duplicate: false };
+      const known = phone.seen.find(entry => entry[0] === id);
+      if (known) return known[1] ? { ok: true, task: known[1], duplicate: true } : { ok: false, uncertain: true, error: unconfirmed };
+      if (closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
+      const token = ++phoneToken;
+      const added = await new Promise<PhoneAdded>(resolve => { phoneWaiting.set(token, resolve); window!.webContents.send('phone-add', token, text, tag); });
+      if ('error' in added && !added.uncertain) return { ok: false, error: added.error };
+      // An unconfirmed note is remembered too, as task 0: sent again, it is refused instead of added twice.
+      const task = 'id' in added ? added.id : 0;
+      if (phone) { phone = { ...phone, seen: [...phone.seen, [id, task] as [string, number]].slice(-MAX_PHONE_SEEN) }; await savePhone().catch(() => log('Cannot save phone link state.')); }
+      return task ? { ok: true, task, duplicate: false } : { ok: false, uncertain: true, error: unconfirmed };
     });
-    tasks = work.then(() => {}, () => {});
+    phoneAdds = work.then(() => {}, () => {});
     return work;
   };
   const listenPhone = async () => {
@@ -399,10 +375,16 @@ async function boot() {
   await listenPhone();
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
     'phone-link': () => phoneStatus(),
+    'phone-added': (_event, token: unknown, added: unknown) => {
+      const done = phoneWaiting.get(token as number);
+      if (!done || !validPhoneAdded(added)) throw new Error('Invalid phone note result');
+      phoneWaiting.delete(token as number); done(added);
+    },
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.
     'set-phone-link': async (_event, enabled: unknown, renew: unknown) => {
-      if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing the phone link.');
+      // Switching the link off stays possible in recovery: it writes only phone.json.
+      if ((readonly || state.warning) && enabled !== false) throw new Error('Resolve the saved-state warning before changing the phone link.');
       if (exiting || phoneSaving || typeof enabled !== 'boolean' || typeof renew !== 'boolean') throw new Error('Invalid phone link settings');
       if (!enabled && !phone) return phoneStatus();
       phoneSaving = true;
@@ -424,6 +406,8 @@ async function boot() {
           catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
           if (phoneServer && (!enabled || phoneServer.port !== port)) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
           phoneProblem = '';
+          // A note already with the window finishes before the change is reported; those behind it are refused.
+          await phoneAdds;
           await listenPhone();
           if (phoneServer || !enabled || !fresh || tried.size > 5) return phoneStatus();
         }
@@ -474,7 +458,26 @@ async function boot() {
         const { name, folderIfNew } = params as { name: string; folderIfNew: string };
         if (state.tagBaseFolder === undefined || folderIfNew !== tagFolderPath(state.tagBaseFolder, name)) return { protocol:1,ok:false,error:{code:'invalid',message:'The new tag folder no longer matches the base folder. Choose the tag again.'} };
       }
-      const work = tasks.then(() => execute(op, params));
+      // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
+      const journaled = mutating(op) && op !== 'image_prune';
+      const work = tasks.then(async () => {
+        if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
+        // Drafts last written to disk keep their images too, sampled after any write in flight.
+        if (op === 'image_prune') {
+          await stateWrites.catch(() => {});
+          const saved = [durableState.draft, ...Object.values(durableState.edits).map(edit => edit.text), ...(durableState.templates ?? []).map(t => t.text)].flatMap(imageHashes);
+          params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
+        }
+        if (journaled) { uncertain = true; await persist(); }
+        const response = await backend.call(op,params);
+        if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
+        if (journaled) {
+          uncertain = !response.ok && response.error.code === 'unknown';
+          if (uncertain) state.warning = warning;
+          await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
+        }
+        return journaled && response.ok && state.warning ? { ...response, warning: state.warning } : response;
+      });
       tasks = work.then(() => {}, () => {});
       return work;
     },
@@ -581,7 +584,7 @@ async function boot() {
       if (!closing) throw new Error('Close was not requested.');
       // No note arrives once its turn could no longer be awaited; a close that fails listens again.
       const server = phoneServer; phoneServer = undefined; await server?.close();
-      try { await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {}); }
+      try { await phoneAdds; await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {}); }
       catch (error) { await listenPhone(); throw error; }
       exiting = true; window?.destroy(); app.quit();
     },

@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { defaultTaskActions, initialState, normalizeTaskActions, TASK_ACTION_STATES } from './protocol';
-import type { SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template } from './protocol';
+import type { PhoneAdded, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -718,7 +718,7 @@ function configurePhone(modal: Pane): void {
   const apply = async (enabled: boolean, renew: boolean) => {
     if (busy || stopped()) return;
     busy = true; update();
-    try { status = await api.setPhoneLink(enabled, renew); issue.textContent = status.problem ?? ''; }
+    try { status = await api.setPhoneLink(enabled, renew); shown = JSON.stringify(status); issue.textContent = status.problem ?? ''; }
     catch (error) { issue.textContent = ipcMessage(error); }
     finally { busy = false; update(); }
   };
@@ -726,7 +726,8 @@ function configurePhone(modal: Pane): void {
   const row = el('div', undefined, 'phone-address'); row.append(el('span', 'Address', 'data-label'), address, renew);
   const hint = el('p', 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.', 'tag-hint');
   const update = () => {
-    toggle.checked = !!status?.enabled; toggle.disabled = renew.disabled = !status || busy || readonly;
+    renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
+    if (!busy) toggle.checked = !!status?.enabled;
     issue.hidden = !issue.textContent;
     row.hidden = hint.hidden = !status?.enabled;
     address.textContent = status?.listening ? status.hosts.map(host => `${host}:${status!.port}`).join(', ') || `Port ${status.port}` : 'Not listening';
@@ -742,8 +743,18 @@ function configurePhone(modal: Pane): void {
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
   modal.panel.append(label, el('p', 'While Pinote is open, a phone on the same network that scanned the pairing code can add tasks and read the open task list. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
-  modal.update = update; update();
-  void api.phoneLink().then(loaded => { status = loaded; issue.textContent = loaded.problem ?? ''; update(); }, error => { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); });
+  // Reread with every refresh while the tab shows: the addresses in the code change with the network.
+  let loading = false, shown = '';
+  const load = () => {
+    if (loading || busy || modal.panel.hidden) return;
+    loading = true;
+    void api.phoneLink().then(loaded => {
+      const next = JSON.stringify(loaded);
+      if (busy || next === shown) return;
+      shown = next; status = loaded; issue.textContent = loaded.problem ?? ''; update();
+    }, error => { if (!status) { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
+  };
+  modal.update = load; update(); load();
 }
 const formatBytes = (bytes: number) => {
   const units = ['B', 'kB', 'MB', 'GB']; let value = bytes, unit = 0;
@@ -2599,7 +2610,21 @@ function setClosing(value: boolean): void {
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();
 }
-api.onRecoveryWarning(text => { if (typeof text === 'string' && text && !readonly) recoveryWarning(text, true); });
+// A note from the phone is added like a typed task: `call` applies the read-only, recovery and closing rules and shows
+// any failure here. Entering recovery during the add means its outcome is unknown.
+api.onPhoneAdd((token, text, tag) => {
+  void track((async () => {
+    let added: PhoneAdded;
+    if (closing) added = { error: 'Pinote is closing.', uncertain: false };
+    else if (tag !== null && active && !active.tags.some(known => known.name === tag)) added = { error: 'This tag no longer exists on the computer.', uncertain: false };
+    else {
+      const writable = !readonly, result = await call('add', { text, tag });
+      added = result?.id ? { id: result.id } : { error: 'Pinote on the computer could not save this note; its window shows why.', uncertain: writable && readonly };
+      if (result) void track(refresh());
+    }
+    await api.phoneAdded(token, added);
+  })()).catch(e => console.error(message(e)));
+});
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

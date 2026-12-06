@@ -27,8 +27,10 @@ Pinote that accepts network connections.
 - The phone can add tasks and list open tasks and tags. It cannot edit, complete
   or delete tasks, and it cannot read archived or scheduled ones.
 - Images are not transferred.
-- While Pinote shows a saved-state warning or is read-only, the phone's notes
-  are refused with that reason and stay on the phone.
+- A note from the phone is added as if typed in the window. While the window is
+  read-only, shows a saved-state warning or is closing, notes are refused and
+  stay on the phone. A note the computer cannot save is explained in the window.
+- The link can always be switched off, also while the window is read-only.
 
 ## Security
 
@@ -90,8 +92,13 @@ the computer's clock by more than five minutes is refused.
 | `add` | `id`, `text`, `tag` | `{"ok":true,"task":7,"duplicate":false}` |
 
 - `list` returns the open tasks, `active` or `in_progress`.
-- `add` takes `id`, a lowercase UUID chosen by the phone for this note; `text`,
-  at most 32768 characters; and `tag`, an existing tag name or `null`.
+- `add` takes `id`, a lowercase UUID chosen by the phone for this note; `text`;
+  and `tag`, an existing tag name or `null`.
+- `text` is saved with CRLF turned into LF and surrounding whitespace removed.
+  What remains must not be empty, must have at most 32768 Unicode code points,
+  and must contain no control characters other than tab and newline. A client
+  should check this itself: the reply to such a note only says that the
+  computer could not save it.
 - Sending the same `id` again adds nothing and returns the same `task` with
   `"duplicate":true`. Pinote remembers the last 1000 IDs, so a phone can retry
   until it gets a reply. The IDs are saved after the task: if Pinote is
@@ -101,3 +108,7 @@ the computer's clock by more than five minutes is refused.
 - Pinote answers at most four requests at once and refuses further ones with a
   failure to retry.
 - A failure is `{"ok":false,"error":"<message for the user>"}`.
+- A failed `add` with `"uncertain":true` means the computer could not confirm
+  the outcome: the task may exist. Sending the same `id` again gets the same
+  reply and adds nothing. After checking on the computer, the user either
+  discards the note or sends it under a new `id`.

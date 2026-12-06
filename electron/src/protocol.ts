@@ -39,6 +39,8 @@ export type BackendStats = { database: { path: string; bytes: number; modified: 
   tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number }; events: number };
 /** Settings → Data: the backend's counts, plus the shared settings file and the home directory to abbreviate paths with. */
 export type DataStats = BackendStats & { settings: { path: string; bytes: number | null }; home: string };
+/** `uncertain`: the add was dispatched without a confirmed outcome, so the task may exist. */
+export type PhoneAdded = { id: number } | { error: string; uncertain: boolean };
 export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
@@ -205,8 +207,9 @@ export type PinoteApi = BackendApi & {
   /** Opens a stored image; true means this window should show it itself. */
   viewImage(hash: string): Promise<boolean>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
-  /** A saved-state warning raised outside this window's own operations, by a note from the phone. */
-  onRecoveryWarning(callback: (text: string) => void): void;
+  /** A note from the paired phone to add as a task; answered once with `phoneAdded` under the same token. */
+  onPhoneAdd(callback: (token: number, text: string, tag: string | null) => void): void;
+  phoneAdded(token: number, added: PhoneAdded): Promise<void>;
   onCloseRequested(callback: () => void): void; finishClose(): Promise<void>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi; pinotePreview: PreviewApi } }

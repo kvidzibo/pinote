@@ -34,7 +34,7 @@ test('phone link answers only frames sealed with the pairing key', async () => {
     assert.equal(seen.length, 1);
 
     // Authenticated but unusable requests are answered, sealed, without reaching the handler.
-    for (const payload of [{ ...note, ts: now - PHONE_CLOCK_SKEW_MS - 1 }, { ...note, ts: now + PHONE_CLOCK_SKEW_MS + 1 }, { ...note, v: 2 }, { ...note, id: 'x' }, { ...note, text: 1 }, { v: 1, ts: now, op: 'erase' }, null]) {
+    for (const payload of [{ ...note, ts: now - PHONE_CLOCK_SKEW_MS - 1 }, { ...note, ts: now + PHONE_CLOCK_SKEW_MS + 1 }, { ...note, v: 2 }, { ...note, id: 'x' }, { ...note, text: 1 }, { ...note, text: ' \n' }, { v: 1, ts: now, op: 'erase' }, null]) {
       const { status, reply } = await call(payload);
       assert.equal(status, 200); assert.equal((reply as { ok: boolean }).ok, false);
     }
@@ -44,7 +44,7 @@ test('phone link answers only frames sealed with the pairing key', async () => {
   await assert.rejects(post(seal(key, { v: 1, ts: now, op: 'hello' })));
 });
 
-test('phone link answers a bounded number of requests at once', async () => {
+test('phone link answers a bounded number of requests at once', { timeout: 20000 }, async () => {
   const key = randomBytes(32), waiting: (() => void)[] = [];
   const link = await startPhoneLink({ port: 0, key: () => key, handle: () => new Promise(resolve => { waiting.push(() => resolve({ ok: true })); }) });
   const call = async () => {
@@ -65,8 +65,8 @@ test('phone link answers a bounded number of requests at once', async () => {
 
 test('phone link settings and pairing code', () => {
   const key = newPhoneKey(), config = { enabled: true, port: 50000, key, seen: [['0b0e7a52-3c1d-4f6a-9a51-6c8f5e2d1b70', 7]] };
-  assert.ok(validPhoneConfig(config));
-  for (const bad of [null, { ...config, port: 80 }, { ...config, key: key.slice(1) }, { ...config, key: `${key}=` }, { ...config, seen: [['x', 7]] }, { ...config, seen: [[config.seen[0][0], 0]] }, { ...config, enabled: 'yes' }, { ...config, extra: 1 }]) assert.ok(!validPhoneConfig(bad));
+  assert.ok(validPhoneConfig(config) && validPhoneConfig({ ...config, seen: [[config.seen[0][0], 0]] }));
+  for (const bad of [null, { ...config, port: 80 }, { ...config, key: key.slice(1) }, { ...config, key: `${key}=` }, { ...config, seen: [['x', 7]] }, { ...config, seen: [[config.seen[0][0], -1]] }, { ...config, enabled: 'yes' }, { ...config, extra: 1 }]) assert.ok(!validPhoneConfig(bad));
   const uri = new URL(pairingUri(config, ['192.168.1.20', '10.0.0.5'], 'desk'));
   assert.equal(uri.protocol, 'pinote:');
   assert.deepEqual(Object.fromEntries(uri.searchParams), { v: '1', h: '192.168.1.20,10.0.0.5', p: '50000', k: key, n: 'desk' });
