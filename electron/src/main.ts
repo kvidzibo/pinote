@@ -418,7 +418,8 @@ async function boot() {
       // Switching the link off stays possible in recovery: it writes nothing.
       if ((readonly || state.warning) && enabled !== false) throw new Error('Resolve the saved-state warning before changing the phone link.');
       if (exiting || phoneSaving || typeof enabled !== 'boolean' || typeof renew !== 'boolean') throw new Error('Invalid phone link settings');
-      if (!enabled && !phoneOn) return phoneStatus();
+      // A new pairing code is for a link that is on: asked of one that switched itself off, it changes nothing.
+      if (!phoneOn && (!enabled || renew)) return phoneStatus();
       phoneSaving = true;
       try {
         if (enabled && !phoneOn) {
@@ -619,10 +620,9 @@ async function boot() {
     'cancel-close': () => { if (!exiting) closing = false; },
     'finish-close': async () => {
       if (!closing) throw new Error('Close was not requested.');
-      // No note arrives once its turn could no longer be awaited; a close that fails listens again.
-      const server = phoneServer; phoneServer = undefined; await server?.close();
-      try { await phoneAdds; await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {}); }
-      catch (error) { await listenPhone(); throw error; }
+      // No note arrives once its turn could no longer be awaited; after a close that fails, the link stays off.
+      await stopPhone();
+      await phoneAdds; await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {});
       exiting = true; window?.destroy(); app.quit();
     },
   };
