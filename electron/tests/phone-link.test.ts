@@ -71,6 +71,6 @@ test('phone link settings and pairing code', () => {
   assert.equal(uri.protocol, 'pinote:');
   assert.deepEqual(Object.fromEntries(uri.searchParams), { v: '1', h: '192.168.1.20,10.0.0.5', p: '50000', k: key, n: 'desk' });
   const net = (address: string, internal = false, family = 'IPv4') => ({ address, internal, family }) as never;
-  assert.deepEqual(lanAddresses({ lo: [net('127.0.0.1', true)], eth: [net('fe80::1', false, 'IPv6'), net('192.168.1.20')], vpn: [net('100.64.0.2')], docker0: [net('172.17.0.1')], wlan: [net('172.20.3.4')], wan: [net('8.8.8.8')] }), ['192.168.1.20', '172.20.3.4']);
+  assert.deepEqual(lanAddresses({ lo: [net('127.0.0.1', true)], eth: [net('fe80::1', false, 'IPv6'), net('192.168.1.20')], vpn: [net('100.64.0.2')], docker0: [net('172.17.0.1')], 'br-0123456789ab': [net('172.18.0.1')], 'br-lan': [net('172.20.3.4')], wan: [net('8.8.8.8')] }), ['192.168.1.20', '172.20.3.4']);
   assert.deepEqual(lanAddresses({ lo: [net('127.0.0.1', true)], docker0: [net('172.17.0.1')], wlan: [net('169.254.7.9')] }), ['169.254.7.9']);
 });

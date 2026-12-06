@@ -29,7 +29,9 @@ Pinote that accepts network connections.
 - Images are not transferred.
 - A note from the phone is added as if typed in the window. While the window is
   read-only, shows a saved-state warning or is closing, notes are refused and
-  stay on the phone. A note the computer cannot save is explained in the window.
+  stay on the phone. A note that the window refuses or cannot save is explained
+  there; one refused before it reaches the window, such as empty text, is
+  explained only to the phone.
 - The link can always be switched off, also while the window is read-only. If
   that cannot be saved, the port still closes and the tab says the link returns
   when Pinote restarts.
@@ -101,7 +103,7 @@ the computer's clock by more than five minutes is refused.
   What remains must not be empty, must have at most 32768 Unicode code points,
   and must contain no control characters other than tab and newline. The text
   as sent must not exceed 65536 UTF-16 code units. A client
-  should check this itself: the reply to such a note only says that the
+  should check this itself: the reply to such a note may only say that the
   computer could not save it.
 - Sending the same `id` again adds nothing and returns the same `task` with
   `"duplicate":true`. Pinote remembers the last 1000 IDs, so a phone can retry

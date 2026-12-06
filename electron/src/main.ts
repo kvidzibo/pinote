@@ -46,7 +46,7 @@ let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let
 let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Notes from the phone, one at a time, each waiting for the window's answer under its token.
-let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { claimed: boolean; claim(): void; answer(added: PhoneAdded): void }>();
+let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { claimed: boolean; claim(): void; answer(added: PhoneAdded): void; expire(): void }>();
 const unconfirmed = 'This note may already be on the computer. Check there before sending it again.';
 // Each wait for the window, before and after it claims a note, outlasts the backend's own limits.
 const PHONE_ADD_TIMEOUT_MS = 45000;
@@ -288,6 +288,10 @@ async function boot() {
     state.warning = warning; uncertain = true; closing = true;
     void (async () => {
       await tasks;
+      // The lost window answers no note: a claimed one may have been saved, and is remembered as such before quitting.
+      const server = phoneServer; phoneServer = undefined; await server?.close();
+      for (const waiting of [...phoneWaiting.values()]) waiting.expire();
+      await phoneAdds; await phoneWrites.catch(() => {});
       if (!readonly) for (;;) {
         try { await persist(); break; }
         catch {
@@ -351,10 +355,11 @@ async function boot() {
       // no longer claim it; one silent after it leaves the outcome unknown.
       const added = await new Promise<PhoneAdded>(resolve => {
         const waiting = { claimed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined,
-          expire: () => { waiting.timer = setTimeout(() => { phoneWaiting.delete(token); resolve(waiting.claimed ? { error: unconfirmed, uncertain: true } : { error: 'Pinote on the computer did not respond. Try again.', uncertain: false }); }, PHONE_ADD_TIMEOUT_MS); },
-          claim: () => { waiting.claimed = true; clearTimeout(waiting.timer); waiting.expire(); },
+          expire: () => { clearTimeout(waiting.timer); phoneWaiting.delete(token); resolve(waiting.claimed ? { error: unconfirmed, uncertain: true } : { error: 'Pinote on the computer did not respond. Try again.', uncertain: false }); },
+          wait: () => { clearTimeout(waiting.timer); waiting.timer = setTimeout(waiting.expire, PHONE_ADD_TIMEOUT_MS); },
+          claim: () => { waiting.claimed = true; waiting.wait(); },
           answer: (answer: PhoneAdded) => { clearTimeout(waiting.timer); resolve(answer); } };
-        phoneWaiting.set(token, waiting); waiting.expire();
+        phoneWaiting.set(token, waiting); waiting.wait();
         window!.webContents.send('phone-add', token, text, tag);
       });
       if ('error' in added && !added.uncertain) return { ok: false, error: added.error };

@@ -65,9 +65,9 @@ export function parsePhoneRequest(payload: unknown, now: number): PhoneRequest |
   return 'Invalid phone link request.';
 }
 
-/** IPv4 addresses a phone on the same network can reach, in interface order: the private ones, or failing those any other. Container and VM bridges are skipped. */
+/** IPv4 addresses a phone on the same network can reach, in interface order: the private ones, or failing those any other. Container and VM bridges are skipped, Docker's by its `br-<network id>` name. */
 export function lanAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): string[] {
-  const all = Object.entries(interfaces).filter(([name]) => !/^(docker|br-|veth|virbr|lxc|vmnet|vboxnet)/.test(name)).flatMap(([, list]) => list ?? [])
+  const all = Object.entries(interfaces).filter(([name]) => !/^(docker|veth|virbr|lxc|vmnet|vboxnet)|^br-[0-9a-f]{12}$/.test(name)).flatMap(([, list]) => list ?? [])
     .filter(info => info.family === 'IPv4' && !info.internal).map(info => info.address);
   const local = all.filter(address => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address));
   return (local.length ? local : all).slice(0, 4);
