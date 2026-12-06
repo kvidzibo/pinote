@@ -210,5 +210,6 @@ jobs:
           name: macos-screenshots
           path: |
             ${{ runner.temp }}/*.png
+            ${{ runner.temp }}/failure*.txt
             ${{ runner.temp }}/*.api.log
           if-no-files-found: ignore
