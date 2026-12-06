@@ -6,6 +6,7 @@ import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
+import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
@@ -261,5 +262,5 @@ try {
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);
-} catch (error) { console.error(`Failure artifacts: ${root}`); throw error; }
+} catch (error) { await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }
 finally { await closeApp(app); wm?.kill('SIGTERM'); }

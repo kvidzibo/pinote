@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
@@ -61,9 +62,7 @@ try {
   spawnSync('/usr/sbin/screencapture', ['-x', join(artifacts, 'electron-screen.png')]);
   assert.deepEqual(errors, []);
 } catch (error) {
-  const page = await app.firstWindow();
-  console.error('Window text:', await page.evaluate(() => document.body.innerText).catch(String));
-  await page.screenshot({ path: join(artifacts, 'electron-failure.png') }).catch(() => {});
+  await saveFailure(app, artifacts);
   throw error;
 } finally {
   await app.close();

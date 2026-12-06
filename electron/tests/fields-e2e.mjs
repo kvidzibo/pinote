@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { setAutosave } from './autosave.mjs';
@@ -103,6 +104,14 @@ try {
   assert.deepEqual([footer.maxFields,footer.bar,footer.fields.map(field=>[field.name,field.type,field.format])],
     [6,['Links','PRs','Owner'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number>']]]);
   await list.getByRole('button',{name:/^Owner:/}).click();
+  const visible = dialog.getByRole('checkbox',{name:'Visible in Pi',exact:true});
+  assert.equal(await visible.isChecked(),true,'A field in the bar is visible in Pi');
+  await visible.uncheck(); await saveAll();
+  assert.deepEqual((await saved()).footer.bar,['Links','PRs'],'Hiding a field takes it out of the bar');
+  await list.getByRole('button',{name:/^Notes:/}).click();
+  await visible.check(); await saveAll();
+  assert.deepEqual((await saved()).footer.bar,['Links','PRs','Notes'],'Showing a field adds it after the others');
+  await list.getByRole('button',{name:/^Owner:/}).click();
   await resize(420); await capture('fields-420');
   await resize(760);
   // Another program changed the file: a stale save is refused, not merged.
@@ -190,6 +199,7 @@ try {
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
 } catch (error) {
+  await saveFailure(app, root);
   console.error(`Fields e2e failed; artifacts in ${root}`);
   throw error;
 } finally {

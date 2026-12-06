@@ -52,7 +52,14 @@ autosave. CI runs `tests/images-e2e.mjs` and `tests/autosave-e2e.mjs` before par
 `npm run test:e2e` starts those servers itself and runs the three parts and the
 other suites concurrently: `E2E_SCREEN` sets the screen (default `1280x900x24`)
 and `E2E_JOBS` the number of concurrent suites (default one per CPU, at most one
-per suite). Arguments after `--` run only `tests/e2e.mjs` with them. Type/unit
+per suite). Arguments after `--` run only `tests/e2e.mjs` with them. With
+`E2E_LOG_DIR` set to an existing directory, each suite writes its Playwright
+calls there with their times, selectors and outcomes (`<suite>.api.log`): what a
+hung suite waited on and which waits were slow. A failed suite saves each
+window's screenshot, focused element and visible text as `failure.png` and
+`failure.txt` in its temporary directory. CI uploads the call logs and its
+sequence logs for every run as `electron-e2e-logs-<screen>`, and a failed
+suite's directory as `electron-e2e-<screen>`. Type/unit
 checks run in the 800×600 job and packaged-app validation in the 1280×900 job.
 Pass an unpacked app directory to `test:package` for relocation checks; CI tests
 in place because copying its root-owned SUID sandbox helper would lose ownership.
