@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { MAX_PHONE_REQUEST, PHONE_CLOCK_SKEW_MS, lanAddresses, newPhoneKey, pairingUri, seal, startPhoneLink, unseal, validPhoneConfig } from '../src/phone-link.ts';
+import type { PhoneRequest } from '../src/phone-link.ts';
+
+test('phone link answers only frames sealed with the pairing key', async () => {
+  const key = randomBytes(32), now = 1_800_000_000_000, seen: PhoneRequest[] = [];
+  const link = await startPhoneLink({ port: 0, key: () => key, now: () => now, handle: async request => { seen.push(request); return { ok: true, op: request.op }; } });
+  const post = (body: Uint8Array, path = '/v1', method = 'POST') => fetch(`http://127.0.0.1:${link.port}${path}`, { method, ...(method === 'POST' ? { body: body as BodyInit } : {}) });
+  const call = async (payload: unknown, with_ = key) => {
+    const frame = seal(with_, payload), response = await post(frame), bytes = Buffer.from(await response.arrayBuffer());
+    return { status: response.status, bytes, reply: unseal(with_, bytes, frame.subarray(0, 12))?.payload, frame };
+  };
+  try {
+    const note = { v: 1, ts: now, op: 'add', id: '0b0e7a52-3c1d-4f6a-9a51-6c8f5e2d1b70', text: '# From the phone ☘', tag: null };
+    const added = await call(note);
+    assert.deepEqual([added.status, added.reply], [200, { ok: true, op: 'add' }]);
+    assert.deepEqual(seen, [{ op: 'add', id: note.id, text: note.text, tag: null }]);
+    // A reply opens only as the answer to its own request, and never as a request.
+    assert.equal(unseal(key, added.bytes, randomBytes(12)), undefined);
+    assert.equal(unseal(key, added.bytes), undefined);
+    assert.equal((await post(added.bytes)).status, 404);
+
+    // Without the key, or outside the one endpoint, the port says nothing and the handler never runs.
+    const refused = [await call(note, randomBytes(32)), { status: (await post(seal(key, note), '/v2')).status, bytes: Buffer.alloc(0) },
+      { status: (await post(new Uint8Array(), '/v1', 'GET')).status, bytes: Buffer.alloc(0) }, { status: (await post(Buffer.from('{"op":"list"}'))).status, bytes: Buffer.alloc(0) }];
+    const tampered = Buffer.from(seal(key, note)); tampered[20] ^= 1;
+    refused.push({ status: (await post(tampered)).status, bytes: Buffer.alloc(0) });
+    for (const { status, bytes } of refused) assert.deepEqual([status, bytes.length], [404, 0]);
+    await assert.rejects(post(randomBytes(MAX_PHONE_REQUEST + 1)).then(response => { assert.equal(response.status, 404); throw new Error('refused'); }));
+    assert.equal(seen.length, 1);
+
+    // Authenticated but unusable requests are answered, sealed, without reaching the handler.
+    for (const payload of [{ ...note, ts: now - PHONE_CLOCK_SKEW_MS - 1 }, { ...note, ts: now + PHONE_CLOCK_SKEW_MS + 1 }, { ...note, v: 2 }, { ...note, id: 'x' }, { ...note, text: 1 }, { v: 1, ts: now, op: 'erase' }, null]) {
+      const { status, reply } = await call(payload);
+      assert.equal(status, 200); assert.equal((reply as { ok: boolean }).ok, false);
+    }
+    assert.equal(seen.length, 1);
+    assert.deepEqual((await call({ v: 1, ts: now + PHONE_CLOCK_SKEW_MS, op: 'list' })).reply, { ok: true, op: 'list' });
+  } finally { await link.close(); }
+  await assert.rejects(post(seal(key, { v: 1, ts: now, op: 'hello' })));
+});
+
+test('phone link settings and pairing code', () => {
+  const key = newPhoneKey(), config = { enabled: true, port: 50000, key, seen: [['0b0e7a52-3c1d-4f6a-9a51-6c8f5e2d1b70', 7]] };
+  assert.ok(validPhoneConfig(config));
+  for (const bad of [null, { ...config, port: 80 }, { ...config, key: key.slice(1) }, { ...config, key: `${key}=` }, { ...config, seen: [['x', 7]] }, { ...config, seen: [[config.seen[0][0], 0]] }, { ...config, enabled: 'yes' }, { ...config, extra: 1 }]) assert.ok(!validPhoneConfig(bad));
+  const uri = new URL(pairingUri(config, ['192.168.1.20', '10.0.0.5'], 'desk'));
+  assert.equal(uri.protocol, 'pinote:');
+  assert.deepEqual(Object.fromEntries(uri.searchParams), { v: '1', h: '192.168.1.20,10.0.0.5', p: '50000', k: key, n: 'desk' });
+  const net = (address: string, internal = false, family = 'IPv4') => ({ address, internal, family }) as never;
+  assert.deepEqual(lanAddresses({ lo: [net('127.0.0.1', true)], eth: [net('fe80::1', false, 'IPv6'), net('192.168.1.20')], vpn: [net('100.64.0.2')], docker0: [net('172.17.0.1')], wlan: [net('172.20.3.4')], wan: [net('8.8.8.8')] }), ['192.168.1.20', '172.20.3.4']);
+});

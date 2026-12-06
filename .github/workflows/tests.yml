@@ -116,7 +116,7 @@ jobs:
           ( sleep 570; ps -eo pid,ppid,pgid,user,stat,etime,args > "$RUNNER_TEMP/e2e-processes.log" ) < /dev/null > /dev/null 2>&1 & watchdog=$!
           run 101 'node tests/e2e.mjs --part=1' & lifecycle=$!
           run 102 'node tests/images-e2e.mjs && node tests/autosave-e2e.mjs && node tests/e2e.mjs --part=2' & workflows=$!
-          run 103 'node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/e2e.mjs --part=3' & editor=$!
+          run 103 'node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/phone-e2e.mjs && node tests/e2e.mjs --part=3' & editor=$!
           status=0
           wait "$lifecycle" || status=1
           wait "$workflows" || status=1

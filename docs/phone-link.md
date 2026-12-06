@@ -1,0 +1,95 @@
+# Phone link
+
+[Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
+
+The phone link lets one paired phone add tasks to Pinote and read the open task
+list over the local network. It is **off by default**. It is the only part of
+Pinote that accepts network connections.
+
+## Use
+
+1. Open **Settings → Phone** in the Electron window and turn on **Allow a paired
+   phone to connect**. Pinote asks for confirmation before it opens the port.
+2. Scan the QR code with Pinote on the phone. The code holds this computer's
+   local addresses, the port and the pairing key.
+3. **New pairing code** replaces the key and the port. Phones paired before stop
+   working until they scan the new code.
+
+## Limits
+
+- The link works only while the Electron window is open, and only when the phone
+  can reach this computer directly, normally on the same Wi-Fi. A firewall on the
+  computer must allow the port shown under **Address**.
+- A new address, for example after the router assigns another one, needs a new
+  scan.
+- The phone can add tasks and list open tasks and tags. It cannot edit, complete
+  or delete tasks, and it cannot read archived or scheduled ones.
+- Images are not transferred.
+- While Pinote shows a saved-state warning or is read-only, the phone's notes
+  are refused with that reason and stay on the phone.
+
+## Security
+
+- Anyone who sees the QR code can pair. Treat it like a password and create a
+  new code if it was exposed.
+- Every request and reply is encrypted and authenticated with the 256-bit
+  pairing key. Without the key the port answers every request with an empty
+  `404` and reveals nothing.
+- The key is stored unencrypted in `electron/phone.json` beside `notes.db`,
+  readable only by your user, and on the phone.
+- A captured request cannot be read. It can be replayed for at most five
+  minutes, which adds nothing: a note already added is recognised by its ID.
+
+## Protocol
+
+Version 1. A phone client needs only this section.
+
+### Pairing code
+
+The QR code holds a URI:
+
+```
+pinote://pair?v=1&h=192.168.1.20,10.0.0.5&p=51234&k=<key>&n=<computer name>
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `v` | Protocol version, `1` |
+| `h` | Comma-separated IPv4 addresses to try, in order |
+| `p` | TCP port |
+| `k` | Pairing key: 32 random bytes, base64url without padding (43 characters) |
+| `n` | Computer name, for display only |
+
+### Transport
+
+Each request is `POST http://<host>:<port>/v1` with a sealed frame as the body.
+The reply is `200` with a sealed frame. Any other request, an unreadable frame,
+or a body over 256 KiB gets an empty `404` or a closed connection.
+
+A frame is `nonce (12 bytes) | ciphertext | tag (16 bytes)`: AES-256-GCM under
+the pairing key, with a fresh random nonce, over UTF-8 JSON. The additional
+authenticated data is:
+
+- request: the ASCII bytes `pinote-phone/1 request`
+- reply: the ASCII bytes `pinote-phone/1 response` followed by the 12-byte nonce
+  of the request it answers
+
+### Requests
+
+Every request is a JSON object with `v` (`1`), `ts` (the phone's clock in
+milliseconds since the Unix epoch) and `op`. A request whose `ts` differs from
+the computer's clock by more than five minutes is refused.
+
+| `op` | Further members | Successful reply |
+| --- | --- | --- |
+| `hello` | none | `{"ok":true,"name":"<computer name>"}` |
+| `list` | none | `{"ok":true,"tasks":[{"id":7,"text":"…","state":"active","tag":null}],"tags":["Work"]}` |
+| `add` | `id`, `text`, `tag` | `{"ok":true,"task":7,"duplicate":false}` |
+
+- `list` returns the open tasks, `active` or `in_progress`.
+- `add` takes `id`, a lowercase UUID chosen by the phone for this note; `text`,
+  at most 32768 characters; and `tag`, an existing tag name or `null`.
+- Sending the same `id` again adds nothing and returns the same `task` with
+  `"duplicate":true`. Pinote remembers the last 1000 IDs, so a phone can retry
+  until it gets a reply.
+- A failure is `{"ok":false,"error":"<message for the user>"}`.

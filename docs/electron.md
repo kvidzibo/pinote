@@ -89,7 +89,7 @@ restore), draft recovery and **Quit Pinote**.
 
 The cog beside it opens **Settings** in the window, with one tab per section:
 **Tags**, **Templates**, **Actions**, **Editor**, **Fields**, **Watchers**,
-**Kitty**, **Window** and **Data**. It reopens on the tab used last.
+**Kitty**, **Window**, **Phone** and **Data**. It reopens on the tab used last.
 
 - With **Autosave** (Settings → Editor, on by default) a tab saves a change after
   a 650 ms pause, or at once for a checkbox or choice, and shows no Save button.
@@ -318,6 +318,13 @@ configure `allow_remote_control socket-only` and `listen_on unix:mykitty`. New
 windows also listen in `$TMPDIR`; a shared one, such as `/tmp`, is refused.
 Pi tabs get Pinote's `PATH`, because Kitty opened from the Dock lacks `node`.
 
+## Phone link
+
+**Settings → Phone** lets a paired phone on the local network add tasks and read the
+open task list while the window is open. It is off by default and asks for
+confirmation before listening. See [Phone link](phone-link.md) for pairing, limits,
+security and the protocol.
+
 ## Configuration
 
 The Node backend reads `$XDG_CONFIG_HOME/pinote/config.toml` (default
@@ -390,6 +397,7 @@ above, including external Node.js 22.19+. There is no auto-updater or
 public publishing flow.
 
 The renderer uses a custom secure protocol, restrictive CSP, sandboxing, context
-isolation, and a narrow preload API. Packaged fuses disable Node/debug-inspect
+isolation, and a narrow preload API. Only the main process listens on the network,
+and only with the [phone link](phone-link.md) turned on. Packaged fuses disable Node/debug-inspect
 entrypoints. Keep Chromium's sandbox enabled: **never launch with `--no-sandbox`**.
 See the [development guide](development.md#electron-frontend) for CI sandbox setup.

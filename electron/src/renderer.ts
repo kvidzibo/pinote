@@ -5,6 +5,7 @@ import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { defaultTaskActions, initialState, normalizeTaskActions, TASK_ACTION_STATES } from './protocol';
 import type { SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template } from './protocol';
+import type { PhoneStatus } from './phone-link';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import type { FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -80,7 +81,7 @@ const icons = {
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
   close: 'window-close', kitty: 'utilities-terminal', schedule: 'preferences-system-notifications',
-  collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template',
+  collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', refresh: 'view-refresh',
 } as const;
 type Icon = keyof typeof icons;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -378,7 +379,7 @@ type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?: boolean) => void][] = [
   ['tags', 'Tags', manageTags], ['templates', 'Templates', manageTemplates], ['actions', 'Actions', configureTaskActions], ['editor', 'Editor', configureComposer], ['fields', 'Fields', configureFields],
-  ['watchers', 'Watchers', configureWatchers], ['kitty', 'Kitty', configureKitty], ['window', 'Window', configureWindow], ['data', 'Data', configureData],
+  ['watchers', 'Watchers', configureWatchers], ['kitty', 'Kitty', configureKitty], ['window', 'Window', configureWindow], ['phone', 'Phone', configurePhone], ['data', 'Data', configureData],
 ];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
@@ -705,6 +706,44 @@ function configureWindow(modal: Pane): void {
   }, true);
   for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
   controls(modal.panel).append(save); modal.saveWith(save); void load();
+}
+// The link is switched and its pairing code replaced at once, so the tab is never dirty.
+function configurePhone(modal: Pane): void {
+  const toggle = el('input'); toggle.type = 'checkbox';
+  const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', 'Allow a paired phone to connect'));
+  const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
+  const address = el('span', undefined, 'data-path');
+  const issue = el('p', undefined, 'watcher-problem'); issue.setAttribute('role', 'status'); issue.hidden = true;
+  let status: PhoneStatus | undefined, busy = false;
+  const apply = async (enabled: boolean, renew: boolean) => {
+    if (busy || stopped()) return;
+    busy = true; update();
+    try { status = await api.setPhoneLink(enabled, renew); issue.textContent = status.problem ?? ''; }
+    catch (error) { issue.textContent = ipcMessage(error); }
+    finally { busy = false; update(); }
+  };
+  const renew = button('refresh', 'New pairing code', () => apply(true, true));
+  const row = el('div', undefined, 'phone-address'); row.append(el('span', 'Address', 'data-label'), address, renew);
+  const hint = el('p', 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.', 'tag-hint');
+  const update = () => {
+    toggle.checked = !!status?.enabled; toggle.disabled = renew.disabled = !status || busy || readonly;
+    issue.hidden = !issue.textContent;
+    row.hidden = hint.hidden = !status?.enabled;
+    address.textContent = status?.listening ? status.hosts.map(host => `${host}:${status!.port}`).join(', ') || `Port ${status.port}` : 'Not listening';
+    code.hidden = !status?.qr;
+    if (status?.qr) {
+      // A light quiet zone of four modules surrounds the code, as scanners expect.
+      const size = status.qr.length + 8, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('shape-rendering', 'crispEdges');
+      path.setAttribute('fill', '#000');
+      path.setAttribute('d', status.qr.flatMap((line, y) => [...line].map((module, x) => module === '1' ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join(''));
+      svg.append(path); code.replaceChildren(svg);
+    } else code.replaceChildren();
+  };
+  toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
+  modal.panel.append(label, el('p', 'While Pinote is open, a phone on the same network that scanned the pairing code can add tasks and read the open task list. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
+  modal.update = update; update();
+  void api.phoneLink().then(loaded => { status = loaded; issue.textContent = loaded.problem ?? ''; update(); }, error => { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); });
 }
 const formatBytes = (bytes: number) => {
   const units = ['B', 'kB', 'MB', 'GB']; let value = bytes, unit = 0;

@@ -1,11 +1,14 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { homedir, hostname, networkInterfaces } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import qrcode from 'qrcode-generator';
 import { Backend } from './backend.ts';
+import { MAX_PHONE_SEEN, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
+import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
 import { backendCommand } from './backend-command.ts';
@@ -13,7 +16,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, initialState, tagFolderPath } from './protocol.ts';
-import type { DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
+import type { DataFile, DataStats, ImageView, MenuAction, MenuRequest, Mutation, Operation, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -39,6 +42,9 @@ const stopWatchers = () => watchersStop ??= Promise.race([
   new Promise<void>(done => setTimeout(done, 5000)),
 ]).then(() => { watchersStopped = true; });
 let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let tasks = Promise.resolve();
+// Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
+let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
+let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
 let manualSize = false; let changingSize = false; let geometryReady = false; let collapsed = false; let fullSize = { width: 420, height: 360 };
@@ -174,6 +180,14 @@ async function boot() {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.'; }
   }
+  try {
+    const value: unknown = JSON.parse(await readFile(join(dataDir, 'phone.json'), 'utf8'));
+    if (!validPhoneConfig(value)) throw new Error('Invalid phone link settings');
+    phone = value;
+  } catch (error) {
+    // The link stays off; turning it on again writes a new pairing code.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { phoneProblem = 'The saved phone link settings could not be read, so the link is off.'; log('Cannot read phone link settings.'); }
+  }
   await app.whenReady();
   const watcherHost = () => import(pathToFileURL(join(bundles, 'service/watcher-host.mjs')).href);
   let watcherSaving = false;
@@ -306,7 +320,96 @@ async function boot() {
     event.preventDefault();
     if (!closing) { closing = true; activeMenu?.closePopup(window); window?.webContents.send('close-requested'); }
   });
+  // One backend operation in its turn of the `tasks` queue, journaled like every task change.
+  const execute = async (op: Operation, params: unknown) => {
+    // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
+    const journaled = mutating(op) && op !== 'image_prune';
+    if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
+    // Drafts last written to disk keep their images too, sampled after any write in flight.
+    if (op === 'image_prune') {
+      await stateWrites.catch(() => {});
+      const saved = [durableState.draft, ...Object.values(durableState.edits).map(edit => edit.text), ...(durableState.templates ?? []).map(t => t.text)].flatMap(imageHashes);
+      params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
+    }
+    if (journaled) { uncertain = true; await persist(); }
+    const response = await backend.call(op,params);
+    if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
+    if (journaled) {
+      uncertain = !response.ok && response.error.code === 'unknown';
+      if (uncertain) state.warning = warning;
+      await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
+    }
+    return journaled && response.ok && state.warning ? { ...response, warning: state.warning } : response;
+  };
+  const savePhone = () => phoneWrites = phoneWrites.catch(() => {}).then(() => atomic(join(dataDir, 'phone.json'), phone));
+  const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
+    if (exiting) return { ok: false, error: 'Pinote is closing.' };
+    if (request.op === 'hello') return { ok: true, name: hostname() };
+    if (request.op === 'list') {
+      const response = await backend.call('snapshot', { view: 'active' });
+      if (!response.ok) return { ok: false, error: response.error.message };
+      const { notes, tags } = response.result as Snapshot;
+      return { ok: true, tasks: notes.map(({ id, text, state, tag }) => ({ id, text, state, tag })), tags: tags.map(tag => tag.name) };
+    }
+    const params = { text: request.text, tag: request.tag };
+    if (!validParams('add', params)) return { ok: false, error: 'Invalid note.' };
+    // Queued with desktop changes; a note the phone sends again after a lost reply is not added twice.
+    const work = tasks.then(async (): Promise<PhoneReply> => {
+      const known = phone?.seen.find(([id]) => id === request.id);
+      if (known) return { ok: true, task: known[1], duplicate: true };
+      const response = await execute('add', params);
+      if (!response.ok) return { ok: false, error: response.error.message };
+      const task = (response.result as Mutation).id!;
+      if (phone) { phone = { ...phone, seen: [...phone.seen, [request.id, task] as [string, number]].slice(-MAX_PHONE_SEEN) }; await savePhone().catch(() => log('Cannot save phone link state.')); }
+      return { ok: true, task, duplicate: false };
+    });
+    tasks = work.then(() => {}, () => {});
+    return work;
+  };
+  const listenPhone = async () => {
+    if (!phone?.enabled || phoneServer) return;
+    const port = phone.port;
+    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle }); phoneProblem = ''; log('Phone link listening'); }
+    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); }
+  };
+  const phoneStatus = (): PhoneStatus => {
+    const hosts = lanAddresses(networkInterfaces()), problem = phoneProblem || (phone?.enabled && !hosts.length ? 'This computer has no local network address.' : '');
+    if (!phone?.enabled) return { enabled: false, listening: false, hosts, ...(problem ? { problem } : {}) };
+    let qr: string[] | undefined;
+    if (phoneServer && hosts.length) {
+      const code = qrcode(0, 'M'); code.addData(pairingUri(phone, hosts, hostname())); code.make();
+      const size = code.getModuleCount();
+      qr = Array.from({ length: size }, (_, row) => Array.from({ length: size }, (_, column) => code.isDark(row, column) ? '1' : '0').join(''));
+    }
+    return { enabled: true, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
+  };
+  await listenPhone();
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
+    'phone-link': () => phoneStatus(),
+    // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
+    // new port: phones paired before stop working.
+    'set-phone-link': async (_event, enabled: unknown, renew: unknown) => {
+      if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing the phone link.');
+      if (exiting || phoneSaving || typeof enabled !== 'boolean' || typeof renew !== 'boolean') throw new Error('Invalid phone link settings');
+      if (!enabled && !phone) return phoneStatus();
+      phoneSaving = true;
+      try {
+        if (enabled && !phone?.enabled) {
+          const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Allow a paired phone to connect?',
+            detail: 'While Pinote is open, it will accept connections from the local network. Only a phone that scanned the pairing code can add tasks or read the open task list.',
+            buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
+          if (result.response !== 1) return phoneStatus();
+        }
+        const previous = phone, fresh = renew || !previous;
+        phone = { enabled, port: fresh ? 49152 + randomInt(16384) : previous!.port, key: fresh ? newPhoneKey() : previous!.key, seen: previous?.seen ?? [] };
+        try { await savePhone(); }
+        catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
+        if (phoneServer && (!enabled || phoneServer.port !== phone.port)) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
+        phoneProblem = '';
+        await listenPhone();
+        return phoneStatus();
+      } finally { phoneSaving = false; }
+    },
     'open-preview': (_event, request: unknown) => closing ? false : preview.open(request),
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash, window!),
     'update-preview': (_event, token: unknown, data: unknown) => preview.update(token, data),
@@ -352,26 +455,7 @@ async function boot() {
         const { name, folderIfNew } = params as { name: string; folderIfNew: string };
         if (state.tagBaseFolder === undefined || folderIfNew !== tagFolderPath(state.tagBaseFolder, name)) return { protocol:1,ok:false,error:{code:'invalid',message:'The new tag folder no longer matches the base folder. Choose the tag again.'} };
       }
-      // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
-      const journaled = mutating(op) && op !== 'image_prune';
-      const work = tasks.then(async () => {
-        if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
-        // Drafts last written to disk keep their images too, sampled after any write in flight.
-        if (op === 'image_prune') {
-          await stateWrites.catch(() => {});
-          const saved = [durableState.draft, ...Object.values(durableState.edits).map(edit => edit.text), ...(durableState.templates ?? []).map(t => t.text)].flatMap(imageHashes);
-          params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
-        }
-        if (journaled) { uncertain = true; await persist(); }
-        const response = await backend.call(op,params);
-        if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
-        if (journaled) {
-          uncertain = !response.ok && response.error.code === 'unknown';
-          if (uncertain) state.warning = warning;
-          await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
-        }
-        return journaled && response.ok && state.warning ? { ...response, warning: state.warning } : response;
-      });
+      const work = tasks.then(() => execute(op, params));
       tasks = work.then(() => {}, () => {});
       return work;
     },
@@ -476,7 +560,7 @@ async function boot() {
     'cancel-close': () => { if (!exiting) closing = false; },
     'finish-close': async () => {
       if (!closing) throw new Error('Close was not requested.');
-      await tasks; await stateWrites; await saveGeometry();
+      await phoneServer?.close(); await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {});
       exiting = true; window?.destroy(); app.quit();
     },
   };

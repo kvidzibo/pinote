@@ -209,6 +209,7 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 | --- | --- |
 | Notes, history, agent fields, selections, pasted images | `$XDG_DATA_HOME/pinote/notes.db` (default `~/.local/share/pinote/notes.db`) |
 | Electron drafts and UI state; window geometry | `electron/state.json` and `electron/window.json` beside `notes.db` ([details](electron.md#shared-tasks-separate-ui-state-and-recovery)) |
+| Phone link pairing key and port | `electron/phone.json` beside `notes.db` ([details](phone-link.md)) |
 | Logs, warnings, unexpected failures | stdout and `$XDG_STATE_HOME/pinote/app.log` (default `~/.local/state/pinote/app.log`) |
 
 - Logs rotate at 1 MB, keeping three backups. Note text is not routinely logged.
@@ -219,7 +220,8 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 - A pasted image typically adds 50–300 KB. An image that no task text or Electron
   draft uses is deleted, so history may refer to deleted images. The file only
   shrinks after SQLite `VACUUM`.
-- Data stays local: no network calls or telemetry. The database and exports are
+- Data stays local: no telemetry and no network calls. The only network access is the
+  Electron [phone link](phone-link.md), which is off until you turn it on. The database and exports are
   **not encrypted**, and notifications may remain in Dunst's history, so avoid
   secrets in notes.
 - Uninstalling the tool does not delete data.
