@@ -2024,6 +2024,7 @@ function footerProblem(footer: FooterSettings): string | undefined {
     if (field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions)) return `${field.name}: instructions take at most 4096 characters.`;
     if (field.width !== undefined && !whole(field.width, 3, 1000)) return `${field.name}: the footer width must be a whole number from 3 to 1000.`;
   }
+  if (footer.bar && footer.bar.length > 64) return 'At most 64 fields can be visible in Pi.';
   return footer.fields.filter(field => field.saved).length > 64 ? 'At most 64 fields can be saved.' : undefined;
 }
 function configureFields(modal: Pane): void {
@@ -2040,6 +2041,8 @@ function configureFields(modal: Pane): void {
   let edited: string | undefined;
   // The selected field's move buttons follow its place when rows join or leave the list.
   let orderButtons = () => {};
+  // The selected field's bar hint follows the draft: it warns only while nothing is saved.
+  let barHint = () => {};
   // Presets that were never changed stay out of the file.
   const input = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
     ...(source.bar ? { bar: source.bar } : {}),
@@ -2148,13 +2151,23 @@ function configureFields(modal: Pane): void {
     orderButtons = () => { up.disabled = at() <= 0; down.disabled = at() === fields.length - 1; }; orderButtons();
     order.append(up, down,
       el('span', 'Order in the task editor and, without a custom bar, in Pi\'s footer.', 'tag-hint'));
-    editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing it saves it.', 'tag-hint')], typeLabel,
+    // The bar is not part of a definition: choosing it leaves a preset unsaved.
+    const visibleHint = el('p', undefined, 'tag-hint');
+    barHint = () => { visibleHint.textContent = `Shows the value in Pi's bottom bar. Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
+      : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
+    editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')], typeLabel,
       el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. A saved value changes shape the next time it is edited.', 'tag-hint'),
       toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
       instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint'),
       el('p', 'Display', 'tag-editor-label'), display,
       el('p', 'Format placeholders: <value>, <url>, <number>. Used for Pi\'s footer and for list entries in previews.', 'tag-hint'),
-      toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }), order);
+      toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
+      // Without a bar the fields agents maintain are shown: the first choice made here writes that bar down.
+      toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
+        if (!draft) return;
+        const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
+        draft.bar = checked ? [...bar, item.name] : bar; update();
+      }), visibleHint, order);
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
@@ -2183,18 +2196,11 @@ function configureFields(modal: Pane): void {
         button('close', `Hide ${name} from the bar`, () => { bar.splice(index, 1); draw(); }));
       rows.append(row);
     });
-    const hidden = target.fields.map(item => item.name).filter(name => !bar.includes(name));
-    if (hidden.length) {
-      const select = el('select'); select.setAttribute('aria-label', 'Show a field in the bar');
-      for (const name of ['', ...hidden]) { const option = el('option', name || 'Show a field…'); option.value = name; select.append(option); }
-      select.addEventListener('change', () => { if (select.value) { bar.push(select.value); draw(); } });
-      rows.append(select);
-    }
-    editor.append(rows);
+    editor.append(rows, el('p', 'Each field\'s Visible in Pi adds it here.', 'tag-hint'));
   };
   // Without rebuilding controls: typing must keep its focus.
   const update = () => {
-    const problem = draft ? footerProblem(draft) : undefined;
+    const problem = draft ? footerProblem(draft) : undefined; barHint();
     for (const row of list.querySelectorAll<HTMLElement>('[data-field]')) {
       const item = draft?.fields.find(field => field.name === row.dataset.field); if (!item) continue;
       const type = FIELD_TYPES.find(([value]) => value === item.type)![1].toLowerCase();
@@ -2228,7 +2234,7 @@ function configureFields(modal: Pane): void {
     }
   };
   const draw = () => {
-    error = ''; orderButtons = () => {}; drawList(); editor.replaceChildren();
+    error = ''; orderButtons = barHint = () => {}; drawList(); editor.replaceChildren();
     if (draft) {
       const item = draft.fields.find(field => field.name === selected);
       if (layoutSelected) drawLayout(draft); else if (item) drawField(item, draft.fields); else editor.append(el('p', 'Select a field, or add one with +.', 'empty'));
