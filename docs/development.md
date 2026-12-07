@@ -53,7 +53,7 @@ pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 | `backend` | 22.19.0, 24 | Checks, build, unit and package tests |
 | `desktop` | 24 | Real Dunst test |
 | `pi` | 22.19.0, 24 | Type checks, package dry-run, tests in two shards |
-| `electron` | 24 | E2E at 1280×900 and 800×600, in three concurrent parts |
+| `electron` | 24 | E2E at 1280×900 and 800×600, in four concurrent sequences |
 | `macos` | 24 | [Disabled](#macos); pull requests only: backend unit tests and two smoke tests |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
@@ -69,8 +69,9 @@ node --test --experimental-strip-types $(ls tests/*.test.ts test-load.ts | grep 
 
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the workflow checks and `--part=3` editor
-autosave. CI runs `tests/images-e2e.mjs`, `tests/autosave-e2e.mjs` and `tests/custom-actions-e2e.mjs` before part 2 and
-`tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs` before part 3; the flags do not include them. Without
+autosave. CI runs four sequences of about equal length, one per runner CPU: part 1;
+`tests/custom-actions-e2e.mjs` and part 2; `tests/autosave-e2e.mjs` and part 3; and `tests/images-e2e.mjs`,
+`tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs`. The flags do not include the other suites. Without
 `--part`, `tests/e2e.mjs` runs all three parts in one application. Locally,
 `npm run test:e2e` starts those servers itself and runs the three parts and the
 other suites concurrently: `E2E_SCREEN` sets the screen (default `1280x900x24`)
