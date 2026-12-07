@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
-import { setAutosave } from './autosave.mjs';
+import { setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -184,7 +184,7 @@ try {
   await page.locator('#settings-tab-kitty').click();
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-tab-kitty');
   await page.keyboard.press('Control+s');
-  await settings.getByText('Kitty saved.',{exact:true}).waitFor();
+  await settingsSaved(page,'Kitty');
   assert.equal((await load()).kittyStartPrompt, 'Saved from the tab strip');
   // Turning Autosave on saves Fields and Kitty, which share pi-note.json, one after the other.
   await openTab('fields'); await label.fill('Shared label');
@@ -261,7 +261,7 @@ try {
   assert.equal(await status.textContent(), 'Unsaved changes');
   await edit.getByRole('button',{name:'Save changes (Ctrl+S)',exact:true}).click();
   await until(() => links().includes('https://example.test/c'), 'Save adds the typed entry');
-  await until(async () => await status.textContent() === 'All changes saved', 'and shows it saved');
+  await until(async () => await status.textContent() === '', 'and shows nothing once saved');
   await adder.fill('https://example.test/d'); await page.keyboard.press('Control+s');
   await until(() => links().includes('https://example.test/d'), 'Ctrl+S adds the typed entry');
   await adder.fill('https://example.test/e'); await page.keyboard.press('Escape');

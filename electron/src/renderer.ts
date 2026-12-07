@@ -504,9 +504,8 @@ const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?:
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
-  const status = el('span', undefined, 'settings-status'); status.setAttribute('role', 'status');
   const header = page.panel.querySelector('header')!;
-  header.replaceChildren(button('back', 'Back', () => page.close()), header.querySelector('h2')!, status);
+  header.replaceChildren(button('back', 'Back', () => page.close()), header.querySelector('h2')!);
   const strip = el('div', undefined, 'settings-tabs'); strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Settings sections');
   const panes = new Map<SettingsTab, Pane>(), unsaved = new Set<SettingsTab>(), saving = new Set<SettingsTab>();
   // Autosave: each tab's pending save, its Save button's visibility, and stopping them on leaving.
@@ -550,11 +549,10 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     if (tabs[index].tabIndex === 0) tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   function select(id: SettingsTab): void {
-    const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, text, build] = settingsTabs[index];
+    const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , build] = settingsTabs[index];
     let pane = panes.get(chosen); const fresh = !pane;
     if (!pane) {
-      // The revision is handed over at once; the save is announced when its pane has settled.
-      let announce = false, edits = 0, tried = 0, button: HTMLButtonElement | undefined, manual = false, asked = false;
+      let edits = 0, tried = 0, button: HTMLButtonElement | undefined, manual = false, asked = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       // Edits already tried are not retried: a failed save waits for the next edit, unless a save is `asked` by hand.
       const flush = () => {
@@ -586,23 +584,23 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
         },
         saved: (from, to) => {
           if (from !== undefined && to !== undefined) for (const other of panes.values()) if (other !== own) other.rebase?.(from, to);
-          if (saving.has(chosen)) announce = true; else status.textContent = `${text} saved.`;
         },
-        // A save disables its focused button: focus returns to the page once it settles.
+        // A save disables its focused button: focus returns to the page once it settles. A save that worked shows
+        // nothing, and a pane reports its own failure; `data-saving` is for the tests.
         busy: value => {
-          if (value) { if (!saving.has(chosen)) { focused = document.activeElement as HTMLElement | null; tried = edits; } saving.add(chosen); return; }
+          if (value) { if (!saving.has(chosen)) { focused = document.activeElement as HTMLElement | null; tried = edits; } saving.add(chosen); page.panel.dataset.saving = ''; return; }
           if (!saving.delete(chosen)) return;
-          if (announce) { announce = false; status.textContent = `${text} saved.`; }
           // Edits made while saving are saved next, once the tab has settled; leaving waits for every save.
           if (autosave() && timer === undefined && edits !== tried) waiting.add(chosen);
           setTimeout(next);
-          if (layers[layers.length - 1] !== page || page.panel.contains(document.activeElement)) return;
-          (focused?.isConnected && !(focused as HTMLButtonElement).disabled && focused.getClientRects().length ? focused : tabs[index]).focus();
+          if (layers[layers.length - 1] === page && !page.panel.contains(document.activeElement))
+            (focused?.isConnected && !(focused as HTMLButtonElement).disabled && focused.getClientRects().length ? focused : tabs[index]).focus();
+          if (!saving.size) delete page.panel.dataset.saving;
         },
-        dirty: value => { if (value === unsaved.has(chosen)) return; if (value) { unsaved.add(chosen); status.textContent = ''; } else unsaved.delete(chosen); label(index); } };
+        dirty: value => { if (value === unsaved.has(chosen)) return; if (value) unsaved.add(chosen); else unsaved.delete(chosen); label(index); } };
       panes.set(chosen, pane);
     }
-    status.textContent = ''; current = chosen;
+    current = chosen;
     tabs.forEach((b, at) => { b.setAttribute('aria-selected', String(at === index)); b.tabIndex = at === index ? 0 : -1; });
     panels.forEach((panel, at) => { panel.hidden = at !== index; });
     // Builders measure their content, so a pane is shown before it is built.
@@ -1830,8 +1828,7 @@ async function edit(task: Task): Promise<void> {
     warning.textContent = readonly ? 'Saving paused. Copy your text and resolve the recovery notice before retrying.'
       : conflict ? 'Task changed elsewhere. Local changes kept; copy your text, then close and use draft recovery to reconcile with the latest task.'
       : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '';
-    status.textContent = readonly || conflict ? 'Saving paused' : saving || requested ? 'Saving…' : paused ? 'Not saved — retry' : unsaved() ? 'Unsaved changes' : 'All changes saved';
-    status.classList.toggle('saved', !readonly && !conflict && !saving && !requested && !paused && !unsaved());
+    status.textContent = readonly || conflict ? 'Saving paused' : saving || requested ? 'Saving…' : paused ? 'Not saved — retry' : unsaved() ? 'Unsaved changes' : '';
     if (readonly || conflict) clearTimeout(timer);
   }
   // A list entry typed but not added belongs to the request; a refused one stops it. Images pasted before it belong to
@@ -2471,7 +2468,7 @@ function configureFields(modal: Pane): void {
     busy = true; error = ''; update();
     const sent = JSON.stringify(input(draft)), footer = structuredClone(draft), quiet = autosave();
     try {
-      const from = settings.raw, to = await api.saveFieldSettings(input(draft), from); modal.saved(from, to); note = 'Saved.';
+      const from = settings.raw, to = await api.saveFieldSettings(input(draft), from); modal.saved(from, to); note = '';
       // A Save shows the file as written when nothing changed meanwhile. Otherwise, and always after an autosave, the
       // draft and its controls are kept: they hold what was saved, or newer edits. The sent draft is what is saved, even
       // where the file normalises it differently, with the revision of that write: a change made elsewhere since then
@@ -2730,7 +2727,7 @@ function configureWatchers(modal: Pane): void {
   const save = button('save', 'Save watcher settings…', async () => {
     if (!settings || busy || !dirty()) return;
     busy = true; error = ''; update();
-    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = 'Saved.'; await load(); } }
+    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = ''; await load(); } }
     catch (reason) { error = ipcMessage(reason); }
     finally { busy = false; update(); }
   });

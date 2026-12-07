@@ -1,3 +1,5 @@
+// A Settings tab's save has settled and left nothing unsaved; a save that worked shows nothing.
+export const settingsSaved = (page, label) => page.waitForFunction(id => { const tab = document.getElementById(id); return !!tab && !tab.classList.contains('unsaved') && !tab.closest('[data-saving]'); }, `settings-tab-${label.toLowerCase()}`);
 // Sets Settings → Editor → Autosave through the UI. Flows that click Settings Save buttons run with it off.
 export async function setAutosave(page, on) {
   await page.locator('#draft[aria-readonly="false"]').waitFor();
@@ -6,6 +8,6 @@ export async function setAutosave(page, on) {
   await pane.getByRole('checkbox',{name:'Autosave',exact:true}).setChecked(on);
   // Turning it off saves at once; turning it on is a change made without Autosave, saved with Save.
   if (on) await pane.getByRole('button',{name:'Save new task editor settings',exact:true}).click();
-  await settings.getByText('Editor saved.',{exact:true}).waitFor();
+  await settingsSaved(page,'Editor');
   await page.keyboard.press('Escape'); await settings.waitFor({state:'detached'});
 }
