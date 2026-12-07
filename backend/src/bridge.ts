@@ -7,7 +7,7 @@ import { VERSION, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonSt
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel, folder_available } from './model.ts';
-import { start_in_kitty, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT } from './kitty.ts';
+import { start_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT } from './kitty.ts';
 // Requests hold at most one base64 image (4 MiB of bytes).
 export const PROTOCOL = 1, MAX_REQUEST = 6 * 1024 * 1024, MAX_ID = 9007199254740991;
 export class BridgeError extends Error { readonly code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
@@ -15,7 +15,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], edit: ['id', 'revision', 'text'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], edit: ['id', 'revision', 'text'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [] };
 // A bounded recursive-descent decoder retains numeric token types and rejects duplicate
 // keys before JSON.parse could silently erase either distinction.
 export function decode(data: Uint8Array): unknown {
@@ -64,13 +64,17 @@ export function validate(request: any): [string, Record<string, any>] {
   if (typeof op !== 'string' || !Object.hasOwn(fields, op) || !isObject(p)) invalid();
   let allowed = fields[op];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt'].filter(key => Object.hasOwn(p, key))];
+  // `command` makes the tab run a custom action's command instead of Pi; `handoff` says whether it gets the task.
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt'].filter(key => Object.hasOwn(p, key)), ...(Object.hasOwn(p, 'command') ? ['command', 'handoff'] : [])];
+  if (op === 'action_command' && Object.hasOwn(p, 'prompt')) allowed = [...allowed, 'prompt'];
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
   if (!exact(p, allowed)) invalid();
   for (const [key, v] of Object.entries(p)) {
     if (key === 'id') { if (!safe_id(v)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
+    else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
+    else if (key === 'handoff') { if (typeof v !== 'boolean') invalid(); }
     else if (v === null && ['tag', 'folder', 'folderIfNew'].includes(key)) continue;
     // A null field value removes that field; labels and values are validated below.
     else if (key === 'fields') { if (!isObject(v) || Object.keys(v).length > 64 || !Object.values(v).every(value => value === null || wellFormed(value) || Array.isArray(value) && value.length <= 256 && value.every(wellFormed))) invalid(); }
@@ -92,7 +96,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if (Object.hasOwn(p, 'folder')) validate_folder(p.folder);
   if (Object.hasOwn(p, 'folderIfNew')) validate_new_folder(p.folderIfNew);
-  if (op === 'kitty') validate_directory(p.directory);
+  if (op === 'kitty' || op === 'action_command') validate_directory(p.directory);
   if (Object.hasOwn(p, 'tabTitle')) validate_tab_title(p.tabTitle);
   if (Object.hasOwn(p, 'prompt')) validate_start_prompt(p.prompt);
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
@@ -121,6 +125,16 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
     const store = new Store(paths.database, { timeout: 0.1 });
     try { const image = store.image(p.hash); return image ? { found: true, mime: image.mime, data: Buffer.from(image.bytes).toString('base64') } : { found: false }; }
     finally { store.close(); }
+  }
+  // A background custom action: the caller runs the expanded command itself, so nothing is launched or written here.
+  if (op === 'action_command') {
+    const store = new Store(paths.database, { timeout: 0.1 });
+    try {
+      const note = store.get(BigInt(p.id));
+      if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
+      return { changed: false, id: p.id, command: expand_command(p.command, note), directory: validate_directory(p.directory),
+        ...(p.handoff ? { launch: launch_request(note, p.prompt ?? DEFAULT_START_PROMPT) } : {}) };
+    } finally { store.close(); }
   }
   if (op === 'stats') {
     const file = (path: string) => { try { return statSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; } };
@@ -164,7 +178,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         const note = store.get(id!);
         if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
         const title = tab_title(note, p.tabTitle);
-        try { await start_in_kitty(p.directory, note, title, p.prompt ?? DEFAULT_START_PROMPT); }
+        // Expanded before anything starts: a command that cannot run for this task launches nothing.
+        const custom = p.command ? { command: expand_command(p.command, note), handoff: p.handoff } : undefined;
+        try { await start_in_kitty(p.directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, custom); }
         catch (error) {
           // NoteError: nothing was launched. Otherwise a tab or window may exist.
           if (error instanceof NoteError) throw error;

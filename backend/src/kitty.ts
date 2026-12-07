@@ -110,26 +110,53 @@ export function validate_start_prompt(prompt: string): void {
   if (Array.from(prompt).length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/u.test(prompt))
     throw new NoteError('The Kitty start prompt must be at most 4000 characters without control characters (except tabs/newlines).');
 }
+// The first line without a Markdown heading marker.
+const first_line = (note: Note) => note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u)[0].replace(/^ {0,3}#{1,6}[ \t]+/, '');
+// A custom action's command: {id}, {tag}, {title} and {field:Name} expand inside an argument, and the result stays one
+// argument whatever it contains. A list field joins its items with commas. An argument holding an empty value is dropped,
+// together with a flag just before it: an argument other than `--` that starts with `-` and has no placeholder.
+export function expand_command(command: string[], note: Note): string[] {
+  const out: string[] = []; let flag = false;
+  command.forEach((part, index) => {
+    let used = false, empty = false;
+    const value = part.replace(/\{id\}|\{tag\}|\{title\}|\{field:([^{}]+)\}/g, (match, field?: string) => {
+      const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
+      const text = match === '{id}' ? String(note.id) : match === '{tag}' ? note.tag ?? '' : match === '{title}' ? strip(first_line(note)) : Array.isArray(found) ? found.join(',') : found;
+      used = true; if (!text) empty = true;
+      return text;
+    });
+    if (empty && !index) throw new NoteError('The command has no program for this task: its first argument is empty.');
+    if (value.includes('\0')) throw new NoteError('A command argument cannot hold a NUL character.');
+    if (empty) { if (flag) out.pop(); flag = false; return; }
+    out.push(value); flag = !used && index > 0 && value.startsWith('-') && value !== '--';
+  });
+  return out;
+}
+export const launch_request = (note: Note, prompt: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at, prompt });
+// Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
+const HOLD_FAILED = '"$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
 export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
-  const summary = Array.from(note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u)[0].replace(/^ {0,3}#{1,6}[ \t]+/, ''));
+  const summary = Array.from(first_line(note));
   // Repeated placeholders can expand far beyond a useful name; stay well within one process argument.
   return strip(Array.from(template.replace(/\{tag\}|\{id\}|\{title(?::([1-9]\d{0,3}))?\}/g, (match, limit?: string) =>
     match === '{tag}' ? (note.tag ? `[${note.tag}] ` : '') : match === '{id}' ? String(note.id) : summary.slice(0, limit ? Number(limit) : undefined).join(''))).slice(0, 1024).join(''));
 }
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string): Promise<void> {
+// `custom` runs an expanded custom action command instead of Pi; the task is handed over only when it asks.
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, custom?: { command: string[]; handoff: boolean }): Promise<void> {
   const folder = validate_directory(directory);
-  const kitty = locate('kitty'), pi = locate('pi');
-  if (!kitty || !pi) {
-    const missing = [kitty ? '' : 'kitty', pi ? '' : 'pi'].filter(Boolean).join(' and ');
+  const kitty = locate('kitty'), pi = custom ? undefined : locate('pi');
+  if (!kitty || !custom && !pi) {
+    const missing = [kitty ? '' : 'kitty', pi || custom ? '' : 'pi'].filter(Boolean).join(' and ');
     throw new NoteError(`Start in Kitty cannot find ${missing} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
   }
-  const launch = jsonStringify({ task_id: note.id, updated_at: note.updated_at, prompt });
+  const launch = launch_request(note, prompt), handoff = !custom || custom.handoff;
+  const run = custom ? ['/bin/sh', '-c', HOLD_FAILED, 'sh', ...custom.command] : [pi!];
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
   if (target) {
     try {
-      const window = await remote(kitty, target, 'launch', '--type=tab', `--cwd=${folder}`, `--env=PINOTE_LAUNCH_TASK=${launch}`, ...env, pi);
+      const window = await remote(kitty, target, 'launch', '--type=tab', `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run);
       await remote(kitty, target, 'set-tab-title', `--match=window_id:${window}`, '--', title);
       await remote(kitty, target, 'focus-window', `--match=id:${window}`); return;
     } catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
@@ -141,7 +168,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     if (!directory) throw new NoteError('Start in Kitty on macOS needs TMPDIR to be a private directory owned by you.');
     socket = join(directory, 'mykitty-');
   }
-  const child = spawn(kitty, ['--session=none', `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, '/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`, pi], { stdio: 'ignore', detached: true });
+  const child = spawn(kitty, ['--session=none', `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true });
   let failed: NodeJS.ErrnoException | undefined; child.on('error', error => { failed = error; }); child.unref();
   target = `unix:${socket}${child.pid}`;
   const deadline = performance.now() + 5000; let last = '';

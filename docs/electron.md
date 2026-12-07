@@ -244,7 +244,8 @@ the same button in the task editor exports the text as edited, saved or not.
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar: **Start/Reset**, **Complete**, archive,
-  **Start in Kitty…**, **Copy**, **Export**, **Edit**, **Reminder**, and **Tag**. Navigate
+  **Start in Kitty…**, **Copy**, **Export**, **Edit**, **Reminder**, **Tag** and your
+  [custom actions](#custom-actions). Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with **Close**, **Escape**, **Tab** or a click outside.
 - Right-click a row action (other than Preview): on an unstarted task it marks
@@ -256,7 +257,7 @@ the same button in the task editor exports the text as edited, saved or not.
   **In progress** and **Marked for deletion** tasks. Drag elements or use
   **↑/↓**; top-to-bottom order becomes left-to-right, shown in a live preview.
   **Tag** and **Task text** are required but movable; other elements can be
-  removed. Custom actions are not supported.
+  removed.
 - **Add actions / configure menu** adds row buttons and separately sets the
   action menu's order and **In menu** visibility. On narrow rows, text shortens
   first, then excess buttons move under **Actions**.
@@ -266,6 +267,65 @@ the same button in the task editor exports the text as edited, saved or not.
 - **Set reminder…** opens a local date-time picker. Skipped or repeated
   daylight-saving times are rejected; choose another time or use `note schedule`
   with an explicit offset. See [scheduled reminders](usage.md#scheduled-reminders).
+
+### Custom actions
+
+A custom action runs your own command for a task. It appears in the task row
+and the action menu like the built-in actions, per task state, in the order
+you set.
+
+- **Settings → Actions → Add actions / configure menu → New custom action…**
+  adds one; the pencil beside a custom action edits or deletes it. Up to 32
+  can be saved. A deleted action leaves every row and menu.
+- **Name** is the tooltip and accessible name. **Icon** is one of 48 shipped
+  [Lucide](https://lucide.dev) icons, found by search, or your own SVG or PNG
+  file of at most 256 KiB, which is copied into `electron/action-icons` beside
+  the database. A PNG keeps its own colours.
+- **Command** is an argument list, one argument per line, at most 64. The
+  first is the program. It runs without a shell, so quotes, `$` and `;` are
+  plain text; run `sh` with `-c` yourself when you want one.
+- The command runs in the task folder: the folder of the task's tag. When the
+  tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
+- **Run in**:
+  - **Kitty tab** opens a tab like **Start in Kitty…**, with the same tab
+    name. A command that fails keeps its tab open until you press **Enter**.
+  - **Background** runs unseen. Its button shows a spinner until the command
+    ends. A command that cannot start or exits with a non-zero status shows a
+    notice with the status and the end of its error output (of its standard
+    output when there is none). Closing Pinote does not stop a running
+    command; its result is then not shown.
+- **Start the task first** marks an unstarted task in progress before the
+  command runs, as **Start in Kitty…** does.
+- **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
+  environment variable, for commands that start Pi: Pi then selects the task
+  and drafts the Kitty start prompt.
+
+Placeholders expand inside an argument, which always stays one argument,
+whatever the value holds:
+
+| Placeholder | Value |
+| --- | --- |
+| `{id}` | Task number |
+| `{tag}` | Tag name; empty for an untagged task |
+| `{title}` | First line of the task, without a Markdown heading marker |
+| `{field:Name}` | The task's value for the field `Name`, of any type; a list joins its entries with commas; a choice gives its saved value |
+
+- An argument holding an empty value is dropped. The argument before it is
+  dropped too when it is a flag: it starts with `-`, has no placeholder and is
+  not `--`. So `--ticket` and `{field:Ticket}` both go for a task without a
+  ticket, and so does `--ticket={field:Ticket}`. A flag that takes no value,
+  placed just before an optional argument, is dropped the same way: put it
+  elsewhere.
+- A field the task does not have, or a name no field has, is empty. The editor
+  warns about names that match no field.
+- The first argument must not come out empty; other text in braces is left as
+  written.
+
+Custom actions are trusted commands that run with your permissions. Saving a
+new action, or one whose command, run mode or handoff changed, asks for
+confirmation in a native dialog that shows the command. Editing settings never
+runs an action. Custom actions are saved in Electron's `state.json` and affect
+Electron only.
 
 ### Tags and filters
 

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultTaskActions, initialState, normalizeTaskActions, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
-import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
+import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
 test('privileged boundary rejects malformed commands, unsafe links and corrupt draft state', () => {
   assert.ok(validParams('edit', { id: 1, revision: 'rev', text: 'literal <script>☘</script>' }));
@@ -303,4 +303,24 @@ test('templates are an optional list of unique single-line names with bounded te
     [{ ...bug, text: '' }], [{ ...bug, text: ' \n' }], [{ ...bug, text: 'x'.repeat(32769) }], [bug, { ...bug, name: 'BUG REPORT' }], [{ ...bug, name: 'STRASSE' }, { ...bug, name: 'STRAẞE' }],
     Array.from({ length: 101 }, (_, i) => ({ name: `T${i}`, text: '#' }))]) assert.ok(!validState({ ...initialState(), templates }), JSON.stringify(templates).slice(0, 80));
   assert.ok(validState({ ...initialState(), settingsTab: 'templates' }));
+});
+test('custom actions are validated, placed like built-in actions and dropped from placements once deleted', () => {
+  const action = { id: 'a1', name: 'Run tests', icon: 'flask-conical', command: ['npm', 'test', '--', '{field:Ticket}'], mode: 'background' as const, start: false, handoff: false };
+  const file = { ...action, id: 'b2', icon: `${'a'.repeat(64)}.png`, mode: 'kitty' as const };
+  assert.ok(validCustomActions([action, file]));
+  for (const bad of [{ id: 'A1' }, { name: ' ' }, { name: 'a\nb' }, { icon: 'unknown' }, { icon: '../x.svg' }, { command: [] }, { command: ['a', ''] }, { command: ['a\nb'] }, { command: Array(65).fill('a') },
+    { mode: 'shell' }, { start: 1 }, { extra: true }]) assert.equal(validCustomActions([{ ...action, ...bad }]), false, JSON.stringify(bad));
+  assert.equal(validCustomActions([action, action]), false);
+  const placed = normalizeTaskActions(undefined, [action]);
+  assert.equal(placed.active.order.at(-1), 'custom:a1'); assert.equal(placed.marked.order.at(-1), 'custom:a1');
+  placed.active.row.push('custom:a1'); placed.in_progress.hidden.push('custom:a1');
+  assert.ok(validState({ ...initialState(), customActions: [action], taskActions: placed }));
+  // An order saved before the action existed is still valid; an unknown action is not.
+  assert.ok(validState({ ...initialState(), customActions: [action], taskActions: defaultTaskActions() }));
+  assert.equal(validState({ ...initialState(), taskActions: placed }), false);
+  assert.deepEqual(normalizeTaskActions(placed, []), defaultTaskActions());
+  // Only the main process may send a command to the backend; both operations are well-formed there.
+  assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));
+  assert.equal(validParams('action_command', { id: 1, revision: 'r', directory: '/x', command: [], handoff: true }), false);
+  assert.equal(mutating('action_command'), false);
 });

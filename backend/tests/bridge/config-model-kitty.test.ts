@@ -110,6 +110,30 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   assert.equal(tools.calls().slice(4).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
+test('custom action commands expand to literal arguments, drop empty ones with their flag and run in the tab or come back', async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const id = await model.add('# Fix; $(touch bad)\nbody', { tag: 'work' });
+  const note = store(s => s.update_agent(id, { PR: 'a b', Labels: ['x', 'y'] }, [], { expected_updated_at: s.get(id).updated_at }));
+  const command = ['run', '--pr', '{field:PR}', '--labels={field:Labels}', '--branch', '{field:Branch}', '-v', '--', '{tag}/{id}', '{title}', '--x={field:Branch}', '{unknown}'];
+  const params = { id: Number(id), revision: note.updated_at, directory: root, command, handoff: false };
+  const expanded = ['run', '--pr', 'a b', '--labels=x,y', '-v', '--', `work/${id}`, 'Fix; $(touch bad)', '{unknown}'];
+  const background = await respond({ protocol: 1, operation: 'action_command', params }, paths);
+  assert.deepEqual(background, { protocol: 1, ok: true, result: { changed: false, id: Number(id), command: expanded, directory: root } });
+  assert.equal(existsSync(tools.log), false);
+  const handed = await respond({ protocol: 1, operation: 'action_command', params: { ...params, handoff: true, prompt: 'go' } }, paths);
+  assert.deepEqual(JSON.parse(handed.result.launch), { task_id: Number(id), updated_at: note.updated_at, prompt: 'go' });
+  assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true);
+  const launch = tools.calls()[1];
+  assert.equal(launch.some((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')), false);
+  const shell = launch.indexOf('/bin/sh');
+  assert.deepEqual([launch[shell + 1], launch[shell + 3], ...launch.slice(shell + 4)], ['-c', 'sh', ...expanded]);
+  // Nothing starts when the program itself is empty for the task, or the request is malformed.
+  const before = tools.calls().length;
+  assert.match((await respond({ protocol: 1, operation: 'kitty', params: { ...params, command: ['{field:Branch}', 'x'] } }, paths)).error.message, /no program/);
+  for (const bad of [{ command: [] }, { command: [''] }, { command: ['a\0'] }, { command: Array(65).fill('a') }, { handoff: 'yes' }])
+    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, ...bad } }, paths)).error.code, 'invalid');
+  assert.equal(tools.calls().length, before);
+});
 // macOS file systems reject non-UTF-8 names.
 test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD sibling', { skip: process.platform === 'darwin' }, async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';

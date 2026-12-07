@@ -1,0 +1,154 @@
+// Custom actions in the running desktop: defined in Settings, confirmed natively, run in the background and in a Kitty tab.
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { saveFailure } from './diagnostics.mjs';
+import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
+import { bridgeCaller } from './bridge-call.mjs';
+import { selectTaskAction } from './task-actions.mjs';
+
+assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
+assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+const root = await mkdtemp(join(tmpdir(), 'pinote-actions-e2e-'));
+const bin = join(root,'bin'), project = join(root,'project'), kittyLog = join(root,'kitty.log');
+const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
+  HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
+  XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory',
+  PATH: `${bin}:${process.env.PATH}`, KITTY_LISTEN_ON:'unix:@pinote-e2e', TEST_KITTY_LOG: kittyLog };
+for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK']) delete env[name];
+for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
+await mkdir(bin); await mkdir(project);
+// Kitty only records what it was asked to do.
+await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');\n`);
+await chmod(join(bin,'kitty'),0o700);
+const iconFile = join(root,'own.svg');
+await writeFile(iconFile,'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#f38ba8"/></svg>');
+// A narrow fixed size, like the window in use: the saved geometry disables the content-height fit.
+await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
+await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:640}));
+const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
+const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
+await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'}] } }));
+const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
+const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
+const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
+call('create_tag',{name:'work',folder:project});
+let task = note('agent','add','--text=Run me','--tag=work');
+task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1' }));
+const current = () => note('agent','get',String(task.id));
+
+let app, passed = false; const errors = [];
+try {
+  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  const page = await app.firstWindow();
+  page.on('pageerror',e=>errors.push(String(e)));
+  await page.locator('#draft[aria-readonly="false"]').waitFor();
+  // The task has a tag: the first window shows untagged tasks only.
+  await page.getByRole('button',{name:'Show all tasks',exact:true}).click();
+  // The native dialogs are supplied directly.
+  await app.evaluate(({dialog},file)=>{
+    globalThis.__confirmations=[];
+    dialog.showMessageBox=async(_window,options)=>{globalThis.__confirmations.push(options.detail); return {response:1,checkboxChecked:false};};
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
+  },iconFile);
+  const confirmations = () => app.evaluate(()=>globalThis.__confirmations);
+  const shot = name => page.screenshot({path:join(root,`${name}.png`)});
+
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
+  const pane = page.locator('#settings-pane-actions');
+  await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();
+  const picker = page.getByRole('dialog',{name:'Available actions',exact:true});
+  await picker.getByRole('button',{name:'New custom action…',exact:true}).click();
+  const editor = page.getByRole('dialog',{name:'New custom action',exact:true});
+  await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Fail loudly');
+  await editor.getByRole('button',{name:'Choose icon…',exact:true}).click();
+  const icons = page.getByRole('dialog',{name:'Icon',exact:true});
+  assert.equal(await icons.locator('.icon-grid button').count(),48);
+  await shot('icon-picker');
+  await icons.getByRole('searchbox',{name:'Search icons',exact:true}).fill('flask');
+  assert.equal(await icons.locator('.icon-grid button:visible').count(),1);
+  await icons.getByRole('button',{name:'flask conical',exact:true}).click();
+  // One argument per line: the script, then what it gets as $1 and $2. Nothing is parsed by a shell on the way.
+  const script = 'echo "$1|$2" >> out.txt; echo boom >&2; exit 3';
+  await editor.getByRole('textbox',{name:/^Command/}).fill(['/bin/sh','-c',script,'sh','{field:Ticket}','--missing','{field:Nope}','{title}; $(touch bad)'].join('\n'));
+  assert.equal(await editor.getByRole('status').textContent(),'No field named “Nope”: it expands to empty.');
+  await editor.getByRole('radio',{name:'Background',exact:true}).click();
+  await shot('action-editor');
+  // Editing runs nothing; saving asks first, naming the command.
+  await editor.getByRole('button',{name:'Save custom action',exact:true}).click();
+  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
+  assert.equal((await confirmations()).length,1); assert.match((await confirmations())[0],/Fail loudly \(background\):\n\/bin\/sh -c /);
+  await picker.getByRole('button',{name:'Add Fail loudly to row',exact:true}).click();
+  await shot('available-actions');
+  const [action] = (await saved()).customActions; const id = `custom:${action.id}`;
+  assert.deepEqual({ ...action, id:'' },{ id:'', name:'Fail loudly', icon:'flask-conical', command:['/bin/sh','-c',script,'sh','{field:Ticket}','--missing','{field:Nope}','{title}; $(touch bad)'], mode:'background', start:false, handoff:false });
+  await until(async()=>(await saved()).taskActions?.active.row.includes(id),'The row placement is saved');
+  assert.ok((await saved()).taskActions.in_progress.order.includes(id),'A new action joins every menu');
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
+
+  // Background: the failure is shown with its exit status and error output; the task is not started.
+  const row = page.locator(`[data-id="${task.id}"]`), rowButton = row.getByRole('button',{name:new RegExp(`^Task ${task.id}: Fail loudly`)});
+  assert.match(await rowButton.locator('img').getAttribute('src'),/icons\/lucide-flask-conical\.svg$/);
+  await rowButton.click();
+  await page.locator('#notice').getByText(`Fail loudly failed on task ${task.id}: exit status 3\nboom`).waitFor();
+  await shot('task-row-failure');
+  assert.equal(await readFile(join(project,'out.txt'),'utf8'),'T-1|Run me; $(touch bad)\n');
+  assert.equal(current().state,'active');
+  await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+
+  // A page cannot run a command of its own, or change a saved one without the confirmation.
+  const direct = await page.evaluate(({id,revision,directory})=>window.pinote.kitty({id,revision,directory,command:['touch','direct'],handoff:false}),{id:task.id,revision:current().updated_at,directory:project});
+  assert.equal(direct.ok,false);
+  await page.evaluate(async()=>{ const state = await window.pinote.loadState(); state.customActions[0].command=['touch','direct']; await window.pinote.saveState(state); });
+  assert.equal((await saved()).customActions[0].command[0],'/bin/sh');
+
+  // Kitty tab with the task started first and handed over, and an icon from a file.
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();
+  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  const editing = page.getByRole('dialog',{name:'Edit Fail loudly',exact:true});
+  await editing.getByRole('button',{name:'Choose icon…',exact:true}).click();
+  await icons.getByRole('button',{name:'Use an SVG or PNG file…',exact:true}).click();
+  await editing.getByText('Your own image',{exact:true}).waitFor();
+  await editing.getByRole('radio',{name:'Kitty tab',exact:true}).click();
+  await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
+  await editing.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/}).check();
+  await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
+  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
+  assert.equal((await confirmations()).length,2);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
+  await until(()=>rowButton.locator('img').evaluate(image=>/action-icons\/[0-9a-f]{64}\.svg$/.test(image.src) && image.naturalWidth>0),'The icon file is shown');
+  await selectTaskAction(page,task.id,'Fail loudly');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab');
+  const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.ok(launch.includes(`--cwd=${project}`));
+  assert.equal(JSON.parse(launch.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,task.id);
+  assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),['/bin/sh','-c',script,'sh','T-1','Run me; $(touch bad)']);
+  await until(async()=>current().state==='in_progress','The task is started first');
+
+  // Deleting an action removes its placements.
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();
+  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  await editing.getByRole('button',{name:'Delete Fail loudly…',exact:true}).click();
+  await page.getByRole('dialog',{name:'Delete custom action',exact:true}).getByRole('button',{name:'Delete',exact:true}).click();
+  await until(async()=>!(await saved()).customActions,'The action is deleted');
+  assert.equal(JSON.stringify(await saved()).includes('custom:'),false);
+  assert.equal((await confirmations()).length,2,'Deleting needs no confirmation of a command');
+  await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
+  assert.equal(await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).count(),0);
+  assert.deepEqual(errors,[]);
+  console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
+} catch (error) {
+  await saveFailure(app, root);
+  console.error(`Custom actions e2e failed; artifacts in ${root}`);
+  throw error;
+} finally {
+  const closed = await closeApp(app);
+  // A failure keeps its artifacts for inspection and CI upload.
+  if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
+}

@@ -3,8 +3,8 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { defaultTaskActions, initialState, normalizeTaskActions, TASK_ACTION_STATES } from './protocol';
-import type { PhoneAdded, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template } from './protocol';
+import { commandFields, commandLines, CUSTOM_ACTION_ICONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, initialState, normalizeTaskActions, TASK_ACTION_STATES } from './protocol';
+import type { BuiltinTaskActionId, CustomAction, Mutation, PhoneAdded, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -129,9 +129,12 @@ function recoveryWarning(text: string, preserveDrafts = false): void {
   readonly = true; state.warning = text; composerEditor.readOnly = true; updateEditors(); report(text); renderTasks(); renderToolbar();
   if (preserveDrafts) void track(persist(true)).catch(() => undefined);
 }
-function button(icon: Icon, label: string, action: (event: MouseEvent) => unknown, disabled = false): HTMLButtonElement {
+/** An application icon, or a custom action's own. */
+type IconSource = Icon | { src: string };
+const iconUrl = (icon: IconSource) => typeof icon === 'string' ? `icons/${icons[icon]}-symbolic.svg` : icon.src;
+function button(icon: IconSource, label: string, action: (event: MouseEvent) => unknown, disabled = false): HTMLButtonElement {
   const b = el('button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
-  const image = el('img'); image.src = `icons/${icons[icon]}-symbolic.svg`; image.alt = ''; image.setAttribute('aria-hidden', 'true');
+  const image = el('img'); image.src = iconUrl(icon); image.alt = ''; image.setAttribute('aria-hidden', 'true');
   b.append(image); b.disabled = disabled;
   b.addEventListener('click', event => {
     if (stopped()) return;
@@ -213,8 +216,10 @@ async function pruneImages(): Promise<void> {
 }
 // `gate.submit`, asked last before a write is dispatched, can still withhold it: nothing awaits between its yes and the
 // dispatch. `gate.unknown` is set when this write, not another, ended with an unknown outcome.
-async function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, gate?: { submit(): Promise<boolean>; unknown?: boolean }): Promise<Operations[K]['result'] | null> {
-  const write = name !== 'snapshot' && name !== 'completions';
+function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, gate?: { submit(): Promise<boolean>; unknown?: boolean }): Promise<Operations[K]['result'] | null> {
+  return submit(name !== 'snapshot' && name !== 'completions', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, gate);
+}
+async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, gate?: { submit(): Promise<boolean>; unknown?: boolean }): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
   // Flush the submitted text before dispatch; debounce alone cannot protect fast failures.
   if (write) {
@@ -224,8 +229,7 @@ async function call<K extends RendererOperation>(name: K, params: Operations[K][
     if (gate && !await gate.submit()) return null;
   }
   try {
-    const fn = api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>;
-    const result = await track(fn(params));
+    const result = await track(send());
     if (!result.ok) {
       report(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
       if (result.error.code === 'unknown') { if (gate) gate.unknown = true; recoveryWarning(result.error.message, true); }
@@ -926,7 +930,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
         : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const b = button(id === 'preview' && unread(task) ? 'unread' : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
-      b.classList.add('row-action');
+      b.classList.add('row-action'); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
       if (id !== 'preview') {
         b.classList.add('checkbox');
         if (!mark) b.classList.add(isProgress(task) ? 'in-progress-check' : 'empty-check');
@@ -983,7 +987,7 @@ window.addEventListener('resize', fitTaskRows);
 function makeRow(task: Task): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
-  row.append(taskContent(task, normalizeTaskActions(state.taskActions)[taskActionState(task)]));
+  row.append(taskContent(task, actionSettings()[taskActionState(task)]));
   return row;
 }
 function renderTasks(): void {
@@ -992,7 +996,7 @@ function renderTasks(): void {
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
-    const key = task && JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, state.taskActions]);
+    const key = task && JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, state.taskActions, state.customActions, running(task)]);
     if (!task || rowKeys.get(task.id) !== key || exiting.has(task.id)) {
       if (rowNodes.get(opened.task.id)?.contains(document.activeElement)) restoreActionFocus = opened.task.id;
       closeTaskActions(false);
@@ -1010,7 +1014,7 @@ function renderTasks(): void {
   for (const task of active.notes) {
     if (!visible(task)) continue;
     wanted.add(task.id);
-    const key = JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, state.taskActions]);
+    const key = JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, state.taskActions, state.customActions, running(task)]);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
@@ -1088,11 +1092,13 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   taskActions = { task, source };
   const bar = el('div', undefined, 'task-actions');
   bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
-  const settings = normalizeTaskActions(state.taskActions)[taskActionState(task)];
+  const settings = actionSettings()[taskActionState(task)];
   for (const id of settings.order) {
     if (settings.hidden.includes(id) && !row.querySelector<HTMLElement>(`.row-action[data-row-element="${id}"]`)?.hidden) continue;
     const action = taskAction(task, id);
-    bar.append(button(action.icon, action.label, event => runTaskAction(task, action.id, event), actionBlocked(task, action.id)));
+    const b = button(action.icon, action.label, event => runTaskAction(task, action.id, event), actionBlocked(task, action.id));
+    if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
+    bar.append(b);
   }
   bar.append(button('close', 'Close task actions', () => closeTaskActions()));
   const enabled = Array.from(bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
@@ -1109,7 +1115,12 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   row.append(bar); renderSelected(); enabled[0].focus({ preventScroll: true });
 }
 type TaskAction = TaskActionId | 'reset';
-const actionChoices: Record<TaskActionId, { icon: Icon; label: string }> = {
+// Background custom actions still running, as "custom:<action>:<task id>": their buttons wait for the command to end.
+const runningActions = new Set<string>();
+const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
+const actionSettings = () => normalizeTaskActions(state.taskActions, state.customActions);
+const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id);
+const actionChoices: Record<BuiltinTaskActionId, { icon: Icon; label: string }> = {
   kitty: { icon: 'kitty', label: 'Start in Kitty…' }, copy: { icon: 'copy', label: 'Copy note' }, export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
@@ -1120,21 +1131,22 @@ function taskActionState(task: Task): TaskActionState {
   return marked.has(task.id) ? 'marked' : isProgress(task) ? 'in_progress' : 'active';
 }
 const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', in_progress: 'In progress', marked: 'Marked for deletion' };
-function actionChoice(id: TaskActionId, state: TaskActionState): { icon: Icon; label: string } {
-  if (id === 'start' && state === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
-  return actionChoices[id];
+function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
+  if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
+  const custom = customAction(id);
+  return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as BuiltinTaskActionId];
 }
-function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: Icon; label: string } {
+function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
-  return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id));
+  return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
 }
 function configureTaskActions(modal: Pane): void {
   modal.panel.classList.add('action-settings');
-  const draft = normalizeTaskActions(state.taskActions);
+  const draft = actionSettings();
   // Hidden actions are a set: their order carries no meaning.
-  const key = (settings: typeof state.taskActions) => { const all = normalizeTaskActions(settings); return JSON.stringify(TASK_ACTION_STATES.map(state => [all[state].order, [...all[state].hidden].sort(), all[state].row])); };
+  const key = (settings: typeof state.taskActions) => { const all = normalizeTaskActions(settings, state.customActions); return JSON.stringify(TASK_ACTION_STATES.map(state => [all[state].order, [...all[state].hidden].sort(), all[state].row])); };
   // Any change to the draft is an edit, however it was made.
   let edited = key(draft);
   const mark = () => { const now = key(draft); modal.dirty(now !== key(state.taskActions)); if (now !== edited) { edited = now; modal.edited(); } };
@@ -1165,11 +1177,11 @@ function configureTaskActions(modal: Pane): void {
     el('p', 'Row order · top to bottom = left to right', 'settings-heading'), list);
   modal.panel.append(tabs, panel);
   const status = el('span', undefined, 'sr-only'); status.setAttribute('aria-live', 'polite'); modal.panel.append(status);
-  const choice = (id: TaskRowElementId): { icon: Icon; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
+  const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
     : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' } : actionChoice(id, selected);
   const name = (id: TaskRowElementId) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
-    image.src = `icons/${icons[choice(id).icon]}-symbolic.svg`; image.alt = '';
+    image.src = iconUrl(choice(id).icon); image.alt = '';
     label.append(image, el('span', choice(id).label)); return label;
   };
   // Row order and menu order use the same keyboard and pointer interaction.
@@ -1223,6 +1235,8 @@ function configureTaskActions(modal: Pane): void {
   }
   function availableActions(): void {
     const picker = layer('Available actions'); picker.panel.classList.add('action-settings');
+    // A saved custom action changes the lists here and in the page below: both are drawn again.
+    const customSaved = () => { picker.close(); Object.assign(draft, normalizeTaskActions(draft, state.customActions)); draw(); availableActions(); };
     picker.panel.append(el('p', 'Add existing actions to the row. Drag to reorder the menu; menu visibility is independent.', 'settings-hint'));
     const heading = el('div', undefined, 'action-setting headings');
     heading.append(el('span'), el('span', 'Action'), el('span', 'In menu'), el('span', 'Row'));
@@ -1242,11 +1256,16 @@ function configureTaskActions(modal: Pane): void {
         shown.disabled = readonly || saving;
         shown.addEventListener('change', () => { preferences.hidden = shown.checked ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; mark(); });
         const added = preferences.row.includes(id);
+        const custom = customAction(id);
+        if (custom) { const editing = button('edit', `Edit ${custom.name}…`, () => editCustomAction(custom, customSaved)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
         row.append(shown, button(added ? 'done' : 'add', added ? `${choice(id).label} already in row` : `Add ${choice(id).label} to row`, () => add(id), readonly || saving || added));
       });
       focusHandle(items, focus);
     };
     redraw();
+    const create = el('div', undefined, 'controls action-create');
+    create.append(button('add', 'New custom action…', () => editCustomAction(undefined, customSaved), readonly || saving), el('span', 'New custom action: your own command, run in a Kitty tab or in the background.', 'settings-hint'));
+    picker.panel.append(create);
   }
   function draw(focus?: TaskRowElementId): void {
     const top = modal.panel.scrollTop, preferences = draft[selected];
@@ -1273,7 +1292,7 @@ function configureTaskActions(modal: Pane): void {
   const addLine = el('div', undefined, 'controls'); addLine.append(add, el('span', 'Add actions / configure menu', 'settings-hint')); modal.panel.append(addLine);
   modal.panel.append(el('p', 'Drag or use ↑ / ↓. Tag and task text are required; both can move. Overflow buttons go under Actions.', 'settings-hint'));
   const bar = controls(modal.panel);
-  const reset = button('reset', 'Restore default task actions', () => { if (readonly || saving) return; draft[selected] = defaultTaskActions()[selected]; draw(); }, readonly);
+  const reset = button('reset', 'Restore default task actions', () => { if (readonly || saving) return; draft[selected] = normalizeTaskActions(defaultTaskActions(), state.customActions)[selected]; draw(); }, readonly);
   const save = button('save', 'Save task actions', async () => {
     if (readonly || stopped() || storing || !stateLoaded) return;
     const quiet = autosave();
@@ -1292,6 +1311,88 @@ function configureTaskActions(modal: Pane): void {
   }, readonly);
   bar.append(reset, save); modal.saveWith(save); draw(); fitWindow();
 }
+/** Adds or edits a custom action; `saved` runs once the list is stored. Saving stores the whole list: a new or changed
+ * command is confirmed in a native dialog. Nothing here runs a command. */
+function editCustomAction(existing: CustomAction | undefined, saved: () => void): void {
+  const modal = layer(existing ? `Edit ${existing.name}` : 'New custom action'); modal.panel.classList.add('action-editor');
+  const all = state.customActions ?? [];
+  const name = field('Name', existing?.name ?? ''); name.input.maxLength = CUSTOM_ACTION_LIMITS.name; name.input.disabled = readonly;
+  let icon = existing?.icon ?? 'play', mode = existing?.mode ?? 'kitty', busy = false;
+  const iconName = el('span', undefined, 'settings-hint');
+  const showIcon = () => { pick.querySelector('img')!.src = customIconUrl(icon); iconName.textContent = customIconFile(icon) ? 'Your own image' : icon; };
+  const pick = button({ src: customIconUrl(icon) }, 'Choose icon…', () => chooseActionIcon(icon, chosen => { icon = chosen; showIcon(); }), readonly);
+  const iconLine = el('div', undefined, 'action-icon-choice'), iconGroup = el('div', undefined, 'field-group');
+  iconLine.append(pick, iconName); iconGroup.append(el('span', 'Icon'), iconLine); showIcon();
+  const commandLabel = el('label', 'Command · one argument per line, no shell'), command = el('textarea');
+  command.rows = 6; command.spellcheck = false; command.value = existing?.command.join('\n') ?? ''; command.disabled = readonly; commandLabel.append(command);
+  const unknown = el('p', undefined, 'warning'); unknown.setAttribute('role', 'status');
+  const checkFields = () => {
+    const missing = commandFields(commandLines(command.value)).filter(field => !fieldDefinitions.some(definition => definition.name === field));
+    unknown.textContent = missing.length ? `No field named ${missing.map(field => `“${field}”`).join(', ')}: ${missing.length > 1 ? 'they expand' : 'it expands'} to empty.` : ''; unknown.hidden = !missing.length;
+  };
+  command.addEventListener('input', checkFields); checkFields();
+  const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
+  const modeButtons = ([['kitty', 'Kitty tab'], ['background', 'Background']] as const).map(([value, text]) => {
+    const b = textButton(text, () => { mode = value; showMode(); }); b.setAttribute('role', 'radio'); b.title = value === 'kitty' ? 'Run in a new Kitty tab, like Start in Kitty' : 'Run unseen; a failure is shown here';
+    b.disabled = readonly; modes.append(b); return [value, b] as const;
+  });
+  const showMode = () => { for (const [value, b] of modeButtons) b.setAttribute('aria-checked', String(value === mode)); };
+  showMode();
+  const modeGroup = el('div', undefined, 'field-group'); modeGroup.append(el('span', 'Run in'), modes);
+  const checkbox = (text: string, checked: boolean) => {
+    const input = el('input'); input.type = 'checkbox'; input.checked = checked; input.disabled = readonly;
+    const label = el('label', undefined, 'setting-toggle'); label.append(input, el('span', text)); return { input, label };
+  };
+  const start = checkbox('Start the task first', existing?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', existing?.handoff ?? false);
+  const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
+  modal.panel.append(name.wrapper, iconGroup, commandLabel,
+    el('p', 'Placeholders: {id} {tag} {title} {field:Name}. Each stays inside its argument. An empty value drops its argument and the flag before it.', 'settings-hint'),
+    unknown, modeGroup, start.label, handoff.label, status);
+  const store = async (list: CustomAction[]) => {
+    if (readonly || stopped() || busy) return;
+    const problem = customActionProblem(list);
+    if (problem) { status.textContent = problem; return; }
+    busy = true; save.disabled = true; status.textContent = '';
+    try {
+      if (!await api.saveCustomActions(list)) { status.textContent = 'Not saved.'; return; }
+      if (list.length) state.customActions = list; else delete state.customActions;
+      // Like the main process: placements of deleted actions go with them.
+      if (state.taskActions) state.taskActions = normalizeTaskActions(state.taskActions, list);
+      closeTaskActions(false); renderTasks(); saved();
+    } catch (error) { status.textContent = ipcMessage(error); }
+    finally { busy = false; save.disabled = readonly; }
+  };
+  const bar = controls(modal.panel);
+  const save = button('save', 'Save custom action', () => {
+    const id = existing?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const action: CustomAction = { id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked };
+    return store(existing ? all.map(other => other.id === existing.id ? action : other) : [...all, action]);
+  }, readonly);
+  if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
+  bar.append(save); name.input.focus();
+}
+function chooseActionIcon(current: string, choose: (icon: string) => void): void {
+  const modal = layer('Icon'); modal.panel.classList.add('icon-picker');
+  const search = el('input'); search.type = 'search'; search.placeholder = `Search ${CUSTOM_ACTION_ICONS.length} icons…`; search.setAttribute('aria-label', 'Search icons');
+  const grid = el('div', undefined, 'icon-grid'), none = el('p', 'No icon matches.', 'settings-hint'); none.hidden = true;
+  const take = (icon: string) => { modal.close(); choose(icon); };
+  const choices = CUSTOM_ACTION_ICONS.map(icon => {
+    const b = button({ src: customIconUrl(icon) }, icon.replaceAll('-', ' '), () => take(icon)); b.setAttribute('aria-pressed', String(icon === current));
+    grid.append(b); return [icon, b] as const;
+  });
+  search.addEventListener('input', () => {
+    const words = search.value.toLowerCase().split(/[\s-]+/).filter(Boolean);
+    for (const [icon, b] of choices) b.hidden = !words.every(word => icon.includes(word));
+    none.hidden = choices.some(([, b]) => !b.hidden);
+  });
+  const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
+  const file = el('div', undefined, 'controls action-create');
+  file.append(button('folder', 'Use an SVG or PNG file…', async () => {
+    status.textContent = '';
+    try { const icon = await api.chooseActionIcon(); if (icon) take(icon); } catch (error) { status.textContent = ipcMessage(error); }
+  }), el('span', 'Use an SVG or PNG file. It is copied into the app data folder.', 'settings-hint'));
+  modal.panel.append(search, grid, none, file, status); search.focus();
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   const point = event.detail ? { x: Math.round(event.clientX), y: Math.round(event.clientY) } : menuPoint(source);
@@ -1309,6 +1410,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
+    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom); }
   }
 }
 /** Saves the task as a Markdown file the user picks; `text` and `tag` replace the saved ones for an edit in progress. */
@@ -1317,6 +1419,32 @@ async function exportNote(task: Task, text = task.text, tag = task.tag): Promise
   catch (error) { throw new Error(ipcMessage(error)); }
 }
 async function startKitty(task: Task): Promise<void> {
+  await launch(task, true, 'Kitty', async (launchTask, directory) => {
+    // call() owns uncertain-outcome recovery; never replay a launch automatically.
+    // Defaults are not sent, so an older backend can still launch.
+    const { kittyTabTitle: tabTitle, kittyStartPrompt: prompt } = state;
+    await call('kitty', { ...target(launchTask), directory, ...(tabTitle !== undefined && tabTitle !== DEFAULT_KITTY_TAB_TITLE ? { tabTitle } : {}),
+      ...(prompt !== undefined && prompt !== DEFAULT_KITTY_START_PROMPT ? { prompt } : {}) });
+  });
+}
+/** Runs a saved custom action for the task. A background command is not waited for: its button is busy until it ends,
+ * and a failure is reported then. Closing Pinote does not stop it. */
+async function runCustomAction(task: Task, action: CustomAction): Promise<void> {
+  const key = `${customActionId(action)}:${task.id}`;
+  if (runningActions.has(key)) return;
+  await launch(task, action.start, action.name, async (launchTask, directory) => {
+    const params = { ...target(launchTask), directory };
+    if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
+    if (readonly || closing) return;
+    runningActions.add(key);
+    void api.runAction(action.id, params).then(result => {
+      if ('summary' in result) report(`${action.name} failed on task ${task.id}: ${result.summary}${result.output ? `\n${result.output}` : ''}`);
+      else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);
+    }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
+  });
+}
+/** Resolves the task folder, asking for one when the tag has none, starts the task first when `start`, then runs `run`. */
+async function launch(task: Task, start: boolean, what: string, run: (task: Task, directory: string) => Promise<void>): Promise<void> {
   if (readonly || busyTasks.has(task.id)) return;
   busyTasks.add(task.id); renderTasks();
   try {
@@ -1325,7 +1453,7 @@ async function startKitty(task: Task): Promise<void> {
     const directory = folder && available !== false ? folder : await api.chooseFolder();
     if (!directory) return;
     let launchTask = task;
-    if (!isProgress(task)) {
+    if (start && !isProgress(task)) {
       const started = await call('transition', { ...target(task), action: 'start', state: task.state });
       if (!started || readonly) return;
       // Read explicitly: refresh() may skip while another poll is running.
@@ -1334,15 +1462,11 @@ async function startKitty(task: Task): Promise<void> {
       active = next; marked.delete(task.id);
       renderTasks(); renderToolbar();
       const current = next.notes.find(t => t.id === task.id);
-      if (!current || !isProgress(current)) { report('Task changed before Kitty could start. Check its current state before retrying.'); return; }
+      if (!current || !isProgress(current)) { report(`Task changed before ${what} could start. Check its current state before retrying.`); return; }
       launchTask = current;
     }
     // Progress is already saved and visible, even if launching fails.
-    // call() owns uncertain-outcome recovery; never replay a launch automatically.
-    // Defaults are not sent, so an older backend can still launch.
-    const { kittyTabTitle: tabTitle, kittyStartPrompt: prompt } = state;
-    await call('kitty', { ...target(launchTask), directory, ...(tabTitle !== undefined && tabTitle !== DEFAULT_KITTY_TAB_TITLE ? { tabTitle } : {}),
-      ...(prompt !== undefined && prompt !== DEFAULT_KITTY_START_PROMPT ? { prompt } : {}) });
+    await run(launchTask, directory);
   } finally { busyTasks.delete(task.id); renderTasks(); await refresh(); }
 }
 
