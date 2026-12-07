@@ -37,7 +37,7 @@ A pull request update runs only the jobs its changed files affect; a push to
 | `electron/**` | `electron`, `macos` |
 | `electron/tests/phone-vectors.json` | `electron`, `macos`, `android` |
 | `android/**` | `android` |
-| `docs/**`, Markdown outside the packages, root `LICENSE`, `.gitignore` | none |
+| `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
 `ci` is the one required status check: it fails when `changes`, `pi`,

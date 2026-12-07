@@ -42,8 +42,10 @@ jobs:
                 electron/tests/phone-vectors.json) electron=true android=true ;;
                 electron/*) electron=true ;;
                 android/*) android=true ;;
-                docs/* | *.md | LICENSE | .gitignore) ;;
-                # Workflows and anything unclassified.
+                docs/*) ;;
+                # Workflows and any unclassified directory.
+                */*) all=true ;;
+                *.md | LICENSE | .gitignore) ;;
                 *) all=true ;;
               esac
             done < "$RUNNER_TEMP/files"
