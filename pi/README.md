@@ -65,14 +65,15 @@ Compact titles hide leading Markdown heading markers; saved text is unchanged.
 
 #### Field icons
 
-**Field icons** in Settings (**Icons instead of labels** in the desktop's Pi
-footer settings) shows a field's [icon](#field-types) in place of its label; a
+**Field icons** in **Footer layout** (**Icons instead of labels** in the
+desktop's Pi footer settings) shows a field's [icon](#field-types) in place of its label; a
 field without an icon keeps its label. The icons are glyphs of the bundled
 **Pinote Icons** font at U+100100 onwards, so the terminal needs that font:
 without it they show as empty boxes. Install `fonts/PinoteIcons.ttf` from the
 installed package, or `pi/fonts/` in a checkout:
 
 ```sh
+mkdir -p ~/.local/share/fonts
 ln -sfn /path/to/pi-note/fonts/PinoteIcons.ttf ~/.local/share/fonts/
 fc-cache -f ~/.local/share/fonts
 ```
@@ -269,9 +270,11 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   desktop passes to `pi --model` when it
   [starts a task in Kitty](../docs/electron.md#model).
 - `"icon"` names one of the desktop's shipped icons (such as `"sparkles"`, the
-  **Model** preset's), shown before the field name there and, with
-  [Field icons](#field-icons) on, instead of the label in Pi's footer
-  (pi-note 0.67.0+; an earlier version drops it when it saves the settings).
+  **Model** preset's), shown before the field name there (pi-note 0.67.0+; an
+  earlier version drops it when it saves the settings). With
+  [Field icons](#field-icons) on, Pi's footer shows it instead of the label
+  (pi-note 0.68.0+ and desktop 0.57.0+; an earlier one turns the setting off
+  when it saves the settings).
 
 - Agents cannot remove fields or entries; edit them in the desktop app or CLI.
 - Text saved before a field became a list is split into lines on the next write.

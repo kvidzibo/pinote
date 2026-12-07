@@ -392,4 +392,8 @@ test('toolbar settings keep Settings shown and take items added since they were 
 test('every shipped icon has a glyph in Pi\'s Pinote Icons font', () => {
   const glyphs: string[] = JSON.parse(readFileSync(new URL('../../pi/fonts/icons.json', import.meta.url), 'utf8'));
   assert.deepEqual(CUSTOM_ACTION_ICONS.filter(icon => !glyphs.includes(icon)), [], 'Rebuild the font: uv run --with picosvg --with fonttools pi/fonts/build.py');
+  // The font has a glyph for each listed icon, plus .notdef: its maxp table holds the count.
+  const font = readFileSync(new URL('../../pi/fonts/PinoteIcons.ttf', import.meta.url));
+  const maxp = Array.from({ length: font.readUInt16BE(4) }, (_, index) => 12 + index * 16).find(entry => font.toString('latin1', entry, entry + 4) === 'maxp')!;
+  assert.equal(font.readUInt16BE(font.readUInt32BE(maxp + 8) + 4), glyphs.length + 1, 'Commit the rebuilt PinoteIcons.ttf with icons.json');
 });

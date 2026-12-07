@@ -8,6 +8,7 @@ import { connectEngine } from './host.ts';
 import { defaultFooterConfig, effectiveFooterFields, parseFooterConfig } from '../footer-config.ts';
 import { fieldItems, fieldText, fieldType, optionLabel } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
+import { menuView } from '../extension/navigation.ts';
 import { fieldSettings, saveFieldSettings } from '../watcher-host.ts';
 
 async function profile(t: { after(fn: () => unknown): void }) {
@@ -128,7 +129,9 @@ test('Field icons shows a field\'s icon glyph in place of its label', async (t) 
   for (const name of ['Notes', 'Links', 'Plain']) await client.callTool({ name: 'update_field', arguments: { task_id: state.selectedId, field: name, type: 'text', value: name.toLowerCase() }, _meta: meta() });
   const texts = async () => (await view()).footer.map((item: { text: string }) => item.text).filter((text: string) => text.startsWith(' · '));
   assert.deepEqual(await texts(), [' · Notes: notes', ' · Links: links', ' · Plain: plain']);
-  state = (await client.act({ revision: (await view()).revision, action: 'screen:settings', _meta: meta() })).view.state;
+  const settings = (await client.act({ revision: (await view()).revision, action: 'screen:settings', _meta: meta() })).view;
+  state = settings.state;
+  assert.ok(menuView(settings, 'footer').controls.some((control) => control.id === 'fieldIcons'), 'Footer layout offers the toggle');
   await client.act({ revision: (await view()).revision, action: 'fieldIcons', value: true, _meta: meta() });
   assert.equal(JSON.parse(await readFile(join(dir, 'pi-note.json'), 'utf8')).footer.fieldIcons, true);
   // Sparkles keeps its code point in the Pinote Icons font; an icon the font lacks keeps the label.
