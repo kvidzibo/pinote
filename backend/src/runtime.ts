@@ -5,7 +5,7 @@ import { delimiter, dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const VERSION = '0.36.0';
+export const VERSION = '0.37.0';
 export type Paths = { data: string; state: string; database: string; log: string };
 export class InputEncodingError extends Error {}
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -100,7 +100,7 @@ export function checkProfileIdentity(paths: Paths): void {
   resolvePath(paths.database); resolvePath(paths.log);
 }
 export function findExecutable(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const paths = isAbsolute(name) ? [name] : name.includes('/') ? [] : (checkedEnv('PATH', env) || '').split(delimiter).filter(isAbsolute).map(p => join(p, name));
+  const paths = isAbsolute(name) ? [name] : name.includes('/') ? [] : (checkedEnv('PATH', env) || '').split(delimiter).filter(isAbsolute).map(p => `${p}/${name}`); // As written: join() would fold `..` before a symlink is followed.
   return paths.find(path => { try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; } });
 }
 export function jsonStringify(value: unknown): string {

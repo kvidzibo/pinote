@@ -15,7 +15,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], edit: ['id', 'revision', 'text'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], edit: ['id', 'revision', 'text'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [] };
 // A bounded recursive-descent decoder retains numeric token types and rejects duplicate
 // keys before JSON.parse could silently erase either distinction.
 export function decode(data: Uint8Array): unknown {
@@ -64,8 +64,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (typeof op !== 'string' || !Object.hasOwn(fields, op) || !isObject(p)) invalid();
   let allowed = fields[op];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
-  // `command` makes the tab run a custom action's command instead of Pi; `handoff` says whether it gets the task.
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt'].filter(key => Object.hasOwn(p, key)), ...(Object.hasOwn(p, 'command') ? ['command', 'handoff'] : [])];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt'].filter(key => Object.hasOwn(p, key))];
   if (op === 'action_command' && Object.hasOwn(p, 'prompt')) allowed = [...allowed, 'prompt'];
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
   if (op === 'delete_tag' && Object.hasOwn(p, 'archive')) allowed = [...allowed, 'archive'];
@@ -133,8 +132,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
     try {
       const note = store.get(BigInt(p.id));
       if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
-      return { changed: false, id: p.id, command: expand_command(p.command, note), directory: validate_directory(p.directory),
-        ...(p.handoff ? { launch: launch_request(note, p.prompt ?? DEFAULT_START_PROMPT) } : {}) };
+      const directory = validate_directory(p.directory);
+      return { changed: false, id: p.id, command: expand_command(p.command, note, directory), directory,
+        ...(p.handoff ? { launch: launch_request(note, p.prompt ?? DEFAULT_START_PROMPT, directory) } : {}) };
     } finally { store.close(); }
   }
   if (op === 'stats') {
@@ -180,8 +180,8 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
         const title = tab_title(note, p.tabTitle);
         // Expanded before anything starts: a command that cannot run for this task launches nothing.
-        const custom = p.command ? { command: expand_command(p.command, note), handoff: p.handoff } : undefined;
-        try { await start_in_kitty(p.directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, custom); }
+        const directory = validate_directory(p.directory);
+        try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, expand_command(p.command, note, directory), p.handoff); }
         catch (error) {
           // NoteError: nothing was launched. Otherwise a tab or window may exist.
           if (error instanceof NoteError) throw error;

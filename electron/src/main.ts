@@ -13,7 +13,7 @@ import { backendCommand } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
 import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, forgetRemovedTab, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -181,7 +181,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(3[1-9]|[4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.31.0+ with protocol 1.'); // Earlier backends drop list fields when they rewrite a task.
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(3[7-9]|[4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.37.0+ with protocol 1.'); // Earlier backends lack the placeholders Start in Kitty and start prompts may use.
   const hash = createHash('sha256').update(identity.database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
   const profile = join(xdg('XDG_STATE_HOME', '.local/state'), 'pinote', 'electron', hash);
@@ -424,7 +424,7 @@ async function boot() {
       }
     },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' && !!params && typeof params === 'object' && ('command' in params || 'handoff' in params)
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -488,13 +488,13 @@ async function boot() {
       actionFolders.set(id, { directory, settled: Date.now() }); return true;
     },
     'run-action': async (_event, id: unknown, target: unknown) => {
-      const action = (state.customActions ?? []).find(saved => saved.id === id);
+      const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || closing || !validParams('edit', { ...target as object, text: '' }) || Object.keys(target as object).length !== 2) throw new Error('Invalid action');
       // A folder is settled for the run that follows it, not for one much later.
       const task = (target as { id: number }).id, settled = actionFolders.get(task), directory = settled?.directory;
       actionFolders.delete(task);
       if (!directory || Date.now() - settled!.settled > 60000) throw new Error('Invalid action');
-      const { kittyStartPrompt: prompt, kittyTabTitle: tabTitle } = state, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
+      const prompt = action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
