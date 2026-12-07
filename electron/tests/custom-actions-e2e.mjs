@@ -146,6 +146,8 @@ try {
   await until(async()=>!(await saved()).customActions,'The action is deleted');
   assert.equal(JSON.stringify(await saved()).includes('custom:'),false);
   assert.equal((await confirmations()).length,2,'Deleting needs no confirmation of a command');
+  // As above: the list is drawn again once the editor has closed.
+  await editing.waitFor({state:'detached'});
   await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
   assert.equal(await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).count(),0);
   // Leaving the editor with changes asks first.
