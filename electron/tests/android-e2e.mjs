@@ -61,7 +61,9 @@ try {
   assert.equal(all.find(entry => entry.text === task).state, 'done');
   // The window reports both syncs, and offers a folder for the new tag.
   const report = page.getByRole('dialog',{name:'Phone sync'});
-  await report.getByText(note).first().waitFor(); await report.getByText('Phone tag').first().waitFor();
+  await report.getByText(note).first().waitFor();
+  await report.getByRole('button',{name:'Choose a folder for Phone tag',exact:true}).waitFor();
+  await report.locator('.phone-row',{hasText:task}).getByText('done on phone').waitFor();
   await page.screenshot({ path: join(root,'android-e2e.png') });
   execFileSync('adb', ['pull','/sdcard/Android/media/io.github.kvidzibo.pinote/sync-report.png',join(root,'android-sync-report.png')], { stdio:'ignore' });
   assert.deepEqual(errors, []);

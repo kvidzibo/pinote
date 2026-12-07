@@ -157,7 +157,7 @@ class ScreensTest : AppTest() {
             // Waiting for an answer can be cancelled.
             computer.transport = { _, _ -> Thread.sleep(30_000) }
             assertTrue(shown(hasContentDescription("Sync with desk: 1 change not sent")))
-            shot("tasks")
+            shot("tasks-paired")
             sync()
             await("Syncing with desk")
             await("Sending 1 change…")

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -50,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
@@ -62,7 +64,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -207,10 +209,11 @@ fun App(model: Model) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Sheet(onClose: () -> Unit, closable: Boolean = true, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
-    onClose, sheetState = rememberModalBottomSheetState(true) { closable || it != SheetValue.Hidden },
-    containerColor = Raised, scrimColor = Color.Black.copy(alpha = 0.55f),
+    onClose, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), sheetGesturesEnabled = closable,
+    containerColor = Raised, scrimColor = Color.Black.copy(alpha = 0.55f), properties = ModalBottomSheetProperties(closable, closable),
 ) {
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp), content = content)
+    // Scrolls where it does not fit, as in landscape or with large text.
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp), content = content)
 }
 
 /** A sheet's heading: what it is about, by [mark], and a line under it. */
@@ -260,7 +263,8 @@ private fun SyncReport(note: SyncNote, model: Model) = Sheet({ model.syncNote = 
         when {
             problem == null -> if (counts.isEmpty()) "Nothing to change." else null
             note.answered -> problem.title
-            else -> "Nothing was synced."
+            // The computer may have taken a request whose answer was lost: it recognises the tasks when they come again.
+            else -> "The phone keeps its changes for the next sync."
         },
     )
     for ((icon, label, count) in counts) Row(

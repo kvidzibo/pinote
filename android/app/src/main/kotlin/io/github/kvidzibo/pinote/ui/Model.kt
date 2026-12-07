@@ -315,12 +315,15 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                 }
                 if (reply is Reply.Failed) return said(Problem("${name.capitalised()} did not sync", listOf(reply.error.ifEmpty { "It gave no reason." })))
                 if (!attempt.state.compareAndSet(WAITING, TAKING)) return null
-                if (reply is Reply.Reset) files.submit { store.reset(reply.link) }.get()
+                if (reply is Reply.Reset) {
+                    files.submit { store.reset(reply.link) }.get()
+                    count()
+                }
                 else if (reply is Reply.Synced) {
                     val taken = files.submit(Callable { store.take(reply) }).get()
                     main.post { took(taken) }
                     answered = true
-                    sent += outbox.tasks!!.size
+                    sent += outbox.tasks.size
                     received += reply.tasks.count { it.state != null }
                     removed += reply.tasks.count { it.state == null }
                     refused += reply.refused.size

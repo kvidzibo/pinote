@@ -86,7 +86,9 @@ The phone syncs with the Electron window through its
    until the sync ends; **Cancel** stops waiting, and the next sync makes up for
    it. Then the phone shows how many tasks it sent, received and removed, and
    how many the computer did not take, such as one with a character it
-   refuses. The computer's window shows the details.
+   refuses. The computer's window shows the details. The tasks the sync added
+   or changed are tinted in the list until the next sync or until Android
+   closes the app.
 
 What a sync does is in [Phone link](phone-link.md#what-a-sync-does). In short:
 the phone sends every task written on it, and receives the computer's open
