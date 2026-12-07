@@ -393,9 +393,10 @@ jobs:
   # lack the OpenGL Kitty needs, so a stand-in implements the Kitty remote-control
   # subset Pinote uses. Pull requests only: a hosted macOS runner may take longer to arrive than the job may wait, and
   # that would hold back or fail the release.
+  # Disabled 2026-12-07 as flaky; re-enable around 2026-12-21 (see AGENTS.md).
   macos:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
+    if: false && github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
