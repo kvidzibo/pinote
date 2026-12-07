@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
+import { readFileSync } from 'node:fs';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
@@ -386,4 +387,9 @@ test('toolbar settings keep Settings shown and take items added since they were 
     { ...defaults, compact: ['menu'] }, { ...defaults, order: [...defaults.order, 'tag'] }, { ...defaults, order: ['settings', 'quit'] },
     { order: defaults.order, hidden: [] }, { ...defaults, extra: true }, [], null,
   ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
+});
+
+test('every shipped icon has a glyph in Pi\'s Pinote Icons font', () => {
+  const glyphs: string[] = JSON.parse(readFileSync(new URL('../../pi/fonts/icons.json', import.meta.url), 'utf8'));
+  assert.deepEqual(CUSTOM_ACTION_ICONS.filter(icon => !glyphs.includes(icon)), [], 'Rebuild the font: uv run --with picosvg --with fonttools pi/fonts/build.py');
 });

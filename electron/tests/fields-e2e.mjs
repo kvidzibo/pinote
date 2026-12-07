@@ -94,6 +94,7 @@ try {
   await dialog.getByRole('button',{name:'Move Owner up',exact:true}).click();
   await list.getByRole('button',{name:'Pi footer layout',exact:true}).click();
   await dialog.getByRole('spinbutton',{name:'Max fields',exact:true}).fill('6');
+  await dialog.getByRole('checkbox',{name:'Icons instead of labels',exact:true}).check();
   await dialog.getByRole('checkbox',{name:'Custom bar order',exact:true}).check();
   const bar = dialog.getByRole('group',{name:'Bar order',exact:true});
   await bar.getByRole('button',{name:'Hide Notes from the bar',exact:true}).click();
@@ -101,8 +102,8 @@ try {
   await capture('fields-layout-760');
   await saveAll();
   const footer = (await saved()).footer;
-  assert.deepEqual([footer.maxFields,footer.bar,footer.fields.map(field=>[field.name,field.type,field.format])],
-    [6,['Links','PRs','Owner'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number>']]]);
+  assert.deepEqual([footer.maxFields,footer.fieldIcons,footer.bar,footer.fields.map(field=>[field.name,field.type,field.format])],
+    [6,true,['Links','PRs','Owner'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number>']]]);
   await list.getByRole('button',{name:/^Owner:/}).click();
   const visible = dialog.getByRole('checkbox',{name:'Visible in Pi',exact:true});
   assert.equal(await visible.isChecked(),true,'A field in the bar is visible in Pi');

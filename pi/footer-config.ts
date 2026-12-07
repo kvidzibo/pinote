@@ -53,7 +53,8 @@ export type FooterField = { name: string; label: string; link: boolean; format: 
   internal?: boolean;
   /** The desktop's icon beside the field name: one of its shipped icon names. */
   icon?: string };
-export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null };
+/** `fieldIcons` shows a field's icon instead of its label, drawn by the Pinote Icons font. */
+export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null; fieldIcons?: boolean };
 export const defaultFooterConfig: FooterConfig = { titleWidth: 60, fieldWidth: 60, maxFields: 4, fields: null, bar: null };
 export const defaultFooterField = (name: string): FooterField => ({
   name, label: name, link: true, format: name === "PR" || name === "PRs" ? "#<number>" : "<value>",
@@ -106,6 +107,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       (!Number.isInteger(footer.maxFields) || Number(footer.maxFields) < 0 || Number(footer.maxFields) > 64)) {
     throw new Error("maxFields must be an integer from 0 to 64");
   }
+  if (footer.fieldIcons !== undefined && typeof footer.fieldIcons !== "boolean") throw new Error("fieldIcons must be a boolean");
   let fields: FooterField[] | null = null;
   if (footer.fields !== undefined && footer.fields !== null) {
     if (!Array.isArray(footer.fields) || footer.fields.length > 64) throw new Error("fields must be null or an array of at most 64 fields");
@@ -162,6 +164,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
     titleWidth: footer.titleWidth as number | undefined ?? defaultFooterConfig.titleWidth,
     fieldWidth: footer.fieldWidth as number | undefined ?? defaultFooterConfig.fieldWidth,
     maxFields: footer.maxFields as number | undefined ?? defaultFooterConfig.maxFields, fields, bar,
+    ...(footer.fieldIcons === undefined ? {} : { fieldIcons: footer.fieldIcons as boolean }),
   };
 }
 

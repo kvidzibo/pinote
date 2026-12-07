@@ -2595,6 +2595,7 @@ function configureFields(modal: Pane): void {
   let barHint = () => {};
   // Presets that were never changed stay out of the file.
   const input = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
+    ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
     ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, ...field }) =>
@@ -2787,6 +2788,8 @@ function configureFields(modal: Pane): void {
       number('Field width', target.fieldWidth, value => { target.fieldWidth = value ?? NaN; update(); }),
       number('Max fields', target.maxFields, value => { target.maxFields = value ?? NaN; update(); }));
     editor.append(el('h3', 'Pi footer'), widths, el('p', 'Widths in terminal cells (3–1000). Max fields caps the bottom bar (0–64); empty values stay hidden.', 'tag-hint'),
+      toggle('Icons instead of labels', target.fieldIcons === true, checked => { target.fieldIcons = checked; update(); }),
+      el('p', 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.', 'tag-hint'),
       toggle('Custom bar order', target.bar !== null, checked => {
         target.bar = checked ? target.fields.filter(item => item.enabled).map(item => item.name) : null; draw();
       }), el('p', 'Off: enabled fields in definition order.', 'tag-hint'));

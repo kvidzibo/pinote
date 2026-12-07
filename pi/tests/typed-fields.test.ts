@@ -116,6 +116,26 @@ test('field tools add one list entry or set text, skip existing unique entries a
   assert.match(await field('Notes', 'unique-list', 'd'), /No task is selected/);
 });
 
+test('Field icons shows a field\'s icon glyph in place of its label', async (t) => {
+  const dir = await profile(t);
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes', icon: 'sparkles' }, { name: 'Links', icon: 'not-shipped' }, { name: 'Plain' }] } }));
+  const client = connectEngine();
+  t.after(() => client.close());
+  let state: Record<string, unknown> = {};
+  const meta = () => ({ 'native-ui/context': { conversationId: 'conversation', piSessionId: '12345678-1234-4234-8234-123456789012', state } });
+  const view = async () => JSON.parse(await client.readView(meta()));
+  state = (await client.act({ revision: (await view()).revision, action: 'add', value: 'Icon task', _meta: meta() })).view.state;
+  for (const name of ['Notes', 'Links', 'Plain']) await client.callTool({ name: 'update_field', arguments: { task_id: state.selectedId, field: name, type: 'text', value: name.toLowerCase() }, _meta: meta() });
+  const texts = async () => (await view()).footer.map((item: { text: string }) => item.text).filter((text: string) => text.startsWith(' · '));
+  assert.deepEqual(await texts(), [' · Notes: notes', ' · Links: links', ' · Plain: plain']);
+  state = (await client.act({ revision: (await view()).revision, action: 'screen:settings', _meta: meta() })).view.state;
+  await client.act({ revision: (await view()).revision, action: 'fieldIcons', value: true, _meta: meta() });
+  assert.equal(JSON.parse(await readFile(join(dir, 'pi-note.json'), 'utf8')).footer.fieldIcons, true);
+  // Sparkles keeps its code point in the Pinote Icons font; an icon the font lacks keeps the label.
+  assert.deepEqual(await texts(), [' · \u{100124} notes', ' · Links: links', ' · Plain: plain']);
+  assert.throws(() => parseFooterConfig({ footer: { fieldIcons: 'yes' } }), /fieldIcons must be a boolean/);
+});
+
 test('field updates need a note CLI that keeps lists, and retry once after a concurrent edit', async (t) => {
   const dir = await profile(t), command = join(dir, 'note'), counter = join(dir, 'gets');
   await writeFile(command, `#!${process.execPath}
