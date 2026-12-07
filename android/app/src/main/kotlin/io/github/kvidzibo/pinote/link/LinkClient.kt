@@ -11,8 +11,9 @@ import java.net.Socket
 import java.net.URI
 import java.security.GeneralSecurityException
 import java.security.ProviderException
-import java.util.Timer
-import kotlin.concurrent.schedule
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.crypto.SecretKey
 
 sealed interface Outcome {
@@ -47,40 +48,44 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
         for (host in hosts) {
             // No proxy and no redirects: the request goes only to an address and port from the pairing code.
             val connection = URI("http", null, host, port, "/v1", null, null).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            connection.connectTimeout = connectMs
+            connection.readTimeout = replyMs
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            // A streamed body cannot be replayed, so a dropped connection is never followed by a silent second POST.
+            connection.setFixedLengthStreamingMode(frame.size)
+            connection.setRequestProperty("Content-Type", "application/octet-stream")
+            connection.setRequestProperty("Connection", "close")
             try {
-                connection.connectTimeout = connectMs
-                connection.readTimeout = replyMs
-                connection.instanceFollowRedirects = false
-                connection.useCaches = false
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                // A streamed body cannot be replayed, so a dropped connection is never followed by a silent second POST.
-                connection.setFixedLengthStreamingMode(frame.size)
-                connection.setRequestProperty("Content-Type", "application/octet-stream")
-                connection.setRequestProperty("Connection", "close")
+                connection.connect()
+            } catch (error: IOException) {
+                connection.disconnect()
+                if (error is ConnectException && refuses(host, port)) refused++
+                continue
+            }
+            // The reply time is a limit on the whole exchange, not on each read. Nothing can cut a read short on
+            // every platform, so the exchange runs on a thread of its own and is left behind at the limit; the
+            // read timeout ends it soon after.
+            val exchange = FutureTask {
                 try {
-                    connection.connect()
-                } catch (error: IOException) {
-                    if (error is ConnectException && refuses(host, port)) refused++
-                    continue
-                }
-                // The reply time is a limit on the whole exchange, not on each read: at its end the connection is cut,
-                // and what still arrives is not read.
-                val deadline = System.nanoTime() + replyMs * 1_000_000L
-                val limit = Timer(true).apply { schedule(replyMs.toLong()) { connection.disconnect() } }
-                return try {
                     connection.outputStream.use { it.write(frame) }
-                    val reply = if (connection.responseCode == 200) connection.inputStream.use { read(it, deadline) } else null
+                    val reply = if (connection.responseCode == 200) connection.inputStream.use(::read) else null
                     reply?.let { openReply(key, it, frame.copyOf(NONCE_BYTES)) }?.let(::parseReply)?.let { Outcome.Answered(it, host) } ?: Outcome.NoUsableAnswer
                 } catch (_: IOException) {
                     Outcome.NoUsableAnswer
                 } catch (_: OutOfMemoryError) {
                     Outcome.TooLarge
                 } finally {
-                    limit.cancel()
+                    connection.disconnect()
                 }
-            } finally {
-                connection.disconnect()
+            }
+            Thread(exchange).apply { isDaemon = true }.start()
+            return try {
+                exchange.get(replyMs.toLong(), TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                Outcome.NoUsableAnswer
             }
         }
         return if (refused == hosts.size) Outcome.Refused else Outcome.Unreachable
@@ -97,13 +102,12 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
         error is ConnectException && error.message?.contains("refused", ignoreCase = true) == true
     }
 
-    /** The whole reply, or nothing if it is longer than the limit or not complete by the deadline. */
-    private fun read(stream: InputStream, deadline: Long): ByteArray? {
+    /** The whole reply, or nothing if it is longer than the limit. */
+    private fun read(stream: InputStream): ByteArray? {
         val bytes = ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)
         while (true) {
             val count = stream.read(chunk)
-            if (System.nanoTime() > deadline) return null
             if (count < 0) return bytes.toByteArray()
             if (bytes.size() + count > maxReplyBytes) return null
             bytes.write(chunk, 0, count)

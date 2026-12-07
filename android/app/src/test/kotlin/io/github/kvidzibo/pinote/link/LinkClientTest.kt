@@ -91,6 +91,15 @@ class LinkClientTest {
         started = System.nanoTime()
         assertEquals(Outcome.NoUsableAnswer, send(replyMs = 400))
         assertTrue((System.nanoTime() - started) / 1_000_000 < 1500)
+        // And when a reply begins late and then stops: the time is not counted anew from its last byte.
+        computer.transport = { socket, reply ->
+            Thread.sleep(700)
+            socket.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Length: ${reply.size}\r\n\r\n".toByteArray() + reply.copyOf(5)); flush() }
+            Thread.sleep(3000)
+        }
+        started = System.nanoTime()
+        assertEquals(Outcome.NoUsableAnswer, send(replyMs = 1000))
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 1500)
     }
 
     @Test fun writesARequestOnce() {

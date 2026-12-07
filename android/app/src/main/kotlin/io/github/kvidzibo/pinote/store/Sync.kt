@@ -42,7 +42,7 @@ class Sync(
     /**
      * Sends the notes one at a time, oldest first, then refreshes the lists unless it ended early. [stop] is asked
      * before each note: the request in progress is never cancelled. A run started during another waits for it, so
-     * that two notes are never on their way at once.
+     * that two requests are never on their way at once.
      */
     fun sendAll(stop: () -> Boolean): Run = synchronized(runs) { run(stop) }
 
@@ -94,10 +94,13 @@ class Sync(
         return if (stop() || pairings.current()?.first?.number != pairing.number) run else run.copy(list = refresh(pairing, key, hosts))
     }
 
-    /** Fetches the open tasks and the tags into the cache. A failure changes nothing that is kept. */
-    fun refresh(): Problem? {
+    /**
+     * Fetches the open tasks and the tags into the cache. A failure changes nothing that is kept. It waits for a run
+     * and for another refresh, so that an older list never replaces a newer one.
+     */
+    fun refresh(): Problem? = synchronized(runs) {
         val (pairing, key) = pairings.current() ?: return Problem.NotPaired
-        return refresh(pairing, key, pairing.order())
+        refresh(pairing, key, pairing.order())
     }
 
     private fun refresh(pairing: Pairing, key: SecretKey, hosts: List<String>): Problem? =
