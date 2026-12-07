@@ -170,14 +170,14 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   and right-clicking a template opens it there. Templates are saved with
   Electron's working state; deleting one leaves tasks created from it.
 - With Autosave the editor **saves after a 650 ms typing pause** and shows
-  unsaved, saving or failed changes in the footer, and nothing once saved. **Ctrl+Enter** saves and closes, from the text or an agent
+  only a failed or paused save in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
   field. An entry typed in a list's new-entry row is added first by **Ctrl+Enter**,
   **Ctrl+S**, **Save**, **Escape/Close** and quitting; one that is refused (a repeat, too
   long) keeps its reason and stops the save (quitting drops it), and without Autosave
   **Escape/Close** then keeps the editor open too. **Escape/Close** dismisses
   the editor while the pending save finishes; closing the app also drains pending
   edits.
-- With Autosave off, text, tag (even a new one) and agent-field changes wait for the footer's
+- With Autosave off, the footer shows unsaved changes and a save under way, and nothing once saved. Text, tag (even a new one) and agent-field changes wait for the footer's
   **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). From the
   request until that save has settled (it first waits for images still being
   stored), text, fields and tag are read-only, so it writes exactly what was

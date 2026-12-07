@@ -261,7 +261,7 @@ try {
   assert.equal(await status.textContent(), 'Unsaved changes');
   await edit.getByRole('button',{name:'Save changes (Ctrl+S)',exact:true}).click();
   await until(() => links().includes('https://example.test/c'), 'Save adds the typed entry');
-  await until(async () => await status.textContent() === '', 'and shows nothing once saved');
+  await edit.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await adder.fill('https://example.test/d'); await page.keyboard.press('Control+s');
   await until(() => links().includes('https://example.test/d'), 'Ctrl+S adds the typed entry');
   await adder.fill('https://example.test/e'); await page.keyboard.press('Escape');
@@ -324,6 +324,7 @@ try {
   // Rows under an open editor are clicked through it.
   for (const id of [untouched.id, task.id]) await openTask(id, true);
   await adder.evaluate(type);
+  assert.equal(await edit.locator('.edit-status[data-pending]').textContent(), '', 'With Autosave, unsaved changes show nothing');
   await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
   await openTab('fields'); await label.waitFor();
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');

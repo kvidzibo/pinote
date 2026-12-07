@@ -1081,10 +1081,10 @@ try {
     await text.fill('Typed, not saved'); await editDialog.getByText('Unsaved changes',{exact:true}).waitFor();
     await page.waitForTimeout(900);
     assert.equal(task().text,'Saved only on request','Typing writes nothing without Autosave');
-    await saveChanges.click(); await editDialog.locator('.edit-status:empty').waitFor({state:'attached'});
+    await saveChanges.click(); await editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     assert.equal(task().text,'Typed, not saved');
     await text.fill('Saved with Ctrl+S'); await page.keyboard.press('Control+s');
-    await editDialog.locator('.edit-status:empty').waitFor({state:'attached'});
+    await editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     assert.equal(task().text,'Saved with Ctrl+S');
     await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
     await page.getByRole('dialog',{name:'Task tag',exact:true}).locator('[data-tag="Work"]').click();
@@ -1339,7 +1339,7 @@ try {
     const snapshot=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
     const editDialog=page.getByRole('dialog',{name:`Edit task ${added.id}`,exact:true});
     const text=editDialog.getByRole('textbox',{name:'Task text',exact:true});
-    const saved=async()=>editDialog.locator('.edit-status:empty').waitFor({state:'attached'});
+    const saved=async()=>editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     await selectTaskAction(page, added.id, 'Edit text…');
     await text.fill('Autosaved without a shortcut\n- Keep Markdown');
     assert.equal(snapshot().text,original,'Typing debounce must not dispatch immediately');
@@ -1902,7 +1902,7 @@ try {
   assert.equal(await sourceValue(failedCloseEditor),'Private draft before failed close — still writable');
   await chmod(stateDir,0o700);
   await page.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
-  await page.locator('.edit-status:empty').waitFor({state:'attached'});
+  await page.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await failedCloseEditor.fill('Private draft before failed close — still writable; app close flushes');
   await page.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Created at app close');

@@ -159,7 +159,7 @@ try {
   await until(() => editorImage.evaluate(image => image.naturalWidth > 0).catch(() => false), 'The restored image shows');
   await page.keyboard.press('Backspace');
   await until(() => text() === 'Fix the failing build', 'Backspace deletes it again');
-  await dialog.locator('.edit-status:empty').waitFor({state:'attached'});
+  await dialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await page.keyboard.press('Escape');
   await until(() => images().length === 0, 'Closing the editor deletes the unused image');
 
@@ -200,7 +200,7 @@ try {
   const missingDialog = page.getByRole('dialog',{name:`Edit task ${missing}`,exact:true});
   await missingDialog.locator('.cm-image.image-missing').getByText('Image unavailable').waitFor();
   await page.waitForTimeout(1200);
-  await missingDialog.locator('.edit-status:empty').waitFor({state:'attached'});
+  await missingDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   assert.equal(call('snapshot',{view:'active'}).notes.find(n => n.id === missing).text, missingText, 'The placeholder is not saved as text');
   await page.screenshot({ path:join(root,'missing-editor.png') });
   await page.keyboard.press('Escape');
@@ -258,7 +258,7 @@ try {
   assert.equal(await read(join(exports,'draft (1).md')), `${front}Draft: Submitted while storing\n![image](draft%20%281%29.assets/${image.hash.slice(0,16)}.webp)`);
   assert.equal(submitted().text, note.text, 'Exporting does not save the edit');
   assert.equal((await readFile(join(exports,'draft (1).assets',`${image.hash.slice(0,16)}.webp`))).length, image.size);
-  await page.keyboard.press('Control+s'); await noteDialog.locator('.edit-status:empty').waitFor({state:'attached'});
+  await page.keyboard.press('Control+s'); await noteDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);

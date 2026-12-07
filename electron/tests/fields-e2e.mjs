@@ -144,7 +144,7 @@ try {
   // The task editor: a list is one entry per row and saves as an array.
   await selectTaskAction(page, task.id, 'Edit text…');
   const editor = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true});
-  const allSaved = () => editor.locator('.edit-status:empty').waitFor({state:'attached'});
+  const allSaved = () => editor.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   const group = name => editor.getByRole('group',{name:`Agent field ${name}`,exact:true});
   const entries = name => group(name).locator('.field-item:not(.field-add) input').evaluateAll(nodes=>nodes.map(node=>node.value));
   const add = async (name, value) => { const input = group(name).getByRole('textbox',{name:`Add ${name} entry`,exact:true}); await input.fill(value); await input.press('Enter'); };
