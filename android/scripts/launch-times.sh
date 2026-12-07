@@ -13,7 +13,8 @@
 # On an emulator under `adb root`, which alone can change the app's setting, each round also measures the memory once,
 # into OUT/LABEL.memory in bytes: the proportional set size of the app with More → Keep running in background on,
 # launched, then left for the home screen for 10 seconds. A version without that setting is measured as Android keeps
-# it cached. The launches are then measured with the setting off; elsewhere, with the setting as it is.
+# it cached. The launches are then measured with the setting off, and it is left off; elsewhere, with the setting as
+# it is. The app is left running after the last launch, which starts the service again if the setting is on.
 #
 # Nothing is uninstalled, so the tasks on a phone stay. A phone installs neither an APK signed with another key than
 # the installed app nor, unless the app is a debug build, a lower version than the installed one: APKs compared on a
@@ -141,4 +142,3 @@ for ((round = 1; round <= rounds; round++)); do
     echo "Round $round/$rounds, $label: $(tail -n "$launches" "$out/$label.txt" | paste -sd ' ') ms${root:+, $(($(tail -n 1 "$out/$label.memory") / 1048576)) MiB}" >&2
   done
 done
-shell am force-stop "$package"

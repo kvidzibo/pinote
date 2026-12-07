@@ -40,7 +40,7 @@ for label in "${labels[@]}"; do
   read -r "median[$label]" "p90[$label]" "fastest[$label]" _ < <(stats "$out/$label.txt") ||
     { echo "No times in $out/$label.txt" >&2; exit 1; }
   # Measured on an emulator under adb root only.
-  read -r "memory[$label]" _ < <(stats "$out/$label.memory") || nomemory=yes
+  read -r "memory[$label]" _ < <(stats "$out/$label.memory" 2> /dev/null) || nomemory=yes
   size[$label]=$(cat "$out/$label.size")
 done
 
@@ -73,7 +73,7 @@ fi
 echo "<details><summary>Each launch, in ms, and each memory measurement, in MiB</summary>"
 echo
 for label in "${labels[@]}"; do
-  echo "- $label: $(paste -sd ' ' "$out/$label.txt")$( [ -s "$out/$label.memory" ] && echo '; ')$(awk '{ printf "%s%.1f", (NR > 1 ? " " : ""), $1 / 1048576 }' "$out/$label.memory")"
+  echo "- $label: $(paste -sd ' ' "$out/$label.txt")$( [ -s "$out/$label.memory" ] && awk '{ printf "%s%.1f", (NR > 1 ? " " : "; "), $1 / 1048576 }' "$out/$label.memory")"
 done
 echo
 echo "</details>"
