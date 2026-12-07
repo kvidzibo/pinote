@@ -301,9 +301,11 @@ jobs:
             electron/package-lock.json
             backend/package-lock.json
             pi/package-lock.json
+      # Recommends (ghostscript, fonts, terminals) and upgrades of the preinstalled libraries are
+      # about 50 MB that the mirror sometimes serves at 100 kB/s.
       - name: Install isolated desktop test prerequisites
         run: >-
-          sudo apt-get update && sudo apt-get install -y
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends --no-upgrade
           dbus-x11 xvfb xauth i3-wm xdotool imagemagick
           libgtk-3-0t64 libnss3 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64
           libcups2t64 libdrm2 libgbm1 libxcomposite1 libxdamage1 libxfixes3
