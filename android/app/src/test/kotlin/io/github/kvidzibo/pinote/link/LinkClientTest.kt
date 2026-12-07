@@ -84,20 +84,19 @@ class LinkClientTest {
         assertEquals(Outcome.NoUsableAnswer, send(replyMs = 400))
         assertTrue((System.nanoTime() - started) / 1_000_000 < 1500)
         // The same once the headers are in, and the connection is then closed rather than read to its end.
-        var closedAfterMs = -1L
+        val closed = java.util.concurrent.CountDownLatch(1)
         computer.transport = { socket, _ ->
             socket.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n".toByteArray()); flush() }
             try {
                 while (true) { socket.getOutputStream().apply { write(0); flush() }; Thread.sleep(50) }
             } catch (_: java.io.IOException) {
-                closedAfterMs = (System.nanoTime() - started) / 1_000_000
+                closed.countDown()
             }
         }
         started = System.nanoTime()
         assertEquals(Outcome.NoUsableAnswer, send(replyMs = 400))
         assertTrue((System.nanoTime() - started) / 1_000_000 < 1500)
-        Thread.sleep(1000)
-        assertTrue("closed after $closedAfterMs ms", closedAfterMs in 0..1500)
+        assertTrue(closed.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS))
         // And when a reply begins late and then stops: the time is not counted anew from its last byte.
         computer.transport = { socket, reply ->
             Thread.sleep(700)

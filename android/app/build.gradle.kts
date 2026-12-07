@@ -24,6 +24,11 @@ android {
     }
 }
 
+// FramesTest reads the frames it shares with the desktop tests: a change there runs the tests again.
+tasks.withType<Test>().configureEach {
+    inputs.file("../../electron/tests/phone-vectors.json")
+}
+
 dependencies {
     implementation(libs.serialization.json)
     testImplementation(libs.junit)
