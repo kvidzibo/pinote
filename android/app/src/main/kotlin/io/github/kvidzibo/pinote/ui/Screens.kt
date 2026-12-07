@@ -90,7 +90,8 @@ fun App(model: Model) {
                     BackHandler { scanning = false }
                     Scanner(model) { scanning = false }
                 }
-                pairing == null -> Explained(NOT_PAIRED) {
+                // With why the saved pairing could not be read or changed, if that is what happened.
+                pairing == null -> Explained(listOfNotNull(model.notesMessage, NOT_PAIRED).joinToString("\n\n")) {
                     Button({ scanning = true }) {
                         Icon(painterResource(R.drawable.ic_scan), null)
                         Spacer(Modifier.width(8.dp))
@@ -287,19 +288,20 @@ private fun TasksScreen(model: Model) {
             if (model.refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp))
             else IconAction(R.drawable.ic_refresh, "Refresh", enabled = !model.busy, onClick = model::refresh)
         }
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Message(model.tasksMessage) }
-        when {
-            cached == null -> Text("Switch the link on in Settings → Phone on the computer, then refresh.", Modifier.padding(16.dp))
-            cached.lists.tasks.isEmpty() -> Text("No open tasks.", Modifier.padding(16.dp))
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(cached.lists.tasks, { it.id }) { task ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), Arrangement.spacedBy(2.dp)) {
-                            LongText(task.text)
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                task.tag?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
-                                if (task.state == "in_progress") Text("In progress", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
-                            }
+        // The message scrolls with the tasks, so that in a short window it never hides them.
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            model.tasksMessage?.let { item("message") { Message(it) } }
+            when {
+                cached == null -> item("none") { Text("Switch the link on in Settings → Phone on the computer, then refresh.") }
+                cached.lists.tasks.isEmpty() -> item("none") { Text("No open tasks.") }
+            }
+            items(cached?.lists?.tasks ?: emptyList(), { it.id }) { task ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), Arrangement.spacedBy(2.dp)) {
+                        LongText(task.text)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            task.tag?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                            if (task.state == "in_progress") Text("In progress", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                         }
                     }
                 }

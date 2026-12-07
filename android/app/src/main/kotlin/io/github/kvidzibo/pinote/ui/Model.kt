@@ -150,7 +150,11 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
         on(link, { sync.sendAll { stop } }, { ended(); notesMessage = it }) { run ->
             ended()
             // After a new scan the outcome is not the new computer's: the notes say what became of them.
-            if (pairing?.number == to.number) notesMessage = run.text(to.name)
+            if (pairing?.number == to.number) {
+                notesMessage = run.text(to.name)
+                // The refresh after the run is the latest one: its failure replaces what Tasks said before.
+                run.list?.let { tasksMessage = it.text(to.name) }
+            }
             show()
             if (run.stoppedBy == null) reloadLists()
         }
