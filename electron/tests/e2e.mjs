@@ -8,7 +8,7 @@ import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
-import { setAutosave } from './autosave.mjs';
+import { setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
 const sourceValue = locator => locator.evaluate(node => node.querySelector('.cm-placeholder') ? '' : Array.from(node.querySelectorAll('.cm-line'), line => line.textContent).join('\n'));
@@ -114,7 +114,6 @@ const dismissNativeMenu = async () => {
 // Settings sections are tabs of one page; a save keeps it open.
 const settingsPage = page => page.getByRole('dialog',{name:'Settings',exact:true});
 const openSettingsTab = async (page, id) => { await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator(`#settings-tab-${id}`).click(); await page.locator(`#settings-pane-${id}`).waitFor(); };
-const settingsSaved = (page, label) => settingsPage(page).getByText(`${label} saved.`,{exact:true}).waitFor();
 const closeSettings = async (page, discard=false) => {
   await page.keyboard.press('Escape');
   if (discard) await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
@@ -1082,10 +1081,10 @@ try {
     await text.fill('Typed, not saved'); await editDialog.getByText('Unsaved changes',{exact:true}).waitFor();
     await page.waitForTimeout(900);
     assert.equal(task().text,'Saved only on request','Typing writes nothing without Autosave');
-    await saveChanges.click(); await editDialog.getByText('All changes saved',{exact:true}).waitFor();
+    await saveChanges.click(); await editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     assert.equal(task().text,'Typed, not saved');
     await text.fill('Saved with Ctrl+S'); await page.keyboard.press('Control+s');
-    await editDialog.getByText('All changes saved',{exact:true}).waitFor();
+    await editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     assert.equal(task().text,'Saved with Ctrl+S');
     await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
     await page.getByRole('dialog',{name:'Task tag',exact:true}).locator('[data-tag="Work"]').click();
@@ -1340,7 +1339,7 @@ try {
     const snapshot=()=>call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
     const editDialog=page.getByRole('dialog',{name:`Edit task ${added.id}`,exact:true});
     const text=editDialog.getByRole('textbox',{name:'Task text',exact:true});
-    const saved=async()=>editDialog.getByText('All changes saved',{exact:true}).waitFor();
+    const saved=async()=>editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     await selectTaskAction(page, added.id, 'Edit text…');
     await text.fill('Autosaved without a shortcut\n- Keep Markdown');
     assert.equal(snapshot().text,original,'Typing debounce must not dispatch immediately');
@@ -1903,7 +1902,7 @@ try {
   assert.equal(await sourceValue(failedCloseEditor),'Private draft before failed close — still writable');
   await chmod(stateDir,0o700);
   await page.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
-  await page.getByText('All changes saved',{exact:true}).waitFor();
+  await page.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await failedCloseEditor.fill('Private draft before failed close — still writable; app close flushes');
   await page.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Created at app close');

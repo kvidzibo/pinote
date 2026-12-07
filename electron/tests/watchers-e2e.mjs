@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
-import { setAutosave } from './autosave.mjs';
+import { setAutosave, settingsSaved } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -59,7 +59,7 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Watchers',exact:true}).click();
   const dialog = page.locator('#settings-pane-watchers'), list = dialog.getByRole('group',{name:'Watchers',exact:true});
   const save = dialog.getByRole('button',{name:'Save watcher settings…',exact:true}), status = dialog.getByRole('status');
-  const saveAll = async () => { await save.click(); await status.getByText('Saved.',{exact:true}).waitFor(); };
+  const saveAll = async () => { await save.click(); await settingsSaved(page,'Watchers'); assert.equal(await status.textContent(),''); };
   // An automatic height fit in flight can restore the previous width: repeat until the size holds
   // across two observations 250 ms apart.
   const resize = async width => {
@@ -189,7 +189,7 @@ try {
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
     await page.screenshot({path:join(root,`kitty-${width}.png`)});
   }
-  await kitty.getByRole('button',{name:'Save Kitty settings',exact:true}).click(); await page.getByRole('dialog',{name:'Settings',exact:true}).getByText('Kitty saved.',{exact:true}).waitFor();
+  await kitty.getByRole('button',{name:'Save Kitty settings',exact:true}).click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
   assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane'},'Only the Kitty keys change');
@@ -201,7 +201,7 @@ try {
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
   await removed.uncheck();
   await page.locator('#settings-tab-kitty').click(); await completion('Close Pi').check();
-  await kitty.getByRole('button',{name:'Save Kitty settings',exact:true}).click(); await page.getByRole('dialog',{name:'Settings',exact:true}).getByText('Kitty saved.',{exact:true}).waitFor();
+  await kitty.getByRole('button',{name:'Save Kitty settings',exact:true}).click(); await settingsSaved(page,'Kitty');
   await page.locator('#settings-tab-watchers').click();
   assert.equal(await removed.isChecked(),false,'The unsaved watcher draft is kept');
   await saveAll();
@@ -217,7 +217,7 @@ try {
   await page.locator('#settings-tab-fields').click();
   const fields = page.locator('#settings-pane-fields'), fieldSave = fields.getByRole('button',{name:'Save field settings',exact:true});
   await fields.getByRole('textbox',{name:'New field name',exact:true}).fill('Owner'); await page.keyboard.press('Enter');
-  await fieldSave.click(); await page.getByRole('dialog',{name:'Settings',exact:true}).getByText('Fields saved.',{exact:true}).waitFor();
+  await fieldSave.click(); await settingsSaved(page,'Fields');
   await page.locator('#settings-tab-watchers').click();
   await until(async()=>(await dialog.locator('#watcher-field-names option').evaluateAll(nodes=>nodes.map(node=>node.value))).includes('Owner'),'A field saved in Fields is suggested');
   assert.equal(await removed.isChecked(),true,'The draft survives the refreshed suggestions');
