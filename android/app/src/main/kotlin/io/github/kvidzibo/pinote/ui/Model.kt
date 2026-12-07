@@ -39,6 +39,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 enum class Screen { EDITOR, TASKS, SCAN }
 
@@ -53,8 +54,6 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     private val client = LinkClient()
     private val main = Handler(Looper.getMainLooper())
     private val files = Executors.newSingleThreadExecutor()
-    /** Runs one sync at a time, apart from the writes, which a sync waits for only to read and save. */
-    private val linker = Executors.newSingleThreadExecutor()
     private val store = try { TaskStore(dir) } catch (_: IOException) { null }
     private var saved by mutableStateOf(store?.read())
     private val saveLater = Runnable { save() }
@@ -225,7 +224,12 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         // pairing is saved, the one saved still needs it.
         files.execute {
             main.post {
-                if (saveFailed) return@post done("This phone could not save the pairing. Scan the code again.")
+                if (saveFailed) {
+                    // Back to the pairing saved, whose key stays.
+                    saved = saved?.copy(pairing = previous)
+                    KeystoreVault.delete(alias)
+                    return@post done("This phone could not save the pairing. Scan the code again.")
+                }
                 previous?.let { KeystoreVault.delete(it.key) }
                 done(null)
             }
@@ -251,7 +255,8 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         syncNote = null
         val started = Attempt()
         attempt = started
-        linker.execute {
+        // A thread of its own: one left waiting for a cancelled answer does not hold up the next sync.
+        thread(isDaemon = true) {
             val note = rounds(tasks, computer, started, expected)
             main.post {
                 if (attempt !== started) return@post
@@ -326,7 +331,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
      * The phone's clock, or just after the last request within the same second: the computer takes only requests later
      * than the one before. A clock set back further is not covered up, so that correcting it helps.
      */
-    private fun timestamp(): Long {
+    @Synchronized private fun timestamp(): Long {
         val now = System.currentTimeMillis()
         sentAt = if (now <= sentAt && sentAt - now < 1000) sentAt + 1 else now
         return sentAt

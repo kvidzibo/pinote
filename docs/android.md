@@ -35,7 +35,7 @@ being written.
   what is typed after it is saved within a second, and at once when the app is
   left. Nothing is shown while that works. **Not saved**, with **Retry**, appears
   only when a save failed and stays until one succeeds; the tasks stay in the
-  app meanwhile, so keep it open. A task with nothing but markers is not kept.
+  app meanwhile, so keep it open. A task written or erased down to nothing but markers is not kept.
 - **+** saves what is in the editor and clears it for the next task.
 - The **tag** button chooses, creates or clears the task's tag. A new task
   starts with the tag of the task that was in the editor before it, also after

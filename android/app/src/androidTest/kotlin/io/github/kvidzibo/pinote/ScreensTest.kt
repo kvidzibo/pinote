@@ -183,6 +183,16 @@ class ScreensTest : AppTest() {
             written("# Mine, edited on the desk")
             screen.onNode(hasContentDescription("Tag") and hasText("Desk")).assertExists()
             tap("Tasks")
+            // What one answer took stays taken when the next request of the same sync fails.
+            computer.answer = { request ->
+                if (request["last"].toString() == "1") """{"ok":true,"seq":2,"ids":[],"tasks":[{"pc":6,"text":"# Part one","tag":null,"state":"open"}],"tags":[],"refused":[],"more":true}"""
+                else """{"ok":false,"error":"Busy."}"""
+            }
+            tap("More")
+            tap("Sync with computer")
+            await("Synced in part with desk: 1 received. Busy.")
+            tap("OK")
+            await("Part one")
         } finally {
             computer.close()
         }
@@ -195,23 +205,16 @@ class ScreensTest : AppTest() {
     }
 
     @Test fun aFailedSaveIsShownUntilOneSucceeds() {
+        pair("pinote://pair?v=2&h=127.0.0.1&p=1024&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
         type("Kept")
         Thread.sleep(1500)
         screen.onNodeWithText("Not saved").assertDoesNotExist()
         // Another writer holds the database.
-        val other = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE)
+        var other = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE)
         other.beginTransaction()
         type(" later")
         await("Not saved")
         shot("not-saved")
-        // A sync would replace what is not saved with what the database holds: it is not started.
-        pair("pinote://pair?v=2&h=127.0.0.1&p=1024&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk", "This phone could not save the pairing. Scan the code again.")
-        tap("Tasks")
-        tap("More")
-        tap("Sync with computer")
-        await("Not synced: the last change is not saved.")
-        tap("OK")
-        shot("not-synced")
         other.endTransaction()
         other.close()
         tap("Retry")
@@ -219,5 +222,22 @@ class ScreensTest : AppTest() {
         launch()
         tap("Tasks")
         await("Kept later")
+        // A sync would replace what is not saved with what the database holds: it is not started.
+        tap("Kept later")
+        other = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE)
+        other.beginTransaction()
+        type(" still")
+        await("Not saved")
+        tap("Tasks")
+        tap("More")
+        tap("Sync with computer")
+        await("Not synced: the last change is not saved.")
+        shot("not-synced")
+        tap("OK")
+        other.endTransaction()
+        other.close()
+        // The sync asked for the write again.
+        gone("Not saved")
+        await("Kept later still")
     }
 }

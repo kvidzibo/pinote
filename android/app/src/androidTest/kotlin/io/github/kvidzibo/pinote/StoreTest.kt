@@ -129,26 +129,29 @@ class StoreTest {
         assertEquals(Saved(listOf(Task(1, "# One", null, TaskState.OPEN, 1, 1), Task(2, "# Two", "Work", TaskState.DONE, 3, 4)), "Work"), store.read())
         assertEquals(3, store.newId())
         assertEquals("later", json.readText())
+        store.reset("l")
         assertEquals(listOf(1L, 2L), store.outbox().tasks?.map { it.id })
     }
 
     @Test fun aSyncSendsTheChangesAndTakesTheAnswerWhole() {
         val store = TaskStore(dir) { 9000 }
-        // Deleted after a request whose answer may have been lost: the computer is told by the phone's number.
         store.write(two.put(3, "# Three", null, 2500))
         store.write(two)
+        // Before the computer has named a link it takes no task: it starts over first, and hears of no deletion.
         val first = store.outbox()
-        assertEquals(listOf(null, 0L), listOf(first.link, first.last))
-        val both = listOf(SyncTask(1, null, "# One\n- \"two\"", null, TaskState.OPEN), SyncTask(2, null, "# Two", "Work", TaskState.IN_PROGRESS))
-        assertEquals(both + SyncTask(3, null, "", null, null), first.tasks)
-        // A computer that does not know the phone hears of no deletion.
+        assertEquals(listOf(null, 0L, emptyList<SyncTask>()), listOf(first.link, first.last, first.tasks))
         store.reset("l1")
+        val both = listOf(SyncTask(1, null, "# One\n- \"two\"", null, TaskState.OPEN), SyncTask(2, null, "# Two", "Work", TaskState.IN_PROGRESS))
         assertEquals("l1", store.outbox().link)
         assertEquals(both, store.outbox().tasks)
+        // Deleted after a request whose answer may have been lost: the computer is told by the phone's number.
+        store.write(two.put(5, "# Five", null, 2600))
+        store.write(two)
+        assertEquals(both + SyncTask(5, null, "", null, null), store.outbox().tasks)
         val taken = store.take(Reply.Synced(1, listOf(1L to 31L, 2L to 32L), listOf(Incoming(32, "# Two!", "Work", TaskState.DONE), Incoming(40, "# From the computer", "Home", TaskState.OPEN)), listOf("Home", "Work"), emptyList(), false))
         // A task new to the phone gets a number no task had.
         assertEquals(
-            two.copy(tasks = listOf(two.tasks[0], Task(2, "# Two!", "Work", TaskState.DONE, 2000, 9000), Task(4, "# From the computer", "Home", TaskState.OPEN, 9000, 9000)), tags = listOf("Home", "Work")),
+            two.copy(tasks = listOf(two.tasks[0], Task(2, "# Two!", "Work", TaskState.DONE, 2000, 9000), Task(6, "# From the computer", "Home", TaskState.OPEN, 9000, 9000)), tags = listOf("Home", "Work")),
             taken,
         )
         assertEquals(taken, TaskStore(dir).read())
@@ -156,14 +159,14 @@ class StoreTest {
         assertEquals(1L, store.outbox().last)
         assertEquals(emptyList<SyncTask>(), store.outbox().tasks)
         // What the phone changes next goes under the computer's numbers.
-        store.write(taken.put(4, "# From the computer!", "Home", 9500).delete(1))
-        assertEquals(listOf(SyncTask(1, 31, "", null, null), SyncTask(4, 40, "# From the computer!", "Home", TaskState.OPEN)), store.outbox().tasks)
+        store.write(taken.put(6, "# From the computer!", "Home", 9500).delete(1))
+        assertEquals(listOf(SyncTask(1, 31, "", null, null), SyncTask(6, 40, "# From the computer!", "Home", TaskState.OPEN)), store.outbox().tasks)
         // The computer deletes one and brings back the one the phone deleted, under its number.
         val back = store.take(Reply.Synced(2, emptyList(), listOf(Incoming(31, "# One", null, TaskState.OPEN), Incoming(32, "", null, null)), listOf("Work"), emptyList(), false))
-        assertEquals(listOf(1L, 4L), back.tasks.map { it.id })
+        assertEquals(listOf(1L, 6L), back.tasks.map { it.id })
         // Started over, the phone sends every task it has, without the computer's numbers.
         store.reset("l2")
-        assertEquals(listOf(SyncTask(1, null, "# One", null, TaskState.OPEN), SyncTask(4, null, "# From the computer!", "Home", TaskState.OPEN)), store.outbox().tasks)
+        assertEquals(listOf(SyncTask(1, null, "# One", null, TaskState.OPEN), SyncTask(6, null, "# From the computer!", "Home", TaskState.OPEN)), store.outbox().tasks)
         assertEquals(0L, store.outbox().last)
     }
 }

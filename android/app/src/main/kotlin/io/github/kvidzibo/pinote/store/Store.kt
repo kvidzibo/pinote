@@ -80,11 +80,13 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
      * answer was lost may have brought it the task.
      */
     fun outbox(): Outbox = sqlite {
+        val link = setting("link")
         val synced = setting("synced") ?: "0"
         // Counted before they are read, which more than a request can carry might not survive.
         val fits = db.rawQuery("SELECT count(*) <= $MAX_REQUEST_TASKS AND coalesce(sum(length(CAST(text AS BLOB))), 0) <= $MAX_REQUEST_BYTES FROM tasks WHERE rev > ?", arrayOf(synced))
             .use { it.moveToFirst() && it.getInt(0) == 1 }
-        val tasks = if (!fits) null else db.rawQuery(
+        // A computer that has not named a link starts over before it takes any task.
+        val tasks = if (link == null) emptyList() else if (!fits) null else db.rawQuery(
             "SELECT id, pc, CASE WHEN length(CAST(text AS BLOB)) <= $WINDOW_TEXT THEN text END, tag, state, deleted FROM tasks " +
                 "WHERE rev > ? ORDER BY id",
             arrayOf(synced),
@@ -98,7 +100,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 }
             }
         }
-        Outbox(setting("link"), setting("last")?.toLong() ?: 0, tasks)
+        Outbox(link, setting("last")?.toLong() ?: 0, tasks)
     }
 
     /**
@@ -214,7 +216,9 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 it["port"].long()?.takeIf { port -> port in 1024..65535 }?.toInt() ?: bad(), it["name"].string() ?: bad(), it["key"].string() ?: bad(),
             )
         }
-        for (name in listOf("last", "synced")) setting(name)?.let { it.toLongOrNull() ?: bad() }
+        // As a sync writes them: an answer's number, and a change that was written.
+        setting("last")?.let { it.toLongOrNull()?.takeIf { last -> last >= 0 } ?: bad() }
+        setting("synced")?.let { it.toLongOrNull()?.takeIf { synced -> synced in 0..long("SELECT COALESCE(MAX(rev), 0) FROM tasks") } ?: bad() }
         return Saved(tasks, setting("lastTag"), tags, pairing)
     }
 
