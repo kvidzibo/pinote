@@ -35,7 +35,7 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   kitty: { id, revision: str, directory: str, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
-    command: v => v === undefined || command(v), handoff: v => v === undefined || typeof v === 'boolean' },
+    command: v => command(v), handoff: v => typeof v === 'boolean' },
   action_command: { id, revision: str, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
@@ -77,7 +77,7 @@ export function validPreviewRequest(value: unknown): value is PreviewRequest {
 export const mutating = (op: string) => !['handshake','snapshot','completions','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
-    exact(action, ['id','name','icon','command','mode','start','handoff'])) && customActionProblem(value as CustomAction[]) === undefined;
+    exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) && Object.hasOwn(action, 'prompt') ? ['prompt'] : [])])) && customActionProblem(value as CustomAction[]) === undefined;
 }
 // `custom` actions may be placed like the built-in ones, but a saved order need not list them.
 function validTaskActionPreferences(value: unknown, builtin: readonly string[], legacy: boolean, custom: readonly string[] = []): boolean {

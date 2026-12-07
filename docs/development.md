@@ -36,13 +36,13 @@ version is new, the [Android release](#release). The `changes` job in
 | `backend/**` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
-| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-launch`, `android-launch-comment` |
-| `android/**` | `android`, `android-launch`, `android-launch-comment` |
+| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-profile`, `android-launch`, `android-launch-comment` |
+| `android/**` | `android`, `android-profile`, `android-launch`, `android-launch-comment` |
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
 `ci` is the one required status check: it fails when `changes`, `pi`,
-`backend`, `desktop` or `electron` fails or is cancelled, and passes when they
+`backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
 pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 `macos` are advisory.
 
@@ -54,6 +54,7 @@ pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 | `electron` | 24 | E2E at 1280×900 and 800×600, in three concurrent parts |
 | `macos` | 24 | Backend unit tests and two smoke tests |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
+| `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
 | `android-launch` | JDK 21 | Pull requests only: [launch time](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
@@ -142,8 +143,11 @@ versioned on its own, like `pi/`, and [released](#release) as an APK on GitHub.
 | `main/…/editor` | The editing rules and the styling of Markdown source, ported from `electron/src/markdown-editor.ts` |
 | `main/…/store` | The tasks and the tag used last, in an SQLite database |
 | `main/…/ui` | The two screens and their state |
+| `release/generated/baselineProfiles` | The startup profiles, generated |
 | `test` | JVM unit tests |
 | `androidTest` | Emulator tests |
+
+`android/baselineprofile` holds what generates the startup profiles.
 
 ### Toolchain
 
@@ -185,6 +189,29 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 - Not covered by anything automatic: typing on a real keyboard, whose
   suggestions and corrections reach the editor differently from the tests'
   input. Check Enter after a corrected word on the phone.
+
+### Startup profiles
+
+The release build carries the app's profiles: the baseline profile lists the
+classes and methods the start and the writing of a task run, which the phone
+compiles ahead of time instead of interpreting them at first; the startup
+profile lists those of the start alone, which R8 puts first in the APK.
+`scripts/baseline-profile.sh` generates them, and they are committed:
+
+```sh
+scripts/baseline-profile.sh           # about 8 minutes; needs KVM
+scripts/baseline-profile.sh --check   # as CI
+```
+
+- The generator, `baselineprofile/…/Generator.kt`, opens the app and writes a
+  task on an emulator Gradle creates and removes itself. It never uses a
+  connected device: it installs and removes the app, which on the phone would
+  delete the tasks.
+- The script also writes `app/baseline-profile.sha256`: a hash of everything
+  under `android/` that goes into the app or the generator, which leaves out
+  the tests, `scripts/` and Markdown, and a hash of the profiles. The required
+  `android-profile` check fails when either no longer matches, so such a change
+  comes with new profiles.
 
 ### Launch time
 
@@ -230,10 +257,10 @@ each build of 0.2.1:
 2. `./gradlew assembleRelease`, then `adb -s <serial> install -r
    app/build/outputs/apk/release/app-release.apk`.
 
-The release build is shrunk and optimized by R8 and carries the libraries'
-startup profiles; it starts faster than a debug build. Built this way it is
-signed with the debug key, as the debug builds are, so either installs over the
-other.
+The release build is shrunk and optimized by R8 and carries the libraries' and
+the app's startup profiles; it starts faster than a debug build. Built this way
+it is signed with the debug key, as the debug builds are, so either installs
+over the other.
 
 Updates install the same way and keep the tasks, as long as the APK is signed
 with the same key: the debug key in `~/.android/debug.keystore` of the computer
@@ -241,8 +268,9 @@ that built it. A build signed with another key, such as a [released](#release)
 one, needs an uninstall first, which deletes the tasks on the phone.
 
 A debug build can be inspected over `adb` by a computer the phone has accepted,
-including its tasks; a release build cannot. Stop the app first, so that it
-writes nothing between the two files:
+including its tasks; a release build cannot. Leave the app first, which
+saves what is being typed, then stop it, so that it writes nothing between the
+two files:
 
 ```sh
 adb -s <serial> shell am force-stop io.github.kvidzibo.pinote

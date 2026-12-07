@@ -26,8 +26,8 @@ export type Operations = {
   delete_tag: { params: { name: string; archive?: boolean }; result: Mutation };
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
-  // `command` runs a custom action's command in the tab instead of Pi. Only the main process sends it.
-  kitty: { params: Target & { directory: string; tabTitle?: string; prompt?: string; command?: string[]; handoff?: boolean }; result: Mutation };
+  // Runs an action's command in a Kitty tab. Only the main process sends it.
+  kitty: { params: Target & { directory: string; tabTitle?: string; prompt?: string; command: string[]; handoff: boolean }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: Target & { directory: string; command: string[]; handoff: boolean; prompt?: string }; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -48,11 +48,15 @@ export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } |
 export const TASK_ACTION_IDS = ['kitty','copy','export','start','done','archive','edit','schedule','tag','preview'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
- * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK. */
-export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean };
+ * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
+ * with `prompt` as Pi's draft in place of the Kitty start prompt. */
+export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean; prompt?: string };
 export type CustomActionId = `custom:${string}`;
-export const customActionId = (action: Pick<CustomAction, 'id'>): CustomActionId => `custom:${action.id}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
+/** Start in Kitty as shipped. A saved action with this identifier, which no other action can have, takes its place
+ * wherever `kitty` is placed. */
+export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'square-terminal', command: ['pi'], mode: 'kitty', start: true, handoff: true };
+export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, argument: 4096, command: 2000 } as const;
 /** Shipped Lucide icons, `icons/lucide-<name>.svg`. An icon may instead name a file copied into the app data. */
@@ -61,15 +65,15 @@ export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test
 export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/lucide-${icon}.svg`;
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
-/** Field names a command reads with {field:Name}. */
-export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:([^{}]+)\}/g), match => match[1])))];
+/** Field names a command or prompt reads with {field:Name}: those without a default, which come out empty when unset. */
+export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:(\|[^{}]*|[^{}|]+)\}/g), match => match[1])))];
 /** Why a custom action list cannot be saved, or nothing. */
 export function customActionProblem(actions: readonly CustomAction[]): string | undefined {
   const { count, name: nameLimit, arguments: argumentLimit, argument, command: commandLimit } = CUSTOM_ACTION_LIMITS;
   if (actions.length > count) return `At most ${count} custom actions can be saved.`;
   const ids = new Set<string>();
-  for (const { id, name, icon, command, mode, start, handoff } of actions) {
-    if (typeof id !== 'string' || !/^[a-z0-9]{1,16}$/.test(id) || ids.has(id)) return 'A custom action has an invalid identifier.';
+  for (const { id, name, icon, command, mode, start, handoff, prompt } of actions) {
+    if (typeof id !== 'string' || !/^[a-z0-9]{1,16}$/.test(id) && id !== KITTY_ACTION.id || ids.has(id)) return 'A custom action has an invalid identifier.';
     ids.add(id);
     if (typeof name !== 'string' || !name.trim()) return 'A custom action needs a name.';
     // Shown in the confirmation of the command: nothing may reorder or hide what is displayed there.
@@ -80,6 +84,7 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
     if (!command.every(part => typeof part === 'string' && part && part.length <= argument && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line of at most ${argument} characters, without control or invisible formatting characters.`;
     if (command.join('').length > commandLimit) return `The command of “${name}” takes at most ${commandLimit} characters.`;
     if (!['kitty', 'background'].includes(mode) || typeof start !== 'boolean' || typeof handoff !== 'boolean') return `Action “${name}” has invalid options.`;
+    if (prompt !== undefined && (typeof prompt !== 'string' || !prompt || !validKittyStartPrompt(prompt))) return `The start prompt of “${name}” takes at most 4000 characters without control characters (except tabs/newlines).`;
   }
   return undefined;
 }
@@ -179,7 +184,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   return undefined;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };

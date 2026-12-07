@@ -90,11 +90,11 @@ export function validate_directory(directory: string): string {
   throw new NoteError('Choose an existing directory.');
 }
 // Apps opened from the macOS Dock or Finder inherit a minimal PATH.
-function locate(name: 'kitty' | 'pi'): string | undefined {
+function locate(name: string): string | undefined {
   const found = findExecutable(name);
   if (found || !macos()) return found;
   const home = expandHome('~');
-  const directories = name === 'kitty' ? ['/Applications/kitty.app/Contents/MacOS', `${home}/Applications/kitty.app/Contents/MacOS`] : [`${home}/.pi/agent/bin`];
+  const directories = name === 'kitty' ? ['/Applications/kitty.app/Contents/MacOS', `${home}/Applications/kitty.app/Contents/MacOS`] : name === 'pi' ? [`${home}/.pi/agent/bin`] : [];
   return [...directories, '/opt/homebrew/bin', '/usr/local/bin'].map(directory => findExecutable(join(directory, name))).find(Boolean);
 }
 // Tab name for Start in Kitty: {tag} is "[tag] " when tagged, {id} the task number,
@@ -110,22 +110,30 @@ export function validate_start_prompt(prompt: string): void {
   if (Array.from(prompt).length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/u.test(prompt))
     throw new NoteError('The Kitty start prompt must be at most 4000 characters without control characters (except tabs/newlines).');
 }
-const unnamed = (program: string): never => { throw new NoteError(`A Kitty tab cannot run a program named ${shown(program, 100)}: the name is “-” or holds “=”. Run it through sh or another program.`); };
 // The first line without a Markdown heading marker.
 const first_line = (note: Note) => note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u)[0].replace(/^ {0,3}#{1,6}[ \t]+/, '');
-// A custom action's command: {id}, {tag}, {title} and {field:Name} expand inside an argument, and the result stays one
-// argument whatever it contains. A list field joins its items with commas. An argument holding an empty value is dropped,
-// together with a flag just before it: an argument other than `--` that starts with `-` and has no placeholder.
-export function expand_command(command: string[], note: Note): string[] {
+// {id}, {tag}, {title}, {text}, {folder}, {state} and {field:Name} take the task's values; a list field joins its items
+// with commas. Text after the first `|` replaces an empty value: {field:Model|sonnet}. A field the task has under the
+// whole name, `|` included, is read as before that syntax existed. `each` hears every value.
+function fill(template: string, note: Note, folder: string, each?: (value: string) => void): string {
+  return template.replace(/\{(?:(id|tag|title|text|folder|state)(?:\|([^{}]*))?|field:([^{}]+))\}/g, (_match, name?: string, fallback?: string, whole?: string) => {
+    let field = whole;
+    if (whole !== undefined && !Object.hasOwn(note.agent_notes, whole) && whole.indexOf('|') > 0) { field = whole.slice(0, whole.indexOf('|')); fallback = whole.slice(field.length + 1); }
+    const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
+    const text = (name === 'id' ? String(note.id) : name === 'tag' ? note.tag ?? '' : name === 'title' ? strip(first_line(note)) : name === 'text' ? note.text
+      : name === 'folder' ? folder : name === 'state' ? note.state : Array.isArray(found) ? found.join(',') : found) || (fallback ?? '');
+    each?.(text);
+    return text;
+  });
+}
+// A custom action's command: placeholders expand inside an argument, and the result stays one argument whatever it
+// contains. An argument holding an empty value is dropped, together with a flag just before it: an argument other than
+// `--` that starts with `-` and has no placeholder.
+export function expand_command(command: string[], note: Note, folder: string): string[] {
   const out: string[] = []; let flag = false;
   command.forEach((part, index) => {
     let used = false, empty = false;
-    const value = part.replace(/\{id\}|\{tag\}|\{title\}|\{field:([^{}]+)\}/g, (match, field?: string) => {
-      const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
-      const text = match === '{id}' ? String(note.id) : match === '{tag}' ? note.tag ?? '' : match === '{title}' ? strip(first_line(note)) : Array.isArray(found) ? found.join(',') : found;
-      used = true; if (!text) empty = true;
-      return text;
-    });
+    const value = fill(part, note, folder, text => { used = true; if (!text) empty = true; });
     if (empty && !index) throw new NoteError('The command has no program for this task: its first argument is empty.');
     if (value.includes('\0')) throw new NoteError('A command argument cannot hold a NUL character.');
     if (empty) { if (flag) out.pop(); flag = false; return; }
@@ -133,48 +141,41 @@ export function expand_command(command: string[], note: Note): string[] {
   });
   return out;
 }
-export const launch_request = (note: Note, prompt: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at, prompt });
+// The prompt takes the same placeholders. What a value brings is held to the prompt's own rules: no control characters
+// except tabs and newlines, at most 4000 characters.
+export const launch_request = (note: Note, prompt: string, folder: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at,
+  prompt: Array.from(fill(prompt, note, folder).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/gu, '').slice(0, 8000)).slice(0, 4000).join('') });
 // Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
-// env finds the program on PATH like a background run does: the shell would run its own `test` or `read` instead.
+// The program is a path, found before the launch: the shell runs that file, never a builtin or a name on the tab's PATH.
 // Each argument arrives behind a colon, removed here: Kitty replaces launch arguments such as `@selection`.
 // Without the handoff the command gets no task, not one Kitty or Pinote was started with.
-// env reads a first argument that is `-` or holds `=` as its own, so such a program cannot be named here.
-export const custom_command = (command: string[], handoff: boolean) => /^-$|=/.test(command[0]) ? unnamed(command[0]) : ['/bin/sh', '-c',
+export const custom_command = (command: string[], handoff: boolean) => ['/bin/sh', '-c',
   `n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; set -- "$@" "\${a#:}"; n=$((n-1)); done; ${handoff ? '' : 'unset PINOTE_LAUNCH_TASK; '}${HOLD_FAILED}`, 'sh', ...command.map(part => `:${part}`)];
-const HOLD_FAILED = '/usr/bin/env -- "$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
+const HOLD_FAILED = '"$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
 export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
   const summary = Array.from(first_line(note));
   // Repeated placeholders can expand far beyond a useful name; stay well within one process argument.
   return strip(Array.from(template.replace(/\{tag\}|\{id\}|\{title(?::([1-9]\d{0,3}))?\}/g, (match, limit?: string) =>
     match === '{tag}' ? (note.tag ? `[${note.tag}] ` : '') : match === '{id}' ? String(note.id) : summary.slice(0, limit ? Number(limit) : undefined).join(''))).slice(0, 1024).join(''));
 }
-// `custom` runs an expanded custom action command instead of Pi; the task is handed over only when it asks.
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, custom?: { command: string[]; handoff: boolean }): Promise<void> {
+// Runs an action's expanded command in a Kitty tab; the task is handed over only when it asks. A program named without
+// a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
+// nor in the task folder.
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean): Promise<void> {
   const folder = validate_directory(directory);
-  const kitty = locate('kitty'), pi = custom ? undefined : locate('pi');
-  if (!kitty || !custom && !pi) {
-    const missing = [kitty ? '' : 'kitty', pi || custom ? '' : 'pi'].filter(Boolean).join(' and ');
-    throw new NoteError(`Start in Kitty cannot find ${missing} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
-  }
-  const launch = launch_request(note, prompt), handoff = !custom || custom.handoff;
-  const run = custom ? custom_command(custom.command, custom.handoff) : [pi!];
+  const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
+  if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
+  const launch = handoff ? launch_request(note, prompt, folder) : '', run = custom_command([program, ...command.slice(1)], handoff);
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
   if (target) {
-    if (custom) {
-      // The tab is named as it opens and focused if it is still there: a command that has already ended closed it.
-      let window: string;
-      try { window = await remote(kitty, target, 'launch', '--type=tab', `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
-      catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
-      await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
-      return;
-    }
-    try {
-      const window = await remote(kitty, target, 'launch', '--type=tab', `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run);
-      await remote(kitty, target, 'set-tab-title', `--match=window_id:${window}`, '--', title);
-      await remote(kitty, target, 'focus-window', `--match=id:${window}`); return;
-    } catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
+    // The tab is named as it opens and focused if it is still there: a command that has already ended closed it.
+    let window: string;
+    try { window = await remote(kitty, target, 'launch', '--type=tab', `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
+    catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
+    await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
+    return;
   }
   checkCancelled();
   let socket = '@mykitty-';
@@ -192,9 +193,8 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     try { await remote(kitty, target, 'set-tab-title', '--', title); return; } catch (error) { last = (error as Error).message; await sleep(100); }
   }
   if (failed) throw new NoteError(`Cannot start ${shown(kitty)}: ${shown(failed.code ?? failed.message)}`);
-  // A custom command that succeeded has closed its window; a failed one keeps it open.
-  if (custom && child.exitCode === 0) return;
-  // Pi may already have run in a window that has since closed.
+  // A command that succeeded has closed its window; a failed one keeps it open.
+  if (child.exitCode === 0) return;
   if (child.exitCode !== null || child.signalCode !== null) throw new UncertainLaunch(`Kitty exited (${child.exitCode ?? child.signalCode}) before accepting remote control at ${shown(target)}`);
   throw new UncertainLaunch(`Kitty did not accept remote control within 5 s; ${last}`);
 }

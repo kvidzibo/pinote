@@ -71,7 +71,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 }
             }
         }
-        return Saved(tasks, db.rawQuery("SELECT value FROM settings WHERE name = 'lastTag'", null).use { if (it.moveToFirst()) it.getString(0) else null })
+        return Saved(tasks, db.compileStatement("SELECT (SELECT value FROM settings WHERE name = 'lastTag')").use { it.simpleQueryForString() })
     }
 
     private fun put(from: Saved, to: Saved) {

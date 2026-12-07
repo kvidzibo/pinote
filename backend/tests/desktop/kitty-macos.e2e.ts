@@ -48,10 +48,10 @@ function closeAll() {
 test.after(() => { closeAll(); rmSync(root, { recursive: true, force: true }); });
 
 test('opens a new Kitty window, then reuses it for the next task', async () => {
-  await start_in_kitty(folder, note(1), 'Pinote one', 'is task clear?');
+  await start_in_kitty(folder, note(1), 'Pinote one', 'is task clear?', ['pi'], true);
   assert.deepEqual(await record(1, 1), { cwd: folder, launch: { task_id: 1, updated_at: note(1).updated_at, prompt: 'is task clear?' }, path });
   assert.equal(sockets().length, 1);
-  await start_in_kitty(folder, note(2), 'Pinote two', 'next');
+  await start_in_kitty(folder, note(2), 'Pinote two', 'next', ['pi'], true);
   assert.deepEqual((await record(2, 2)).launch, { task_id: 2, updated_at: note(2).updated_at, prompt: 'next' });
   assert.equal(sockets().length, 1, 'The running Kitty is reused');
   assert.deepEqual(tabs(sockets()[0]), [['Pinote one', 'Pinote two']]);
@@ -68,7 +68,7 @@ test('reuses a Kitty opened by Launch Services and gives Pi the caller PATH', as
   for (let i = 0; i < 100 && sockets().length === 0; i++) await sleep(100);
   const opened = sockets();
   assert.equal(opened.length, 1, 'Kitty opened by Launch Services did not listen');
-  await start_in_kitty(folder, note(3), 'Pinote three', 'go');
+  await start_in_kitty(folder, note(3), 'Pinote three', 'go', ['pi'], true);
   const started = await record(1, 3);
   assert.equal(started.cwd, folder); assert.equal(started.path, path, 'Pi gets Pinote\'s PATH, not Kitty\'s');
   assert.deepEqual(sockets(), opened, 'The opened Kitty is reused');

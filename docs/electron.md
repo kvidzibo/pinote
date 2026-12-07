@@ -286,6 +286,13 @@ you set.
 - **Settings → Actions → Add actions / configure menu → New custom action…**
   adds one; the pencil beside a custom action edits or deletes it. Up to 32
   can be saved. A deleted action leaves every row and menu.
+- **Start in Kitty…** is a shipped action of the same kind, edited with the
+  pencil beside it: the command `pi` in a Kitty tab, with the task started
+  first and handed over. Add arguments to pass task values to Pi, such as
+  `--model` and `{field:Model|sonnet}`. It keeps its place in every row and
+  menu and cannot be deleted. Once edited it counts as one of the 32, and
+  **Reset Start in Kitty to default…** in its editor restores it, as does
+  saving it with the shipped values.
 - **Name** is the tooltip and accessible name. **Icon** is one of 48 shipped
   [Lucide](https://lucide.dev) icons, found by search, or your own SVG (UTF-8) or PNG
   file of at most 256 KiB, which is copied into `electron/action-icons` beside
@@ -301,7 +308,9 @@ you set.
 - **Run in**:
   - **Kitty tab** opens a tab like **Start in Kitty…**, with the same tab
     name. A command that fails keeps its tab open until you press **Enter**.
-    A program named `-`, or with `=` in its name, cannot run in a tab.
+    A program named without a folder is looked for in the absolute folders of
+    Pinote's `PATH` before the tab opens, not on the `PATH` of a running
+    Kitty; one that is not found starts nothing.
   - **Background** runs unseen. Its button shows a spinner until the command
     ends. A command that cannot start or exits with a non-zero status shows a
     notice with the status and the end of its error output (of its standard
@@ -311,7 +320,10 @@ you set.
   command runs, as **Start in Kitty…** does.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
   environment variable, for commands that start Pi: Pi then selects the task
-  and drafts the Kitty start prompt, or answers a task ending with `?`.
+  and drafts the start prompt, or answers a task ending with `?`.
+- **Start prompt** is that draft for this action, up to 4000 characters;
+  empty uses the one in **Settings → Kitty**. It takes the placeholders
+  below.
 
 Placeholders expand inside an argument, which always stays one argument,
 whatever the value holds:
@@ -321,8 +333,17 @@ whatever the value holds:
 | `{id}` | Task number |
 | `{tag}` | Tag name; empty for an untagged task |
 | `{title}` | First line of the task, without a Markdown heading marker |
+| `{text}` | The whole task text |
+| `{folder}` | The folder the command runs in |
+| `{state}` | `active` or `in_progress`; after **Start the task first**, `in_progress` |
 | `{field:Name}` | The task's value for the field `Name`, of any type; a list joins its entries with commas; a choice gives its saved value |
 
+- Text after `|` stands in for an empty value: `{field:Model|sonnet}`,
+  `{tag|none}`. A field whose own name holds `|` is read only for a task that
+  has a value under it.
+- In a start prompt, an empty value without such text leaves nothing; control
+  characters a value brings are removed, and the result is cut to 4000
+  characters.
 - An argument holding an empty value is dropped. The argument before it is
   dropped too when it is a flag: it starts with `-`, has no placeholder and is
   not `--`. So `--ticket` and `{field:Ticket}` both go for a task without a
@@ -331,12 +352,14 @@ whatever the value holds:
   elsewhere.
 - A field the task has no value for is empty. The editor warns about names
   that match no field in **Settings → Fields**; a value a task still holds
-  under such a name is used.
+  under such a name is used. A placeholder with text after `|` is not warned
+  about.
 - The first argument must not come out empty; other text in braces is left as
   written. A field whose name holds `{` or `}` cannot be named in a
   placeholder.
 
-Custom actions are trusted commands that run with your permissions. Saving a
+Custom actions are trusted commands that run with your permissions. Start in
+Kitty as shipped needs no confirmation. Saving a
 new action, or one whose command, run mode or handoff changed, asks for
 confirmation in a native dialog that shows the whole command. The folder a
 command runs in is the tag's or one you pick in a native dialog. Editing settings never
@@ -367,9 +390,12 @@ externally only on explicit activation.
 
 ### Start in Kitty
 
-**Start in Kitty…** uses the tag's default folder, or opens a directory chooser.
-Electron marks the task in progress before launching; on failure, progress is
-retained and the error names the cause. If the error says the outcome is
+**Start in Kitty…** is a [custom action](#custom-actions) that ships with
+Pinote and runs `pi`; this describes it as shipped. It uses the tag's default
+folder, or opens a directory chooser. Electron marks the task in progress
+before launching; on failure, progress is retained and the error names the
+cause. A `pi` that exits with a non-zero status keeps its tab open until you
+press **Enter**. If the error says the outcome is
 uncertain, check for a new Kitty tab or window before retrying.
 
 Requirements:
@@ -395,7 +421,7 @@ draft is left out. A tab keeps its task: starting Pi again in it, or
 | Setting | Behavior |
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. |
-| Start prompt | Default `is task clear?`. Placed in Pi's empty editor as a draft, never submitted; empty disables it. Not used for a task ending with `?`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
+| Start prompt | Default `is task clear?`. Placed in Pi's empty editor as a draft, never submitted; empty disables it. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Not used for a task ending with `?`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 
@@ -403,8 +429,9 @@ The first two are saved with Electron's working state; the last two are shared
 with Pi through `pi-note.json`.
 
 On macOS, Pinote also looks for `kitty` in `/Applications/kitty.app` and
-`~/Applications/kitty.app`, for `pi` in `~/.pi/agent/bin`, and for both in
-`/opt/homebrew/bin` and `/usr/local/bin`. Without a reachable `KITTY_LISTEN_ON`, it reuses
+`~/Applications/kitty.app`, for `pi` in `~/.pi/agent/bin`, and for both, and
+any other program a Kitty-tab action names, in `/opt/homebrew/bin` and
+`/usr/local/bin`. Without a reachable `KITTY_LISTEN_ON`, it reuses
 same-user Kitty sockets named `mykitty-<pid>` in the private per-user `$TMPDIR`;
 configure `allow_remote_control socket-only` and `listen_on unix:mykitty`. New
 windows also listen in `$TMPDIR`; a shared one, such as `/tmp`, is refused.
