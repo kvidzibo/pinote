@@ -26,8 +26,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,7 +44,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -103,11 +108,33 @@ fun Scanner(model: Model, onClose: () -> Unit) {
             Surface(Modifier.align(Alignment.TopStart), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surface) {
                 IconAction(R.drawable.ic_close, "Close", onClick = onClose)
             }
-            Card(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp)) {
-                Text(problem ?: "Point the camera at the code in Settings → Phone on the computer.", Modifier.padding(12.dp), color = if (problem != null) MaterialTheme.colorScheme.error else Color.Unspecified)
+            Viewfinder(Modifier.align(Alignment.Center))
+            Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {
+                    Text("Pair with a computer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        problem ?: "On the computer open Settings → Phone and point the camera at the code.",
+                        color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
+}
+
+/** Corners that show where the code is read best. */
+@Composable
+private fun Viewfinder(modifier: Modifier) {
+    val color = MaterialTheme.colorScheme.primary
+    Box(modifier.size(240.dp).drawBehind {
+        val arm = 32.dp.toPx()
+        val stroke = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
+        for ((x, y) in listOf(0f to 0f, size.width to 0f, 0f to size.height, size.width to size.height)) {
+            val dx = if (x == 0f) arm else -arm
+            val dy = if (y == 0f) arm else -arm
+            drawPath(Path().apply { moveTo(x, y + dy); lineTo(x, y); lineTo(x + dx, y) }, color, style = stroke)
+        }
+    })
 }
 
 @Composable

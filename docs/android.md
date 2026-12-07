@@ -81,12 +81,12 @@ The phone syncs with the Electron window through its
    with computer** and point the camera at the code. The camera is used only
    for this scan. **Pair again** replaces the pairing, for example after **New
    pairing code** on the computer.
-2. **Sync:** with the link switched on, open **Tasks → More → Sync with
-   computer**. Nothing can be changed until the sync ends; **Cancel** stops
-   waiting, and the next sync makes up for it. Then the phone says how many
-   tasks it sent, received and removed, and how many the computer did not
-   take, such as one with a character it refuses. The computer's window shows
-   the details.
+2. **Sync:** with the link switched on, tap the **sync** button in the Tasks
+   bar; its badge counts the tasks the next sync sends. Nothing can be changed
+   until the sync ends; **Cancel** stops waiting, and the next sync makes up for
+   it. Then the phone shows how many tasks it sent, received and removed, and
+   how many the computer did not take, such as one with a character it
+   refuses. The computer's window shows the details.
 
 What a sync does is in [Phone link](phone-link.md#what-a-sync-does). In short:
 the phone sends every task written on it, and receives the computer's open
@@ -95,7 +95,8 @@ state changed on both sides keeps the computer's; a text edited on both sides
 keeps the computer's, and the phone's becomes a new task titled `[phone] …` on
 both. The tag lists offer the computer's tags too.
 
-A sync that fails says why, and the phone keeps its changes for the next one.
+A sync that fails says why, with what to check, **Try again** and, where a new
+code may help, **Pair again**. The phone keeps its changes for the next one.
 What the computer took before the failure is not taken twice.
 
 ## Limits

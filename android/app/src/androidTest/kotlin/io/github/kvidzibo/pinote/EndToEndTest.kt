@@ -38,23 +38,21 @@ class EndToEndTest : AppTest() {
         screen.onNode(hasContentDescription("Task") and hasSetTextAction()).performTextInput(note)
         tap("Tasks")
         sync()
-        await("1 sent, 1 received.")
+        await("Synced with")
+        counted("Sent", 1)
+        counted("Received", 1)
         // The app's own media directory, where the script finds the picture, exists once asked for.
         app.externalMediaDirs
         shot("sync-report")
-        tap("OK")
+        tap("Done")
         await(task)
         // Completed here, it is completed there.
         screen.onNodeWithText(task).performTouchInput { longClick() }
         tap("Complete")
         gone(task)
         sync()
-        await(": 1 sent.")
-        tap("OK")
-    }
-
-    private fun sync() {
-        tap("More")
-        tap("Sync with computer")
+        await("Synced with")
+        counted("Sent", 1)
+        tap("Done")
     }
 }

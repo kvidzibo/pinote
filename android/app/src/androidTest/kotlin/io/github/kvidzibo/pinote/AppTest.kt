@@ -59,11 +59,16 @@ abstract class AppTest {
 
     protected fun gone(text: String) = screen.waitUntil("\"$text\" is gone", 10_000) { !shown(hasText(text, substring = true)) }
 
-    protected fun tap(name: String) {
-        val named = hasContentDescription(name) or hasText(name)
+    protected fun tap(name: String, named: SemanticsMatcher = hasContentDescription(name) or hasText(name)) {
         screen.waitUntil("\"$name\" can be tapped", 10_000) { shown(named) }
         screen.onNode(named).performClick()
     }
+
+    /** Taps the sync button, whose name says too how many changes it sends. */
+    protected fun sync(name: String = "Sync with") = tap(name, hasContentDescription(name, substring = true))
+
+    /** A count of the sync report. */
+    protected fun counted(label: String, count: Int) = screen.waitUntil("$label $count is shown", 10_000) { shown(hasText(label) and hasText(count.toString())) }
 
     /** The whole screen, system bars included, into the directory the build copies to `build/outputs`. */
     protected fun shot(name: String) {

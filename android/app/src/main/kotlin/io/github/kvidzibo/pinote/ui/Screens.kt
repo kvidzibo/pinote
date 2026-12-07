@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,8 +49,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +62,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +86,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -187,15 +197,91 @@ fun App(model: Model) {
                     else -> EditorScreen(model)
                 }
             }
-            if (model.syncing) AlertDialog(
-                model::cancelSync,
-                confirmButton = { TextButton(model::cancelSync) { Text("Cancel") } },
-                text = { Text("Syncing with ${model.pairing?.name?.ifEmpty { null } ?: "the computer"}…") },
-            )
-            model.syncNote?.let { note ->
-                AlertDialog({ model.syncNote = null }, confirmButton = { TextButton({ model.syncNote = null }) { Text("OK") } }, text = { Text(note) })
-            }
+            if (model.syncing) Syncing(model)
+            model.syncNote?.let { SyncReport(it, model) }
         }
+    }
+}
+
+/** A panel over the bottom of the screen; one that is not [closable] goes only by its own buttons. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Sheet(onClose: () -> Unit, closable: Boolean = true, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
+    onClose, sheetState = rememberModalBottomSheetState(true) { closable || it != SheetValue.Hidden },
+    containerColor = Raised, scrimColor = Color.Black.copy(alpha = 0.55f),
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp), content = content)
+}
+
+/** A sheet's heading: what it is about, by [mark], and a line under it. */
+@Composable
+private fun SheetHeading(mark: @Composable () -> Unit, title: String, line: String?) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { mark() }
+        Column(Modifier.padding(start = 14.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            line?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
+
+@Composable
+private fun Mark(@DrawableRes icon: Int, color: Color) = Box(Modifier.size(40.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+    Icon(painterResource(icon), null, Modifier.size(24.dp), OnAccent)
+}
+
+@Composable
+private fun Syncing(model: Model) = Sheet(model::cancelSync, closable = false) {
+    val n = model.unsent
+    SheetHeading(
+        { CircularProgressIndicator(Modifier.size(32.dp), color = Accent, strokeWidth = 4.dp, trackColor = Rule) },
+        "Syncing with ${model.pairing?.title() ?: "the computer"}",
+        if (n > 0) "Sending $n ${if (n == 1) "change" else "changes"}…" else "Getting the computer's changes…",
+    )
+    Text("Tasks cannot be changed until it ends.", color = Dim, style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(model::cancelSync, Modifier.fillMaxWidth().height(48.dp)) { Text("Cancel", fontWeight = FontWeight.Bold) }
+}
+
+/** What a sync did, in counts, or why it stopped, with what can be done next. */
+@Composable
+private fun SyncReport(note: SyncNote, model: Model) = Sheet({ model.syncNote = null }) {
+    val problem = note.problem
+    val counts = listOf(
+        Triple(R.drawable.ic_sent, "Sent", note.sent), Triple(R.drawable.ic_received, "Received", note.received),
+        Triple(R.drawable.ic_delete, "Removed", note.removed), Triple(R.drawable.ic_warning, "Not taken by the computer", note.refused),
+    ).filter { it.third > 0 }
+    SheetHeading(
+        { if (problem == null) Mark(R.drawable.ic_check, Marker) else Mark(R.drawable.ic_warning, Danger) },
+        when {
+            problem == null -> "Synced with ${note.name}"
+            note.answered -> "Synced in part with ${note.name}"
+            else -> problem.title
+        },
+        when {
+            problem == null -> if (counts.isEmpty()) "Nothing to change." else null
+            note.answered -> problem.title
+            else -> "Nothing was synced."
+        },
+    )
+    for ((icon, label, count) in counts) Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Panel).semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), if (icon == R.drawable.ic_warning) Danger else Accent)
+        Text(label, Modifier.weight(1f).padding(start = 12.dp))
+        Text(count.toString(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+    for (tip in problem?.tips.orEmpty()) Row {
+        Text("•", Modifier.width(18.dp), Muted)
+        Text(tip, color = Muted, style = MaterialTheme.typography.bodyMedium)
+    }
+    if (problem == null && counts.isNotEmpty()) Text("Details are on the computer.", color = Dim, style = MaterialTheme.typography.bodySmall)
+    val wide = Modifier.height(48.dp)
+    if (problem == null) Button({ model.syncNote = null }, wide.fillMaxWidth()) { Text("Done", fontWeight = FontWeight.Bold) }
+    else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (problem.pair) OutlinedButton({ model.syncNote = null; model.save(); model.screen = Screen.SCAN }, wide.weight(1f)) { Text("Pair again", fontWeight = FontWeight.Bold) }
+        else OutlinedButton({ model.syncNote = null }, wide.weight(1f)) { Text("Close", fontWeight = FontWeight.Bold) }
+        Button({ model.syncNote = null; model.sync() }, wide.weight(1f)) { Text("Try again", fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -386,13 +472,20 @@ private fun TasksScreen(model: Model) {
                             DropdownMenuItem({ Text(label, color = if (value == filter) Accent else Ink) }, { filter = value; filtering = false })
                     }
                 }
+                model.pairing?.let { computer ->
+                    val n = model.unsent
+                    BadgedBox({
+                        if (n > 0) Badge(Modifier.offset((-8).dp, 8.dp).clearAndSetSemantics {}, containerColor = Accent, contentColor = OnAccent) { Text(if (n > 99) "99+" else "$n") }
+                    }) {
+                        IconAction(R.drawable.ic_sync, "Sync with ${computer.title()}" + if (n > 0) ": $n ${if (n == 1) "change" else "changes"} not sent" else "", onClick = model::sync)
+                    }
+                }
                 IconAction(if (search == null) R.drawable.ic_search else R.drawable.ic_close, if (search == null) "Search" else "Close search") { query = if (search == null) "" else null }
                 Box {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text(if (done) "Hide completed" else "Show completed") }, { done = !done; menu = false })
                         HorizontalDivider(color = Rule)
-                        if (model.pairing != null) DropdownMenuItem({ Text("Sync with computer") }, { menu = false; model.sync() })
                         DropdownMenuItem({ Text(if (model.pairing == null) "Pair with computer" else "Pair again") }, { menu = false; model.save(); model.screen = Screen.SCAN })
                     }
                 }
@@ -421,8 +514,10 @@ private fun TasksScreen(model: Model) {
 private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val active = task.state == TaskState.IN_PROGRESS
+    val fresh = task.id in model.fresh
     Box {
-        Row(Modifier.fillMaxWidth().background(if (active) Panel else Color.Transparent).combinedClickable(onLongClickLabel = "Actions", onLongClick = { menu = true }) { model.open(task) }.height(64.dp)) {
+        Row(Modifier.fillMaxWidth().background(if (fresh) Accent.copy(alpha = 0.12f) else if (active) Panel else Color.Transparent)
+            .semantics { if (fresh) stateDescription = "Changed by the last sync" }.combinedClickable(onLongClickLabel = "Actions", onLongClick = { menu = true }) { model.open(task) }.height(64.dp)) {
             Box(Modifier.width(3.dp).height(64.dp).background(if (active) Accent else Color.Transparent))
             Column(Modifier.weight(1f).padding(start = 13.dp, end = 16.dp).align(Alignment.CenterVertically), Arrangement.spacedBy(2.dp)) {
                 Text(

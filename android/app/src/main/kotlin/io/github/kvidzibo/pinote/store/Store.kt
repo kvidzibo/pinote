@@ -144,6 +144,11 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         return taken
     }
 
+    /** How many tasks the next sync sends: before the computer has named a link, every task but the deleted. */
+    fun unsent(): Int = sqlite {
+        long("SELECT count(*) FROM tasks WHERE rev > ${setting("synced") ?: "0"}" + if (setting("link") == null) " AND deleted IS NULL" else "").toInt()
+    }
+
     /** The computer does not know this phone: it gets every task again, under [link], and no deletion. */
     fun reset(link: String) = sqlite {
         transaction {

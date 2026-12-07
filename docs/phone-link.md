@@ -17,7 +17,7 @@ The phone side is [Pinote for Android](android.md).
    the QR code. The code holds this computer's local addresses, the port and
    the pairing key. This is needed once: the phone stays paired while the link
    is off.
-3. Sync from the phone with **Tasks → More → Sync with computer**. When the
+3. Sync from the phone with the **sync** button in its Tasks bar. When the
    sync changed something, the window shows a **Phone sync** report; see
    [below](#the-report).
 4. The link switches off when you turn it off, after 10 minutes without a

@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -84,10 +85,18 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     /** A sync is under way: nothing is changed or saved until it ends. */
     var syncing by mutableStateOf(false); private set
     /** What the last sync did, or why it failed, until it is read. */
-    var syncNote by mutableStateOf<String?>(null)
+    var syncNote by mutableStateOf<SyncNote?>(null)
+    /** The tasks the last sync added or changed here, marked in the list until the next sync. */
+    var fresh by mutableStateOf(emptySet<Long>()); private set
+    /** How many tasks the next sync sends. */
+    var unsent by mutableIntStateOf(0); private set
     private var attempt: Attempt? = null
     /** The time of the last request: each one is later than the one before, as the computer requires. */
     private var sentAt = 0L
+
+    init {
+        count()
+    }
 
     /** What the text field reports: a moved caret, or typing, where Enter, `#`, `-` and Backspace follow the desktop editor's rules. */
     fun type(next: TextFieldValue) {
@@ -247,12 +256,13 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         save()
         // What the database lacks would be replaced by the computer's answer.
         if (saveFailed) {
-            syncNote = "Not synced: the last change is not saved. Tap Retry, then sync again."
+            syncNote = SyncNote(computer.title(), problem = NOT_SAVED)
             return
         }
         val expected = saved
         syncing = true
         syncNote = null
+        fresh = emptySet()
         val started = Attempt()
         attempt = started
         // A thread of its own: one left waiting for a cancelled answer does not hold up the next sync.
@@ -277,31 +287,23 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     }
 
     /** One request after the other until the computer has nothing more to send, or a request fails. */
-    private fun rounds(store: TaskStore, pairing: Pairing, attempt: Attempt, expected: Saved?): String? {
-        val name = pairing.name.ifEmpty { "the computer" }
-        val key = KeystoreVault.get(pairing.key) ?: return NOT_PAIRED
+    private fun rounds(store: TaskStore, pairing: Pairing, attempt: Attempt, expected: Saved?): SyncNote? {
+        val name = pairing.title()
+        val key = KeystoreVault.get(pairing.key) ?: return SyncNote(name, problem = NO_PAIRING_KEY)
         var sent = 0
         var received = 0
         var removed = 0
         var refused = 0
         var answered = false
         // What answers were taken stays taken when a later request fails.
-        fun said(problem: String?): String {
-            val counts = listOf(sent to "sent", received to "received", removed to "removed", refused to "not taken by the computer")
-                .filter { it.first > 0 }.joinToString(", ") { "${it.first} ${it.second}" }.ifEmpty { "nothing to change" }
-            return when {
-                problem == null -> "Synced with $name: $counts."
-                answered -> "Synced in part with $name: $counts. $problem"
-                else -> "Not synced. $problem"
-            }
-        }
+        fun said(problem: Problem?) = SyncNote(name, sent, received, removed, refused, answered, problem)
         // What could not be read or saved is as before the answer, which the computer sends again.
         try {
             repeat(MAX_ROUNDS) { round ->
                 val outbox = files.submit(Callable { if (round == 0 && store.read() != expected) null else store.outbox() }).get()
-                    ?: return "Not synced: the last change is not saved. Tap Retry, then sync again."
+                    ?: return said(NOT_SAVED)
                 val request = outbox.tasks?.let { syncRequest(timestamp(), outbox.link, outbox.last, it) }?.takeIf { it.toByteArray().size + 28 <= MAX_REQUEST_BYTES }
-                    ?: return said("This phone has more changes than one sync can carry, $MAX_REQUEST_TASKS tasks or 4 MB.")
+                    ?: return said(Problem("Too many changes for one sync", listOf("One sync carries at most $MAX_REQUEST_TASKS tasks or 4 MB.")))
                 // A sync cancelled while waiting for the one before sends nothing.
                 if (attempt.state.get() == CANCELLED) return null
                 val reply = when (val outcome = client.send(pairing.hosts, pairing.port, key, request, SYNC_REPLY_MS) { stop ->
@@ -309,9 +311,9 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                     if (attempt.state.get() == CANCELLED) stop()
                 }) {
                     is Outcome.Answered -> outcome.reply
-                    else -> return said(outcome.text(name))
+                    else -> return said(outcome.problem(name))
                 }
-                if (reply is Reply.Failed) return said(reply.error.ifEmpty { "${name.capitalised()} refused without saying why." })
+                if (reply is Reply.Failed) return said(Problem("${name.capitalised()} did not sync", listOf(reply.error.ifEmpty { "It gave no reason." })))
                 if (!attempt.state.compareAndSet(WAITING, TAKING)) return null
                 if (reply is Reply.Reset) files.submit { store.reset(reply.link) }.get()
                 else if (reply is Reply.Synced) {
@@ -327,9 +329,9 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                 attempt.state.set(WAITING)
             }
         } catch (_: Exception) {
-            return said("This phone could not save the tasks. Sync again.")
+            return said(Problem("This phone could not save the tasks"))
         }
-        return said("Sync again for the rest.")
+        return said(Problem("There is more to sync"))
     }
 
     /**
@@ -344,7 +346,10 @@ class Model(dir: File, private val pauseMs: Long = 650) {
 
     /** What a sync saved: the task in the editor shows what it holds now, or the editor is cleared when it is gone. */
     private fun took(taken: Saved) {
+        count()
         val had = saved?.tasks?.any { it.id == id } == true || erased?.id == id
+        val before = saved?.tasks.orEmpty().toSet()
+        fresh = fresh + taken.tasks.filter { it !in before }.map { it.id }
         saved = taken
         val mine = taken.tasks.find { it.id == id }
         when {
@@ -402,6 +407,15 @@ class Model(dir: File, private val pauseMs: Long = 650) {
             val failed = try { store?.write(whole); false } catch (_: IOException) { true }
             main.post { saveFailed = failed }
         }
+        count()
+    }
+
+    private fun count() {
+        val tasks = store ?: return
+        files.execute {
+            val n = try { tasks.unsent() } catch (_: IOException) { return@execute }
+            main.post { unsent = n }
+        }
     }
 }
 
@@ -417,29 +431,48 @@ private class Attempt {
     @Volatile var stop: (() -> Unit)? = null
 }
 
+/** What a sync took from the computer's answers, and why it stopped before the end, if it did. */
+data class SyncNote(
+    val name: String, val sent: Int = 0, val received: Int = 0, val removed: Int = 0, val refused: Int = 0, val answered: Boolean = false,
+    val problem: Problem? = null,
+)
+
+/** Why a sync stopped, with the remedies, the usual one first; [pair] when scanning the code again may help. */
+data class Problem(val title: String, val tips: List<String> = emptyList(), val pair: Boolean = false)
+
+/** The name of the computer, for sentences. */
+fun Pairing.title() = name.ifEmpty { "the computer" }
+
 private fun String.capitalised() = replaceFirstChar(Char::uppercase)
 
-private const val NOT_PAIRED = "Not synced: this phone is not paired. Scan the code in Settings → Phone on the computer."
+private val NOT_SAVED = Problem("The last change is not saved", listOf("Tap Retry, then sync again."))
+private val NO_PAIRING_KEY = Problem("This phone has lost the pairing key", pair = true)
 private const val NO_KEY = "This phone could not keep the pairing key. Scan the code again."
 
 /**
  * What happened and the remedies, the usual one first. The phone cannot ask the computer why it does not answer, and
  * one signal has several causes, so no cause is named as fact.
  */
-private fun Outcome.text(name: String): String = when (this) {
-    is Outcome.Answered -> ""
-    Outcome.Refused ->
-        "The connection to $name was refused. The phone link is off when Pinote starts and after 10 minutes without use: " +
-            "on the computer open Settings → Phone and switch it on, then sync again. " +
-            "If a new pairing code was created there or the computer's address changed, scan the code again."
-    Outcome.Unreachable ->
-        "Could not reach $name. Check that the phone is on the same Wi-Fi as the computer and that the link is on in Settings → Phone. " +
-            "If the computer's address changed, scan the code again."
-    Outcome.NoUsableAnswer ->
-        "${name.capitalised()} gave no usable answer. Switch the link off and on in Settings → Phone and sync again. " +
-            "If this repeats, scan the code again."
-    Outcome.TooLarge -> "The answer is too large for this phone."
-    Outcome.NoKey -> "This phone has lost the pairing key. Scan the code again."
+private fun Outcome.problem(name: String): Problem = when (this) {
+    is Outcome.Answered -> Problem("")
+    Outcome.Refused -> Problem(
+        "${name.capitalised()} refused the connection",
+        listOf("The phone link is off when Pinote starts and after 10 minutes without use: switch it on in Settings → Phone on the computer.",
+            "A new pairing code or a new address there? Pair again."),
+        pair = true,
+    )
+    Outcome.Unreachable -> Problem(
+        "Could not reach $name",
+        listOf("Is the phone on the same Wi-Fi as the computer?", "Is the link on in Settings → Phone on the computer?", "Has the computer's address changed? Pair again."),
+        pair = true,
+    )
+    Outcome.NoUsableAnswer -> Problem(
+        "${name.capitalised()} gave no usable answer",
+        listOf("Switch the link off and on in Settings → Phone on the computer.", "If this repeats, pair again."),
+        pair = true,
+    )
+    Outcome.TooLarge -> Problem("The answer is too large for this phone")
+    Outcome.NoKey -> NO_PAIRING_KEY
 }
 
 private fun BadPairingCode.Why.text(): String = when (this) {
