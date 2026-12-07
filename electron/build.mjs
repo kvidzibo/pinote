@@ -35,6 +35,9 @@ for (const [path, entry] of Object.entries(lock.packages)) {
   if (!path || entry.dev) continue;
   const licenses = (await readdir(path)).filter(name => /^licen[cs]e(?:\.|$)/i.test(name));
   for (const file of licenses) notices.push(`${path} ${entry.version}\n${await readFile(`${path}/${file}`, 'utf8')}`);
+  // A package shipped without its license text gets the upstream copy kept here, when there is one.
+  const upstream = licenses.length ? null : await readFile(`src/licenses/${path.replace(/^.*node_modules\//, '')}.txt`, 'utf8').catch(() => null);
+  if (upstream !== null) notices.push(`${path} ${entry.version}\n${upstream}`);
 }
 const bundled = new Set([served, watched].flatMap(result => Object.keys(result.metafile.inputs).map(path => /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(path)?.[1]).filter(Boolean)));
 for (const path of [...bundled].sort()) {

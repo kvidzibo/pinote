@@ -4,7 +4,8 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { BuiltinTaskActionId, CustomAction, Mutation, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
+import type { BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
+import type { PhoneStatus } from './phone-link';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -90,7 +91,7 @@ const icons = {
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
   close: 'window-close', schedule: 'preferences-system-notifications',
-  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', space: 'toolbar-space',
+  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -496,7 +497,7 @@ type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?: boolean) => void][] = [
   ['tags', 'Tags', manageTags], ['templates', 'Templates', manageTemplates], ['actions', 'Actions', configureTaskActions], ['editor', 'Editor', configureComposer], ['fields', 'Fields', configureFields],
-  ['watchers', 'Watchers', configureWatchers], ['kitty', 'Kitty', configureKitty], ['window', 'Window', configureWindow], ['data', 'Data', configureData],
+  ['watchers', 'Watchers', configureWatchers], ['kitty', 'Kitty', configureKitty], ['window', 'Window', configureWindow], ['phone', 'Phone', configurePhone], ['data', 'Data', configureData],
 ];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
@@ -887,6 +888,57 @@ function configureWindow(modal: Pane): void {
   }, true);
   for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
   controls(modal.panel).append(save); modal.saveWith(save); void load();
+}
+// The link is switched and its pairing code replaced at once, so the tab is never dirty.
+function configurePhone(modal: Pane): void {
+  const toggle = el('input'); toggle.type = 'checkbox';
+  const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', 'Allow a paired phone to connect'));
+  const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
+  const address = el('span', undefined, 'data-path');
+  const issue = el('p', undefined, 'watcher-problem'); issue.setAttribute('role', 'status'); issue.hidden = true;
+  let status: PhoneStatus | undefined, busy = false;
+  const apply = async (enabled: boolean, renew: boolean) => {
+    if (busy || stopped()) return;
+    busy = true; update();
+    try { status = await api.setPhoneLink(enabled, renew); shown = JSON.stringify([status, readonly]); issue.textContent = status.problem ?? ''; }
+    catch (error) { issue.textContent = ipcMessage(error); }
+    finally { busy = false; update(); }
+  };
+  const renew = button('refresh', 'New pairing code', () => apply(true, true));
+  const row = el('div', undefined, 'phone-address'); row.append(el('span', 'Address', 'data-label'), address, renew);
+  const hint = el('p', 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.', 'tag-hint');
+  const update = () => {
+    renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
+    if (!busy) toggle.checked = !!status?.enabled;
+    issue.hidden = !issue.textContent;
+    row.hidden = hint.hidden = !status?.enabled;
+    address.textContent = status?.listening ? status.hosts.map(host => `${host}:${status!.port}`).join(', ') || `Port ${status.port}` : 'Not listening';
+    code.hidden = !status?.qr;
+    if (status?.qr) {
+      // A light quiet zone of four modules surrounds the code, as scanners expect.
+      const size = status.qr.length + 8, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('shape-rendering', 'crispEdges');
+      path.setAttribute('fill', '#000');
+      path.setAttribute('d', status.qr.flatMap((line, y) => [...line].map((module, x) => module === '1' ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join(''));
+      svg.append(path); code.replaceChildren(svg);
+    } else code.replaceChildren();
+  };
+  toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
+  modal.panel.append(label, el('p', 'While this is on, a phone on the same network that scanned the pairing code can sync its tasks with this computer: open tasks go to the phone, tasks and changes from the phone come here, and a report follows each sync. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
+  // Reread with every refresh while the tab shows: the addresses in the code change with the network.
+  let loading = false, shown = '';
+  const load = () => {
+    if (loading || busy || modal.panel.hidden) return;
+    loading = true;
+    void api.phoneLink().then(loaded => {
+      const next = JSON.stringify([loaded, readonly]);
+      if (busy || next === shown) return;
+      shown = next; status = loaded; issue.textContent = loaded.problem ?? ''; update();
+    }, error => { if (!status) { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
+  };
+  modal.update = load; update(); load();
+  // Also by itself, until Settings closes: the link switches itself off whether or not the tasks refresh.
+  const poll = setInterval(() => { if (modal.panel.isConnected) load(); else clearInterval(poll); }, 2000);
 }
 const formatBytes = (bytes: number) => {
   const units = ['B', 'kB', 'MB', 'GB']; let value = bytes, unit = 0;
@@ -3059,7 +3111,7 @@ async function refresh(): Promise<void> {
     active = next;
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
-    if (missing.length) { const done = await call('completions', { ids: missing }); for (const id of done ?? []) animateDone(id); }
+    if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation.
     for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
@@ -3101,6 +3153,69 @@ function setClosing(value: boolean): void {
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();
 }
+// What syncs with the phone did, shown until closed: a further sync adds to the open report.
+const PHONE_SECTIONS = ['tags', 'conflicts', 'refused', 'added', 'sent', 'changes', 'removed'] as const;
+const PHONE_STATES = { open: 'open', in_progress: 'in progress', done: 'done', deleted: 'removed' };
+let phoneReport: { shown: PhoneReport; draw(): void } | undefined;
+function showPhoneReport(next: PhoneReport): void {
+  if (PHONE_SECTIONS.every(key => !next[key].length)) { if (!phoneReport) report('Phone sync: nothing to change.'); return; }
+  if (phoneReport) {
+    const shown = phoneReport.shown, later = new Set([...next.changes, ...next.removed, ...next.conflicts].map(entry => entry.id));
+    // A removal that a later sync has overtaken can no longer be undone from here.
+    shown.removed = shown.removed.filter(removed => !later.has(removed.id));
+    for (const key of PHONE_SECTIONS) (shown[key] as unknown[]).push(...next[key]);
+    phoneReport.draw(); return;
+  }
+  const modal = layer('Phone sync', 'phone-report'), shown = next, body = el('div', undefined, 'phone-report scroll');
+  modal.panel.append(body);
+  const close = modal.close; modal.close = () => { phoneReport = undefined; close(); };
+  const drop = <T>(list: T[], item: T) => { list.splice(list.indexOf(item), 1); draw(); };
+  // A task still open is opened for editing; one completed or removed is in the archive.
+  const row = (entry: { id: number; text: string }, note?: string, ...actions: HTMLElement[]) => {
+    const line = el('div', undefined, 'phone-row'), open = el('button', undefined, 'phone-task'); open.type = 'button';
+    open.append(el('span', `#${entry.id}`, 'phone-note'), el('span', compactTitle(entry.text)));
+    open.addEventListener('click', () => {
+      const task = active?.notes.find(t => t.id === entry.id);
+      // An editor opened before the report stays beneath it.
+      if (layers.some(l => l.kind === 'edit' && l.taskId === entry.id)) report(`Task #${entry.id} is open for editing behind this report.`);
+      else if (task) void track(edit(task)); else report(`Task #${entry.id} is not in the open list.`); });
+    line.append(open); if (note) line.append(el('span', note, 'phone-note')); line.append(...actions);
+    return line;
+  };
+  const section = (title: string, rows: HTMLElement[], attention = false, count = rows.length) => {
+    if (!rows.length) return;
+    const part = el('section', undefined, attention ? 'phone-section attention' : 'phone-section'); part.append(el('h3', `${title} · ${count}`), ...rows); body.append(part);
+  };
+  const card = (content: HTMLElement[], ...actions: HTMLElement[]) => { const box = el('div', undefined, 'phone-card'), main = el('div'); main.append(...content); box.append(main, ...actions); return box; };
+  const draw = () => {
+    body.replaceChildren();
+    section('Needs attention', [
+      ...shown.tags.map(name => {
+        const line = el('div', undefined, 'phone-row'); line.append(el('span', name, 'phone-tag'), el('span', 'new tag from the phone, no folder', 'phone-note'));
+        return card([line], button('folder', `Choose a folder for ${name}`, async () => {
+          const chosen = await api.chooseFolder(); if (chosen === null) return;
+          if (await call('tag_folder', { name, folder: chosen })) { drop(shown.tags, name); await refresh(); }
+        }), button('close', `Keep ${name} without a folder`, () => drop(shown.tags, name)));
+      }),
+      ...shown.conflicts.map(conflict => card([el('p', 'Text edited on both sides: both are kept.', 'phone-note'), row(conflict), row({ id: conflict.copy, text: conflict.copyText })],
+        button('close', 'Dismiss', () => drop(shown.conflicts, conflict)))),
+      ...shown.refused.map(refused => card([el('p', `Not taken from the phone: ${refused.error}`, 'phone-note'), el('p', compactTitle(refused.text).trim() || '(empty)')],
+        button('close', 'Dismiss', () => drop(shown.refused, refused)))),
+    ], true);
+    section('Added from phone', shown.added.map(entry => row(entry)));
+    if (shown.sent.length) {
+      const list = el('details'); list.append(el('summary', `${shown.sent.length} open task${shown.sent.length === 1 ? '' : 's'}`), ...shown.sent.map(entry => row(entry)));
+      section('Sent to phone', [list], false, shown.sent.length);
+    }
+    section('Changed', shown.changes.map(change => row(change, `${change.what === 'state' ? PHONE_STATES[change.state] : change.what === 'text' ? 'edited' : 'tag changed'} ${change.by === 'phone' ? 'on phone' : '→ phone'}`)));
+    section('Removed on phone', shown.removed.map(removed => row(removed, undefined, button('undo', `Restore task #${removed.id}`, async () => {
+      if (await call('transition', { id: removed.id, revision: removed.revision, state: 'removed', action: 'restore' })) { drop(shown.removed, removed); await refresh(); }
+    }))));
+    if (!body.childElementCount) body.append(el('p', 'Nothing left to look at.', 'tag-hint'));
+  };
+  phoneReport = { shown, draw }; draw();
+}
+api.onPhoneSynced((synced, warning) => { if (warning) recoveryWarning(warning, true); if (synced) showPhoneReport(synced); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

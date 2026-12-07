@@ -1,5 +1,6 @@
 import type { FieldOption, FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { ExportNote } from './export.ts';
+import type { PhoneStatus } from './phone-link.ts';
 export type { FieldOption, FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -34,6 +35,8 @@ export type Operations = {
   // Read by the main process for pinote-app://ui/images/<hash>; not exposed to renderers.
   image: { params: { hash: string }; result: { found: true; mime: string; data: string } | { found: false } };
   image_prune: { params: { keep: string[] }; result: { changed: boolean; removed: string[] } };
+  // A sync request from the paired phone, sent by the main process only. `report` is null when the phone was told to start over.
+  phone_sync: { params: { link: string | null; last: number; tasks: unknown[] }; result: { reply: Record<string, unknown>; report: PhoneReport | null } };
   // Read by the main process for Settings → Data; not exposed to renderers.
   stats: { params: Record<string, never>; result: BackendStats };
 };
@@ -41,6 +44,11 @@ export type BackendStats = { database: { path: string; bytes: number; modified: 
   tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number }; events: number };
 /** Settings → Data: the backend's counts, plus the shared settings file and the home directory to abbreviate paths with. */
 export type DataStats = BackendStats & { settings: { path: string; bytes: number | null }; home: string };
+type PhoneEntry = { id: number; text: string };
+/** What a sync with the phone did, with each task's title as `text`. `tags` came from the phone and have no folder; `conflicts` pair a task with the copy that holds the phone's text. */
+export type PhoneReport = { tags: string[]; conflicts: (PhoneEntry & { copy: number; copyText: string })[]; added: PhoneEntry[]; sent: PhoneEntry[];
+  changes: (PhoneEntry & { what: 'text' | 'tag' | 'state'; by: 'phone' | 'computer'; state: 'open' | 'in_progress' | 'done' | 'deleted' })[];
+  removed: (PhoneEntry & { revision: string })[]; refused: { text: string; error: string }[] };
 export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
@@ -176,7 +184,7 @@ export function normalizeToolbar(value?: ToolbarSettings): ToolbarSettings {
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
-export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields', 'watchers', 'kitty', 'window', 'data'] as const;
+export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields', 'watchers', 'kitty', 'window', 'phone', 'data'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;
@@ -211,7 +219,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   return undefined;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_sync'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
@@ -300,6 +308,9 @@ export type PinoteApi = BackendApi & {
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
   windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView): Promise<void>;
+  phoneLink(): Promise<PhoneStatus>;
+  /** Turns the phone link on or off; `renew` replaces the pairing code. Resolves to the resulting status. */
+  setPhoneLink(enabled: boolean, renew: boolean): Promise<PhoneStatus>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
   chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;
   /** Replaces the custom actions. A new or changed command is confirmed in a native dialog first; false when declined. */
@@ -321,6 +332,8 @@ export type PinoteApi = BackendApi & {
   /** Opens a stored image; true means this window should show it itself. */
   viewImage(hash: string): Promise<boolean>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
+  /** A sync with the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
+  onPhoneSynced(callback: (report: PhoneReport | null, warning: string) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(): Promise<void>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi; pinotePreview: PreviewApi } }
