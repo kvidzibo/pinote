@@ -2673,10 +2673,11 @@ function configureFields(modal: Pane): void {
       : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
     editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')], typeLabel,
       el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list of options. A saved value changes shape the next time it is edited.', 'tag-hint'), ...choice,
-      toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); }),
+      toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); draw(); }),
       el('p', 'Agents get no tool for the field and do not see its value in the task they are given.', 'tag-hint'),
-      toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
-      instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint'),
+      // A hidden field has no tool: there is nothing for agents to maintain.
+      ...item.internal ? [] : [toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
+        instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint')],
       el('p', 'Display', 'tag-editor-label'), display,
       el('p', 'Format placeholders: <value>, <url>, <number>. Used for Pi\'s footer and for list entries in previews.', 'tag-hint'),
       toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),

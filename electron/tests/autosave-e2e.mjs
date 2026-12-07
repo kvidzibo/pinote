@@ -114,7 +114,8 @@ try {
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
   // The selected field's move buttons follow a row that returns below it.
   await fieldList.getByRole('button',{name:/^Model:/}).click();
-  await fields.getByRole('checkbox',{name:'Agents maintain this field',exact:true}).check();
+  assert.equal(await fields.getByRole('checkbox',{name:'Agents maintain this field',exact:true}).count(), 0, 'A hidden field offers agents nothing to maintain');
+  await fields.getByRole('checkbox',{name:'Hide from agents',exact:true}).uncheck();
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'Model'), 'The changed preset autosaves');
   await fields.getByRole('button',{name:'Remove field Model',exact:true}).click();
   await fieldList.getByRole('button',{name:/^Model: .*preset$/}).waitFor({timeout:5000});

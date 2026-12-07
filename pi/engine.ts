@@ -11,7 +11,7 @@ import { parsePullRequests, pullRequestValues } from './pull-requests.js';
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultFieldPresets, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readConfigDocument, readFooterDocument, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
 import { proposalText } from './proposal.ts';
 import type { FieldAutomation, FieldResult, FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
@@ -376,7 +376,9 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   });
   if (scoped) for (const control of editable) control.revision = actionRevision(data, control);
   const pr = features.fieldEvents ? prStatus(data) : undefined;
-  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state: boundedState(state), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers ? { triggerWorker: true } : {}) })) } : {}) };
+  // An alert on a field kept from agents is shown, not handed to the agent.
+  const internal = internalFields(data.config.config);
+  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state: boundedState(state), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers && !internal.has(notice.field) ? { triggerWorker: true } : {}) })) } : {}) };
   // JSON escaping and expanded footer formats can exceed the host budget even
   // with bounded row counts. Preserve navigation/filter controls ahead of rows.
   let shortened = false;
@@ -402,17 +404,10 @@ export function agentMessage(context: { task: AgentTask | null; checks?: AgentCh
   if (content.length > 64_000) throw new Error('Pinote agent context exceeds 64000 characters');
   return content;
 }
-/** Fields kept from agents; PR goes with PRs, which a saved PR is shown as. Settings that fail validation still hide
- * what they mark internal, and the presets'. */
-function internalFields(): Set<string> {
-  let catalog: { name?: unknown; internal?: unknown }[] = defaultFieldPresets();
-  try { catalog = fields(readFooterDocument().config); } catch {
-    try {
-      const saved = (readConfigDocument().value as { footer?: { fields?: unknown } }).footer?.fields;
-      if (Array.isArray(saved)) catalog = [...saved.filter((field) => field !== null && typeof field === 'object'), ...catalog];
-    } catch { /* Not JSON: only the presets are known. */ }
-  }
-  const names = catalog.filter((field) => field.internal === true && typeof field.name === 'string').map((field) => (field.name as string).normalize('NFC').trim());
+/** Fields kept from agents: any definition marked internal, saved or preset. PR goes with PRs, which a saved PR is
+ * shown as. Unreadable settings throw, so nothing is sent rather than a hidden value. */
+function internalFields(config = readFooterDocument().config): Set<string> {
+  const names = [...(config.fields ?? []), ...fields(config)].filter((field) => field.internal).map((field) => field.name);
   return new Set(names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name]));
 }
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
@@ -632,7 +627,7 @@ return {
       const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
       const definition = fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field };
       const type = fieldType(definition);
-      if ('internal' in definition && definition.internal) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
+      if (internalFields().has(args.field)) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
       if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
       const add = isListType(args.type), entry = args.value.trim();
       // The options as saved now, not as the tool listed them at session start; read again for each attempt.

@@ -226,8 +226,10 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   update` does not read definitions, so it stores any text.
 - `"internal": true` (**Hide from agents** in the desktop) keeps a field from
   agents: it gets no tool and its value is left out of the context message.
-  `note agent get` still prints it, and a watcher on the field still reports
-  to agents. A tool registered before the field was hidden refuses to write. The **Model** preset is one: a choice the
+  `note agent get` still prints it. A watcher's alert on the field is shown
+  to you, not sent to the agent, and a tool registered before the field was
+  hidden refuses to write. While `pi-note.json` cannot be read, the context
+  is reported unavailable instead. The **Model** preset is one: a choice the
   desktop passes to `pi --model` when it
   [starts a task in Kitty](../docs/electron.md#model).
 
