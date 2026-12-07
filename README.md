@@ -41,9 +41,8 @@ existing reminders.
   It runs as a separate process, not a service, on the same task database. Only
   Linux/X11/i3 is a validation target.
 - **Phone:** [Pinote for Android](docs/android.md) is a task editor that keeps its
-  tasks on the phone. It does not send them to the computer yet: Electron's
-  [phone link](docs/phone-link.md), off by default, already syncs tasks with a
-  client that speaks its protocol.
+  tasks on the phone and syncs them with the computer when you ask, through
+  Electron's [phone link](docs/phone-link.md), which is off by default.
 - **Pi:** `pi install npm:pi-note`, then open **`/pinote`**. The
   [pi-note extension](pi/README.md) adds task menus, footer status, suggestions
   and handoff fields through the `note` CLI; it needs Pi 1.4.0+ and `note` on

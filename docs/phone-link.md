@@ -9,17 +9,17 @@ network connections.
 
 ## Use
 
-No phone app uses the link at present: [Pinote for Android](android.md) keeps
-its tasks on the phone and does not connect yet. What follows is the computer's
-side, for a client that speaks the [protocol](#protocol).
+The phone side is [Pinote for Android](android.md).
 
 1. Open **Settings → Phone** in the Electron window and turn on **Allow a paired
    phone to connect**. Pinote asks for confirmation before it opens the port.
-2. Scan the QR code with the phone. The code holds this computer's
-   local addresses, the port and the pairing key. This is needed once: the
-   phone stays paired while the link is off.
-3. Sync from the phone. When the sync changed something, the window shows a
-   **Phone sync** report; see [below](#the-report).
+2. In the app on the phone, open **Tasks → More → Pair with computer** and scan
+   the QR code. The code holds this computer's local addresses, the port and
+   the pairing key. This is needed once: the phone stays paired while the link
+   is off.
+3. Sync from the phone with the **sync** button in its Tasks bar. When the
+   sync changed something, the window shows a **Phone sync** report; see
+   [below](#the-report).
 4. The link switches off when you turn it off, after 10 minutes without a
    request from the paired phone, and when Pinote closes. Turn it on again, and
    confirm, before syncing. A new pairing code starts the 10 minutes again, to

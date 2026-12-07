@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.ui.Model
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 
@@ -19,7 +20,7 @@ import org.junit.Rule
 abstract class AppTest {
     @get:Rule val screen = createEmptyComposeRule()
     protected val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val app = instrumentation.targetContext.applicationContext as PinoteApp
+    protected val app = instrumentation.targetContext.applicationContext as PinoteApp
     protected val dir = File(app.cacheDir, "test-${System.nanoTime()}")
     private lateinit var activity: ActivityScenario<MainActivity>
 
@@ -42,17 +43,32 @@ abstract class AppTest {
         activity = ActivityScenario.launch(MainActivity::class.java)
     }
 
+    protected fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+    /** Pairs as a scan does, without the camera. */
+    protected fun pair(uri: String, error: String? = null) {
+        var answer: String? = "no answer"
+        instrumentation.runOnMainSync { app.model.pair(uri) { answer = it } }
+        screen.waitUntil("paired", 10_000) { answer != "no answer" }
+        assertEquals(error, answer)
+    }
+
     protected fun shown(what: SemanticsMatcher) = screen.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
 
     protected fun await(text: String) = screen.waitUntil("\"$text\" is shown", 10_000) { shown(hasText(text, substring = true)) }
 
     protected fun gone(text: String) = screen.waitUntil("\"$text\" is gone", 10_000) { !shown(hasText(text, substring = true)) }
 
-    protected fun tap(name: String) {
-        val named = hasContentDescription(name) or hasText(name)
+    protected fun tap(name: String, named: SemanticsMatcher = hasContentDescription(name) or hasText(name)) {
         screen.waitUntil("\"$name\" can be tapped", 10_000) { shown(named) }
         screen.onNode(named).performClick()
     }
+
+    /** Taps the sync button, whose name says too how many changes it sends. */
+    protected fun sync(name: String = "Sync with") = tap(name, hasContentDescription(name, substring = true))
+
+    /** A count of the sync report. */
+    protected fun counted(label: String, count: Int) = screen.waitUntil("$label $count is shown", 10_000) { shown(hasText(label) and hasText(count.toString())) }
 
     /** The whole screen, system bars included, into the directory the build copies to `build/outputs`. */
     protected fun shot(name: String) {

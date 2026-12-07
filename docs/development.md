@@ -147,11 +147,13 @@ versioned on its own, like `pi/`, and [released](#release) as an APK on GitHub.
 | Directory under `android/app/src` | Holds |
 | --- | --- |
 | `main/…/editor` | The editing rules and the styling of Markdown source, ported from `electron/src/markdown-editor.ts` |
-| `main/…/store` | The tasks and the tag used last, in an SQLite database |
-| `main/…/ui` | The two screens and their state |
+| `main/…/link` | The [phone link](phone-link.md#protocol) client: pairing code, sealed frames, requests and replies |
+| `main/…/store` | The tasks, the tag used last, the computer's tags and the pairing, in an SQLite database |
+| `main/…/ui` | The screens, the scanner and their state |
 | `release/generated/baselineProfiles` | The startup profiles, generated |
 | `test` | JVM unit tests |
 | `androidTest` | Emulator tests |
+| `sharedTest` | A stand-in computer for both |
 
 `android/baselineprofile` holds what generates the startup profiles.
 
@@ -183,18 +185,36 @@ adb -s emulator-5554 wait-for-device
 ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 ```
 
-- The emulator tests drive the screens with their own directory of tasks, and
-  test the database, which the JVM tests cannot open. CI builds them and does
-  not run them: run them before a change to `store`.
+- The emulator tests drive the screens with their own directory of tasks,
+  against the stand-in computer, and test the database, which the JVM tests
+  cannot open. CI builds them and does not run them: run them before a change
+  to `store`, `link` or `ui`. They replace the pairing key in the Keystore, and
   Gradle removes the app afterwards, so the task refuses to run unless
   `ANDROID_SERIAL` names one emulator and no `--serial` is passed: a connected
-  phone would lose its tasks.
+  phone would lose its tasks and its pairing.
 - Screenshots of each screen land in
   `app/build/outputs/connected_android_test_additional_output/`. Copy them to
   `/tmp` to look at them; do not commit them.
+- The end-to-end test runs the app in the emulator against the real Electron
+  window, which the emulator reaches at `10.0.2.2`. It pairs from the code's
+  modules as the window computes them, without the camera, which only the test APK can do, and syncs
+  twice: a task with a new tag goes to the computer, the computer's task comes
+  back and is completed on the phone. The script then checks the computer's
+  tasks and the window's report. From `electron/`, with the variables above
+  and the emulator running:
+
+  ```sh
+  npm run build
+  ANDROID_SERIAL=emulator-5554 xvfb-run -a dbus-run-session -- node tests/android-e2e.mjs
+  ```
+
+- `electron/tests/phone-vectors.json` holds fixed frames that the desktop tests
+  and the Android unit tests both check, so the two implementations of the
+  encryption cannot drift apart unnoticed.
 - Not covered by anything automatic: typing on a real keyboard, whose
   suggestions and corrections reach the editor differently from the tests'
-  input. Check Enter after a corrected word on the phone.
+  input. Check Enter after a corrected word on the phone. Nor is the camera
+  reading a code from a real screen: the emulator's camera shows nothing.
 
 ### Startup profiles
 
@@ -309,9 +329,12 @@ A tag of that name without a release fails the job.
 
 ### Rules the app keeps
 
-- It asks for no permission and makes no connection. Those Android grants at
-  installation are for **Keep running in background**: a foreground service
-  and a start after the phone has started.
+- It asks for the camera only to scan a pairing code, and connects only to the
+  addresses and port of that code, when the user syncs: plain HTTP, with no
+  proxy or redirect, carrying frames sealed with the pairing key. The key is in
+  the Android Keystore and cannot be read back.
+- The other permissions Android grants at installation are for **Keep running
+  in background**: a foreground service and a start after the phone has started.
 - **Keep running in background** is whether the receiver `Boot` is enabled,
   which Android keeps through updates; no file holds it. While it is, the
   service `KeepRunning` keeps the process, started by every launch, by the
@@ -323,15 +346,25 @@ A tag of that name without a release fails the job.
   after a crash. A database that cannot be read, or that a newer version made,
   is never replaced; the app then shows and changes nothing.
 - The schema is numbered in `PRAGMA user_version`; a change to it adds a step
-  from the number before, since installed apps hold their tasks in it. For a
-  later sync, each row has `rev`, the number of the change that wrote it last,
-  counted over all tasks, and a deleted task keeps its row, without its text
-  and with the time in `deleted`. Nothing reads them yet or removes those rows.
+  from the number before, since installed apps hold their tasks in it. Version
+  1, of app 0.3, numbered tasks by UUID; the step to 2 numbers them from 1 in
+  their order and drops the deleted ones, which no computer knew.
+- A task's number is never given out again: a deleted task keeps its row,
+  without its text and with the time in `deleted`, and nothing removes those
+  rows. Each row also has `pc`, the computer's number once the phone has learnt
+  it, and `rev`, the number of the change that wrote it last, counted over all
+  tasks. A sync sends the rows whose `rev` is above `synced` in the settings,
+  which an answer moves past everything it wrote; a computer that starts over
+  gets every task again but no deleted one.
+- A sync reads and saves on the database thread and waits for the computer on
+  one more. Nothing is changed or saved until it ends, so an answer is taken as
+  the answer to exactly the changes sent. **Cancel** drops an answer not yet
+  being taken; the computer sends it again with the next one.
 - Versions before 0.3 kept the tasks in `files/tasks.json`. The first start
   takes them into the database in the transaction that makes its tables, then
   deletes the file; one that cannot be read is kept and the app shows nothing.
-  The file is read as those versions read it, which is all
-  `kotlinx.serialization` is still there for.
+  The file is read as those versions read it, with `kotlinx.serialization`,
+  which also writes and reads the sync's JSON.
   A file that appears beside a database already made, as after going back to
   such a version and forward again, is neither read nor deleted.
 - The state is changed on the main thread only and holds every change at once.
