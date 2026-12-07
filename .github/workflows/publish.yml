@@ -1,4 +1,4 @@
-name: Publish to npm
+name: Publish
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: npm-publish
+  group: publish
   cancel-in-progress: false
 
 jobs:
@@ -66,3 +66,63 @@ jobs:
             npm ci --ignore-scripts
             npm publish --ignore-scripts --access public --provenance
           fi
+
+  # Releases the Android app when its version has no release yet: see "Release" in docs/development.md.
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check if version is new
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^ *versionName = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' android/app/build.gradle.kts)
+          [ -n "$VERSION" ] || { echo "versionName must be <major>.<minor>.<patch>" >&2; exit 1; }
+          # A failed request must fail, not masquerade as a new version.
+          TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "android-v$VERSION" <<< "$TAGS"; then
+            echo "Skip: android-v$VERSION already released"
+          else
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.version
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build and sign
+        if: steps.version.outputs.version
+        working-directory: android
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PINOTE_KEYSTORE: ${{ runner.temp }}/release.jks
+          PINOTE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          base64 -d <<< "$KEYSTORE" > "$PINOTE_KEYSTORE"
+          ./gradlew assembleRelease
+          rm "$PINOTE_KEYSTORE"
+          APK=$RUNNER_TEMP/pinote-$VERSION.apk
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          # An APK signed with any other key cannot update an installed one.
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK" |
+            grep -Fx "Signer #1 certificate SHA-256 digest: 0e6ad17b806b4b957ba721b958a163f096ac43db876b0de11e0c09de0a32ee01"
+      - name: Release
+        if: steps.version.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "android-v$VERSION" "$RUNNER_TEMP/pinote-$VERSION.apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Pinote for Android $VERSION" \
+            --notes "Install or update: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/android.md#install-and-update"

@@ -3,9 +3,24 @@
 [Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
 
 A task editor for the phone. It works on its own: tasks are written and kept on
-the phone, and nothing is sent to the computer. It is for Android 15 and is not
-published; build and install it as [Development](development.md#android-app)
-describes.
+the phone, and nothing is sent to the computer. It is for Android 15.
+
+## Install and update
+
+Each version is an APK on the repository's
+[releases](https://github.com/kvidzibo/pinote/releases), named
+`android-v<version>`. It is in no app store.
+
+- **By hand:** download `pinote-<version>.apk` in the phone's browser and open
+  it. Android asks once to let the browser install apps. A newer APK installs
+  over the app and keeps the tasks.
+- **[Obtainium](https://github.com/ImranR98/Obtainium):** add
+  `https://github.com/kvidzibo/pinote` as an app. It then reports each new
+  release and installs it.
+
+An app installed from a local build, as [Development](development.md#android-app)
+describes, is signed with another key: uninstall it first, which deletes its
+tasks. **Share** or **Copy** them out before.
 
 ## Writing a task
 

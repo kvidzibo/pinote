@@ -18,14 +18,22 @@ android {
         versionName = "0.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    // The build installed on the phone: shrunk and optimized by R8, with the libraries' startup profiles. It is signed
-    // with the debug key, as the debug builds were, so it updates an installed debug build and keeps its tasks.
+    // The key of the published APKs, see docs/development.md. Only a build given it can update an installed release.
+    val keystore = providers.environmentVariable("PINOTE_KEYSTORE").orNull
+    if (keystore != null) signingConfigs.create("release") {
+        storeFile = file(keystore)
+        storePassword = providers.environmentVariable("PINOTE_KEYSTORE_PASSWORD").get()
+        keyAlias = "pinote"
+        keyPassword = storePassword
+    }
+    // The build installed on the phone: shrunk and optimized by R8, with the libraries' startup profiles. Without the
+    // release key it is signed with the debug key, which is enough to test and measure it.
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
