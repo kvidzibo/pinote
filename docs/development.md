@@ -41,6 +41,8 @@ version is new, the [Android release](#release). The `changes` job in
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
+`macos` is currently [disabled](#macos) and skipped whatever changes.
+
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
 pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
