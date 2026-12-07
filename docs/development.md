@@ -41,6 +41,8 @@ version is new, the [Android release](#release). The `changes` job in
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
+`macos` is currently [disabled](#macos) and skipped whatever changes.
+
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
 pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
@@ -52,7 +54,7 @@ pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 | `desktop` | 24 | Real Dunst test |
 | `pi` | 22.19.0, 24 | Type checks, package dry-run, tests in two shards |
 | `electron` | 24 | E2E at 1280×900 and 800×600, in three concurrent parts |
-| `macos` | 24 | Pull requests only: backend unit tests and two smoke tests |
+| `macos` | 24 | [Disabled](#macos); pull requests only: backend unit tests and two smoke tests |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
 | `android-launch` | JDK 21 | Pull requests only: [launch time](#launch-time) against the base, in the run's summary |
@@ -86,6 +88,9 @@ Pass an unpacked app directory to `test:package` for relocation checks; CI tests
 in place because copying its root-owned SUID sandbox helper would lose ownership.
 
 ### macOS
+
+The `macos` job is disabled since 2026-12-07 because it was flaky; it is due to be
+re-enabled around 2026-12-21.
 
 The `macos` job covers basic behavior only; the other suites run on Linux. It runs
 the backend unit tests (skipping non-UTF-8 file-name checks, which macOS file
