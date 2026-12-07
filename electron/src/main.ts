@@ -1,9 +1,9 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { homedir, hostname, networkInterfaces, tmpdir } from 'node:os';
+import { homedir, hostname, networkInterfaces } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
@@ -99,26 +99,27 @@ function persist(proposal?: { templates: Template[] | undefined }) {
   return stateWrites;
 }
 // A background custom action: no shell, no input. Resolves to nothing for exit status 0, otherwise to what went wrong
-// with the end of the error output (of the standard output when there is none).
-// Output goes to files, not pipes: a command still running when Pinote closes keeps a place to write.
-async function runBackground(command: string[], cwd: string, launch?: string): Promise<ActionFailure | null> {
-  const directory = await mkdtemp(join(tmpdir(), 'pinote-action-')), files = await Promise.all(['out', 'err'].map(name => open(join(directory, name), 'w+', 0o600)));
-  const tail = async (file: typeof files[number]) => { const size = (await file.stat()).size, bytes = Buffer.alloc(Math.min(size, 8192)); await file.read(bytes, 0, bytes.length, size - bytes.length); return bytes; };
-  try { return await new Promise(resolve => {
-    let done = false;
-    const finish = async (summary?: string) => {
+// with the end of the error output (of the standard output when there is none). Only the end of the output is kept.
+// The commands end with Pinote: left running, their next write would fail on the closed pipes at some later time.
+const backgroundActions = new Set<ReturnType<typeof spawn>>();
+app.on('quit', () => { for (const child of backgroundActions) child.kill(); });
+function runBackground(command: string[], cwd: string, launch?: string): Promise<ActionFailure | null> {
+  return new Promise(resolve => {
+    const tails = [Buffer.alloc(0), Buffer.alloc(0)]; let done = false;
+    const finish = (summary?: string) => {
       if (done) return; done = true;
-      const tails = summary ? await Promise.all(files.map(tail)).catch(() => [Buffer.alloc(0), Buffer.alloc(0)]) : [Buffer.alloc(0), Buffer.alloc(0)];
       const text = (tails[1].length ? tails[1] : tails[0]).toString('utf8').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r\n?/g, '\n').replace(/[^\n\t\P{C}]|\ufffd/gu, '');
       resolve(summary ? { summary, output: text.trim().split('\n').slice(-12).join('\n').slice(-2000) } : null);
     };
     const env = { ...process.env }; delete env.PINOTE_LAUNCH_TASK; if (launch !== undefined) env.PINOTE_LAUNCH_TASK = launch;
     try {
-      const child = spawn(command[0], command.slice(1), { cwd, env, shell: false, stdio: ['ignore', files[0].fd, files[1].fd] });
-      child.on('error', error => void finish(`could not start ${command[0]} (${(error as NodeJS.ErrnoException).code ?? 'error'})`));
-      child.on('close', (code, signal) => void finish(code === 0 ? undefined : signal ? `terminated by ${signal}` : `exit status ${code}`));
-    } catch { void finish(`could not start ${command[0]}`); }
-  }); } finally { await Promise.all(files.map(file => file.close().catch(() => {}))); await rm(directory, { recursive: true, force: true }).catch(() => {}); }
+      const child = spawn(command[0], command.slice(1), { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+      backgroundActions.add(child);
+      [child.stdout!, child.stderr!].forEach((stream, index) => stream.on('data', (chunk: Buffer) => { tails[index] = Buffer.concat([tails[index], chunk]).subarray(-8192); }));
+      child.on('error', error => { backgroundActions.delete(child); finish(`could not start ${command[0]} (${(error as NodeJS.ErrnoException).code ?? 'error'})`); });
+      child.on('close', (code, signal) => { backgroundActions.delete(child); finish(code === 0 ? undefined : signal ? `terminated by ${signal}` : `exit status ${code}`); });
+    } catch { finish(`could not start ${command[0]}`); }
+  });
 }
 function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
   if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame || event.senderFrame?.origin !== origin) throw new Error('Untrusted IPC sender');
@@ -434,7 +435,7 @@ async function boot() {
     }
     return { enabled: true, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, string>();
+  let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
   const callBackend = async (op: unknown, params: unknown) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
@@ -621,14 +622,15 @@ async function boot() {
         directory = result.canceled ? undefined : result.filePaths[0];
       }
       if (!directory) return false;
-      actionFolders.set(id, directory); return true;
+      actionFolders.set(id, { directory, settled: Date.now() }); return true;
     },
     'run-action': async (_event, id: unknown, target: unknown) => {
       const action = (state.customActions ?? []).find(saved => saved.id === id);
       if (!action || closing || !validParams('edit', { ...target as object, text: '' }) || Object.keys(target as object).length !== 2) throw new Error('Invalid action');
-      const task = (target as { id: number }).id, directory = actionFolders.get(task);
-      if (!directory) throw new Error('Invalid action');
+      // A folder is settled for the run that follows it, not for one much later.
+      const task = (target as { id: number }).id, settled = actionFolders.get(task), directory = settled?.directory;
       actionFolders.delete(task);
+      if (!directory || Date.now() - settled!.settled > 60000) throw new Error('Invalid action');
       const { kittyStartPrompt: prompt, kittyTabTitle: tabTitle } = state, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };

@@ -75,11 +75,12 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
     if (typeof id !== 'string' || !/^[a-z0-9]{1,16}$/.test(id) || ids.has(id)) return 'A custom action has an invalid identifier.';
     ids.add(id);
     if (typeof name !== 'string' || !name.trim()) return 'A custom action needs a name.';
-    if (name !== name.trim() || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) || Array.from(name).length > nameLimit) return `An action name takes at most ${nameLimit} characters on one line.`;
+    // Shown in the confirmation of the command: nothing may reorder or hide what is displayed there.
+    if (name !== name.trim() || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) || Array.from(name).length > nameLimit) return `An action name takes at most ${nameLimit} characters on one line.`;
     if (typeof icon !== 'string' || !(CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) && !customIconFile(icon)) return `Action “${name}” needs an icon.`;
     if (!Array.isArray(command) || !command.length) return `Action “${name}” needs a command.`;
     if (command.length > argumentLimit) return `A command takes at most ${argumentLimit} arguments.`;
-    if (!command.every(part => typeof part === 'string' && part && part.length <= argument && !/[\x00\n\r\uD800-\uDFFF]/u.test(part))) return `Each argument of “${name}” is one non-empty line of at most ${argument} characters.`;
+    if (!command.every(part => typeof part === 'string' && part && part.length <= argument && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line of at most ${argument} characters, without control or invisible formatting characters.`;
     if (command.join('').length > commandLimit) return `The command of “${name}” takes at most ${commandLimit} characters.`;
     if (!['kitty', 'background'].includes(mode) || typeof start !== 'boolean' || typeof handoff !== 'boolean') return `Action “${name}” has invalid options.`;
   }

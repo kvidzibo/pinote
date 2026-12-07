@@ -1317,7 +1317,7 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
   const modal = layer(existing ? `Edit ${existing.name}` : 'New custom action'); modal.panel.classList.add('action-editor');
   const all = state.customActions ?? [];
   const name = field('Name', existing?.name ?? ''); name.input.maxLength = CUSTOM_ACTION_LIMITS.name; name.input.disabled = readonly;
-  let icon = existing?.icon ?? 'play', mode = existing?.mode ?? 'kitty', busy = false;
+  let icon = existing?.icon ?? 'play', mode = existing?.mode ?? 'kitty', busy = false, stored = false;
   const iconName = el('span', undefined, 'settings-hint');
   const showIcon = () => { pick.querySelector('img')!.src = customIconUrl(icon); iconName.textContent = customIconFile(icon) ? 'Your own image' : icon; };
   const pick = button({ src: customIconUrl(icon) }, 'Choose icon…', () => chooseActionIcon(icon, chosen => { icon = chosen; showIcon(); }), readonly);
@@ -1358,7 +1358,7 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
       if (list.length) state.customActions = list; else delete state.customActions;
       // Like the main process: placements of deleted actions go with them.
       if (state.taskActions) state.taskActions = normalizeTaskActions(state.taskActions, list);
-      closeTaskActions(false); renderTasks(); saved();
+      stored = true; closeTaskActions(false); renderTasks(); saved();
     } catch (error) { status.textContent = ipcMessage(error); }
     finally { busy = false; save.disabled = readonly; }
   };
@@ -1370,6 +1370,9 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
   }, readonly);
   if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
   bar.append(save); name.input.focus();
+  // Leaving with changes asks first, like the other editors; a save leaves without asking.
+  const draft = () => JSON.stringify([name.input.value, icon, command.value, mode, start.input.checked, handoff.input.checked]), opened = draft(), leave = modal.close;
+  modal.close = () => { if (stored || draft() === opened) leave(); else confirmAction('Discard changes?', `Unsaved changes to “${existing?.name ?? 'New custom action'}” will be lost.`, async () => { stored = true; leave(); }); };
 }
 function chooseActionIcon(current: string, choose: (icon: string) => void): void {
   const modal = layer('Icon'); modal.panel.classList.add('icon-picker');
@@ -1428,7 +1431,7 @@ async function startKitty(task: Task): Promise<void> {
   });
 }
 /** Runs a saved custom action for the task. A background command is not waited for: its button is busy until it ends,
- * and a failure is reported then. Closing Pinote does not stop it. */
+ * and a failure is reported then. Closing Pinote stops it. */
 async function runCustomAction(task: Task, action: CustomAction): Promise<void> {
   const key = `${customActionId(action)}:${task.id}`;
   if (runningActions.has(key)) return;

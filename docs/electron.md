@@ -283,7 +283,8 @@ you set.
   the database. A PNG keeps its own colours.
 - **Command** is an argument list, one argument per line, at most 64 and 2000
   characters together. The first is the program. Each line is kept as written,
-  spaces included; empty lines are skipped. It runs without a shell, so
+  spaces included; empty lines are skipped. Control and invisible formatting
+  characters other than a tab are refused. It runs without a shell, so
   quotes, `$` and `;` are plain text; run `sh` with `-c` yourself when you
   want one.
 - The command runs in the task folder: the folder of the task's tag. When the
@@ -294,9 +295,8 @@ you set.
   - **Background** runs unseen. Its button shows a spinner until the command
     ends. A command that cannot start or exits with a non-zero status shows a
     notice with the status and the end of its error output (of its standard
-    output when there is none). Closing Pinote does not stop a running
-    command; its result is then not shown, and its output stays in a
-    `pinote-action-*` folder in the temporary directory.
+    output when there is none). Closing Pinote stops the background
+    commands still running.
 - **Start the task first** marks an unstarted task in progress before the
   command runs, as **Start in Kitty…** does.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that

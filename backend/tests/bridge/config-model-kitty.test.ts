@@ -4,14 +4,14 @@ import { mkdtempSync, rmSync, rmdirSync, existsSync, mkdirSync, writeFileSync, r
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GuiConfig, ConfigError } from '../../src/config.ts';
 import { ReminderModel, application_id } from '../../src/model.ts';
 import { Store } from '../../src/store.ts';
 import { discoverPaths, withDisplayLock, BusyError, type Paths } from '../../src/runtime.ts';
-import { start_in_kitty, address, remote, UncertainLaunch } from '../../src/kitty.ts';
+import { start_in_kitty, custom_command, address, remote, UncertainLaunch } from '../../src/kitty.ts';
 import { respond } from '../../src/bridge.ts';
 let root: string, paths: Paths, model: ReminderModel, env: NodeJS.ProcessEnv;
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -129,8 +129,14 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   assert.ok(launch.some((x: string) => x.startsWith('--tab-title=')));
   process.env.TEST_KITTY_FAIL = 'focus-window'; assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); delete process.env.TEST_KITTY_FAIL;
   const shell = launch.indexOf('/bin/sh');
-  assert.deepEqual([launch[shell + 1], launch[shell + 3], ...launch.slice(shell + 4)], ['-c', 'sh', ...expanded]);
-  assert.match(launch[shell + 2], /^\/usr\/bin\/env "\$@"; /);
+  assert.deepEqual(launch.slice(shell), custom_command(expanded, false));
+  // The tab's own command: literal arguments, the named program rather than a shell builtin or an option of env,
+  // no task without the handoff, and a failure held until Enter.
+  const tab = (command: string[], handoff = false) => { const [program, ...args] = custom_command(command, handoff); return spawnSync(program, args, { input: '\n', encoding: 'utf8', env: { PATH: process.env.PATH, PINOTE_LAUNCH_TASK: 'stale' } }); };
+  assert.deepEqual([tab(['printf', '%s|', '@selection', ':a', 'b c; $(id)']).stdout, tab(['printf', '%s|', '@selection', ':a', 'b c; $(id)']).status], ['@selection|:a|b c; $(id)|', 0]);
+  assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK']).stdout.split('\n')[0], ''); assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK'], true).stdout, 'stale\n');
+  const failed = tab(['test', '1', '=', '2']); assert.equal(failed.status, 1); assert.match(failed.stdout, /\[exit status 1\] Press Enter to close\. $/);
+  assert.equal(tab(['--version']).status, 127);
   // Nothing starts when the program itself is empty for the task, or the request is malformed.
   const before = tools.calls().length;
   assert.match((await respond({ protocol: 1, operation: 'kitty', params: { ...params, command: ['{field:Branch}', 'x'] } }, paths)).error.message, /no program/);

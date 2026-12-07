@@ -308,7 +308,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   const action = { id: 'a1', name: 'Run tests', icon: 'flask-conical', command: ['npm', 'test', '--', '{field:Ticket}'], mode: 'background' as const, start: false, handoff: false };
   const file = { ...action, id: 'b2', icon: `${'a'.repeat(64)}.png`, mode: 'kitty' as const };
   assert.ok(validCustomActions([action, file]));
-  for (const bad of [{ id: 'A1' }, { name: ' ' }, { name: 'a\nb' }, { icon: 'unknown' }, { icon: '../x.svg' }, { command: [] }, { command: ['a', ''] }, { command: ['a\nb'] }, { command: Array(65).fill('a') },
+  for (const bad of [{ id: 'A1' }, { name: ' ' }, { name: 'a\nb' }, { icon: 'unknown' }, { icon: '../x.svg' }, { command: [] }, { command: ['a', ''] }, { command: ['a\nb'] }, { command: Array(65).fill('a') }, { command: ['a\u202eb'] }, { name: 'a\u202eb' }, { command: ['x'.repeat(1001), 'x'.repeat(1000)] },
     { mode: 'shell' }, { start: 1 }, { extra: true }]) assert.equal(validCustomActions([{ ...action, ...bad }]), false, JSON.stringify(bad));
   assert.equal(validCustomActions([action, action]), false);
   const placed = normalizeTaskActions(undefined, [action]);

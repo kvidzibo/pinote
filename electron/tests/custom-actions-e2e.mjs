@@ -129,7 +129,7 @@ try {
   const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.ok(launch.includes(`--cwd=${project}`));
   assert.equal(JSON.parse(launch.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,task.id);
-  assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),['/bin/sh','-c',script,'sh','T-1','Run me; $(touch bad)']);
+  assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),['/bin/sh','-c',script,'sh','T-1','Run me; $(touch bad)'].map(part=>`:${part}`));
   assert.ok(launch.some(arg=>arg.startsWith('--tab-title=')),'The tab is named as it opens');
   await until(async()=>current().state==='in_progress','The task is started first');
 
@@ -144,6 +144,12 @@ try {
   assert.equal((await confirmations()).length,2,'Deleting needs no confirmation of a command');
   await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
   assert.equal(await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).count(),0);
+  // Leaving the editor with changes asks first.
+  await picker.getByRole('button',{name:'New custom action…',exact:true}).click();
+  await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Unsaved');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
+  await editor.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {

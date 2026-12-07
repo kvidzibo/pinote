@@ -135,7 +135,11 @@ export function expand_command(command: string[], note: Note): string[] {
 export const launch_request = (note: Note, prompt: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at, prompt });
 // Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
 // env finds the program on PATH like a background run does: the shell would run its own `test` or `read` instead.
-const HOLD_FAILED = '/usr/bin/env "$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
+// Each argument arrives behind a colon, removed here: Kitty replaces launch arguments such as `@selection`.
+// Without the handoff the command gets no task, not one Kitty or Pinote was started with.
+export const custom_command = (command: string[], handoff: boolean) => ['/bin/sh', '-c',
+  `n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; set -- "$@" "\${a#:}"; n=$((n-1)); done; ${handoff ? '' : 'unset PINOTE_LAUNCH_TASK; '}${HOLD_FAILED}`, 'sh', ...command.map(part => `:${part}`)];
+const HOLD_FAILED = '/usr/bin/env -- "$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
 export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
   const summary = Array.from(first_line(note));
   // Repeated placeholders can expand far beyond a useful name; stay well within one process argument.
@@ -151,7 +155,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     throw new NoteError(`Start in Kitty cannot find ${missing} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
   }
   const launch = launch_request(note, prompt), handoff = !custom || custom.handoff;
-  const run = custom ? ['/bin/sh', '-c', HOLD_FAILED, 'sh', ...custom.command] : [pi!];
+  const run = custom ? custom_command(custom.command, custom.handoff) : [pi!];
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
@@ -177,9 +181,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     if (!directory) throw new NoteError('Start in Kitty on macOS needs TMPDIR to be a private directory owned by you.');
     socket = join(directory, 'mykitty-');
   }
-  const child = spawn(kitty, ['--session=none', `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true,
-    // Without the handoff the command gets no task, not one Pinote itself was started with.
-    env: handoff ? process.env : Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'PINOTE_LAUNCH_TASK')) });
+  const child = spawn(kitty, ['--session=none', `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true });
   let failed: NodeJS.ErrnoException | undefined; child.on('error', error => { failed = error; }); child.unref();
   target = `unix:${socket}${child.pid}`;
   const deadline = performance.now() + 5000; let last = '';
