@@ -141,7 +141,7 @@ versioned on its own, like `pi/`, and [released](#release) as an APK on GitHub.
 | Directory under `android/app/src` | Holds |
 | --- | --- |
 | `main/…/editor` | The editing rules and the styling of Markdown source, ported from `electron/src/markdown-editor.ts` |
-| `main/…/store` | The tasks and the tag used last, in one file |
+| `main/…/store` | The tasks and the tag used last, in an SQLite database |
 | `main/…/ui` | The two screens and their state |
 | `release/generated/baselineProfiles` | The startup profiles, generated |
 | `test` | JVM unit tests |
@@ -177,7 +177,9 @@ adb -s emulator-5554 wait-for-device
 ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 ```
 
-- The emulator tests drive the screens with their own directory of tasks.
+- The emulator tests drive the screens with their own directory of tasks, and
+  test the database, which the JVM tests cannot open. CI builds them and does
+  not run them: run them before a change to `store`.
   Gradle removes the app afterwards, so the task refuses to run unless
   `ANDROID_SERIAL` names one emulator and no `--serial` is passed: a connected
   phone would lose its tasks.
@@ -266,7 +268,15 @@ that built it. A build signed with another key, such as a [released](#release)
 one, needs an uninstall first, which deletes the tasks on the phone.
 
 A debug build can be inspected over `adb` by a computer the phone has accepted,
-including its tasks; a release build cannot.
+including its tasks; a release build cannot. Leave the app first, which
+saves what is being typed, then stop it, so that it writes nothing between the
+two files:
+
+```sh
+adb -s <serial> shell am force-stop io.github.kvidzibo.pinote
+for each in tasks.db tasks.db-wal; do adb -s <serial> exec-out run-as io.github.kvidzibo.pinote cat files/$each > $each; done
+sqlite3 tasks.db "SELECT text FROM tasks WHERE deleted IS NULL"
+```
 
 ### Release
 
@@ -291,12 +301,26 @@ A tag of that name without a release fails the job.
 ### Rules the app keeps
 
 - It asks for no permission and makes no connection.
-- A save replaces `tasks.json` as a whole and durably: a reader finds the old
-  tasks or the new ones, also after a crash. A file that cannot be read is
-  never replaced; the app then shows and changes nothing.
+- The tasks are in `files/tasks.db`, SQLite as Android has it, without a
+  library. A save writes the tasks that changed in one transaction, which is on
+  disk before the save returns: the tasks are the old ones or the new ones, also
+  after a crash. A database that cannot be read, or that a newer version made,
+  is never replaced; the app then shows and changes nothing.
+- The schema is numbered in `PRAGMA user_version`; a change to it adds a step
+  from the number before, since installed apps hold their tasks in it. For a
+  later sync, each row has `rev`, the number of the change that wrote it last,
+  counted over all tasks, and a deleted task keeps its row, without its text
+  and with the time in `deleted`. Nothing reads them yet or removes those rows.
+- Versions before 0.3 kept the tasks in `files/tasks.json`. The first start
+  takes them into the database in the transaction that makes its tables, then
+  deletes the file; one that cannot be read is kept and the app shows nothing.
+  The file is read as those versions read it, which is all
+  `kotlinx.serialization` is still there for.
+  A file that appears beside a database already made, as after going back to
+  such a version and forward again, is neither read nor deleted.
 - The state is changed on the main thread only and holds every change at once.
-  The file is written as a whole on one other thread, in the order asked; after
-  a failed write, **Retry** or the next change writes the current state.
+  The database is written on one other thread, in the order asked; after a
+  failed write, **Retry** or the next change writes what it lacks.
 - The text field reports the text after a change, not the key: one `#`, `-` or
   line break put in at the caret follows the rules whether typed or pasted, and
   Enter sent together with a correction that only lengthens the word is taken

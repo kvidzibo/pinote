@@ -11,8 +11,9 @@
 #
 # Nothing is uninstalled, so the tasks on a phone stay. A phone installs neither an APK signed with another key than
 # the installed app nor, unless the app is a debug build, a lower version than the installed one: APKs compared on a
-# phone need the same version code. --tasks replaces the app's tasks with N generated ones; it runs only on an
-# emulator under `adb root`.
+# phone need the same version code. --tasks replaces the app's tasks with N generated ones after each installation, as
+# the `tasks.json` every version reads: one from 0.3 on takes it into its database at the launch that is not counted. It
+# runs only on an emulator under `adb root`.
 set -euo pipefail
 
 package=io.github.kvidzibo.pinote
@@ -90,7 +91,8 @@ seed() {
   adb push "$file" /data/local/tmp/pinote-tasks.json > /dev/null 2>&1
   rm "$file"
   # Owned and labelled as the app's own directory, whose SELinux categories restorecon does not set.
-  shell "set -e; cd /data/data/$package; mkdir -p files; chown \$(stat -c %u:%g .) files; chcon \$(stat -c %C .) files
+  shell am force-stop "$package"
+  shell "set -e; cd /data/data/$package; rm -f files/tasks.db*; mkdir -p files; chown \$(stat -c %u:%g .) files; chcon \$(stat -c %C .) files
     mv /data/local/tmp/pinote-tasks.json files/tasks.json; chown \$(stat -c %u:%g .) files/tasks.json
     chmod 600 files/tasks.json; chcon \$(stat -c %C .) files/tasks.json"
 }
@@ -99,7 +101,7 @@ for ((round = 1; round <= rounds; round++)); do
   for each in "$@"; do
     label=${each%%=*}
     install "${each#*=}"
-    if [ -n "$tasks" ] && [ "$round" = 1 ] && [ "$each" = "$1" ]; then seed; fi
+    if [ -n "$tasks" ]; then seed; fi
     # The first launch after an installation does work later ones do not; it is not counted.
     launch > /dev/null
     for ((i = 1; i <= launches; i++)); do launch >> "$out/$label.txt"; done
