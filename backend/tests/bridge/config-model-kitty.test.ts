@@ -140,11 +140,12 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   // The tab's own command: literal arguments, the named program rather than a shell builtin or an option of env,
   // no task without the handoff, and a failure held until Enter.
   const tab = (command: string[], handoff = false) => { const [program, ...args] = custom_command(command, handoff); return spawnSync(program, args, { input: '\n', encoding: 'utf8', env: { PATH: process.env.PATH, PINOTE_LAUNCH_TASK: 'stale' } }); };
-  assert.deepEqual([tab(['printf', '%s|', '@selection', ':a', 'b c; $(id)']).stdout, tab(['printf', '%s|', '@selection', ':a', 'b c; $(id)']).status], ['@selection|:a|b c; $(id)|', 0]);
-  assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK']).stdout.split('\n')[0], ''); assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK'], true).stdout, 'stale\n');
-  const failed = tab(['test', '1', '=', '2']); assert.equal(failed.status, 1); assert.match(failed.stdout, /\[exit status 1\] Press Enter to close\. $/);
-  assert.equal(tab(['--version']).status, 127);
-  for (const program of ['-', 'a=b', './a=b']) assert.throws(() => custom_command([program, 'printf', 'x'], false), /cannot run a program named/);
+  assert.deepEqual([tab(['/usr/bin/printf', '%s|', '@selection', ':a', 'b c; $(id)']).stdout, tab(['/usr/bin/printf', '%s|', '@selection', ':a', 'b c; $(id)']).status], ['@selection|:a|b c; $(id)|', 0]);
+  assert.equal(tab(['/usr/bin/printenv', 'PINOTE_LAUNCH_TASK']).stdout.split('\n')[0], ''); assert.equal(tab(['/usr/bin/printenv', 'PINOTE_LAUNCH_TASK'], true).stdout, 'stale\n');
+  const failed = tab(['/bin/test', '1', '=', '2']); assert.equal(failed.status, 1); assert.match(failed.stdout, /\[exit status 1\] Press Enter to close\. $/);
+  // A path may hold what a shell or env would read as its own: `=`, or a leading `-`.
+  const odd = join(root, 'x=y', '-run'); mkdirSync(join(root, 'x=y')); writeFileSync(odd, '#!/bin/sh\necho ran "$1"\n', { mode: 0o700 });
+  assert.equal(tab([odd, 'a=b']).stdout, 'ran a=b\n');
   // Nothing starts when the program itself is empty for the task, or the request is malformed.
   const before = tools.calls().length;
   assert.match((await respond({ protocol: 1, operation: 'kitty', params: { ...params, command: ['{field:Branch}', 'x'] } }, paths)).error.message, /no program/);

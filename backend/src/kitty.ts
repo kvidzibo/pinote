@@ -110,7 +110,6 @@ export function validate_start_prompt(prompt: string): void {
   if (Array.from(prompt).length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/u.test(prompt))
     throw new NoteError('The Kitty start prompt must be at most 4000 characters without control characters (except tabs/newlines).');
 }
-const unnamed = (program: string): never => { throw new NoteError(`A Kitty tab cannot run a program named ${shown(program, 100)}: the name is “-” or holds “=”. Run it through sh or another program.`); };
 // The first line without a Markdown heading marker.
 const first_line = (note: Note) => note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u)[0].replace(/^ {0,3}#{1,6}[ \t]+/, '');
 // {id}, {tag}, {title}, {text}, {folder}, {state} and {field:Name} take the task's values; a list field joins its items
@@ -147,13 +146,12 @@ export function expand_command(command: string[], note: Note, folder: string): s
 export const launch_request = (note: Note, prompt: string, folder: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at,
   prompt: Array.from(fill(prompt, note, folder).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/gu, '').slice(0, 8000)).slice(0, 4000).join('') });
 // Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
-// env finds the program on PATH like a background run does: the shell would run its own `test` or `read` instead.
+// The program is a path, found before the launch: the shell runs that file, never a builtin or a name on the tab's PATH.
 // Each argument arrives behind a colon, removed here: Kitty replaces launch arguments such as `@selection`.
 // Without the handoff the command gets no task, not one Kitty or Pinote was started with.
-// env reads a first argument that is `-` or holds `=` as its own, so such a program cannot be named here.
-export const custom_command = (command: string[], handoff: boolean) => /^-$|=/.test(command[0]) ? unnamed(command[0]) : ['/bin/sh', '-c',
+export const custom_command = (command: string[], handoff: boolean) => ['/bin/sh', '-c',
   `n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; set -- "$@" "\${a#:}"; n=$((n-1)); done; ${handoff ? '' : 'unset PINOTE_LAUNCH_TASK; '}${HOLD_FAILED}`, 'sh', ...command.map(part => `:${part}`)];
-const HOLD_FAILED = '/usr/bin/env -- "$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
+const HOLD_FAILED = '"$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
 export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
   const summary = Array.from(first_line(note));
   // Repeated placeholders can expand far beyond a useful name; stay well within one process argument.

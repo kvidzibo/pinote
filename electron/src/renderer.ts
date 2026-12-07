@@ -89,7 +89,7 @@ const icons = {
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
-  close: 'window-close', kitty: 'utilities-terminal', schedule: 'preferences-system-notifications',
+  close: 'window-close', schedule: 'preferences-system-notifications',
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
@@ -1132,7 +1132,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   row.append(bar); renderSelected(); enabled[0].focus({ preventScroll: true });
 }
 type TaskAction = TaskActionId | 'reset';
-// Background custom actions still running, as "custom:<action>:<task id>": their buttons wait for the command to end.
+// Background actions still running, as "<placement id>:<task id>": their buttons wait for the command to end.
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
 const actionSettings = () => normalizeTaskActions(state.taskActions, state.customActions);

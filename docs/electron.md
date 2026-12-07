@@ -308,8 +308,7 @@ you set.
 - **Run in**:
   - **Kitty tab** opens a tab like **Start in Kitty…**, with the same tab
     name. A command that fails keeps its tab open until you press **Enter**.
-    A program named `-`, or with `=` in its name, cannot run in a tab. A
-    program named without a folder is looked for in the absolute folders of
+    A program named without a folder is looked for in the absolute folders of
     Pinote's `PATH` before the tab opens, not on the `PATH` of a running
     Kitty; one that is not found starts nothing.
   - **Background** runs unseen. Its button shows a spinner until the command
