@@ -79,3 +79,21 @@ test('a repeated conflict is copied once, and what only the phone changed is tak
   // A database older than the phone's last sync starts over.
   assert.equal(s.phone_sync({link,last:99,tasks:[]}).reply.reset,true);
 });
+
+test('the phone is told nothing of a task it never received, and a deletion confirms no text',t=>{
+  const {store:s,sync}=fixture(t);
+  const a=s.add('a',{tag:'Old'}); sync();
+  // Never delivered, then removed: there is nothing to delete on the phone. Left open in another state, it arrives whole.
+  const [b,c]=['b','c'].map(text=>s.add(text)); sync([],true);
+  s.transition(b,'rm'); s.transition(c,'start');
+  assert.deepEqual(sync().reply.tasks,[{pc:c,text:'c',tag:null,state:'in_progress'}]);
+  // Edited, retagged and removed here: the phone hears only of the removal, so restoring it there brings the new text and tag.
+  s.edit(a,'a new',{expected_updated_at:s.get(a).updated_at}); s.rename_tag('Old','New'); s.transition(a,'rm');
+  assert.deepEqual(sync().reply.tasks,[{pc:a,state:'deleted'}]);
+  const restored=sync([task(1,Number(a),'a','open','Old')]);
+  assert.deepEqual([s.get(a).state,s.get(a).text,restored.reply.tasks],['active','a new',[{pc:a,text:'a new',tag:'New',state:'open'}]]);
+  // The copy of a conflicting text keeps the phone's tag, saved again if it was renamed away here.
+  s.edit(a,'a newer',{expected_updated_at:s.get(a).updated_at});
+  const conflict=sync([task(1,Number(a),'a phone','open','Old')]);
+  assert.deepEqual([s.get(conflict.report.conflicts[0].copy).tag,s.tags(),conflict.report.tags],['Old',['New','Old'],['Old']]);
+});

@@ -335,7 +335,11 @@ export class Store {
         const fresh=randomUUID(); this.run('DELETE FROM phone_tasks'); this.run('INSERT OR REPLACE INTO phone_link(id,link,seq) VALUES (1,?,0)',fresh);
         return {reply:{reset:true,link:fresh},report:null};
       }
-      if(BigInt(request.last)===link.seq) this.run("UPDATE phone_tasks SET text=pending->>'text',tag=pending->>'tag',state=pending->>'state',pending=NULL WHERE pending IS NOT NULL");
+      // A deletion was sent without text and tag: the phone's last ones stay what it knows.
+      if(BigInt(request.last)===link.seq) {
+        this.run("UPDATE phone_tasks SET text=pending->>'text',tag=pending->>'tag' WHERE pending->>'state'<>'deleted'");
+        this.run("UPDATE phone_tasks SET state=pending->>'state',pending=NULL WHERE pending IS NOT NULL");
+      }
       const report:PhoneReport={tags:[],conflicts:[],added:[],sent:[],changes:[],removed:[],refused:[]};
       const ids:[number,Id][]=[], refused:number[]=[], seen=new Set<Id>(), copies=new Set<Id>();
       // The report names tasks by their titles: the texts themselves go to the phone only.
@@ -375,8 +379,9 @@ export class Store {
         const merged:Values={text:pick(has.text,mine.text,phone.text),tag:pick(has.tag,mine.tag,phone.tag),state:pick(has.state,mine.state,phone.state)};
         const copied=merged.text!==phone.text&&phone.text!==has.text;
         if(copied) {
-          const marked=phoneCopy(phone.text), copyText=codepointLength(marked)>32768?validate_text(Array.from(marked).slice(0,32768).join('')):marked;
-          const copy=this.insert(copyText,'active','add',timestamp(),phone.tag);
+          // A text at the length limit loses its end to the mark.
+          const marked=phoneCopy(phone.text), copyText=codepointLength(marked)>32768?validate_text(phoneCopy(Array.from(phone.text).slice(0,32760).join(''))):marked;
+          const copy=this.insert(copyText,'active','add',timestamp(),register(phone.tag));
           copies.add(copy); report.conflicts.push({id,text:title(merged.text),copy,copyText:title(copyText)});
         }
         if(merged.text!==mine.text) this.rewrite(id,'edit',merged.text,mine.tag);
@@ -389,13 +394,14 @@ export class Store {
         else for(const what of ['text','tag','state'] as const)
           if(merged[what]!==mine[what]) report.changes.push({...entry,what,by:'phone'});
           else if(merged[what]!==phone[what]&&pending!==row.pending&&!(what==='text'&&copied)) report.changes.push({...entry,what,by:'computer'});
-        save(id,same?merged:phone,same?null:merged);
+        save(id,!same?phone:merged.state==='deleted'?{...has,state:'deleted'}:merged,same?null:merged);
       }
       // What changed here alone: the phone still has what it had.
       for(const row of this.query('SELECT phone_tasks.*,notes.text AS note_text,notes.tag AS note_tag,notes.state AS note_state FROM phone_tasks JOIN notes ON notes.id=note_id ORDER BY note_id')) {
         if(seen.has(row.note_id)) continue;
         const has:Values={text:row.text,tag:row.tag,state:row.state}, mine:Values={text:row.note_text,tag:row.note_tag,state:phoneState(row.note_state)};
-        const changed=(['text','tag','state'] as const).filter(what=>mine[what]!==has[what]), pending=changed.length?JSON.stringify(mine):null;
+        // A task the phone lacks has no text to compare, and stays unknown to it while it is removed here.
+        const changed=(['text','tag','state'] as const).filter(what=>mine[what]!==has[what]&&(what==='state'||has.state!=='deleted'&&mine.state!=='deleted')), pending=changed.length?JSON.stringify(mine):null;
         if(pending===row.pending) continue;
         for(const what of changed) report.changes.push({id:row.note_id,text:title(mine.text),what,by:'computer',state:mine.state});
         save(row.note_id,has,changed.length?mine:null);

@@ -22,8 +22,10 @@ test('phone link answers only frames sealed with the pairing key', async () => {
     assert.equal(unseal(key, added.bytes, randomBytes(12)), undefined);
     assert.equal(unseal(key, added.bytes), undefined);
     assert.equal((await post(added.bytes)).status, 404);
-    // The request itself is answered once: sent again as captured, it is not handled.
-    assert.equal((await post(added.frame)).status, 404);
+    // The request itself is handled once: sent again as captured, or overtaken by a newer one, it is refused.
+    const replayed = Buffer.from(await (await post(added.frame)).arrayBuffer());
+    assert.equal((unseal(key, replayed, added.frame.subarray(0, 12))?.payload as { ok: boolean }).ok, false);
+    assert.equal(((await call({ ...note, ts: now - 1 })).reply as { ok: boolean }).ok, false);
 
     // Without the key, or outside the one endpoint, the port says nothing and the handler never runs.
     const tampered = Buffer.from(seal(key, note)); tampered[20] ^= 1;
@@ -46,12 +48,12 @@ test('phone link answers only frames sealed with the pairing key', async () => {
 });
 
 test('phone link answers a bounded number of requests at once', async () => {
-  const key = randomBytes(32), waiting: (() => void)[] = [];
+  const key = randomBytes(32), waiting: (() => void)[] = []; let sent = 0;
   const link = await startPhoneLink({ port: 0, key: () => key, handle: () => new Promise(resolve => { waiting.push(() => resolve({ ok: true })); }) });
   // Every wait has a deadline, so a wrong limit fails here and the listener still closes.
   const until = async (ready: () => boolean) => { for (let i = 0; !ready(); i++) { assert.ok(i < 500, 'Timed out'); await new Promise(resolve => setTimeout(resolve, 10)); } };
   const call = async () => {
-    const frame = seal(key, { v: 2, ts: Date.now(), op: 'sync' }), response = await fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: frame as BodyInit, signal: AbortSignal.timeout(5000) });
+    const frame = seal(key, { v: 2, ts: Date.now() + sent++, op: 'sync' }), response = await fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: frame as BodyInit, signal: AbortSignal.timeout(5000) });
     return unseal(key, Buffer.from(await response.arrayBuffer()), frame.subarray(0, 12))?.payload as { ok: boolean };
   };
   try {

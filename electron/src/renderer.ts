@@ -3140,7 +3140,7 @@ let phoneReport: { shown: PhoneReport; draw(): void } | undefined;
 function showPhoneReport(next: PhoneReport): void {
   if (PHONE_SECTIONS.every(key => !next[key].length)) { if (!phoneReport) report('Phone sync: nothing to change.'); return; }
   if (phoneReport) {
-    const shown = phoneReport.shown, later = new Set([...next.changes, ...next.removed].map(entry => entry.id));
+    const shown = phoneReport.shown, later = new Set([...next.changes, ...next.removed, ...next.conflicts].map(entry => entry.id));
     // A removal that a later sync has overtaken can no longer be undone from here.
     shown.removed = shown.removed.filter(removed => !later.has(removed.id));
     for (const key of PHONE_SECTIONS) (shown[key] as unknown[]).push(...next[key]);

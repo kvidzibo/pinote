@@ -75,6 +75,8 @@ only a notice.
   scan.
 - The code lists this computer's private addresses (`10.*`, `172.16–31.*`,
   `192.168.*`), or its other IPv4 addresses when it has none.
+- A phone whose changed tasks do not fit one request, 4 MiB or 20000 tasks,
+  cannot sync: changes cannot be sent in parts.
 - One phone at a time. A second phone, or the same phone after its data was
   cleared, starts over: its tasks are added again and it receives the open
   tasks again. So does the phone after `notes.db` was replaced by an older
@@ -93,8 +95,9 @@ only a notice.
   the connection, and reveals nothing.
 - The key is stored unencrypted in `electron/phone.json` beside `notes.db`,
   readable only by your user.
-- A captured request cannot be read, and is answered once: sent again, it is
-  ignored. Only after the link was switched off and on again can it be replayed,
+- A captured request cannot be read, and is refused when sent again: requests
+  are taken in the order of their timestamps. Only after the link was switched
+  off and on again can it be replayed,
   while its timestamp is within five minutes of the computer's clock. A
   replayed sync can undo later changes to the tasks it names.
 
@@ -137,7 +140,9 @@ authenticated data is:
 
 Every request is a JSON object with `v` (`2`), `ts` (the phone's clock in
 milliseconds since the Unix epoch) and `op`. A request whose `ts` differs from
-the computer's clock by more than five minutes is refused. A failure is
+the computer's clock by more than five minutes is refused, and so is one whose
+`ts` is not greater than that of the last request taken: a later attempt must
+carry a later `ts`, so that an earlier one arriving after it changes nothing. A failure is
 `{"ok":false,"error":"<message for the user>"}`.
 
 The only `op` is `sync`:
@@ -152,7 +157,7 @@ The only `op` is `sync`:
 | --- | --- |
 | `link` | The `link` of the last reply that carried one, or `null` |
 | `last` | The `seq` of the last reply received under this link, or `0` |
-| `tasks` | The phone's tasks that changed since the last request that was answered; at most 20000 |
+| `tasks` | Every task of the phone that changed since the last request that was answered; at most 20000, in a sealed request of at most 4 MiB |
 | `id` | The phone's own number for the task: a positive integer, never reused |
 | `pc` | The computer's number for it, or `null` while the phone has not learnt one |
 | `text`, `tag` | As on the phone; ignored for a deleted task |

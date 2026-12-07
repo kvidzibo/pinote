@@ -370,10 +370,10 @@ async function boot() {
   // apply. The same request sent again changes nothing more, so a phone that got no reply simply repeats it.
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting || closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
-    const response = await callBackend('phone_sync', request), done = 'result' in response ? response.result as Operations['phone_sync']['result'] : undefined;
+    const before = state.warning, response = await callBackend('phone_sync', request), done = 'result' in response ? response.result as Operations['phone_sync']['result'] : undefined;
     // An outcome that is unknown or could not be recorded puts the window into recovery, as for its own writes.
-    const warning = 'result' in response ? response.warning : response.error.code === 'unknown' ? response.error.message : undefined;
-    if ((done?.report || warning) && window && !window.isDestroyed()) window.webContents.send('phone-synced', done?.report ?? null, warning ?? '');
+    const warning = state.warning === before ? '' : state.warning;
+    if ((done?.report || warning) && window && !window.isDestroyed()) window.webContents.send('phone-synced', done?.report ?? null, warning);
     return done ? { ok: true, ...done.reply } : { ok: false, error: (response as { error: { message: string } }).error.message };
   };
   const listenPhone = async () => {

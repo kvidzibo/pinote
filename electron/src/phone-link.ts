@@ -94,27 +94,23 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
 }
 /**
  * Listens on every interface. Anything but a frame sealed with the current key gets an empty 404; a sealed request gets
- * a sealed reply, once: the same frame again, a replay, gets the 404 for as long as its timestamp would be accepted.
- * `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
+ * a sealed reply. Requests are taken in the order of their timestamps: one no newer than the last taken, such as a
+ * replay or an attempt overtaken by its retry, is refused. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
  * nothing is answered.
  */
 export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
   const now = options.now ?? (() => Date.now());
-  let pending = 0, idle: ReturnType<typeof idleTimer> | undefined;
-  // The nonces of the requests accepted while their timestamps were still valid, oldest first.
-  const answered = new Map<string, number>();
+  let pending = 0, latest = -Infinity, idle: ReturnType<typeof idleTimer> | undefined;
   const server: Server = createServer((request, response) => {
     const refuse = () => { response.writeHead(404, { 'Content-Length': 0, Connection: 'close' }).end(); };
     void (async () => {
       if (request.method !== 'POST' || request.url !== '/v1') { request.resume(); refuse(); return; }
       const frame = await body(request), key = options.key(), opened = frame && unseal(key, frame);
       if (!opened || idle?.over()) { refuse(); return; }
-      const parsed = parsePhoneRequest(opened.payload, now());
+      let parsed = parsePhoneRequest(opened.payload, now());
       if (typeof parsed !== 'string') {
-        const nonce = opened.nonce.toString('base64'), at = now();
-        for (const [old, time] of answered) { if (Math.abs(at - time) <= 2 * PHONE_CLOCK_SKEW_MS) break; answered.delete(old); }
-        if (answered.has(nonce)) { refuse(); return; }
-        answered.set(nonce, at); idle?.again();
+        const ts = (opened.payload as { ts: number }).ts;
+        if (ts <= latest) parsed = 'This request is older than one already answered. Sync again.'; else { latest = ts; idle?.again(); }
       }
       let reply: PhoneReply;
       if (typeof parsed === 'string') reply = { ok: false, error: parsed };
