@@ -361,6 +361,10 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   settings.active.row = ['start', 'task-tag', 'task-text', 'done'];
   applyTaskActions(settings, 'active');
   assert.deepEqual(settings.in_progress.row, ['done', 'task-tag', 'task-text', 'start']);
+  // Another state's first button alone stays what it is.
+  settings.active.row = ['task-tag', 'task-text', 'done'];
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.in_progress.row, ['task-tag', 'task-text', 'done']);
   // A row without the first button gives the others none, but takes no action only they have.
   settings.active.row = ['task-tag', 'task-text'];
   applyTaskActions(settings, 'active');

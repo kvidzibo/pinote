@@ -125,7 +125,8 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
-    const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
+    const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
+    const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : both && id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
     // An action only this state has stays in its row, where it was.
     for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
     settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],

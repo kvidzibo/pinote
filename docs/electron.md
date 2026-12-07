@@ -321,7 +321,8 @@ you set.
   one argument per line, keeping each placeholder whole.
 - **Preview** shows the command with its placeholders filled in for an open
   task the action is shown on, one whose tag has a folder when there is one,
-  and the folder it would run in. Nothing runs. For a task whose tag has no
+  and the folder it would run in. Nothing runs, and the task is shown as it
+  is: `{state}` is not yet `in_progress` for **Start the task first**. For a task whose tag has no
   folder, a command that names `{folder}` is not shown: the folder is asked
   for when it runs. **Test run** runs
   the saved action for that task without starting the task first; it is

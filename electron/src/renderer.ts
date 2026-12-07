@@ -1296,7 +1296,7 @@ function configureTaskActions(modal: Pane): void {
     const row = draft[selected].row;
     const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
-    rowHeading.textContent = locked() ? 'Row' : 'Row · drag an element, or press ← / → on it';
+    rowHeading.textContent = locked() ? 'Row' : 'Row · drag an element, or press ← / → on it'; previewRow.inert = locked();
     const content = taskContent(sample, draft[selected], true), wire = reorderer(row, locked, (id, to) => { drawPreview(id); position(id, to, row.length); }, true);
     for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
       const id = node.dataset.rowElement as TaskRowElementId, label = choice(id).label;
@@ -1455,7 +1455,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (!task) { show('', tags.length ? 'No open task has one of these tags.' : 'No open task to preview with.'); return; }
     if (!lines.length) { show('', 'No command yet.'); return; }
     previewTimer = setTimeout(() => void api.previewAction(lines, target(task)).then(
-      result => { if (run === previews) { previewed = asked; offerTest(); } show(result.command ? shownCommand(result.command) : '', `${result.command ? '' : '{folder} is known once it runs: '}in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}`); },
+      result => { if (run === previews) { previewed = asked; offerTest(); } show(result.command ? shownCommand(result.command) : '', `${result.command ? '' : '{folder} is known once it runs: '}in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}${start.input.checked && task.state !== 'in_progress' ? ' · for the task as it is, not started' : ''}`); },
       error => show('', ipcMessage(error))), wait);
   };
   const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
