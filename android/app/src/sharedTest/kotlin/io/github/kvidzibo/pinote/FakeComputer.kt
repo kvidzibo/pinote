@@ -18,8 +18,9 @@ val KEY = ByteArray(32) { it.toByte() }
 fun secret(bytes: ByteArray = KEY): SecretKey = SecretKeySpec(bytes, "AES")
 
 /** The computer's side of the link on a loopback port: opens each request and seals what [answer] returns. */
-class FakeComputer(host: String = "127.0.0.1", private val key: ByteArray = KEY, var answer: (JsonObject) -> String = { """{"ok":true,"reset":true,"link":"l"}""" }) : Closeable {
-    private val server = ServerSocket(0, 50, InetAddress.getByName(host))
+class FakeComputer : Closeable {
+    var answer: (JsonObject) -> String = { """{"ok":true,"reset":true,"link":"l"}""" }
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = server.localPort
     /** The opened payload of every request that arrived whole, in order. */
     val requests = CopyOnWriteArrayList<JsonObject>()
@@ -47,7 +48,7 @@ class FakeComputer(host: String = "127.0.0.1", private val key: ByteArray = KEY,
         val nonce = frame.copyOf(12)
         val payload = try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secret(key), GCMParameterSpec(128, nonce))
+            cipher.init(Cipher.DECRYPT_MODE, secret(KEY), GCMParameterSpec(128, nonce))
             cipher.updateAAD("pinote-phone/2 request".toByteArray())
             Json.parseToJsonElement(String(cipher.doFinal(frame, 12, frame.size - 12))) as JsonObject
         } catch (_: Exception) {
@@ -57,7 +58,7 @@ class FakeComputer(host: String = "127.0.0.1", private val key: ByteArray = KEY,
         transport(socket, sealReply(answer(payload), nonce))
     }
 
-    fun sealReply(text: String, requestNonce: ByteArray, with: ByteArray = key): ByteArray {
+    fun sealReply(text: String, requestNonce: ByteArray, with: ByteArray = KEY): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secret(with))
         cipher.updateAAD("pinote-phone/2 response".toByteArray() + requestNonce)

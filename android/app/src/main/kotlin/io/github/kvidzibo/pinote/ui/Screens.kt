@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -210,6 +211,8 @@ fun App(model: Model) {
 @Composable
 private fun Sheet(onClose: () -> Unit, closable: Boolean = true, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
     onClose, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), sheetGesturesEnabled = closable,
+    // A tap on the handle would close the sheet.
+    dragHandle = if (closable) { { BottomSheetDefaults.DragHandle() } } else null,
     containerColor = Raised, scrimColor = Color.Black.copy(alpha = 0.55f), properties = ModalBottomSheetProperties(closable, closable),
 ) {
     // Scrolls where it does not fit, as in landscape or with large text.

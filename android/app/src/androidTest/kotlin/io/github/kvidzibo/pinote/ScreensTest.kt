@@ -2,6 +2,7 @@ package io.github.kvidzibo.pinote
 
 import android.Manifest
 import android.database.DatabaseUtils
+import android.view.KeyEvent
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -163,6 +164,10 @@ class ScreensTest : AppTest() {
             await("Sending 1 change…")
             screen.waitUntil("the request arrived", 10_000) { computer.requests.isNotEmpty() }
             shot("syncing")
+            // Only Cancel stops waiting: Back leaves the sheet.
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            Thread.sleep(500)
+            await("Syncing with desk")
             tap("Cancel")
             gone("Syncing with desk")
             computer.transport = { socket, reply -> computer.respond(socket, "200 OK", reply) }
