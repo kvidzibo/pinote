@@ -181,8 +181,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
         const title = tab_title(note, p.tabTitle);
         // Expanded before anything starts: a command that cannot run for this task launches nothing.
-        const custom = p.command ? { command: expand_command(p.command, note, validate_directory(p.directory)), handoff: p.handoff } : undefined;
-        try { await start_in_kitty(p.directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, custom); }
+        const directory = validate_directory(p.directory);
+        const custom = p.command ? { command: expand_command(p.command, note, directory), handoff: p.handoff } : undefined;
+        try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, custom); }
         catch (error) {
           // NoteError: nothing was launched. Otherwise a tab or window may exist.
           if (error instanceof NoteError) throw error;

@@ -162,7 +162,7 @@ try {
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
   await kitty.waitFor({state:'detached'});
   assert.equal((await confirmations()).length,3);
-  assert.deepEqual((await saved()).customActions.map(saved=>saved.id),['kitty']);
+  assert.deepEqual((await saved()).customActions.map(saved=>saved.id),['start-in-kitty']);
   assert.equal(JSON.stringify(await saved()).includes('custom:'),false);
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');

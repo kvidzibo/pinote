@@ -325,7 +325,9 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   const kitty = { ...KITTY_ACTION, command: ['pi', '--model', '{field:Model|sonnet}'], prompt: 'Read {field:Spec}' };
   assert.ok(validState({ ...initialState(), customActions: [kitty, action] }));
   assert.deepEqual(normalizeTaskActions(undefined, [kitty]), defaultTaskActions());
-  assert.deepEqual(commandFields([...kitty.command, kitty.prompt]), ['Model', 'Spec']);
+  assert.deepEqual(commandFields([...kitty.command, kitty.prompt]), ['Spec']);
+  // An action saved as `kitty` before this identifier existed is still its own action.
+  assert.equal(normalizeTaskActions(undefined, [{ ...action, id: 'kitty' }]).active.order.at(-1), 'custom:kitty');
   for (const prompt of ['', 1, '\x1b[31m', 'x'.repeat(4001)]) assert.equal(validCustomActions([{ ...action, prompt }]), false, JSON.stringify(prompt));
   // Only the main process may send a command to the backend; both operations are well-formed there.
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));

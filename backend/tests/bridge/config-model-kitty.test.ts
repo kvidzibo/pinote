@@ -150,6 +150,14 @@ test('custom action commands expand to literal arguments, drop empty ones with t
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, ...bad } }, paths)).error.code, 'invalid');
   assert.equal(tools.calls().length, before);
 });
+test('a field named with a | is still read, and values brought into the prompt keep to its rules', async () => {
+  const id = await model.add('Task');
+  const note = store(s => s.update_agent(id, { 'QA|owner': 'me', Note: 'a\u202eb' + 'x'.repeat(3000) }, [], { expected_updated_at: s.get(id).updated_at }));
+  const params = { id: Number(id), revision: note.updated_at, directory: root, handoff: true, prompt: '{field:Note}{field:Note}', command: ['run', '{field:QA|owner}', '{field:QA|nobody}'] };
+  const { result } = await respond({ protocol: 1, operation: 'action_command', params }, paths);
+  assert.deepEqual(result.command, ['run', 'me', 'nobody']);
+  assert.equal(JSON.parse(result.launch).prompt, ('ab' + 'x'.repeat(3000)).repeat(2).slice(0, 4000));
+});
 // macOS file systems reject non-UTF-8 names.
 test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD sibling', { skip: process.platform === 'darwin' }, async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';

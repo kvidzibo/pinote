@@ -292,7 +292,7 @@ you set.
   `{field:Model|sonnet}`. An edited Start in Kitty keeps its place in every
   row and menu, counts as one of the 32, behaves like any custom action, and
   cannot be deleted: **Reset Start in Kitty to default…** in its editor
-  restores the default. Until edited, a failed `pi` closes its tab and `pi`
+  restores the default, and so does saving it with the default values. Until edited, a failed `pi` closes its tab and `pi`
   is also looked for in the usual macOS locations.
 - **Name** is the tooltip and accessible name. **Icon** is one of 48 shipped
   [Lucide](https://lucide.dev) icons, found by search, or your own SVG (UTF-8) or PNG
@@ -338,12 +338,13 @@ whatever the value holds:
 | `{field:Name}` | The task's value for the field `Name`, of any type; a list joins its entries with commas; a choice gives its saved value |
 
 - Text after `|` stands in for an empty value: `{field:Model|sonnet}`,
-  `{tag|none}`. A field whose name holds `|` cannot be named.
+  `{tag|none}`. A field whose own name holds `|` is read only for a task that
+  has a value under it.
 - In a start prompt, an empty value without such text leaves nothing; control
   characters a value brings are removed, and the result is cut to 4000
   characters.
-- The new placeholders and `|` need backend 0.37.0+; an older one leaves
-  them as written.
+- `{text}`, `{folder}`, `{state}`, `|` and placeholders in a start prompt
+  need backend 0.37.0+.
 - An argument holding an empty value is dropped. The argument before it is
   dropped too when it is a flag: it starts with `-`, has no placeholder and is
   not `--`. So `--ticket` and `{field:Ticket}` both go for a task without a
@@ -352,7 +353,8 @@ whatever the value holds:
   elsewhere.
 - A field the task has no value for is empty. The editor warns about names
   that match no field in **Settings → Fields**; a value a task still holds
-  under such a name is used.
+  under such a name is used. A placeholder with text after `|` is not warned
+  about.
 - The first argument must not come out empty; other text in braces is left as
   written. A field whose name holds `{` or `}` cannot be named in a
   placeholder.
@@ -387,6 +389,9 @@ opens the editor. Raw HTML and remote images are not loaded, and links open
 externally only on explicit activation.
 
 ### Start in Kitty
+
+This describes **Start in Kitty…** as shipped; [edited](#custom-actions), it
+runs what you saved.
 
 **Start in Kitty…** uses the tag's default folder, or opens a directory chooser.
 Electron marks the task in progress before launching; on failure, progress is

@@ -114,9 +114,12 @@ const unnamed = (program: string): never => { throw new NoteError(`A Kitty tab c
 // The first line without a Markdown heading marker.
 const first_line = (note: Note) => note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u)[0].replace(/^ {0,3}#{1,6}[ \t]+/, '');
 // {id}, {tag}, {title}, {text}, {folder}, {state} and {field:Name} take the task's values; a list field joins its items
-// with commas. Text after the first `|` replaces an empty value: {field:Model|sonnet}. `each` hears every value.
+// with commas. Text after the first `|` replaces an empty value: {field:Model|sonnet}. A field the task has under the
+// whole name, `|` included, is read as before that syntax existed. `each` hears every value.
 function fill(template: string, note: Note, folder: string, each?: (value: string) => void): string {
-  return template.replace(/\{(id|tag|title|text|folder|state|field:([^{}|]+))(?:\|([^{}]*))?\}/g, (_match, name: string, field?: string, fallback?: string) => {
+  return template.replace(/\{(?:(id|tag|title|text|folder|state)(?:\|([^{}]*))?|field:([^{}]+))\}/g, (_match, name?: string, fallback?: string, whole?: string) => {
+    let field = whole;
+    if (whole !== undefined && !Object.hasOwn(note.agent_notes, whole) && whole.indexOf('|') > 0) { field = whole.slice(0, whole.indexOf('|')); fallback = whole.slice(field.length + 1); }
     const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
     const text = (name === 'id' ? String(note.id) : name === 'tag' ? note.tag ?? '' : name === 'title' ? strip(first_line(note)) : name === 'text' ? note.text
       : name === 'folder' ? folder : name === 'state' ? note.state : Array.isArray(found) ? found.join(',') : found) || (fallback ?? '');
@@ -165,7 +168,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     const missing = [kitty ? '' : 'kitty', pi || custom ? '' : 'pi'].filter(Boolean).join(' and ');
     throw new NoteError(`Start in Kitty cannot find ${missing} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
   }
-  const launch = launch_request(note, prompt, folder), handoff = !custom || custom.handoff;
+  const handoff = !custom || custom.handoff, launch = handoff ? launch_request(note, prompt, folder) : '';
   const run = custom ? custom_command(custom.command, custom.handoff) : [pi!];
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];

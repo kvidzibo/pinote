@@ -1396,6 +1396,8 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
   const save = button('save', 'Save custom action', () => {
     const id = existing?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('');
     const action: CustomAction = { id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked, ...(prompt.value ? { prompt: prompt.value } : {}) };
+    // Start in Kitty as shipped is not saved: it stays, or becomes again, the built-in.
+    if (JSON.stringify(action) === JSON.stringify(KITTY_ACTION)) { if (listed) return store(all.filter(other => other.id !== id)); stored = true; modal.close(); return; }
     return store(listed ? all.map(other => other.id === id ? action : other) : [...all, action]);
   }, readonly);
   if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', () => store(all.filter(other => other.id !== existing.id)), 'Reset'), readonly)); }
