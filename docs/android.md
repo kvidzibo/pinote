@@ -18,9 +18,10 @@ Each version is an APK on the repository's
   `https://github.com/kvidzibo/pinote` as an app. It then reports each new
   release and installs it.
 
-An app installed from a local build, as [Development](development.md#android-app)
-describes, is signed with another key: uninstall it first, which deletes its
-tasks. **Share** or **Copy** them out before.
+An app built locally without the release key, as
+[Development](development.md#install-on-the-phone) describes, is signed with
+another key: uninstall it first, which deletes its tasks. **Share** or **Copy**
+their text out before.
 
 ## Writing a task
 

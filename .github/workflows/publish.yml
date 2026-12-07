@@ -84,15 +84,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION=$(sed -n 's/^ *versionName = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' android/app/build.gradle.kts)
+          VERSION=$(sed -En 's/^ *versionName = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' android/app/build.gradle.kts)
           [ -n "$VERSION" ] || { echo "versionName must be <major>.<minor>.<patch>" >&2; exit 1; }
           # A failed request must fail, not masquerade as a new version.
-          TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          # A draft is what an interrupted run leaves: not released.
+          TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
           if grep -Fxq "android-v$VERSION" <<< "$TAGS"; then
             echo "Skip: android-v$VERSION already released"
-          else
-            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            exit
           fi
+          # The release creates its tag at this commit; an existing one would put the APK under other source.
+          REF=$(git ls-remote --tags origin "refs/tags/android-v$VERSION")
+          [ -z "$REF" ] || { echo "Tag android-v$VERSION exists without a release: delete it or raise the version" >&2; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - if: steps.version.outputs.version
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

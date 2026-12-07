@@ -247,8 +247,8 @@ A push to `main` with a `versionName` that has no release yet makes the
 `android` job of `.github/workflows/publish.yml` build the release APK, sign it
 and attach it as `pinote-<version>.apk` to a new GitHub release tagged
 `android-v<version>`. To release, raise `versionName` and `versionCode` in
-`app/build.gradle.kts`: Android refuses an update whose `versionCode` is not
-higher.
+`app/build.gradle.kts`: Android refuses an update with a lower `versionCode`.
+A tag of that name without a release fails the job.
 
 - The release key is `~/Android/pinote-release.jks`, alias `pinote`, with its
   password in `~/Android/pinote-release.password`; neither is in the repository.
