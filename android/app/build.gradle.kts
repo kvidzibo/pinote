@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.kvidzibo.pinote"
         minSdk = 35
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The key of the published APKs, see docs/development.md. Only a build given it can update an installed release.
@@ -60,7 +60,6 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 }
 
 dependencies {
-    implementation(libs.serialization.json)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)

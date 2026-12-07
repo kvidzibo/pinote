@@ -16,8 +16,8 @@ import io.github.kvidzibo.pinote.editor.newline
 import io.github.kvidzibo.pinote.editor.typed
 import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.Task
-import io.github.kvidzibo.pinote.store.TaskFile
 import io.github.kvidzibo.pinote.store.TaskState
+import io.github.kvidzibo.pinote.store.TaskStore
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -31,14 +31,13 @@ private fun blank() = TextFieldValue(START, TextRange(START.length))
 
 /**
  * What the screens show and do. The state is read and changed on the main thread only, and holds every change at
- * once; the file is written on one other thread, as a whole and in the order asked, so that it catches up with the
- * state.
+ * once; the database is written on one other thread, in the order asked, so that it catches up with the state.
  */
 class Model(dir: File, private val pauseMs: Long = 650) {
     private val main = Handler(Looper.getMainLooper())
     private val files = Executors.newSingleThreadExecutor()
-    private val file = TaskFile(dir)
-    private var saved = try { file.read() } catch (_: IOException) { null }
+    private val store = try { TaskStore(dir) } catch (_: IOException) { null }
+    private var saved = store?.read()
     private val saveLater = Runnable { save() }
     private var saveWaits = false
     private var unsaved = false
@@ -56,7 +55,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     var editor by mutableStateOf(blank()); private set
     var tag by mutableStateOf(saved?.lastTag); private set
     var canUndo by mutableStateOf(false); private set
-    /** The file does not hold the state: shown until a write succeeds. */
+    /** The database does not hold the state: shown until a write succeeds. */
     var saveFailed by mutableStateOf(false); private set
 
     /** The tags in use, for the lists that offer them. */
@@ -163,13 +162,13 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         commit(next?.copy(lastTag = tag))
     }
 
-    /** The app is left: saves, and waits for the file, since Android may close the app once this returns. */
+    /** The app is left: saves, and waits for the write, since Android may close the app once this returns. */
     fun leave() {
         save()
         try { files.submit {}.get(2, TimeUnit.SECONDS) } catch (_: Exception) {}
     }
 
-    /** Writes the file again after a write that failed. */
+    /** Writes again after a write that failed. */
     fun retry() = write()
 
     private fun start(task: String, text: TextFieldValue) {
@@ -212,7 +211,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     private fun write() {
         val whole = saved ?: return
         files.execute {
-            val failed = try { file.write(whole); false } catch (_: IOException) { true }
+            val failed = try { store?.write(whole); false } catch (_: IOException) { true }
             main.post { saveFailed = failed }
         }
     }
