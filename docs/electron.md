@@ -296,8 +296,9 @@ you set.
   custom action edits it. The editor opens on the same page: beside the lists
   in a window at least 760 pixels wide, in their place in a narrower one. Up
   to 32 can be saved. A deleted action leaves every row and menu.
-- **Duplicate** in the editor opens what it shows as a new action named
-  “… copy”, which is saved and confirmed like any other.
+- **Duplicate** in the editor opens the saved action as a new one named
+  “… copy”, ticked for the same rows; it is saved and confirmed like any
+  other. **Ctrl+S** in the editor saves the action.
 - **Start in Kitty…** is a shipped action of the same kind, edited with the
   pencil beside it: the command `pi` in a Kitty tab, with the task started
   first and handed over. Add arguments to pass task values to Pi, such as
@@ -317,15 +318,18 @@ you set.
   want one. A first line with spaces, such as `npm test`, would be looked for
   as one program of that name: the editor warns and offers to split it into
   one argument per line, keeping each placeholder whole.
-- **Preview** shows the command with its placeholders filled in for the first
-  open task the action is shown on, and the folder it would run in. Nothing
-  runs. **Test run** runs the saved action for that task without starting the
-  task first; it is available once the action is saved and unchanged.
+- **Preview** shows the command with its placeholders filled in for an open
+  task the action is shown on, one whose tag has a folder when there is one,
+  and the folder it would run in. Nothing runs. For a task whose tag has no
+  folder, a command that names `{folder}` is not previewed. **Test run** runs
+  the saved action for that task without starting the task first; it is
+  available once the action is saved and unchanged.
 - **Only for tags** limits the action to tasks with one of the chosen tags:
   other tasks have it neither in their row nor in their menu. With no tag
   chosen it is shown on every task. A renamed tag is not followed.
 - **Show in row** adds the action to, or removes it from, the row of each task
-  state when it is saved, like the **Row** checkbox of that state.
+  state when it is saved, like the **Row** checkbox of that state. These
+  placements are saved with the action, also without Autosave.
 - The command runs in the task folder: the folder of the task's tag. When the
   tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
 - **Run in**:

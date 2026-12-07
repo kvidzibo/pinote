@@ -3,7 +3,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BuiltinTaskActionId, CustomAction, Mutation, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -1237,7 +1237,7 @@ function configureTaskActions(modal: Pane): void {
   const key = (settings: typeof state.taskActions) => { const all = normalizeTaskActions(settings, state.customActions); return JSON.stringify(TASK_ACTION_STATES.map(state => [all[state].order, [...all[state].hidden].sort(), all[state].row])); };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
   let edited = key(draft), editor: ActionEditor | undefined;
-  const mark = () => { const now = key(draft); modal.dirty(now !== key(state.taskActions) || !!editor?.dirty()); if (now !== edited) { edited = now; modal.edited(); } };
+  const mark = () => { const now = key(draft); editor?.sync(); modal.dirty(now !== key(state.taskActions) || !!editor?.dirty()); if (now !== edited) { edited = now; modal.edited(); } };
   // `saving` holds the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
   let selected: TaskActionState = 'active', saving = false, storing = false;
   const locked = () => readonly || saving;
@@ -1296,7 +1296,7 @@ function configureTaskActions(modal: Pane): void {
     const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     const content = taskContent(sample, draft[selected], true), wire = reorderer(row, locked, (id, to) => { drawPreview(id); position(id, to, row.length); }, true);
-    for (const node of content.querySelectorAll<HTMLElement>('[data-row-element]')) {
+    for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
       const id = node.dataset.rowElement as TaskRowElementId, label = choice(id).label;
       node.tabIndex = 0; node.setAttribute('role', 'button'); node.removeAttribute('aria-checked'); node.setAttribute('aria-label', `Reorder ${label} in row`);
       wire(id, label, node, node);
@@ -1330,18 +1330,25 @@ function configureTaskActions(modal: Pane): void {
     editor?.panel.remove(); editor = undefined; modal.panel.classList.remove('editing'); mark();
     (items.querySelector<HTMLElement>(`[data-element="${focus}"] .action-edit`) ?? create).focus({ preventScroll: true });
   };
-  function openEditor(existing?: CustomAction, copy?: CustomAction): void {
+  // `like` is the action a copy is made of: the copy starts in the rows that one is in.
+  function openEditor(existing?: CustomAction, copy?: CustomAction, like?: TaskActionId): void {
     const open = () => {
-      const id = existing && customActionId(existing);
+      const id = existing ? customActionId(existing) : like;
       editor = customActionEditor(existing, copy, state => !!id && draft[state].row.includes(id), {
         changed: mark, closed: () => closeEditor(id),
-        // A saved custom action changes the lists; the rows it was ticked or unticked for change with it.
+        // A saved custom action changes the lists. The rows it was ticked or unticked for are saved with it, in the
+        // draft and apart from it: the other changes of the draft wait for their own save.
         saved: (placed, rows) => {
           Object.assign(draft, normalizeTaskActions(draft, state.customActions));
-          if (placed) for (const [state, shown] of rows) placeInRow(draft[state].row, placed, shown);
+          if (placed && rows.length) {
+            const previous = state.taskActions, next = actionSettings();
+            for (const [state, shown] of rows) { placeInRow(draft[state].row, placed, shown); placeInRow(next[state].row, placed, shown); }
+            state.taskActions = next;
+            void track(persist()).then(renderTasks, error => { state.taskActions = previous; renderTasks(); if (modal.panel.isConnected) mark(); report(message(error)); });
+          }
           draw(); closeEditor(placed);
         },
-        duplicate: action => { closeEditor(); openEditor(undefined, action); },
+        duplicate: action => openEditor(undefined, action, id),
       });
       bar.before(editor.panel); modal.panel.classList.add('editing'); editor.focus();
     };
@@ -1368,9 +1375,11 @@ function configureTaskActions(modal: Pane): void {
       if (modal.panel.isConnected) { if (quiet) mark(); else draw(); }
     }
   }, readonly);
-  bar.append(reset, resetAll, save); modal.saveWith(save); draw(); fitWindow();
+  bar.append(reset, resetAll, save); modal.saveWith(save); modal.update = () => editor?.sync(); draw(); fitWindow();
 }
-type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; close: (then?: () => void) => void };
+type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; close: (then?: () => void) => void;
+  /** Follows the page: the rows the action is in, and the task the preview is for. */
+  sync: () => void };
 type ActionEditorHost = { changed: () => void; closed: () => void; duplicate: (copy: CustomAction) => void;
   /** `placed` is the saved action, nothing for a deleted one; `rows` are the states whose row it was ticked or unticked for. */
   saved: (placed: TaskActionId | undefined, rows: [TaskActionState, boolean][]) => void };
@@ -1411,15 +1420,23 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   };
   // What the command would run for an open task the action is shown on. The main process fills it in; nothing runs.
   const previewHeading = el('span', 'Preview'), previewCommand = el('code'), previewNote = el('span', undefined, 'settings-hint');
-  const sample = () => active?.notes.find(task => actionForTag({ tags: tags.length ? tags : undefined }, task.tag));
+  // A task whose tag has a folder comes first: its preview shows where the command runs.
+  const sample = () => {
+    const shown = (active?.notes ?? []).filter(task => actionForTag({ tags: tags.length ? tags : undefined }, task.tag));
+    return shown.find(task => active!.tags.some(tag => tag.name === task.tag && tag.folder && tag.available !== false)) ?? shown[0];
+  };
   const savedAction = () => existing && customAction(customActionId(existing));
-  const test = button('start', 'Test run', () => { const task = sample(), action = savedAction(); if (task && action && !dirty()) return runCustomAction(task, { ...action, start: false }); });
+  // The task and revision the preview shows: a test run is for that task, as shown.
+  let previewed = '';
+  const revision = (task?: Task) => task ? `${task.id}:${task.updated_at}` : '';
+  const test = button('start', 'Test run', () => { const task = sample(), action = savedAction(); if (task && action && !dirty() && revision(task) === previewed) return runCustomAction(task, { ...action, start: false }); });
   const previewBox = el('div', undefined, 'action-preview'), previewText = el('div'), previewGroup = el('div', undefined, 'field-group');
   previewText.append(previewCommand, previewNote); previewBox.append(previewText, test); previewGroup.append(previewHeading, previewBox);
   let previewTimer: ReturnType<typeof setTimeout> | undefined, previews = 0;
   const preview = (wait = 250) => {
     clearTimeout(previewTimer);
     const run = ++previews, task = sample(), lines = commandLines(command.value);
+    previewed = revision(task);
     const show = (text: string, note: string) => { if (run === previews) { previewCommand.textContent = text; previewNote.textContent = note; } };
     previewHeading.textContent = task ? `Preview with task #${task.id}` : 'Preview';
     test.disabled = readonly || !task || !savedAction() || dirty();
@@ -1428,7 +1445,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (!task) { show('', tags.length ? 'No open task has one of these tags.' : 'No open task to preview with.'); return; }
     if (!lines.length) { show('', 'No command yet.'); return; }
     previewTimer = setTimeout(() => void api.previewAction(lines, target(task)).then(
-      result => show(result.command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' '), `in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}`),
+      result => show(shownCommand(result.command), `in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}`),
       error => show('', ipcMessage(error))), wait);
   };
   const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
@@ -1443,7 +1460,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const tagList = el('div', undefined, 'action-tags');
   const showTags = (focus = false) => {
     const add = el('select'); add.title = 'Add a tag'; add.setAttribute('aria-label', add.title); add.disabled = readonly || tags.length >= CUSTOM_ACTION_LIMITS.tags;
-    add.append(new Option(tags.length ? '+ tag' : 'All tags · + tag', ''), ...(active?.tags ?? []).filter(tag => !tags.includes(tag.name)).map(tag => new Option(tag.name)));
+    add.append(new Option(tags.length ? '+ tag' : 'All tags · + tag', ''), ...(active?.tags ?? []).filter(tag => !tags.includes(tag.name)).map(tag => new Option(tag.name, tag.name)));
     add.addEventListener('change', () => { tags.push(add.value); showTags(true); changed(); });
     tagList.replaceChildren(...tags.map(tag => {
       const chip = el('span', tag, 'action-tag');
@@ -1456,7 +1473,8 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     const input = el('input'); input.type = 'checkbox'; input.checked = checked; input.disabled = readonly;
     const label = el('label', undefined, 'setting-toggle'); label.append(input, el('span', text)); return { input, label };
   };
-  const rows = TASK_ACTION_STATES.map(state => ({ state, shown: inRow(state), ...checkbox(actionStateLabels[state], inRow(state)) })), rowLine = el('div', undefined, 'action-rows');
+  // `shown` is whether the saved action is in that state's row: a copy is in none yet, though ticked like its original.
+  const rows = TASK_ACTION_STATES.map(state => ({ state, shown: !!existing && inRow(state), ...checkbox(actionStateLabels[state], inRow(state)) })), rowLine = el('div', undefined, 'action-rows');
   rowLine.append(...rows.map(row => row.label));
   const start = checkbox('Start the task first', from?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', from?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
@@ -1488,23 +1506,36 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (JSON.stringify(saved) === JSON.stringify(KITTY_ACTION)) { if (listed) return store(all.filter(other => other.id !== saved.id), placed); finish(placed); return; }
     return store(listed ? all.map(other => other.id === saved.id ? saved : other) : [...all, saved], placed);
   }, readonly);
-  if (existing) bar.append(button('copy', `Duplicate ${existing.name.replace(/…$/, '')}…`, () => { clearTimeout(previewTimer); host.duplicate({ ...action(''), name: `${Array.from(name.input.value.trim().replace(/…$/, '')).slice(0, CUSTOM_ACTION_LIMITS.name - 5).join('')} copy` }); }, readonly));
+  // The saved action is copied: changes made here are asked about first, like on leaving.
+  if (existing) bar.append(button('copy', `Duplicate ${existing.name.replace(/…$/, '')}…`, () => { const saved = savedAction() ?? existing;
+    close(() => host.duplicate({ ...saved, id: '', name: `${Array.from(saved.name.replace(/…$/, '')).slice(0, CUSTOM_ACTION_LIMITS.name - 5).join('')} copy` })); }, readonly));
   if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', () => store(all.filter(other => other.id !== existing.id)), 'Reset'), readonly)); }
   else if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
   bar.append(save);
   // Leaving with changes asks first, like the other editors; a save leaves without asking.
-  const form = () => JSON.stringify([action(''), rows.map(row => row.input.checked)]), opened = form();
+  const form = () => JSON.stringify([action(''), rows.map(row => row.input.checked !== row.shown)]), opened = form();
   const dirty = () => !stored && form() !== opened;
   const changed = () => { check(); preview(); host.changed(); };
   const close = (then?: () => void) => {
     const leave = () => { clearTimeout(previewTimer); host.closed(); then?.(); };
-    if (dirty()) confirmAction('Discard changes?', `Unsaved changes to “${existing?.name ?? 'New custom action'}” will be lost.`, async () => leave()); else leave();
+    // The question closes first: it gives the focus back, and the page then puts it on what is left.
+    if (dirty()) confirmAction('Discard changes?', `Unsaved changes to “${existing?.name ?? 'New custom action'}” will be lost.`, async () => { setTimeout(leave); }); else leave();
   };
   panel.addEventListener('input', changed);
-  // Escape leaves the editor, not Settings.
-  panel.addEventListener('keydown', event => { if (event.key !== 'Escape' || event.defaultPrevented || closing || nativeMenuOpen) return; event.preventDefault(); event.stopPropagation(); close(); });
+  // Escape leaves the editor, not Settings, and Ctrl+S saves the action, not the lists.
+  panel.addEventListener('keydown', event => {
+    if (event.defaultPrevented || closing || nativeMenuOpen) return;
+    const saves = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's';
+    if (event.key !== 'Escape' && !saves) return;
+    event.preventDefault(); event.stopPropagation(); if (saves) save.click(); else close();
+  });
   check(); preview(0);
-  return { panel, dirty, close, focus: () => name.input.focus() };
+  // A row checkbox left as it was follows the lists; the preview follows its task.
+  const sync = () => {
+    for (const row of rows) if (existing && row.input.checked === row.shown) row.input.checked = row.shown = inRow(row.state);
+    if (revision(sample()) !== previewed) preview(0);
+  };
+  return { panel, dirty, close, sync, focus: () => name.input.focus() };
 }
 function chooseActionIcon(current: string, choose: (icon: string) => void): void {
   const modal = layer('Icon'); modal.panel.classList.add('icon-picker');

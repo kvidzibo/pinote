@@ -43,7 +43,6 @@ textarea { resize: none; line-height: 1.5; }
 .action-editor > .controls { position: sticky; bottom: 0; margin-top: auto; padding-top: 6px; background: #232832; }
 .action-editor textarea { min-height: 96px; white-space: pre; overflow: auto; }
 .action-split { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.action-split[hidden] { display: none; }
 .action-split button { border-color: #e8bc78; padding: 3px 8px; }
 .action-preview { display: flex; align-items: center; gap: 6px; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; padding: 5px 7px; }
 .action-preview > div { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; max-height: 96px; overflow-y: auto; }

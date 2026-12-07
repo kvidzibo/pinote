@@ -67,6 +67,8 @@ export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-ic
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** A line written like a shell command, as its arguments: split at spaces, except inside a placeholder. */
 export const splitArguments = (line: string) => line.match(/(?:\{[^{}]*\}|\S)+/g) ?? [];
+/** A command on one line, as the confirmation and the preview show it: an argument that is not plain is quoted. */
+export const shownCommand = (command: readonly string[]) => command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' ');
 /** Whether a task with this tag gets the action. */
 export const actionForTag = (action: Pick<CustomAction, 'tags'>, tag: string | null) => !action.tags || tag !== null && action.tags.includes(tag);
 /** Field names a command or prompt reads with {field:Name}: those without a default, which come out empty when unset. */
@@ -85,11 +87,11 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
     if (typeof icon !== 'string' || !(CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) && !customIconFile(icon)) return `Action “${name}” needs an icon.`;
     if (!Array.isArray(command) || !command.length) return `Action “${name}” needs a command.`;
     if (command.length > argumentLimit) return `A command takes at most ${argumentLimit} arguments.`;
-    if (!command.every(part => typeof part === 'string' && part && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line without control or invisible formatting characters.`;
+    if (![...command].every(part => typeof part === 'string' && part && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line without control or invisible formatting characters.`;
     if (command.join('').length > commandLimit) return `The command of “${name}” takes at most ${commandLimit} characters.`;
     if (!['kitty', 'background'].includes(mode) || typeof start !== 'boolean' || typeof handoff !== 'boolean') return `Action “${name}” has invalid options.`;
     if (prompt !== undefined && (typeof prompt !== 'string' || !prompt || !validKittyStartPrompt(prompt))) return `The start prompt of “${name}” takes at most 4000 characters without control characters (except tabs/newlines).`;
-    if (tags !== undefined && (!Array.isArray(tags) || !tags.length || tags.length > tagLimit || new Set(tags).size !== tags.length || !tags.every(tag => typeof tag === 'string' && tag && tag.length <= 256))) return `Action “${name}” takes at most ${tagLimit} different tags.`;
+    if (tags !== undefined && (!Array.isArray(tags) || !tags.length || tags.length > tagLimit || new Set(tags).size !== tags.length || ![...tags].every(tag => typeof tag === 'string' && tag && tag.length <= 256))) return `Action “${name}” takes at most ${tagLimit} different tags.`;
   }
   return undefined;
 }
@@ -121,6 +123,8 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
     const row = source.row.map(id => id === PRIMARY_ACTIONS[from] && !source.row.includes(PRIMARY_ACTIONS[state]) ? PRIMARY_ACTIONS[state] : id).filter(valid);
+    // An action only this state has stays in its row, where it was.
+    for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
     settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
       hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row };
   }
@@ -299,7 +303,7 @@ export type PinoteApi = BackendApi & {
    * a background run resolves when the command ends. */
   runAction(action: string, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
-   * task's tag has no folder, which a run asks for. */
+   * task's tag has no folder, which a run asks for; a command that names {folder} is then refused. */
   previewAction(command: string[], target: Target): Promise<{ command: string[]; directory: string | null }>;
   /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
   exportNote(note: ExportNote): Promise<string | null>;

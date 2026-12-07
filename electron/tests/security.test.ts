@@ -337,7 +337,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.ok(validCustomActions([{ ...action, command: ['x'.repeat(2000)] }]));
   // Tags limit an action to tasks that have one of them; a saved list is never empty.
   assert.ok(validCustomActions([{ ...action, tags: ['pinote', 'work'] }]));
-  for (const tags of [[], 'pinote', [''], [1], ['a', 'a'], Array.from({ length: 33 }, (_, i) => `t${i}`)]) assert.equal(validCustomActions([{ ...action, tags }]), false, JSON.stringify(tags));
+  for (const tags of [[], 'pinote', [''], [1], ['a', 'a'], Array(1), Array.from({ length: 33 }, (_, i) => `t${i}`)]) assert.equal(validCustomActions([{ ...action, tags }]), false, JSON.stringify(tags));
   assert.ok(actionForTag({}, null)); assert.ok(actionForTag({ tags: ['pinote'] }, 'pinote'));
   assert.equal(actionForTag({ tags: ['pinote'] }, 'work'), false); assert.equal(actionForTag({ tags: ['pinote'] }, null), false);
   assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} '), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}']);
@@ -356,6 +356,10 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   assert.deepEqual(settings.active.row, ['start', 'task-tag', 'task-text']);
   assert.deepEqual(settings.in_progress.row, ['done', 'start', 'task-tag', 'task-text']);
   assert.equal(settings.active.order.includes('unmark'), false);
+  // A row without the first button gives the others none, but takes no action only they have.
+  settings.active.row = ['task-tag', 'task-text'];
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.marked.row, ['unmark', 'task-tag', 'task-text']); assert.deepEqual(settings.in_progress.row, ['task-tag', 'task-text']);
 });
 
 test('toolbar settings keep Settings shown and take items added since they were saved', () => {

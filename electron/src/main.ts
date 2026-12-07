@@ -13,7 +13,7 @@ import { backendCommand } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath } from './protocol.ts';
 import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, forgetRemovedTab, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -446,7 +446,7 @@ async function boot() {
         const changed = value.filter(action => !saved.has(action.id) || runs(saved.get(action.id)!) !== runs(action));
         if (changed.length) {
           // Every argument in full: the saved limits keep a command short enough to read here.
-          const shown = (action: CustomAction) => `${action.name} (${action.mode === 'kitty' ? 'Kitty tab' : 'background'}${action.handoff ? ', gets the task in PINOTE_LAUNCH_TASK' : ''}):\n${action.command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' ')}`;
+          const shown = (action: CustomAction) => `${action.name} (${action.mode === 'kitty' ? 'Kitty tab' : 'background'}${action.handoff ? ', gets the task in PINOTE_LAUNCH_TASK' : ''}):\n${shownCommand(action.command)}`;
           const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Save custom actions?',
             detail: `Custom actions are trusted commands, not sandboxed. Each runs with your permissions and credentials in the task folder when you use it:\n\n${changed.map(shown).join('\n\n')}`,
             buttons: ['Cancel', 'Save'], defaultId: 0, cancelId: 0 });
@@ -510,7 +510,10 @@ async function boot() {
     'expand-action': async (_event, command: unknown, target: unknown) => {
       const id = (target as { id?: unknown } | null)?.id;
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
+      // A command is held to what could be saved.
+      if (!validCustomActions([{ ...KITTY_ACTION, id: 'preview', command }])) throw new Error('This command cannot be saved: check its length and characters.');
       const directory = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
+      if (!directory && (command as string[]).some(part => part.includes('{folder'))) throw new Error('This task\'s tag has no folder: {folder} is known once one is picked for a run.');
       if (!validParams('action_command', params)) throw new Error('Invalid command');
       const expanded = await backend.call('action_command', params);
       if (!expanded.ok) throw new Error(expanded.error.message);

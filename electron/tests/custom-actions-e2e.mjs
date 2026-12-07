@@ -198,11 +198,14 @@ try {
   await editing.getByRole('button',{name:'Duplicate Fail loudly…',exact:true}).click();
   assert.equal(await editor.getByRole('textbox',{name:'Name',exact:true}).inputValue(),'Fail loudly copy');
   await editor.getByRole('button',{name:'Remove tag work',exact:true}).waitFor();
-  await editor.getByRole('button',{name:'Save custom action',exact:true}).click();
+  // The copy starts in the rows of its original. Ctrl+S in the editor saves the action.
+  assert.ok(await editor.getByRole('group',{name:'Show in row',exact:true}).getByRole('checkbox',{name:'Not started',exact:true}).isChecked());
+  await editor.getByRole('textbox',{name:'Name',exact:true}).focus(); await page.keyboard.press('Control+s');
   await picker.getByRole('button',{name:'Edit Fail loudly copy…',exact:true}).waitFor();
   assert.equal((await confirmations()).length,3);
   const [original, copy] = (await saved()).customActions;
   assert.notEqual(copy.id,original.id); assert.deepEqual({ ...copy, id:original.id, name:original.name },original);
+  await until(async()=>(await saved()).taskActions.active.row.includes(`custom:${copy.id}`),'The copy is saved in the row of its original');
   await picker.getByRole('button',{name:'Edit Fail loudly copy…',exact:true}).click();
   const copied = page.getByRole('region',{name:'Edit Fail loudly copy',exact:true});
   await copied.getByRole('button',{name:'Delete Fail loudly copy…',exact:true}).click();
