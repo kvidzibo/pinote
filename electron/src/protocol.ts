@@ -49,8 +49,8 @@ export const TASK_ACTION_IDS = ['kitty','copy','export','start','done','archive'
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
- * with `prompt` as Pi's draft in place of the Kitty start prompt. */
-export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean; prompt?: string };
+ * with `prompt` as Pi's draft in place of the Kitty start prompt. `tags` limits it to tasks with one of those tags. */
+export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean; prompt?: string; tags?: string[] };
 export type CustomActionId = `custom:${string}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
 /** Start in Kitty as shipped. A saved action with this identifier, which no other action can have, takes its place
@@ -58,21 +58,29 @@ export type TaskActionId = BuiltinTaskActionId | CustomActionId;
 export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi'], mode: 'kitty', start: true, handoff: true };
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
-export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, argument: 4096, command: 2000 } as const;
+export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;
 /** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the first three as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
 export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical'] as const;
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
 export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${/^(kitty|kitty-logo|terminal-window)$/.test(icon) ? '' : 'lucide-'}${icon}.svg`;
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
+/** A line written like a shell command, as its arguments: split at spaces, except inside a placeholder. */
+export const splitArguments = (line: string) => line.match(/(?:\{(?:(?:id|tag|title|text|folder|state)\|[^{}]*|field:[^{}]+)\}|\S)+/g) ?? [];
+/** A command on one line, as the confirmation and the preview show it: an argument that is not plain is quoted, and
+ * a character a task value brought that would reorder or hide the text is written as its escape. */
+export const shownCommand = (command: readonly string[]) => command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part
+  : JSON.stringify(part).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, character => `\\u${character.codePointAt(0)!.toString(16).padStart(4, '0')}`)).join(' ');
+/** Whether a task with this tag gets the action. */
+export const actionForTag = (action: Pick<CustomAction, 'tags'>, tag: string | null) => !action.tags || tag !== null && action.tags.includes(tag);
 /** Field names a command or prompt reads with {field:Name}: those without a default, which come out empty when unset. */
 export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:(\|[^{}]*|[^{}|]+)\}/g), match => match[1])))];
 /** Why a custom action list cannot be saved, or nothing. */
 export function customActionProblem(actions: readonly CustomAction[]): string | undefined {
-  const { count, name: nameLimit, arguments: argumentLimit, argument, command: commandLimit } = CUSTOM_ACTION_LIMITS;
+  const { count, name: nameLimit, arguments: argumentLimit, command: commandLimit, tags: tagLimit } = CUSTOM_ACTION_LIMITS;
   if (actions.length > count) return `At most ${count} custom actions can be saved.`;
   const ids = new Set<string>();
-  for (const { id, name, icon, command, mode, start, handoff, prompt } of actions) {
+  for (const { id, name, icon, command, mode, start, handoff, prompt, tags } of actions) {
     if (typeof id !== 'string' || !/^[a-z0-9]{1,16}$/.test(id) && id !== KITTY_ACTION.id || ids.has(id)) return 'A custom action has an invalid identifier.';
     ids.add(id);
     if (typeof name !== 'string' || !name.trim()) return 'A custom action needs a name.';
@@ -81,10 +89,11 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
     if (typeof icon !== 'string' || !(CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) && !customIconFile(icon)) return `Action “${name}” needs an icon.`;
     if (!Array.isArray(command) || !command.length) return `Action “${name}” needs a command.`;
     if (command.length > argumentLimit) return `A command takes at most ${argumentLimit} arguments.`;
-    if (!command.every(part => typeof part === 'string' && part && part.length <= argument && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line of at most ${argument} characters, without control or invisible formatting characters.`;
+    if (![...command].every(part => typeof part === 'string' && part && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line without control or invisible formatting characters.`;
     if (command.join('').length > commandLimit) return `The command of “${name}” takes at most ${commandLimit} characters.`;
     if (!['kitty', 'background'].includes(mode) || typeof start !== 'boolean' || typeof handoff !== 'boolean') return `Action “${name}” has invalid options.`;
     if (prompt !== undefined && (typeof prompt !== 'string' || !prompt || !validKittyStartPrompt(prompt))) return `The start prompt of “${name}” takes at most 4000 characters without control characters (except tabs/newlines).`;
+    if (tags !== undefined && (!Array.isArray(tags) || !tags.length || tags.length > tagLimit || new Set(tags).size !== tags.length || ![...tags].every(tag => typeof tag === 'string' && tag && tag.length <= 256))) return `Action “${name}” takes at most ${tagLimit} different tags.`;
   }
   return undefined;
 }
@@ -101,11 +110,29 @@ export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTas
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', 'preview', 'actions'];
+/** The first button of each state's row as shipped. */
+const PRIMARY_ACTIONS = { active: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
-  active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow('start') },
-  in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow('done') },
-  marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow('unmark') },
+  active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active) },
+  in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.in_progress) },
+  marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked) },
 });
+/** Gives the other states the row and menu of `from`, in normalized `settings`. Each state keeps the actions only it has,
+ * and its own primary button where `from` shows its own: Start there is Complete on an in-progress task, and the two
+ * change places when `from` shows both. */
+export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState): void {
+  const source = settings[from], shared = (id: string) => (source.order as string[]).includes(id);
+  for (const state of TASK_ACTION_STATES) {
+    if (state === from) continue;
+    const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
+    const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
+    const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : both && id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
+    // An action only this state has stays in its row, where it was.
+    for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
+    settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
+      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row };
+  }
+}
 // An order saved before Export existed gets it after Copy.
 const withExport = (order: TaskActionId[]): TaskActionId[] => {
   const at = order.indexOf('copy') + 1;
@@ -279,6 +306,9 @@ export type PinoteApi = BackendApi & {
   /** Runs a saved custom action for a task in the folder `actionFolder` settled. A Kitty launch answers like `kitty`;
    * a background run resolves when the command ends. */
   runAction(action: string, target: Target): Promise<Result<Mutation> | ActionFailure>;
+  /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
+   * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
+  previewAction(command: string[], target: Target): Promise<{ command: string[] | null; directory: string | null }>;
   /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
   exportNote(note: ExportNote): Promise<string | null>;
   openLink(url: string): Promise<void>;

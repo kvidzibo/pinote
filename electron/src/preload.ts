@@ -29,6 +29,7 @@ const api: PinoteApi = {
   chooseActionIcon: () => ipcRenderer.invoke('choose-action-icon'),
   actionFolder: task => ipcRenderer.invoke('action-folder', task),
   runAction: (action, target) => ipcRenderer.invoke('run-action', action, target),
+  previewAction: (command, target) => ipcRenderer.invoke('expand-action', command, target),
   exportNote: note => ipcRenderer.invoke('export-note', note),
   openLink: url => ipcRenderer.invoke('open-link', url),
   viewImage: hash => ipcRenderer.invoke('view-image', hash),

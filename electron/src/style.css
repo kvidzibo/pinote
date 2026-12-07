@@ -39,9 +39,22 @@ textarea { resize: none; line-height: 1.5; }
 .action-drag { cursor: grab; }
 .action-name .action-edit { margin-left: auto; }
 .field-group { display: flex; flex-direction: column; gap: 5px; }
+.action-editor { display: flex; flex-direction: column; gap: 8px; }
+.action-editor > .controls { position: sticky; bottom: 0; margin-top: auto; padding-top: 6px; background: #232832; }
 .action-editor textarea { min-height: 96px; white-space: pre; overflow: auto; }
+.action-split { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.action-split button { border-color: #e8bc78; padding: 3px 8px; }
+.action-preview { display: flex; align-items: center; gap: 6px; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; padding: 5px 7px; }
+.action-preview > div { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; max-height: 96px; overflow-y: auto; }
+.action-preview code { color: #a6d99b; overflow-wrap: anywhere; white-space: pre-wrap; }
+.action-preview code:empty { display: none; }
+.action-tags, .action-rows { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.action-tags { gap: 4px; }
+.action-tags select { padding: 3px 6px; max-width: 100%; }
+.action-tag { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; border: 1px solid #66758b; border-radius: 4px; background: #35445b; padding-left: 7px; overflow-wrap: anywhere; }
+.action-tag button { min-width: 22px; padding: 2px; }
 .action-editor textarea.action-prompt { min-height: 0; white-space: pre-wrap; }
-.action-editor .settings-hint, .icon-picker .settings-hint { color: #b6bfce; font-size: 11px; }
+.icon-picker .settings-hint { color: #b6bfce; font-size: 11px; }
 .action-icon-choice { display: flex; align-items: center; gap: 7px; }
 .action-icon-choice button { border-color: #66758b; background: #1c212a; }
 .action-modes { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
@@ -61,19 +74,30 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-drag:active { cursor: grabbing; }
 .action-setting.drop-before { border-top-color: #89b4fa; }
 .action-setting.drop-after { border-bottom-color: #89b4fa; }
-.action-settings-list, .action-settings [role="tabpanel"] { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
-.action-settings > header, .action-settings > .settings-hint, .action-settings > .controls { flex-shrink: 0; }
-.row-settings-list .action-setting { grid-template-columns: 28px minmax(0, 1fr) 60px; }
-.row-settings-list .action-setting > button:last-child { justify-self: end; }
+.action-settings [role="tabpanel"] { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.action-layout { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
+.action-state-line { display: flex; flex-shrink: 0; gap: 4px; }
+.action-state-line .action-state-tabs { flex: 1; min-width: 0; }
+.layout-preview::after { display: none; }
+/* The row preview is ordered in place: every element shows, wrapping when the window is narrow. */
+.layout-preview .task-content { flex-wrap: wrap; }
+.layout-preview [draggable="true"] { cursor: grab; user-select: none; }
+.layout-preview [data-row-element].drop-before { box-shadow: -2px 0 #89b4fa; }
+.layout-preview [data-row-element].drop-after { box-shadow: 2px 0 #89b4fa; }
+/* The editor of a custom action: beside the lists in a wide window, in their place in a narrow one. */
+@media (min-width: 760px) {
+  .action-settings.editing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px 12px; overflow: hidden; }
+  .action-settings.editing > .action-layout { overflow-y: auto; }
+  .action-settings.editing > .action-editor { grid-column: 2; grid-row: 1 / span 2; min-height: 0; overflow-y: auto; border-left: 1px solid #4b5563; padding-left: 12px; }
+}
+@media (max-width: 759px) { .action-settings.editing > .action-layout, .action-settings.editing > .controls { display: none; } }
 .toolbar-settings-list .action-setting, .toolbar-settings-list ~ .action-setting, .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 28px minmax(0, 1fr) 118px 50px; }
 .toolbar-heading { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; border-top: 1px solid #4b5563; padding-top: 5px; }
-.toolbar-preview.layout-preview { margin-bottom: 0; flex-shrink: 0; }
+.toolbar-preview.layout-preview { flex-shrink: 0; }
 .toolbar-settings-list select { padding: 4px 6px; }
-.toolbar-settings-list .required-element { text-align: center; }
-.required-element { color: #b6bfce; font-size: 10px; text-align: right; }
+.required-element { color: #b6bfce; font-size: 10px; text-align: center; }
 .settings-heading { color: #b6bfce; font-size: 11px; padding: 5px 0; }
-.layout-preview { background: #1c212a; border-color: #4b5563; padding: 2px; margin-bottom: 8px; }
-.action-menu-choice { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; border-top: 1px solid #4b5563; padding-top: 5px; }
+.layout-preview { background: #1c212a; border-color: #4b5563; padding: 2px; }
 .action-settings .controls { align-items: center; }
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
 .task-content > .task-title { min-width: 64px; }
@@ -277,7 +301,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 @keyframes completion { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; color: #a7f3b4; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
 @media (prefers-reduced-motion: reduce) { .completed { animation: none; } }
 @media (max-width: 310px) { .composer-fields:not(:empty), .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .task-actions button { min-width: 22px; padding: 2px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
-@media (max-height: 400px) { .action-settings-list, .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } }
+@media (max-height: 400px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
 @media (max-height: 260px) { .panel { gap: 4px; padding: 5px; } .edit-text { min-height: 40px; } #notice { max-height: 27vh; } #draft-host .cm-editor { max-height: 25vh; } }
 
 .cm-editor { background: #1c212a; border: 1px solid #4b5563; border-radius: 4px; min-width: 0; }

@@ -262,17 +262,27 @@ the same button in the task editor exports the text as edited, saved or not.
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
   after a state change. Completed, archived and filtered-out tasks still disappear.
-- **Settings → Actions** configures the row separately for **Not started**,
-  **In progress** and **Marked for deletion** tasks. Drag elements or use
-  **↑/↓**; top-to-bottom order becomes left-to-right, shown in a live preview.
-  **Tag** and **Task text** are required but movable; other elements can be
-  removed.
-- **Add actions / configure menu** adds row buttons and separately sets the
-  action menu's order and **In menu** visibility. On narrow rows, text shortens
-  first, then excess buttons move under **Actions**.
+- **Settings → Actions** configures the row and the action menu separately
+  for **Not started**, **In progress** and **Marked for deletion** tasks, on
+  one page:
+  - The row preview is the row's order: drag an element, or focus it and
+    press **←/→**. It shows every element, wrapping in a narrow window, and
+    its buttons run nothing. **Tag** and **Task text** are always in the row
+    but movable.
+  - The list under it is the menu's order: drag an action or press **↑/↓**
+    on its handle. **Row** shows the action as a row button, **Menu** in the
+    action menu; the last line shows or hides the **Actions** button itself.
+    On narrow task rows, text shortens first, then excess buttons move under
+    **Actions**.
+  - **Apply this row and menu to all states…** copies the selected state to
+    the other two. Each keeps its own first button where the selected state
+    shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
+    the actions only it has. When the selected state shows the other state's
+    first button too, the two change places.
 - A save applies all three task states; without Autosave, leaving Settings
-  without saving discards changes. **Restore defaults** resets only the selected state. Editing settings never runs an action.
-  These preferences affect Electron only.
+  without saving discards changes. **Restore default actions** resets only
+  the selected state, **Restore default actions for all states…** every one.
+  Editing settings never runs an action. These preferences affect Electron only.
 - **Set reminder…** opens a local date-time picker. Skipped or repeated
   daylight-saving times are rejected; choose another time or use `note schedule`
   with an explicit offset. See [scheduled reminders](usage.md#scheduled-reminders).
@@ -283,9 +293,13 @@ A custom action runs your own command for a task. It appears in the task row
 and the action menu like the built-in actions, per task state, in the order
 you set.
 
-- **Settings → Actions → Add actions / configure menu → New custom action…**
-  adds one; the pencil beside a custom action edits or deletes it. Up to 32
-  can be saved. A deleted action leaves every row and menu.
+- **Settings → Actions → New custom action…** adds one; the pencil beside a
+  custom action edits it. The editor opens on the same page: beside the lists
+  in a window at least 760 pixels wide, in their place in a narrower one. Up
+  to 32 can be saved. A deleted action leaves every row and menu.
+- **Duplicate** in the editor opens the saved action as a new one named
+  “… copy”, ticked for the same rows; it is saved and confirmed like any
+  other. **Ctrl+S** in the editor saves the action.
 - **Start in Kitty…** is a shipped action of the same kind, edited with the
   pencil beside it: the command `pi` in a Kitty tab, with the task started
   first and handed over. Add arguments to pass task values to Pi, such as
@@ -302,7 +316,24 @@ you set.
   spaces included; empty lines are skipped. Control and invisible formatting
   characters other than a tab are refused. It runs without a shell, so
   quotes, `$` and `;` are plain text; run `sh` with `-c` yourself when you
-  want one.
+  want one. A first line with spaces, such as `npm test`, would be looked for
+  as one program of that name: the editor warns and offers to split it into
+  one argument per line, keeping each placeholder whole.
+- **Preview** shows the command with its placeholders filled in for an open
+  task the action is shown on, one whose tag has a folder when there is one,
+  and the folder it would run in. Nothing runs, and the task is shown as it
+  is: `{state}` is not yet `in_progress` for **Start the task first**. For a task whose tag has no
+  folder, a command that names `{folder}` is not shown: the folder is asked
+  for when it runs. **Test run** runs
+  the saved action for that task without starting the task first; it is
+  available once the action is saved and unchanged.
+- **Only for tags** limits the action to tasks with one of the chosen tags:
+  other tasks have it neither in their row nor in their menu. With no tag
+  chosen it is shown on every task. A renamed tag is not followed.
+- **Show in row** adds the action to, or removes it from, the row of each task
+  state when it is saved, like the **Row** checkbox of that state, which it
+  follows until changed. The action's rows are saved with it, also without
+  Autosave.
 - The command runs in the task folder: the folder of the task's tag. When the
   tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
 - **Run in**:

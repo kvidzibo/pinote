@@ -551,16 +551,14 @@ try {
   // Row and menu settings are one draft, independent for each task state.
   {
     const settings = page.locator('#settings-pane-actions');
-    const picker = page.getByRole('dialog',{name:'Available actions',exact:true});
     const openSettings = () => openSettingsTab(page,'actions');
-    const available = async () => { await settings.getByRole('button',{name:'Add actions / configure menu',exact:true}).click(); await picker.waitFor(); };
-    const closePicker = async () => { await page.keyboard.press('Escape'); await picker.waitFor({state:'detached'}); assert.ok(await settings.isVisible()); };
-    const rowOrder = () => settings.locator('.row-settings-list [data-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.element));
-    const menuOrder = () => picker.locator('.action-settings-list [data-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.element));
+    // The preview is the row order; the list under it is the menu order, with a Row and a Menu checkbox per action.
+    const rowOrder = () => settings.locator('.layout-preview .task-content > [data-row-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.rowElement));
+    const menuOrder = () => settings.locator('.action-settings-list [data-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.element));
     const tab = name => settings.getByRole('tab',{name,exact:true});
     const save = async () => { await settings.getByRole('button',{name:'Save task actions',exact:true}).click(); await settingsSaved(page,'Actions'); await closeSettings(page); };
-    const add = label => picker.getByRole('button',{name:`Add ${label} to row`,exact:true}).click();
-    const remove = label => settings.getByRole('button',{name:`Remove ${label} from row`,exact:true}).click();
+    const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
+    const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Legacy orders have no Export: migration adds it after Copy.
     const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','copy','export',...original.slice(2)];
     const defaultRow = primary => [primary,'task-tag','task-text','preview','actions'];
@@ -632,40 +630,37 @@ try {
     await page.reload(); await row.waitFor(); await openSettings();
     assert.deepEqual(await rowOrder(),defaultRow('copy'));
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),defaultRow('start'));
-    await tab('Marked for deletion').click(); await available();
+    await tab('Marked for deletion').click();
     assert.deepEqual(await menuOrder(),[...current,'unmark','preview']);
-    assert.equal(await picker.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
-    await closePicker();
+    assert.equal(await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
     for(const name of ['Not started','In progress','Marked for deletion']) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
     }
     await save(); assert.deepEqual(await load(),defaults);
     await openSettings(); await tab('Not started').click();
-    for(const label of ['Tag','Task text']) {
-      assert.equal(await settings.getByRole('button',{name:`Remove ${label} from row`,exact:true}).count(),0);
-    }
-    await settings.getByRole('button',{name:'Reorder Tag',exact:true}).dragTo(settings.locator('.row-settings-list [data-element="start"]'),{targetPosition:{x:50,y:2}});
-    await settings.getByRole('button',{name:'Reorder Task text',exact:true}).focus();
-    await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
+    // Tag and task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys.
+    for(const label of ['Tag','Task text']) assert.equal(await inRow(label).count(),0);
+    await settings.getByRole('button',{name:'Reorder Tag in row',exact:true}).dragTo(settings.locator('.layout-preview [data-row-element="start"]'),{targetPosition:{x:2,y:10}});
+    assert.deepEqual(await rowOrder(),['task-tag','start','task-text','preview','actions']);
+    await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).focus();
+    await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
     assert.deepEqual(await rowOrder(),['task-text','task-tag','start','preview','actions']);
-    assert.ok(await settings.getByRole('button',{name:'Reorder Task text',exact:true}).evaluate(n=>n===document.activeElement));
-    await remove('Preview'); await remove('Actions'); await available();
+    assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
+    await remove('Preview'); await remove('Actions');
     for(const label of ['Copy note','Export to Markdown…','Start in Kitty…','Complete','Remove to archive','Edit text…','Set reminder…','Change tag…','Preview']) await add(label);
-    assert.ok(await picker.getByRole('button',{name:'Copy note already in row',exact:true}).isDisabled());
     await add('Actions');
-    assert.ok(await picker.getByRole('button',{name:'Add Actions to row',exact:true}).isDisabled());
-    await picker.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(picker.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
-    await picker.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
+    await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
+    await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
     const customMenu=['copy','kitty','export','start','done','archive','tag','edit','schedule','preview'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
-    for(const checkbox of await picker.getByRole('checkbox').all()) await checkbox.uncheck();
-    await page.screenshot({path:join(root,'task-actions-picker.png')});
-    await closePicker();
+    for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
     const customRow=await rowOrder();
-    assert.deepEqual(await settings.locator('.layout-preview .task-content > [data-row-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.rowElement)),customRow);
-    assert.ok(await settings.locator('.layout-preview').evaluate(n=>n.inert));
+    assert.deepEqual(customRow,['task-text','task-tag','start','copy','export','kitty','done','archive','edit','schedule','tag','preview','actions']);
+    // The preview shows every element, wrapping instead of hiding what does not fit, and its buttons run nothing.
+    assert.equal(await settings.locator('.layout-preview [data-row-element]:visible').count(),customRow.length);
+    await settings.locator('.layout-preview [data-row-element="start"]').click();
     assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===first).state,'active');
     await page.screenshot({path:join(root,'task-actions-settings.png')});
     // Failed persistence must not apply the draft to the actual row or disk.
@@ -724,10 +719,7 @@ try {
     await openSettings();
     assert.ok(await settings.evaluate(n=>n.scrollWidth<=n.clientWidth),'280px settings must not clip horizontally');
     await page.screenshot({path:join(root,'task-actions-settings-narrow.png')});
-    await available();
-    assert.ok(await picker.evaluate(n=>n.scrollWidth<=n.clientWidth),'280px action picker must not clip horizontally');
-    await page.screenshot({path:join(root,'task-actions-picker-narrow.png')});
-    await closePicker(); await remove('Actions'); await save();
+    await remove('Actions'); await save();
     await row.locator('[data-overflow-menu]').click(); assert.ok(await bar.isVisible()); await page.keyboard.press('Escape');
     await resize(1100); assert.deepEqual(await liveOrder(),customRow.filter(id=>id!=='actions'));
     assert.equal(await row.locator('[data-overflow-menu]').isVisible(),false);
@@ -748,10 +740,10 @@ try {
     for(const name of ['Not started','In progress','Marked for deletion']) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
     }
-    await tab('In progress').click(); await available(); await add('Reset progress');
-    await picker.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).uncheck(); await closePicker();
-    await tab('Marked for deletion').click(); await available(); await add('Copy note');
-    await picker.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).uncheck(); await closePicker();
+    await tab('In progress').click(); await add('Reset progress');
+    await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).uncheck();
+    await tab('Marked for deletion').click(); await add('Copy note');
+    await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).uncheck();
     await tab('Not started').click(); assert.deepEqual(await rowOrder(),defaultRow('start')); await save();
     assert.deepEqual((await load()).in_progress.row,[...defaultRow('done'),'start']);
     const progressRow=page.locator(`[data-id="${progress}"]`);
@@ -775,9 +767,18 @@ try {
     await page.screenshot({path:join(root,'task-actions-marked-row.png')});
     await action('unmark').click(); assert.equal(await row.evaluate(n=>n.classList.contains('marked')),false);
     await openSettings();
-    for(const name of ['In progress','Marked for deletion']) {
-      await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
-    }
+    // One state's row and menu apply to the other two, which keep their own first button; Reset all restores every state.
+    await tab('Not started').click(); await add('Copy note');
+    await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
+    await settings.getByRole('button',{name:'Apply this row and menu to all states…',exact:true}).click();
+    await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply',exact:true}).click();
+    await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
+    assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
+    await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),[...defaultRow('unmark'),'copy']);
+    assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
+    await page.screenshot({path:join(root,'task-actions-applied.png')});
+    await settings.getByRole('button',{name:'Restore default actions for all states…',exact:true}).click();
+    await page.getByRole('dialog',{name:'Reset all states',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
     await save(); assert.deepEqual(await load(),defaults);
     await app.evaluate(({BrowserWindow},bounds)=>BrowserWindow.getAllWindows()[0].setBounds(bounds),geometry);
   }

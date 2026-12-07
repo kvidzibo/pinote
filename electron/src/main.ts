@@ -13,7 +13,7 @@ import { backendCommand } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath } from './protocol.ts';
 import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, forgetRemovedTab, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -348,6 +348,15 @@ async function boot() {
     if (!closing) { closing = true; activeMenu?.closePopup(window); window?.webContents.send('close-requested'); }
   });
   let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
+  // The folder of an open task's tag, when it has one that is there.
+  const tagFolder = async (id: number) => {
+    const snapshot = await backend.call('snapshot', { view: 'active' });
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
+    if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
+    const tag = tags.find(saved => saved.name === note.tag);
+    return tag?.folder && tag.available !== false ? tag.folder : undefined;
+  };
   const callBackend = async (op: unknown, params: unknown) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
@@ -411,7 +420,7 @@ async function boot() {
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
-      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, templates = next.templates;
+      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, previousActions = state.taskActions, templates = next.templates;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
@@ -420,6 +429,7 @@ async function boot() {
         if (state === next) { if (previousTop === undefined) delete next.composerAtTop; else next.composerAtTop = previousTop; }
         if (state === next) { if (previousExport === undefined) delete next.exportFolder; else next.exportFolder = previousExport; }
         if (state === next) { if (previousToolbar === undefined) delete next.toolbar; else next.toolbar = previousToolbar; }
+        if (state === next) { if (previousActions === undefined) delete next.taskActions; else next.taskActions = previousActions; }
         throw error;
       }
     },
@@ -437,7 +447,7 @@ async function boot() {
         const changed = value.filter(action => !saved.has(action.id) || runs(saved.get(action.id)!) !== runs(action));
         if (changed.length) {
           // Every argument in full: the saved limits keep a command short enough to read here.
-          const shown = (action: CustomAction) => `${action.name} (${action.mode === 'kitty' ? 'Kitty tab' : 'background'}${action.handoff ? ', gets the task in PINOTE_LAUNCH_TASK' : ''}):\n${action.command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' ')}`;
+          const shown = (action: CustomAction) => `${action.name} (${action.mode === 'kitty' ? 'Kitty tab' : 'background'}${action.handoff ? ', gets the task in PINOTE_LAUNCH_TASK' : ''}):\n${shownCommand(action.command)}`;
           const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Save custom actions?',
             detail: `Custom actions are trusted commands, not sandboxed. Each runs with your permissions and credentials in the task folder when you use it:\n\n${changed.map(shown).join('\n\n')}`,
             buttons: ['Cancel', 'Save'], defaultId: 0, cancelId: 0 });
@@ -474,12 +484,7 @@ async function boot() {
     'action-folder': async (_event, id: unknown) => {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
       actionFolders.delete(id);
-      const snapshot = await backend.call('snapshot', { view: 'active' });
-      if (!snapshot.ok) throw new Error(snapshot.error.message);
-      const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
-      if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
-      const tag = tags.find(saved => saved.name === note.tag);
-      let directory = tag?.folder && tag.available !== false ? tag.folder : undefined;
+      let directory = await tagFolder(id);
       if (!directory) {
         const result = await dialog.showOpenDialog(window!, { title: 'Folder to run the action in', properties: ['openDirectory'] });
         directory = result.canceled ? undefined : result.filePaths[0];
@@ -501,6 +506,19 @@ async function boot() {
       if (!expanded.ok) return expanded;
       const result = expanded.result as Operations['action_command']['result'];
       return await runBackground(result.command, result.directory, result.launch) ?? { protocol:1,ok:true,result:{ changed: false, id: run.id } };
+    },
+    // The editor's preview of an unsaved command: expanded like a run, in the folder a run would use, and not run.
+    'expand-action': async (_event, command: unknown, target: unknown) => {
+      const id = (target as { id?: unknown } | null)?.id;
+      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
+      // A command is held to what could be saved.
+      if (!validCustomActions([{ ...KITTY_ACTION, id: 'preview', command }])) throw new Error('This command cannot be saved: check its length and characters.');
+      const directory = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
+      if (!directory && (command as string[]).some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
+      if (!validParams('action_command', params)) throw new Error('Invalid command');
+      const expanded = await backend.call('action_command', params);
+      if (!expanded.ok) throw new Error(expanded.error.message);
+      return { command: (expanded.result as Operations['action_command']['result']).command, directory: directory ?? null };
     },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {

@@ -24,7 +24,7 @@ const imageMime = (v: unknown) => ['image/png', 'image/jpeg', 'image/gif', 'imag
 const fieldValue = (v: unknown) => str(v) || Array.isArray(v) && v.length <= 256 && [...v].every(item => str(item));
 // The store holds 32 KiB of fields per task; the total is bounded as well as each part.
 const agentFields = (v: unknown, removable = false) => record(v) && Object.keys(v).length <= 64 && JSON.stringify(v).length <= 131072 && Object.entries(v).every(([k, value]) => str(k, 256) && (removable && value === null || fieldValue(value)));
-const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= CUSTOM_ACTION_LIMITS.arguments && [...v].every(part => str(part, CUSTOM_ACTION_LIMITS.argument) && part !== '');
+const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= CUSTOM_ACTION_LIMITS.arguments && [...v].every(part => str(part, CUSTOM_ACTION_LIMITS.command) && part !== '');
 const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable }, edit: { id, revision: str, text: taskText },
@@ -77,7 +77,7 @@ export function validPreviewRequest(value: unknown): value is PreviewRequest {
 export const mutating = (op: string) => !['handshake','snapshot','completions','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
-    exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) && Object.hasOwn(action, 'prompt') ? ['prompt'] : [])])) && customActionProblem(value as CustomAction[]) === undefined;
+    exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
 }
 // `custom` actions may be placed like the built-in ones, but a saved order need not list them.
 function validTaskActionPreferences(value: unknown, builtin: readonly string[], legacy: boolean, custom: readonly string[] = []): boolean {
