@@ -357,6 +357,10 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   assert.deepEqual(settings.active.row, ['start', 'task-tag', 'task-text']);
   assert.deepEqual(settings.in_progress.row, ['done', 'start', 'task-tag', 'task-text']);
   assert.equal(settings.active.order.includes('unmark'), false);
+  // A row showing both first buttons gives each state its own first: the two change places.
+  settings.active.row = ['start', 'task-tag', 'task-text', 'done'];
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.in_progress.row, ['done', 'task-tag', 'task-text', 'start']);
   // A row without the first button gives the others none, but takes no action only they have.
   settings.active.row = ['task-tag', 'task-text'];
   applyTaskActions(settings, 'active');

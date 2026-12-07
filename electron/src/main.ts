@@ -420,7 +420,7 @@ async function boot() {
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
-      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, templates = next.templates;
+      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, previousActions = state.taskActions, templates = next.templates;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
@@ -429,6 +429,7 @@ async function boot() {
         if (state === next) { if (previousTop === undefined) delete next.composerAtTop; else next.composerAtTop = previousTop; }
         if (state === next) { if (previousExport === undefined) delete next.exportFolder; else next.exportFolder = previousExport; }
         if (state === next) { if (previousToolbar === undefined) delete next.toolbar; else next.toolbar = previousToolbar; }
+        if (state === next) { if (previousActions === undefined) delete next.taskActions; else next.taskActions = previousActions; }
         throw error;
       }
     },
@@ -513,7 +514,7 @@ async function boot() {
       // A command is held to what could be saved.
       if (!validCustomActions([{ ...KITTY_ACTION, id: 'preview', command }])) throw new Error('This command cannot be saved: check its length and characters.');
       const directory = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
-      if (!directory && (command as string[]).some(part => /\{folder(\|[^{}]*)?\}/.test(part))) throw new Error('This task\'s tag has no folder: {folder} is known once one is picked for a run.');
+      if (!directory && (command as string[]).some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
       if (!validParams('action_command', params)) throw new Error('Invalid command');
       const expanded = await backend.call('action_command', params);
       if (!expanded.ok) throw new Error(expanded.error.message);

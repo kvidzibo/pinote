@@ -277,7 +277,8 @@ the same button in the task editor exports the text as edited, saved or not.
   - **Apply this row and menu to all states…** copies the selected state to
     the other two. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
-    the actions only it has.
+    the actions only it has. When the selected state shows the other state's
+    first button too, the two change places.
 - A save applies all three task states; without Autosave, leaving Settings
   without saving discards changes. **Restore default actions** resets only
   the selected state, **Restore default actions for all states…** every one.
@@ -321,15 +322,17 @@ you set.
 - **Preview** shows the command with its placeholders filled in for an open
   task the action is shown on, one whose tag has a folder when there is one,
   and the folder it would run in. Nothing runs. For a task whose tag has no
-  folder, a command that names `{folder}` is not previewed. **Test run** runs
+  folder, a command that names `{folder}` is not shown: the folder is asked
+  for when it runs. **Test run** runs
   the saved action for that task without starting the task first; it is
   available once the action is saved and unchanged.
 - **Only for tags** limits the action to tasks with one of the chosen tags:
   other tasks have it neither in their row nor in their menu. With no tag
   chosen it is shown on every task. A renamed tag is not followed.
 - **Show in row** adds the action to, or removes it from, the row of each task
-  state when it is saved, like the **Row** checkbox of that state. These
-  placements are saved with the action, also without Autosave.
+  state when it is saved, like the **Row** checkbox of that state, which it
+  follows until changed. The action's rows are saved with it, also without
+  Autosave.
 - The command runs in the task folder: the folder of the task's tag. When the
   tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
 - **Run in**:

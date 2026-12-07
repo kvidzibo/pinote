@@ -118,13 +118,14 @@ export const defaultTaskActions = (): TaskActionSettings => ({
   marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked) },
 });
 /** Gives the other states the row and menu of `from`, in normalized `settings`. Each state keeps the actions only it has,
- * and its own primary button where `from` shows its own: Start there is Complete on an in-progress task. */
+ * and its own primary button where `from` shows its own: Start there is Complete on an in-progress task, and the two
+ * change places when `from` shows both. */
 export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState): void {
   const source = settings[from], shared = (id: string) => (source.order as string[]).includes(id);
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
-    const row = source.row.map(id => id === PRIMARY_ACTIONS[from] && !source.row.includes(PRIMARY_ACTIONS[state]) ? PRIMARY_ACTIONS[state] : id).filter(valid);
+    const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
     // An action only this state has stays in its row, where it was.
     for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
     settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
@@ -305,8 +306,8 @@ export type PinoteApi = BackendApi & {
    * a background run resolves when the command ends. */
   runAction(action: string, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
-   * task's tag has no folder, which a run asks for; a command that names {folder} is then refused. */
-  previewAction(command: string[], target: Target): Promise<{ command: string[]; directory: string | null }>;
+   * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
+  previewAction(command: string[], target: Target): Promise<{ command: string[] | null; directory: string | null }>;
   /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
   exportNote(note: ExportNote): Promise<string | null>;
   openLink(url: string): Promise<void>;

@@ -1339,13 +1339,13 @@ function configureTaskActions(modal: Pane): void {
       const id = existing ? customActionId(existing) : like;
       editor = customActionEditor(existing, copy, state => !!id && draft[state].row.includes(id), {
         changed: mark, closed: () => closeEditor(id),
-        // A saved custom action changes the lists. The rows it was ticked or unticked for are saved with it, in the
-        // draft and apart from it: the other changes of the draft wait for their own save.
+        // A saved custom action changes the lists. The rows it is ticked for are saved with it, in the draft and
+        // apart from it: the other changes of the draft wait for their own save.
         saved: (placed, rows) => {
           Object.assign(draft, normalizeTaskActions(draft, state.customActions));
-          if (placed && rows.length) {
-            const previous = state.taskActions, next = actionSettings();
-            for (const [state, shown] of rows) { placeInRow(draft[state].row, placed, shown); placeInRow(next[state].row, placed, shown); }
+          const previous = state.taskActions, next = actionSettings();
+          if (placed) for (const [state, shown] of rows) { placeInRow(draft[state].row, placed, shown); placeInRow(next[state].row, placed, shown); }
+          if (key(next) !== key(previous)) {
             state.taskActions = next;
             void track(persist()).then(renderTasks, error => { state.taskActions = previous; renderTasks(); if (modal.panel.isConnected) mark(); report(`The action is saved, but not the rows it is shown in: ${message(error)}`); });
           }
@@ -1384,7 +1384,7 @@ type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => voi
   /** Follows the page: the rows the action is in, and the task the preview is for. */
   sync: () => void };
 type ActionEditorHost = { changed: () => void; closed: () => void; duplicate: (copy: CustomAction) => void;
-  /** `placed` is the saved action, nothing for a deleted one; `rows` are the states whose row it was ticked or unticked for. */
+  /** `placed` is the saved action, nothing for a deleted one; `rows` is whether it is ticked for each state's row. */
   saved: (placed: TaskActionId | undefined, rows: [TaskActionState, boolean][]) => void };
 /** The editor of a new or saved custom action, or of `copy` as a new one. Saving stores the whole list: a new or changed
  * command is confirmed in a native dialog. Only Test run runs a command, and only a saved one. Start in Kitty is edited
@@ -1433,15 +1433,15 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   // under way or shown, `previewed` the one shown: a test run is for that task, as shown.
   let asked = '', previewed = '';
   const revision = (task?: Task) => task ? JSON.stringify([task.id, task.updated_at, active?.tags.find(tag => tag.name === task.tag)]) : '';
-  const test = button('start', 'Test run', () => { const task = sample(), action = savedAction(); if (task && action && !dirty() && revision(task) === previewed) return runCustomAction(task, { ...action, start: false }); });
+  const test = button('start', 'Test run', () => { const task = sample(), action = savedAction(); if (task && action && !dirty() && revision(task) === previewed) return runCustomAction(task, { ...action, start: false }).finally(offerTest); });
   const previewBox = el('div', undefined, 'action-preview'), previewText = el('div'), previewGroup = el('div', undefined, 'field-group');
   previewText.append(previewCommand, previewNote); previewBox.append(previewText, test); previewGroup.append(previewHeading, previewBox);
   let previewTimer: ReturnType<typeof setTimeout> | undefined, previews = 0;
   // A test run is for a saved action as saved, and for the task whose preview is shown.
   const offerTest = () => {
-    const task = sample(), unsaved = !savedAction() || dirty();
-    test.disabled = readonly || unsaved || !previewed || revision(task) !== previewed;
-    test.title = unsaved ? 'Test run: save the action first' : task ? `Test run: run the saved action for task #${task.id} now, without starting the task` : 'Test run: no task to run it for';
+    const task = sample(), unsaved = !savedAction() || dirty(), running = !!task && !!existing && (busyTasks.has(task.id) || runningActions.has(`${customActionId(existing)}:${task.id}`));
+    test.disabled = readonly || unsaved || running || !previewed || revision(task) !== previewed; test.classList.toggle('running', running);
+    test.title = unsaved ? 'Test run: save the action first' : running ? `Test run: running for task #${task.id}` : task ? `Test run: run the saved action for task #${task.id} now, without starting the task` : 'Test run: no task to run it for';
     test.setAttribute('aria-label', test.title);
   };
   const preview = (wait = 250) => {
@@ -1455,7 +1455,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (!task) { show('', tags.length ? 'No open task has one of these tags.' : 'No open task to preview with.'); return; }
     if (!lines.length) { show('', 'No command yet.'); return; }
     previewTimer = setTimeout(() => void api.previewAction(lines, target(task)).then(
-      result => { if (run === previews) { previewed = asked; offerTest(); } show(shownCommand(result.command), `in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}`); },
+      result => { if (run === previews) { previewed = asked; offerTest(); } show(result.command ? shownCommand(result.command) : '', `${result.command ? '' : '{folder} is known once it runs: '}in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}`); },
       error => show('', ipcMessage(error))), wait);
   };
   const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
@@ -1501,7 +1501,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     el('p', 'Pi\'s draft when it gets the task; takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
   const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked,
     ...(prompt.value ? { prompt: prompt.value } : {}), ...(tags.length ? { tags: [...tags] } : {}) });
-  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rowChanges().map(row => [row.state, row.input.checked])); };
+  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.map(row => [row.state, row.input.checked])); };
   const store = async (list: CustomAction[], placed?: TaskActionId) => {
     if (readonly || stopped() || busy) return;
     const problem = customActionProblem(list);
