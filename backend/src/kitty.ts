@@ -145,7 +145,7 @@ export function expand_command(command: string[], note: Note, folder: string): s
 // The prompt takes the same placeholders. What a value brings is held to the prompt's own rules: no control characters
 // except tabs and newlines, at most 4000 characters.
 export const launch_request = (note: Note, prompt: string, folder: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at,
-  prompt: Array.from(fill(prompt, note, folder).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/gu, '')).slice(0, 4000).join('') });
+  prompt: Array.from(fill(prompt, note, folder).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/gu, '').slice(0, 8000)).slice(0, 4000).join('') });
 // Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
 // env finds the program on PATH like a background run does: the shell would run its own `test` or `read` instead.
 // Each argument arrives behind a colon, removed here: Kitty replaces launch arguments such as `@selection`.

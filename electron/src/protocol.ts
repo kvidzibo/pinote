@@ -66,7 +66,7 @@ export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-ic
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** Field names a command or prompt reads with {field:Name}: those without a default, which come out empty when unset. */
-export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:([^{}|]+)\}/g), match => match[1])))];
+export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:(\|*[^{}|]+)\}/g), match => match[1])))];
 /** Why a custom action list cannot be saved, or nothing. */
 export function customActionProblem(actions: readonly CustomAction[]): string | undefined {
   const { count, name: nameLimit, arguments: argumentLimit, argument, command: commandLimit } = CUSTOM_ACTION_LIMITS;

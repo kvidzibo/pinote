@@ -155,6 +155,11 @@ try {
   const kitty = page.getByRole('dialog',{name:'Edit Start in Kitty',exact:true});
   assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi');
   assert.equal(await kitty.getByRole('button',{name:/^Reset Start in Kitty/}).count(),0);
+  // Saved as shipped, it stays the built-in: nothing is stored or confirmed.
+  await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
+  await kitty.waitFor({state:'detached'});
+  assert.equal((await saved()).customActions,undefined); assert.equal((await confirmations()).length,2);
+  await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   await kitty.getByRole('textbox',{name:/^Command/}).fill(['printf','%s','{folder}','--model','{field:Ticket|none}','--effort','{field:Ticket2}','{state}'].join('\n'));
   await kitty.getByRole('textbox',{name:/^Start prompt/}).fill('Ticket {field:Ticket} is {state}, {field:Ticket2|unset}');
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).scrollIntoViewIfNeeded();
