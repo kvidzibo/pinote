@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -136,7 +137,7 @@ fun IconAction(@DrawableRes icon: Int, name: String, enabled: Boolean = true, fi
 
 @Composable
 private fun Message(text: String?) {
-    if (text != null) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    if (text != null) Card(Modifier.fillMaxWidth()) {
         Text(text, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -164,8 +165,9 @@ private fun TagChooser(tag: String?, tags: List<String>, modifier: Modifier = Mo
             Icon(painterResource(R.drawable.ic_down), "Choose a tag")
         }
         DropdownMenu(open, { open = false }) {
-            // A tag chosen before the last refresh stays offered: the computer says so if it no longer exists.
-            for (each in listOf(null) + (tags + listOfNotNull(tag)).distinct())
+            // The tags of the last refresh. One chosen earlier and deleted since stays on the note until another is
+            // picked: the computer says so when the note is sent.
+            for (each in listOf(null) + tags)
                 DropdownMenuItem({ Text(each ?: "No tag") }, { open = false; onPick(each) })
         }
     }
@@ -181,17 +183,20 @@ private fun NotesScreen(model: Model) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var notThere by rememberSaveable { mutableStateOf<String?>(null) }
     val draft = model.draft
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // In a short window, as above the keyboard, the editor leaves room for the buttons below it.
+    val editor = (maxHeight - 120.dp).coerceIn(64.dp, 160.dp)
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
-            draft.text, { problem = null; model.type(draft.copy(text = it)) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).heightIn(max = 160.dp),
+            draft.text, { problem = null; model.type(draft.copy(text = it)) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).heightIn(max = editor),
             label = { Text("Note") }, isError = problem != null, supportingText = problem?.let { { Text(it) } },
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TagChooser(draft.tag, tags, Modifier.weight(1f)) { model.type(draft.copy(tag = it)) }
             IconAction(R.drawable.ic_add, "Keep the note", enabled = draft.text.isNotBlank() && !model.keeping, filled = true) { model.keep { problem = it } }
         }
-        Message(model.notesMessage)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            model.notesMessage?.let { item("message") { Message(it) } }
             if (toCheck.isNotEmpty()) item("check") { Heading("To check on the computer") }
             items(toCheck, { it.note.id }) { NoteCard(it, model, { editing = it.note.id }, { notThere = it.note.id }) }
             if (toSend.isNotEmpty()) item("send") { Heading("To send") }
@@ -209,6 +214,7 @@ private fun NotesScreen(model: Model) {
             if (model.sending) IconAction(R.drawable.ic_stop, "Stop", enabled = !model.stopping, filled = true, onClick = model::stop)
             else IconAction(R.drawable.ic_send, "Send all", enabled = toSend.isNotEmpty() && !model.busy, filled = true, onClick = model::sendAll)
         }
+    }
     }
     editing?.let { id ->
         // The note as it was when the dialog opened: if it has changed since, saving says so.
@@ -281,7 +287,7 @@ private fun TasksScreen(model: Model) {
             if (model.refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp))
             else IconAction(R.drawable.ic_refresh, "Refresh", enabled = !model.busy, onClick = model::refresh)
         }
-        Message(model.tasksMessage)
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Message(model.tasksMessage) }
         when {
             cached == null -> Text("Switch the link on in Settings → Phone on the computer, then refresh.", Modifier.padding(16.dp))
             cached.lists.tasks.isEmpty() -> Text("No open tasks.", Modifier.padding(16.dp))

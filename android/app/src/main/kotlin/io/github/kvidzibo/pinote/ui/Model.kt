@@ -50,6 +50,8 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
     var cached by mutableStateOf<Cached?>(null); private set
     var draft by mutableStateOf(notes?.draft() ?: Draft("", null)); private set
     var keeping by mutableStateOf(false); private set
+    /** A scan or an unpairing is being saved: until it is, no request starts, as it could go to either computer. */
+    var pairingChanges by mutableStateOf(false); private set
     var sending by mutableStateOf(false); private set
     var stopping by mutableStateOf(false); private set
     var refreshing by mutableStateOf(false); private set
@@ -63,7 +65,7 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
     }
 
     /** Shows what is saved: at the start, and after a pairing or unpairing that failed part of the way. */
-    private fun reload() = on(files, { Pair(pairings.current()?.first, cache.read()) }) { (current, lists) ->
+    private fun reload() = on(files, { Pair(pairings.current()?.first, cache.read()) }, { pairing = null; loaded = true; notesMessage = it }) { (current, lists) ->
         pairing = current
         cached = lists
         show()
@@ -133,7 +135,7 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
      * One request at a time, and none waiting behind another: what is asked goes out now, to the computer paired
      * now, and never after the app has left the screen.
      */
-    val busy get() = sending || refreshing
+    val busy get() = sending || refreshing || pairingChanges
 
     fun sendAll() {
         val sync = sync ?: return
@@ -173,6 +175,7 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
         val to = pairing ?: return
         if (busy) return
         refreshing = true
+        tasksMessage = null
         on(link, sync::refresh, { refreshing = false; tasksMessage = it }) { problem ->
             refreshing = false
             if (pairing?.number == to.number) tasksMessage = problem?.text(to.name)
@@ -198,11 +201,15 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
         }
         // A run under way ends after its note: the notes left are sent when the user asks again, to this computer.
         stop()
-        on(files, { pairings.pair(code) }, { reload(); done(it) }) {
+        pairingChanges = true
+        on(files, { pairings.pair(code) }, { pairingChanges = false; reload(); done(it) }) {
+            pairingChanges = false
             pairing = it
             cached = null
             notesMessage = null
             tasksMessage = null
+            // The tag being chosen was the previous computer's.
+            if (draft.tag != null) type(draft.copy(tag = null))
             show()
             done(null)
         }
@@ -210,7 +217,9 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
 
     fun unpair() {
         stop()
-        on(files, pairings::unpair, { reload(); notesMessage = it }) {
+        pairingChanges = true
+        on(files, pairings::unpair, { pairingChanges = false; reload(); notesMessage = it }) {
+            pairingChanges = false
             pairing = null
             cached = null
             notesMessage = null

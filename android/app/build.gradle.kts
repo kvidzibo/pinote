@@ -46,7 +46,7 @@ val serial = providers.environmentVariable("ANDROID_SERIAL")
 val asked = gradle.startParameter.taskRequests.flatMap { it.args }
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     doFirst {
-        check(serial.orNull?.matches(Regex("emulator-[0-9]+")) == true && asked.none { it.startsWith("--serial") }) {
+        check(serial.orNull?.matches(Regex("emulator-[0-9]+")) == true && asked.none { it.startsWith("-serial") || it.startsWith("--serial") }) {
             "Set ANDROID_SERIAL to one emulator, for example emulator-5554, and pass no --serial"
         }
     }
