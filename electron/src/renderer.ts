@@ -494,7 +494,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // hidden and clicked after `edited`, unless `manual`; a disabled button (an invalid value) is not clicked. A save covers the
 // edits made before it started. Autosaves run one at a time, so each gets the revision the previous one wrote.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
-  saved: (from?: string | null, to?: string) => void; rebase?: (from: string | null, to: string) => void;
+  saved: (from: string | null, to: string) => void; rebase?: (from: string | null, to: string) => void;
   edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean) => void };
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?: boolean) => void][] = [
@@ -582,9 +582,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
             event.stopImmediatePropagation(); asked = true; waiting.add(chosen);
           }, { capture: true });
         },
-        saved: (from, to) => {
-          if (from !== undefined && to !== undefined) for (const other of panes.values()) if (other !== own) other.rebase?.(from, to);
-        },
+        saved: (from, to) => { for (const other of panes.values()) if (other !== own) other.rebase?.(from, to); },
         // A save disables its focused button: focus returns to the page once it settles. A save that worked shows
         // nothing, and a pane reports its own failure; `data-saving` is for the tests.
         busy: value => {
@@ -717,7 +715,7 @@ function configureComposer(modal: Pane): void {
     try {
       await persist();
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      placeComposer(); placeToolbar(); applied = true; mark(); modal.saved();
+      placeComposer(); placeToolbar(); applied = true; mark();
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] = previous; throw error; }
     finally {
       saving = false; save.disabled = toggle.disabled = atTop.input.disabled = automatic.input.disabled = readonly; modal.busy(false);
@@ -800,7 +798,6 @@ function configureKitty(modal: Pane): void {
         const from = settings.raw, sent: [boolean, TaskCompletionAction] = [toggle.checked, action], to = await api.saveKittySettings(...sent, from);
         modal.saved(from, to); settings = { raw: to, oneTaskPerTab: sent[0], onTaskComplete: sent[1] };
       }
-      else modal.saved();
     } catch (error) { status.textContent = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
@@ -871,7 +868,7 @@ function configureWindow(modal: Pane): void {
     const fixedPosition = position.value(), fixedSize = size.value();
     if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
     if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-    try { await api.saveWindowSettings(startup, views.find(view => view.input.checked)!.input.value as ImageView); await load(quiet || autosave()); modal.saved(); }
+    try { await api.saveWindowSettings(startup, views.find(view => view.input.checked)!.input.value as ImageView); await load(quiet || autosave()); }
     catch (error) { status.textContent = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
@@ -1383,7 +1380,7 @@ function configureTaskActions(modal: Pane): void {
     const previous = state.taskActions;
     state.taskActions = structuredClone(draft);
     try {
-      await persist(); closeTaskActions(false); renderTasks(); modal.saved();
+      await persist(); closeTaskActions(false); renderTasks();
     } catch (error) {
       state.taskActions = previous; renderTasks();
       throw error;
@@ -2284,7 +2281,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
       if (!target || saving || readonly || closing || !stateLoaded) return;
       const rest = templates().filter(t => t !== target), index = templates().indexOf(target);
       saving = true; error = ''; update();
-      try { await commit(rest); open(rest[Math.min(index, rest.length - 1)]); modal.saved(); }
+      try { await commit(rest); open(rest[Math.min(index, rest.length - 1)]); }
       catch (reason) { error = `Template not deleted: ${message(reason)}`; }
       finally { saving = false; draw(); }
       // Delete is hidden once none is left, so the closing dialog keeps focus on the re-enabled +.
@@ -2332,7 +2329,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     saving = true; update();
     // A Save shows the name as saved (trimmed) unless it was changed meanwhile; an autosave never rewrites what is being typed.
     const typed = name.input.value, quiet = autosave();
-    const work = commit(next).then(() => { editing = entry; if (!quiet && name.input.value === typed) name.input.value = entry.name; modal.saved(); },
+    const work = commit(next).then(() => { editing = entry; if (!quiet && name.input.value === typed) name.input.value = entry.name; },
       reason => { error = `Template not saved: ${message(reason)}`; }).finally(() => { saving = false; storing = undefined; draw(); });
     storing = work; return work;
   };

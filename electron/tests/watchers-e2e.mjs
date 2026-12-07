@@ -59,7 +59,7 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Watchers',exact:true}).click();
   const dialog = page.locator('#settings-pane-watchers'), list = dialog.getByRole('group',{name:'Watchers',exact:true});
   const save = dialog.getByRole('button',{name:'Save watcher settings…',exact:true}), status = dialog.getByRole('status');
-  const saveAll = async () => { await save.click(); await settingsSaved(page,'Watchers'); };
+  const saveAll = async () => { await save.click(); await settingsSaved(page,'Watchers'); assert.equal(await status.textContent(),''); };
   // An automatic height fit in flight can restore the previous width: repeat until the size holds
   // across two observations 250 ms apart.
   const resize = async width => {

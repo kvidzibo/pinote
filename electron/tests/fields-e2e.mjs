@@ -45,7 +45,7 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();
   const dialog = page.locator('#settings-pane-fields'), list = dialog.getByRole('group',{name:'Fields',exact:true});
   const save = dialog.getByRole('button',{name:'Save field settings',exact:true}), status = dialog.getByRole('status');
-  const saveAll = async () => { await save.click(); await settingsSaved(page,'Fields'); };
+  const saveAll = async () => { await save.click(); await settingsSaved(page,'Fields'); assert.equal(await status.textContent(),''); };
   const type = dialog.getByRole('combobox',{name:'Type',exact:true});
   const resize = async width => {
     for (let stable=0; stable<2;) {
