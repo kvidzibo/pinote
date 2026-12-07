@@ -1,6 +1,7 @@
 package io.github.kvidzibo.pinote
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -29,6 +30,8 @@ abstract class AppTest {
     private lateinit var activity: ActivityScenario<MainActivity>
 
     @Before fun start() {
+        // The tests replace the pairing key: never on a phone, whatever it was started with.
+        check(Build.HARDWARE == "ranchu") { "These tests run on an emulator only" }
         KeystoreVault.delete()
         check(dir.mkdirs())
         app.model = Model(dir, KeystoreVault, LinkClient(connectMs = 1000))
@@ -63,7 +66,8 @@ abstract class AppTest {
     protected fun keep(text: String) {
         screen.onNode(hasSetTextAction()).performTextReplacement(text)
         tap("Keep the note")
-        await(text)
+        // In the list, not only still in the editor.
+        screen.waitUntil("\"$text\" is kept", 10_000) { screen.onAllNodes(hasText(text) and !hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** The whole screen, system bars included, into the directory the build copies to `build/outputs`. */

@@ -45,13 +45,14 @@ try {
   await app.evaluate(({dialog}) => { dialog.showMessageBox = async () => ({ response:1, checkboxChecked:false }); });
   await toggle.click();
   await pane.getByText(/:\d+$|^Port \d+$/).waitFor();
-  const saved = async () => JSON.parse(await readFile(join(dataDir,'phone.json'),'utf8')), pairing = await saved();
-  // The code as the window draws it, with the address at which an emulator reaches its host.
-  const uri = `pinote://pair?${new URLSearchParams({ v:'1', h:'10.0.2.2', p:String(pairing.port), k:pairing.key, n:'Desk' })}`;
+  const saved = async () => JSON.parse(await readFile(join(dataDir,'phone.json'),'utf8'));
+  // The code as the window draws it, module by module: the app reads the pairing from it as from a scan.
+  const { qr } = await page.evaluate(() => window.pinote.phoneLink());
+  assert.ok(qr?.length, 'This computer has no address to put in a pairing code');
   // `adb shell` hands its arguments to a shell on the device: each value is quoted for it.
   const quoted = value => `'${value.replaceAll("'", "'\\''")}'`;
   const output = android('adb', ['shell','am','instrument','-w','-e','class','io.github.kvidzibo.pinote.EndToEndTest',
-    '-e','pairing',quoted(uri),'-e','note',quoted(note),'-e','task',quoted(task),'io.github.kvidzibo.pinote.test/androidx.test.runner.AndroidJUnitRunner']);
+    '-e','qr',quoted(qr.join(',')),'-e','note',quoted(note),'-e','task',quoted(task),'io.github.kvidzibo.pinote.test/androidx.test.runner.AndroidJUnitRunner']);
   assert.match(output, /^OK \(1 test\)$/m, output);
 
   // The computer's side: the note is a task in the window, added once.

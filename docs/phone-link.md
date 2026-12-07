@@ -40,15 +40,17 @@ link off.
    computer cannot be reached the message lists what to check, the usual cause
    first.
 5. **Sent, no reply** marks a note whose request left without an answer. **Send
-   all** sends it again under the same ID, which adds nothing if the computer
-   already has it.
+   all** sends it again under the same ID, which adds nothing while the computer
+   remembers that ID (see `add` below for when it does not). To be sure, look
+   on the computer first and use the two actions of the next step.
 6. **To check on the computer** holds notes that may already be there: the
    computer said so, or the phone was paired again before an answer came. They
    are never sent by themselves. Look on the computer, then choose **It is
    there**, which removes the note from the phone, or **It is not there**,
    which makes it a new note to send.
 7. **Tasks** shows the open tasks as of the last refresh, read-only. It is
-   refreshed after a complete **Send all** and by the refresh button.
+   refreshed after a complete **Send all** and by the refresh button. A long
+   note or task is cut after six lines; tap it to read all of it.
 
 ## Limits
 

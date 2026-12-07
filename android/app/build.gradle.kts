@@ -40,11 +40,15 @@ tasks.withType<Test>().configureEach {
 }
 
 // The emulator tests replace the pairing key, and Gradle removes the app after them: on a phone in use that would
-// delete its pairing and the notes waiting on it. They run only where ANDROID_SERIAL names an emulator.
+// delete its pairing and the notes waiting on it. They run only where ANDROID_SERIAL names one emulator and
+// `--serial` names nothing else; the tests themselves also refuse real hardware.
 val serial = providers.environmentVariable("ANDROID_SERIAL")
+val asked = gradle.startParameter.taskRequests.flatMap { it.args }
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     doFirst {
-        check(serial.orNull?.startsWith("emulator-") == true) { "Set ANDROID_SERIAL to an emulator, for example emulator-5554" }
+        check(serial.orNull?.matches(Regex("emulator-[0-9]+")) == true && asked.none { it.startsWith("--serial") }) {
+            "Set ANDROID_SERIAL to one emulator, for example emulator-5554, and pass no --serial"
+        }
     }
 }
 

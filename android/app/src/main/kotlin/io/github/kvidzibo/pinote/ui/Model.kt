@@ -49,6 +49,7 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
     var rows by mutableStateOf(emptyList<Row>()); private set
     var cached by mutableStateOf<Cached?>(null); private set
     var draft by mutableStateOf(notes?.draft() ?: Draft("", null)); private set
+    var keeping by mutableStateOf(false); private set
     var sending by mutableStateOf(false); private set
     var stopping by mutableStateOf(false); private set
     var refreshing by mutableStateOf(false); private set
@@ -58,12 +59,15 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
     var tasksMessage by mutableStateOf<String?>(null); private set
 
     init {
-        on(files, { Pair(pairings.current()?.first, cache.read()) }) { (current, lists) ->
-            pairing = current
-            cached = lists
-            show()
-            loaded = true
-        }
+        reload()
+    }
+
+    /** Shows what is saved: at the start, and after a pairing or unpairing that failed part of the way. */
+    private fun reload() = on(files, { Pair(pairings.current()?.first, cache.read()) }) { (current, lists) ->
+        pairing = current
+        cached = lists
+        show()
+        loaded = true
     }
 
     /**
@@ -99,8 +103,12 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
 
     /** Keeps the draft as a note. [done] gets why the computer would refuse it, or nothing when it is kept. */
     fun keep(done: (String?) -> Unit) {
+        // A second tap before the first is saved would keep the text twice.
+        if (keeping) return
+        keeping = true
         val kept = draft
-        on(files, { notes?.keep(kept.text, kept.tag) }) { problem ->
+        on(files, { notes?.keep(kept.text, kept.tag) }, { keeping = false; notesMessage = it }) { problem ->
+            keeping = false
             // What was typed since is the next note's text, and is saved after this one.
             if (problem == null && draft == kept) draft = Draft("", null)
             show()
@@ -112,14 +120,25 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
     fun isThere(id: String) = change { it.isThere(id, pairing?.ref) }
     fun isNotThere(id: String) = change { it.isNotThere(id, pairing?.ref) }
 
+    /** A change that the note no longer allows, as when "Send all" reached it first, is said and not dropped silently. */
     private fun change(how: (Notes) -> Boolean) {
         val all = notes ?: return
-        on(files, { how(all) }) { show() }
+        on(files, { how(all) }) { changed ->
+            if (!changed) notesMessage = "The note was not changed: it was being sent, or is no longer as it was shown."
+            show()
+        }
     }
+
+    /**
+     * One request at a time, and none waiting behind another: what is asked goes out now, to the computer paired
+     * now, and never after the app has left the screen.
+     */
+    val busy get() = sending || refreshing
 
     fun sendAll() {
         val sync = sync ?: return
-        if (sending) return
+        val to = pairing ?: return
+        if (busy) return
         sending = true
         stopping = false
         stop = false
@@ -128,7 +147,8 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
         val ended = { sending = false; stopping = false }
         on(link, { sync.sendAll { stop } }, { ended(); notesMessage = it }) { run ->
             ended()
-            notesMessage = run.text(pairing?.name ?: "")
+            // After a new scan the outcome is not the new computer's: the notes say what became of them.
+            if (pairing?.number == to.number) notesMessage = run.text(to.name)
             show()
             if (run.stoppedBy == null) reloadLists()
         }
@@ -150,11 +170,12 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
 
     fun refresh() {
         val sync = sync ?: return
-        if (refreshing) return
+        val to = pairing ?: return
+        if (busy) return
         refreshing = true
         on(link, sync::refresh, { refreshing = false; tasksMessage = it }) { problem ->
             refreshing = false
-            tasksMessage = problem?.text(pairing?.name ?: "")
+            if (pairing?.number == to.number) tasksMessage = problem?.text(to.name)
             if (problem == null) reloadLists()
         }
     }
@@ -175,7 +196,9 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
         } catch (error: BadPairingCode) {
             return done(error.why.text())
         }
-        on(files, { pairings.pair(code) }, { pairing = null; done(it) }) {
+        // A run under way ends after its note: the notes left are sent when the user asks again, to this computer.
+        stop()
+        on(files, { pairings.pair(code) }, { reload(); done(it) }) {
             pairing = it
             cached = null
             notesMessage = null
@@ -185,11 +208,14 @@ class Model(dir: File, vault: KeyVault, client: LinkClient = LinkClient()) {
         }
     }
 
-    fun unpair() = on(files, pairings::unpair) {
-        pairing = null
-        cached = null
-        notesMessage = null
-        tasksMessage = null
-        show()
+    fun unpair() {
+        stop()
+        on(files, pairings::unpair, { reload(); notesMessage = it }) {
+            pairing = null
+            cached = null
+            notesMessage = null
+            tasksMessage = null
+            show()
+        }
     }
 }

@@ -137,7 +137,8 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
 ```
 
 - `./gradlew` is the only entry point; the wrapper downloads Gradle and the
-  build its libraries and missing SDK packages. It needs JDK 17 or later.
+  build its libraries and missing SDK packages. It needs JDK 21, which also
+  compiles the app; no toolchain is downloaded.
 - All versions are pinned in `gradle/libs.versions.toml`. The root build file
   pins Kotlin, because the Android plugin's own is too old for
   `kotlinx.serialization`.
@@ -152,20 +153,22 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
 ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest   # as CI
 avdmanager create avd -n pinote -k "system-images;android-35;google_apis;x86_64" -d pixel_8   # once
 emulator -avd pinote -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect &
-adb wait-for-device
+adb -s emulator-5554 wait-for-device
 ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 ```
 
 - The emulator tests drive the screens against the stand-in computer and use
   the real Keystore. They replace the pairing key, and Gradle removes the app
-  afterwards, so the task refuses to run unless `ANDROID_SERIAL` names an
-  emulator: a connected phone would lose its pairing and its waiting notes.
+  afterwards, so the task refuses to run unless `ANDROID_SERIAL` names one
+  emulator and no `--serial` is passed: a connected phone would lose its
+  pairing and its waiting notes.
 - Screenshots of each screen land in
   `app/build/outputs/connected_android_test_additional_output/`. Copy them to
   `/tmp` to look at them; do not commit them.
 - The end-to-end test runs the app in the emulator against the real Electron
   window, which the emulator reaches at `10.0.2.2`. It pairs without the
-  camera, which only the test APK can do, sends a note and reads the tasks; the
+  camera, which only the test APK can do, from the code the window draws,
+  refreshes the tasks and sends a note; the
   script then checks the task in the window. From `electron/`, with the
   variables above and the emulator running:
 

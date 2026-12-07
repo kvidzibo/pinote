@@ -2,6 +2,7 @@ package io.github.kvidzibo.pinote.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,6 +141,17 @@ private fun Message(text: String?) {
     }
 }
 
+/** A text cut after six lines, in full after a tap: a note to check must be readable to the end. */
+@Composable
+private fun LongText(text: String) {
+    var whole by rememberSaveable(text) { mutableStateOf(false) }
+    var cut by remember(text) { mutableStateOf(false) }
+    Text(
+        text, if (cut || whole) Modifier.clickable(onClickLabel = if (whole) "Show less" else "Show all") { whole = !whole } else Modifier,
+        maxLines = if (whole) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!whole) cut = it.hasVisualOverflow },
+    )
+}
+
 @Composable
 private fun Heading(text: String) = Text(text, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
 
@@ -165,8 +177,9 @@ private fun NotesScreen(model: Model) {
     val toCheck = model.rows.filter { it.state == NoteState.TO_CHECK }
     val toSend = model.rows.filter { it.state != NoteState.TO_CHECK }
     var problem by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<Row?>(null) }
-    var notThere by remember { mutableStateOf<Row?>(null) }
+    // By ID and saved, so that a rotation keeps the dialog and what was typed into it.
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var notThere by rememberSaveable { mutableStateOf<String?>(null) }
     val draft = model.draft
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -175,14 +188,14 @@ private fun NotesScreen(model: Model) {
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TagChooser(draft.tag, tags, Modifier.weight(1f)) { model.type(draft.copy(tag = it)) }
-            IconAction(R.drawable.ic_add, "Keep the note", enabled = draft.text.isNotBlank(), filled = true) { model.keep { problem = it } }
+            IconAction(R.drawable.ic_add, "Keep the note", enabled = draft.text.isNotBlank() && !model.keeping, filled = true) { model.keep { problem = it } }
         }
         Message(model.notesMessage)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (toCheck.isNotEmpty()) item("check") { Heading("To check on the computer") }
-            items(toCheck, { it.note.id }) { NoteCard(it, model, { editing = it }, { notThere = it }) }
+            items(toCheck, { it.note.id }) { NoteCard(it, model, { editing = it.note.id }, { notThere = it.note.id }) }
             if (toSend.isNotEmpty()) item("send") { Heading("To send") }
-            items(toSend, { it.note.id }) { NoteCard(it, model, { editing = it }, { notThere = it }) }
+            items(toSend, { it.note.id }) { NoteCard(it, model, { editing = it.note.id }, { notThere = it.note.id }) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -194,12 +207,14 @@ private fun NotesScreen(model: Model) {
                 Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
             )
             if (model.sending) IconAction(R.drawable.ic_stop, "Stop", enabled = !model.stopping, filled = true, onClick = model::stop)
-            else IconAction(R.drawable.ic_send, "Send all", enabled = toSend.isNotEmpty(), filled = true, onClick = model::sendAll)
+            else IconAction(R.drawable.ic_send, "Send all", enabled = toSend.isNotEmpty() && !model.busy, filled = true, onClick = model::sendAll)
         }
     }
-    editing?.let { row ->
-        var text by remember(row.note.id) { mutableStateOf(row.note.text) }
-        var tag by remember(row.note.id) { mutableStateOf(row.note.tag) }
+    editing?.let { id ->
+        // The note as it was when the dialog opened: if it has changed since, saving says so.
+        val row = remember(id) { model.rows.firstOrNull { it.note.id == id } } ?: return@let
+        var text by rememberSaveable(id) { mutableStateOf(row.note.text) }
+        var tag by rememberSaveable(id) { mutableStateOf(row.note.tag) }
         val refused = textProblem(normalise(text))
         AlertDialog(
             { editing = null },
@@ -214,10 +229,10 @@ private fun NotesScreen(model: Model) {
             },
         )
     }
-    notThere?.let { row ->
+    notThere?.let { id ->
         AlertDialog(
             { notThere = null },
-            confirmButton = { TextButton({ model.isNotThere(row.note.id); notThere = null }) { Text("Send it again") } },
+            confirmButton = { TextButton({ model.isNotThere(id); notThere = null }) { Text("Send it again") } },
             dismissButton = { TextButton({ notThere = null }) { Text("Cancel") } },
             text = { Text("If the task is on the computer after all, this adds it a second time.") },
         )
@@ -230,7 +245,7 @@ private fun NoteCard(row: Row, model: Model, onEdit: () -> Unit, onNotThere: () 
     Card(Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                Text(note.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                LongText(note.text)
                 note.tag?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
                 val sent = note.sentAt?.let { " · ${time(it)}" } ?: ""
                 val status = when {
@@ -240,8 +255,9 @@ private fun NoteCard(row: Row, model: Model, onEdit: () -> Unit, onNotThere: () 
                     else -> null
                 }
                 status?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-                // Why a note is to be checked, or the computer's refusal of a note that is to send.
-                val why = note.message ?: NO_ANSWER_BEFORE_PAIRING.takeIf { row.state == NoteState.TO_CHECK }
+                // Why a note is to be checked, or the computer's refusal of a note that is to send. A note that is
+                // to be checked only because of a new scan says that, whatever the old computer last answered.
+                val why = if (row.state == NoteState.TO_CHECK && note.state != NoteState.TO_CHECK) NO_ANSWER_BEFORE_PAIRING else note.message
                 if (!row.sending) why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
             when {
@@ -263,7 +279,7 @@ private fun TasksScreen(model: Model) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(cached?.let { "As of ${time(it.at)}" } ?: "Not refreshed yet", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             if (model.refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp))
-            else IconAction(R.drawable.ic_refresh, "Refresh", onClick = model::refresh)
+            else IconAction(R.drawable.ic_refresh, "Refresh", enabled = !model.busy, onClick = model::refresh)
         }
         Message(model.tasksMessage)
         when {
@@ -273,7 +289,7 @@ private fun TasksScreen(model: Model) {
                 items(cached.lists.tasks, { it.id }) { task ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), Arrangement.spacedBy(2.dp)) {
-                            Text(task.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                            LongText(task.text)
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 task.tag?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
                                 if (task.state == "in_progress") Text("In progress", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
