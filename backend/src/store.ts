@@ -310,8 +310,8 @@ export class Store {
     this.run('INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,previous_text,tag,previous_tag,remind_at,previous_remind_at,agent_notes,previous_agent_notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',id,action,r.state,r.state,when,text,r.text,tag,r.tag,r.remind_at,r.remind_at,r.agent_notes,r.agent_notes);
   }
   private phoneTransition(id:Id,from:string,to:PhoneState):void {
-    // A scheduled or removed task is started or completed as the open task it was on the phone, so the events read as for any other.
-    if((from==='scheduled'||from==='removed')&&(to==='in_progress'||to==='done')) { this.changeState(id,'restore',from,'active'); from='active'; }
+    // A task not open here is started or completed as the open task it was on the phone, so the events read as for any other.
+    if(from!=='active'&&from!=='in_progress'&&(to==='in_progress'||to==='done')) { this.changeState(id,'restore',from,'active'); from='active'; }
     const action=to==='in_progress'?'start':to==='done'?'done':to==='deleted'?'rm':from==='in_progress'?'reset':'restore';
     this.changeState(id,action,from,{open:'active',in_progress:'in_progress',done:'done',deleted:'removed'}[to]);
   }
@@ -319,7 +319,7 @@ export class Store {
    * Merges the phone's changed tasks into the notes and returns what the phone must change in turn.
    *
    * `phone_tasks` holds, per synced note, the text, tag and state the phone has, and in `pending` those the last reply
-   * told it to take. The phone has taken them exactly when it names that reply in `last`; otherwise it never saw it. A
+   * told it to take, `sent` if that reply held them. The phone has taken them exactly when it names that reply in `last`; otherwise it never saw it. A
    * side changed a value if its own differs from the phone's last known one. A value only one side changed is taken;
    * where both did, the computer's stays, and a text the phone changed too is added as a new task marked `[phone]`.
    *
@@ -329,7 +329,7 @@ export class Store {
   phone_sync(request:PhoneSync):{reply:Record<string,unknown>;report:PhoneReport|null} {
     return this.transaction(()=>{
       // Created on first use, like the images table, so earlier backends still open this schema-8 database.
-      this.connection.exec('CREATE TABLE IF NOT EXISTS phone_tasks (note_id INTEGER PRIMARY KEY REFERENCES notes(id), phone_id INTEGER UNIQUE, text TEXT NOT NULL, tag TEXT, state TEXT NOT NULL, pending TEXT)');
+      this.connection.exec('CREATE TABLE IF NOT EXISTS phone_tasks (note_id INTEGER PRIMARY KEY REFERENCES notes(id), phone_id INTEGER UNIQUE, text TEXT NOT NULL, tag TEXT, state TEXT NOT NULL, pending TEXT, sent INTEGER NOT NULL DEFAULT 0)');
       this.connection.exec('CREATE TABLE IF NOT EXISTS phone_link (id INTEGER PRIMARY KEY CHECK (id = 1), link TEXT NOT NULL, seq INTEGER NOT NULL)');
       const link=this.row('SELECT link,seq FROM phone_link');
       // Another phone, one that lost its data, or a database older than the phone's last sync: what is saved as agreed
@@ -340,9 +340,10 @@ export class Store {
       }
       // A deletion was sent without text and tag: the phone's last ones stay what it knows.
       if(BigInt(request.last)===link.seq) {
-        this.run("UPDATE phone_tasks SET text=pending->>'text',tag=pending->>'tag' WHERE pending->>'state'<>'deleted'");
-        this.run("UPDATE phone_tasks SET state=pending->>'state',pending=NULL WHERE pending IS NOT NULL");
+        this.run("UPDATE phone_tasks SET text=pending->>'text',tag=pending->>'tag' WHERE sent AND pending->>'state'<>'deleted'");
+        this.run("UPDATE phone_tasks SET state=pending->>'state',pending=NULL WHERE sent");
       }
+      this.run('UPDATE phone_tasks SET sent=0 WHERE sent');
       const report:PhoneReport={tags:[],conflicts:[],added:[],sent:[],changes:[],removed:[],refused:[]};
       const ids:[number,Id][]=[], refused:number[]=[], seen=new Set<Id>(), copies=new Set<Id>();
       // The report names tasks by their titles: the texts themselves go to the phone only.
@@ -411,20 +412,25 @@ export class Store {
         save(row.note_id,has,changed.length?mine:null);
       }
       // A note the phone lacks is, to it, a deleted one.
+      // One reply carries at most 32 MiB of tasks, each counted with room for its `pc`. What does not fit waits for the
+      // sync the phone starts on `more`: a changed task stays pending, a new one stays unknown to the phone.
+      let more=false, room=PHONE_REPLY_BYTES-Number(this.row('SELECT COALESCE(SUM(LENGTH(CAST(pending AS BLOB))+32),0) AS bytes FROM phone_tasks WHERE pending IS NOT NULL')!.bytes);
       for(const note of this.query("SELECT id,text,tag FROM notes WHERE state='active' AND id NOT IN (SELECT note_id FROM phone_tasks) ORDER BY id")) {
-        this.run("INSERT INTO phone_tasks(note_id,phone_id,text,tag,state,pending) VALUES (?,NULL,'',NULL,'deleted',?)",note.id,JSON.stringify({text:note.text,tag:note.tag,state:'open'}));
+        const pending=JSON.stringify({text:note.text,tag:note.tag,state:'open'});
+        if((room-=Buffer.byteLength(pending)+32)<0) { more=true; break; }
+        this.run("INSERT INTO phone_tasks(note_id,phone_id,text,tag,state,pending) VALUES (?,NULL,'',NULL,'deleted',?)",note.id,pending);
         if(!copies.has(note.id)) report.sent.push({id:note.id,text:title(note.text)});
       }
       // Numbers beyond what JSON carries exactly would reach the phone rounded.
       if((this.row('SELECT COALESCE(MAX(id),0) AS id FROM notes')!.id as bigint)>9007199254740991n) throw new NoteError('Task IDs exceed the supported range.');
-      // One reply carries at most 32 MiB of tasks: the rest stay unsent, for the sync the phone starts on `more`.
       const tasks:object[]=[]; let bytes=0;
       for(const r of this.query('SELECT note_id,pending FROM phone_tasks WHERE pending IS NOT NULL ORDER BY note_id')) {
-        if((bytes+=Buffer.byteLength(r.pending))>PHONE_REPLY_BYTES&&tasks.length) { this.run('UPDATE phone_tasks SET pending=NULL WHERE note_id=?',r.note_id); continue; }
+        if((bytes+=Buffer.byteLength(r.pending)+32)>PHONE_REPLY_BYTES) { more=true; break; }
+        this.run('UPDATE phone_tasks SET sent=1 WHERE note_id=?',r.note_id);
         const values=JSON.parse(r.pending) as Values; tasks.push(values.state==='deleted'?{pc:r.note_id,state:values.state}:{pc:r.note_id,...values});
       }
       const seq=(link.seq as bigint)+1n; this.run('UPDATE phone_link SET seq=?',seq);
-      return {reply:{seq,ids,tasks,tags:this.tags(),refused,...(bytes>PHONE_REPLY_BYTES?{more:true}:{})},report};
+      return {reply:{seq,ids,tasks,tags:this.tags(),refused,...(more?{more}:{})},report};
     });
   }
   import_notes(source:string,entries:[string,string,string|null][]):ImportSummary|null {

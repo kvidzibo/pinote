@@ -186,7 +186,7 @@ and syncs again with all its tasks. Otherwise the reply is:
 | `tasks` | What the phone must now hold under each `pc`: a task it lacks is added, a `deleted` one deleted |
 | `tags` | Every saved tag name |
 | `refused` | The `id`s of request tasks whose text or tag cannot be saved |
-| `more` | Present, and `true`, when further tasks wait that did not fit this reply of at most 32 MiB of tasks: the phone syncs again |
+| `more` | Present, and `true`, when further tasks wait that did not fit this reply, whose `tasks` take at most 32 MiB: the phone syncs again |
 
 - The phone applies only the reply to the last request it sent: once it has
   sent another attempt, an earlier one's reply is discarded.

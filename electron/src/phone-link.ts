@@ -108,19 +108,13 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
       if (request.method !== 'POST' || request.url !== '/v1') { request.resume(); refuse(); return; }
       const frame = await body(request), key = options.key(), opened = frame && unseal(key, frame);
       if (!opened || idle?.over()) { refuse(); return; }
-      let parsed = parsePhoneRequest(opened.payload, now());
-      if (typeof parsed !== 'string') {
-        const ts = (opened.payload as { ts: number }).ts;
-        if (ts <= latest) parsed = 'This request is older than one already answered. Sync again.'; else {
-          latest = ts; idle?.again();
-          try { await options.onTaken?.(ts); } catch { parsed = 'Pinote cannot save the phone link state.'; }
-        }
-      }
+      const parsed = parsePhoneRequest(opened.payload, now()), ts = typeof parsed === 'string' ? 0 : (opened.payload as { ts: number }).ts;
       let reply: PhoneReply;
       if (typeof parsed === 'string') reply = { ok: false, error: parsed };
       else if (pending >= MAX_PHONE_PENDING) reply = { ok: false, error: 'Pinote is busy; try again shortly.' };
+      else if (ts <= latest) reply = { ok: false, error: 'This request is older than one already answered. Sync again.' };
       // Counted until answered, even if the phone has gone: the work stays queued.
-      else { pending++; reply = await options.handle(parsed).catch((): PhoneReply => ({ ok: false, error: 'Pinote could not complete the request.' })).finally(() => { pending--; }); }
+      else { latest = ts; idle?.again(); pending++; reply = await (options.onTaken?.(ts) ?? Promise.resolve()).then(() => options.handle(parsed)).catch((): PhoneReply => ({ ok: false, error: 'Pinote could not complete the request.' })).finally(() => { pending--; }); }
       const sealed = seal(key, reply, opened.nonce);
       // A phone that stops reading its reply is dropped, so it cannot hold a connection.
       request.socket.setTimeout(30000, () => request.socket.destroy());

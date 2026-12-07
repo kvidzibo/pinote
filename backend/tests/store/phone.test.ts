@@ -108,6 +108,8 @@ test('the phone is told nothing of a task it never received, and a deletion conf
 test('a reply too large for one answer is sent in parts',t=>{
   const {store:s,sync}=fixture(t), text='x'.repeat(32768);
   for(let i=0;i<1100;i++) s.add(text);
-  const first=sync(), rest=sync();
-  assert.deepEqual([first.reply.more,first.reply.tasks.length<1100,rest.reply.more,first.reply.tasks.length+rest.reply.tasks.length,sync().reply.tasks],[true,true,undefined,1100,[]]);
+  // What waits is neither reported as sent nor lost: a task of the phone saved in another spelling is still corrected.
+  const first=sync([task(1,null,' New ','open')]), rest=sync(), all=[...first.reply.tasks,...rest.reply.tasks];
+  assert.deepEqual([first.reply.more,Buffer.byteLength(JSON.stringify(first.reply.tasks,(_,v)=>typeof v==='bigint'?Number(v):v))<=32*1024*1024,first.report.sent.length<1100,rest.reply.more,first.report.sent.length+rest.report.sent.length,rest.report.changes,all.length,all.filter(t=>t.text==='New').length,sync().reply.tasks],
+    [true,true,true,undefined,1100,[],1101,1,[]]);
 });
