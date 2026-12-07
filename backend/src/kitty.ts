@@ -113,19 +113,25 @@ export function validate_start_prompt(prompt: string): void {
 const unnamed = (program: string): never => { throw new NoteError(`A Kitty tab cannot run a program named ${shown(program, 100)}: the name is “-” or holds “=”. Run it through sh or another program.`); };
 // The first line without a Markdown heading marker.
 const first_line = (note: Note) => note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u)[0].replace(/^ {0,3}#{1,6}[ \t]+/, '');
-// A custom action's command: {id}, {tag}, {title} and {field:Name} expand inside an argument, and the result stays one
-// argument whatever it contains. A list field joins its items with commas. An argument holding an empty value is dropped,
-// together with a flag just before it: an argument other than `--` that starts with `-` and has no placeholder.
-export function expand_command(command: string[], note: Note): string[] {
+// {id}, {tag}, {title}, {text}, {folder}, {state} and {field:Name} take the task's values; a list field joins its items
+// with commas. Text after the first `|` replaces an empty value: {field:Model|sonnet}. `each` hears every value.
+function fill(template: string, note: Note, folder: string, each?: (value: string) => void): string {
+  return template.replace(/\{(id|tag|title|text|folder|state|field:([^{}|]+))(?:\|([^{}]*))?\}/g, (_match, name: string, field?: string, fallback?: string) => {
+    const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
+    const text = (name === 'id' ? String(note.id) : name === 'tag' ? note.tag ?? '' : name === 'title' ? strip(first_line(note)) : name === 'text' ? note.text
+      : name === 'folder' ? folder : name === 'state' ? note.state : Array.isArray(found) ? found.join(',') : found) || (fallback ?? '');
+    each?.(text);
+    return text;
+  });
+}
+// A custom action's command: placeholders expand inside an argument, and the result stays one argument whatever it
+// contains. An argument holding an empty value is dropped, together with a flag just before it: an argument other than
+// `--` that starts with `-` and has no placeholder.
+export function expand_command(command: string[], note: Note, folder: string): string[] {
   const out: string[] = []; let flag = false;
   command.forEach((part, index) => {
     let used = false, empty = false;
-    const value = part.replace(/\{id\}|\{tag\}|\{title\}|\{field:([^{}]+)\}/g, (match, field?: string) => {
-      const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
-      const text = match === '{id}' ? String(note.id) : match === '{tag}' ? note.tag ?? '' : match === '{title}' ? strip(first_line(note)) : Array.isArray(found) ? found.join(',') : found;
-      used = true; if (!text) empty = true;
-      return text;
-    });
+    const value = fill(part, note, folder, text => { used = true; if (!text) empty = true; });
     if (empty && !index) throw new NoteError('The command has no program for this task: its first argument is empty.');
     if (value.includes('\0')) throw new NoteError('A command argument cannot hold a NUL character.');
     if (empty) { if (flag) out.pop(); flag = false; return; }
@@ -133,7 +139,10 @@ export function expand_command(command: string[], note: Note): string[] {
   });
   return out;
 }
-export const launch_request = (note: Note, prompt: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at, prompt });
+// The prompt takes the same placeholders. What a value brings is held to the prompt's own rules: no control characters
+// except tabs and newlines, at most 4000 characters.
+export const launch_request = (note: Note, prompt: string, folder: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at,
+  prompt: Array.from(fill(prompt, note, folder).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/gu, '')).slice(0, 4000).join('') });
 // Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
 // env finds the program on PATH like a background run does: the shell would run its own `test` or `read` instead.
 // Each argument arrives behind a colon, removed here: Kitty replaces launch arguments such as `@selection`.
@@ -156,7 +165,7 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     const missing = [kitty ? '' : 'kitty', pi || custom ? '' : 'pi'].filter(Boolean).join(' and ');
     throw new NoteError(`Start in Kitty cannot find ${missing} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
   }
-  const launch = launch_request(note, prompt), handoff = !custom || custom.handoff;
+  const launch = launch_request(note, prompt, folder), handoff = !custom || custom.handoff;
   const run = custom ? custom_command(custom.command, custom.handoff) : [pi!];
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];

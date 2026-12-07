@@ -133,8 +133,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
     try {
       const note = store.get(BigInt(p.id));
       if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
-      return { changed: false, id: p.id, command: expand_command(p.command, note), directory: validate_directory(p.directory),
-        ...(p.handoff ? { launch: launch_request(note, p.prompt ?? DEFAULT_START_PROMPT) } : {}) };
+      const directory = validate_directory(p.directory);
+      return { changed: false, id: p.id, command: expand_command(p.command, note, directory), directory,
+        ...(p.handoff ? { launch: launch_request(note, p.prompt ?? DEFAULT_START_PROMPT, directory) } : {}) };
     } finally { store.close(); }
   }
   if (op === 'stats') {
@@ -180,7 +181,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
         const title = tab_title(note, p.tabTitle);
         // Expanded before anything starts: a command that cannot run for this task launches nothing.
-        const custom = p.command ? { command: expand_command(p.command, note), handoff: p.handoff } : undefined;
+        const custom = p.command ? { command: expand_command(p.command, note, validate_directory(p.directory)), handoff: p.handoff } : undefined;
         try { await start_in_kitty(p.directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, custom); }
         catch (error) {
           // NoteError: nothing was launched. Otherwise a tab or window may exist.

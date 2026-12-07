@@ -494,7 +494,7 @@ async function boot() {
       const task = (target as { id: number }).id, settled = actionFolders.get(task), directory = settled?.directory;
       actionFolders.delete(task);
       if (!directory || Date.now() - settled!.settled > 60000) throw new Error('Invalid action');
-      const { kittyStartPrompt: prompt, kittyTabTitle: tabTitle } = state, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
+      const prompt = action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);

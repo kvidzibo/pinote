@@ -122,6 +122,11 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   assert.equal(existsSync(tools.log), false);
   const handed = await respond({ protocol: 1, operation: 'action_command', params: { ...params, handoff: true, prompt: 'go' } }, paths);
   assert.deepEqual(JSON.parse(handed.result.launch), { task_id: Number(id), updated_at: note.updated_at, prompt: 'go' });
+  // The folder, state and whole text are values too; text after `|` stands in for an empty one, in the prompt as well.
+  const filled = await respond({ protocol: 1, operation: 'action_command', params: { ...params, handoff: true, prompt: 'PR {field:PR}, {field:Branch|none} in {folder}',
+    command: ['run', '{folder}', '{state}', '--model', '{field:Model|sonnet}', '--branch', '{field:Branch|}', '{text}'] } }, paths);
+  assert.deepEqual(filled.result.command, ['run', root, 'active', '--model', 'sonnet', '# Fix; $(touch bad)\nbody']);
+  assert.equal(JSON.parse(filled.result.launch).prompt, `PR a b, none in ${root}`);
   assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true);
   const launch = tools.calls()[1];
   assert.equal(launch.some((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')), false);

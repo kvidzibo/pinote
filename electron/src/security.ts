@@ -77,7 +77,7 @@ export function validPreviewRequest(value: unknown): value is PreviewRequest {
 export const mutating = (op: string) => !['handshake','snapshot','completions','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
-    exact(action, ['id','name','icon','command','mode','start','handoff'])) && customActionProblem(value as CustomAction[]) === undefined;
+    exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) && Object.hasOwn(action, 'prompt') ? ['prompt'] : [])])) && customActionProblem(value as CustomAction[]) === undefined;
 }
 // `custom` actions may be placed like the built-in ones, but a saved order need not list them.
 function validTaskActionPreferences(value: unknown, builtin: readonly string[], legacy: boolean, custom: readonly string[] = []): boolean {

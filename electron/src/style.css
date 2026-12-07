@@ -40,6 +40,7 @@ textarea { resize: none; line-height: 1.5; }
 .action-name .action-edit { margin-left: auto; }
 .field-group { display: flex; flex-direction: column; gap: 5px; }
 .action-editor textarea { min-height: 96px; white-space: pre; overflow: auto; }
+.action-editor textarea.action-prompt { min-height: 0; white-space: pre-wrap; }
 .action-editor .settings-hint, .icon-picker .settings-hint { color: #b6bfce; font-size: 11px; }
 .action-icon-choice { display: flex; align-items: center; gap: 7px; }
 .action-icon-choice button { border-color: #66758b; background: #1c212a; }

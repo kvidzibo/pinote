@@ -3,7 +3,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { commandFields, commandLines, CUSTOM_ACTION_ICONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { commandFields, commandLines, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BuiltinTaskActionId, CustomAction, Mutation, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -733,7 +733,7 @@ function configureKitty(modal: Pane): void {
   const launch = el('div', undefined, 'window-setting'); launch.setAttribute('role', 'group'); launch.setAttribute('aria-label', 'Start in Kitty');
   launch.append(el('p', 'Start in Kitty', 'settings-heading'), name.wrapper,
     el('p', '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.', 'tag-hint'),
-    promptLabel, el('p', 'Placed in Pi\'s empty editor, never sent. Leave empty for none.', 'tag-hint'));
+    promptLabel, el('p', 'Placed in Pi\'s empty editor, never sent. Leave empty for none. Takes {id} {tag} {title} {text} {folder} {state} {field:Name}; {field:Name|text} uses the text when empty.', 'tag-hint'));
   // Pi: shared with Pi settings in pi-note.json.
   const toggle = el('input'); toggle.type = 'checkbox'; toggle.disabled = true;
   const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', 'One task per tab'));
@@ -1281,7 +1281,7 @@ function configureTaskActions(modal: Pane): void {
         shown.disabled = readonly || saving;
         shown.addEventListener('change', () => { preferences.hidden = shown.checked ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; mark(); });
         const added = preferences.row.includes(id);
-        const custom = customAction(id);
+        const custom = customAction(id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
         if (custom) { const editing = button('edit', `Edit ${custom.name}…`, () => editCustomAction(custom, customSaved)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
         row.append(shown, button(added ? 'done' : 'add', added ? `${choice(id).label} already in row` : `Add ${choice(id).label} to row`, () => add(id), readonly || saving || added));
       });
@@ -1337,10 +1337,11 @@ function configureTaskActions(modal: Pane): void {
   bar.append(reset, save); modal.saveWith(save); draw(); fitWindow();
 }
 /** Adds or edits a custom action; `saved` runs once the list is stored. Saving stores the whole list: a new or changed
- * command is confirmed in a native dialog. Nothing here runs a command. */
+ * command is confirmed in a native dialog. Nothing here runs a command. Start in Kitty is edited here too: it is saved
+ * as an action of its own identifier, and resetting it removes that. */
 function editCustomAction(existing: CustomAction | undefined, saved: () => void): void {
   const modal = layer(existing ? `Edit ${existing.name}` : 'New custom action'); modal.panel.classList.add('action-editor');
-  const all = state.customActions ?? [];
+  const all = state.customActions ?? [], listed = all.some(other => other.id === existing?.id);
   const name = field('Name', existing?.name ?? ''); name.input.maxLength = CUSTOM_ACTION_LIMITS.name; name.input.disabled = readonly;
   let icon = existing?.icon ?? 'play', mode = existing?.mode ?? 'kitty', busy = false, stored = false;
   const iconName = el('span', undefined, 'settings-hint');
@@ -1350,12 +1351,15 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
   iconLine.append(pick, iconName); iconGroup.append(el('span', 'Icon'), iconLine); showIcon();
   const commandLabel = el('label', 'Command · one argument per line, no shell'), command = el('textarea');
   command.rows = 6; command.spellcheck = false; command.value = existing?.command.join('\n') ?? ''; command.disabled = readonly; commandLabel.append(command);
+  const promptLabel = el('label', 'Start prompt'), prompt = el('textarea');
+  prompt.className = 'action-prompt'; prompt.rows = 2; prompt.spellcheck = false; prompt.value = existing?.prompt ?? ''; prompt.disabled = readonly; promptLabel.append(prompt);
   const unknown = el('p', undefined, 'warning'); unknown.setAttribute('role', 'status');
   const checkFields = () => {
-    const missing = commandFields(commandLines(command.value)).filter(field => !fieldDefinitions.some(definition => definition.name === field));
+    const missing = commandFields([...commandLines(command.value), prompt.value]).filter(field => !fieldDefinitions.some(definition => definition.name === field));
     unknown.textContent = missing.length ? `No field named ${missing.map(field => `“${field}”`).join(', ')}: empty unless a task has a value under that name.` : ''; unknown.hidden = !missing.length;
   };
-  command.addEventListener('input', checkFields); checkFields();
+  for (const input of [command, prompt]) input.addEventListener('input', checkFields);
+  checkFields();
   const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
   const modeButtons = ([['kitty', 'Kitty tab'], ['background', 'Background']] as const).map(([value, text]) => {
     const b = textButton(text, () => { mode = value; showMode(); }); b.setAttribute('role', 'radio'); b.title = value === 'kitty' ? 'Run in a new Kitty tab, like Start in Kitty' : 'Run unseen; a failure is shown here';
@@ -1371,8 +1375,9 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
   const start = checkbox('Start the task first', existing?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', existing?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
   modal.panel.append(name.wrapper, iconGroup, commandLabel,
-    el('p', 'Placeholders: {id} {tag} {title} {field:Name}. Each stays inside its argument. An empty value drops its argument and the flag before it.', 'settings-hint'),
-    unknown, modeGroup, start.label, handoff.label, status);
+    el('p', 'Placeholders: {id} {tag} {title} {text} {folder} {state} {field:Name}. Each stays inside its argument. An empty value drops its argument and the flag before it, unless it names a default: {field:Name|default}.', 'settings-hint'),
+    modeGroup, start.label, handoff.label, promptLabel,
+    el('p', 'Pi\'s draft when it gets the task; takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
   const store = async (list: CustomAction[]) => {
     if (readonly || stopped() || busy) return;
     const problem = customActionProblem(list);
@@ -1390,13 +1395,14 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
   const bar = controls(modal.panel);
   const save = button('save', 'Save custom action', () => {
     const id = existing?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('');
-    const action: CustomAction = { id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked };
-    return store(existing ? all.map(other => other.id === existing.id ? action : other) : [...all, action]);
+    const action: CustomAction = { id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked, ...(prompt.value ? { prompt: prompt.value } : {}) };
+    return store(listed ? all.map(other => other.id === id ? action : other) : [...all, action]);
   }, readonly);
-  if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
+  if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', () => store(all.filter(other => other.id !== existing.id)), 'Reset'), readonly)); }
+  else if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
   bar.append(save); name.input.focus();
   // Leaving with changes asks first, like the other editors; a save leaves without asking.
-  const draft = () => JSON.stringify([name.input.value, icon, command.value, mode, start.input.checked, handoff.input.checked]), opened = draft(), leave = modal.close;
+  const draft = () => JSON.stringify([name.input.value, icon, command.value, mode, start.input.checked, handoff.input.checked, prompt.value]), opened = draft(), leave = modal.close;
   modal.close = () => { if (stored || draft() === opened) leave(); else confirmAction('Discard changes?', `Unsaved changes to “${existing?.name ?? 'New custom action'}” will be lost.`, async () => { stored = true; leave(); }); };
 }
 function chooseActionIcon(current: string, choose: (icon: string) => void): void {
@@ -1428,7 +1434,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
   if (closing) return;
   if (!active?.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) { report('Task changed while its actions were open. Reopen them to use the latest version.'); return; }
   switch (action) {
-    case 'kitty': await startKitty(task); break;
+    case 'kitty': { const edited = customAction(action); await (edited ? runCustomAction(task, edited) : startKitty(task)); break; }
     case 'copy': await api.copy(task.text); break;
     case 'export': await exportNote(task); break;
     case 'preview': await preview(task, point, source); break;

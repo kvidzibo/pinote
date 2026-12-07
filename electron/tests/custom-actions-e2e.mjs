@@ -150,6 +150,35 @@ try {
   await editing.waitFor({state:'detached'});
   await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
   assert.equal(await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).count(),0);
+  // Start in Kitty is edited like a custom action: it keeps its place, runs its own command and prompt, and resets to Pi.
+  await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  const kitty = page.getByRole('dialog',{name:'Edit Start in Kitty',exact:true});
+  assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi');
+  assert.equal(await kitty.getByRole('button',{name:/^Reset Start in Kitty/}).count(),0);
+  await kitty.getByRole('textbox',{name:/^Command/}).fill(['printf','%s','{folder}','--model','{field:Ticket|none}','--effort','{field:Ticket2}','{state}'].join('\n'));
+  await kitty.getByRole('textbox',{name:/^Start prompt/}).fill('Ticket {field:Ticket} is {state}, {field:Ticket2|unset}');
+  await kitty.getByRole('button',{name:'Save custom action',exact:true}).scrollIntoViewIfNeeded();
+  await shot('start-in-kitty-editor');
+  await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
+  await kitty.waitFor({state:'detached'});
+  assert.equal((await confirmations()).length,3);
+  assert.deepEqual((await saved()).customActions.map(saved=>saved.id),['kitty']);
+  assert.equal(JSON.stringify(await saved()).includes('custom:'),false);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
+  await writeFile(kittyLog,'');
+  await selectTaskAction(page,task.id,'Start in Kitty');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by the edited Start in Kitty');
+  const started = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.deepEqual(started.slice(started.indexOf('sh',started.indexOf('/bin/sh')+3)+1),['printf','%s',project,'--model','T-1','in_progress'].map(part=>`:${part}`));
+  assert.equal(JSON.parse(started.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1 is in_progress, unset');
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();
+  await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();
+  await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
+  await until(async()=>!(await saved()).customActions,'Start in Kitty is reset');
+  await kitty.waitFor({state:'detached'});
+  await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
   // Leaving the editor with changes asks first.
   await picker.getByRole('button',{name:'New custom action…',exact:true}).click();
   await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Unsaved');

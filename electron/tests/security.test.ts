@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
+import { commandFields, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, forgetRemovedTab, validState, validWindowStartup } from '../src/security.ts';
 
@@ -321,6 +321,12 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.ok(validState({ ...initialState(), customActions: [action], taskActions: defaultTaskActions() }));
   assert.equal(validState({ ...initialState(), taskActions: placed }), false);
   assert.deepEqual(normalizeTaskActions(placed, []), defaultTaskActions());
+  // An edited Start in Kitty is saved under its own identifier and stays where `kitty` is placed; a prompt is optional.
+  const kitty = { ...KITTY_ACTION, command: ['pi', '--model', '{field:Model|sonnet}'], prompt: 'Read {field:Spec}' };
+  assert.ok(validState({ ...initialState(), customActions: [kitty, action] }));
+  assert.deepEqual(normalizeTaskActions(undefined, [kitty]), defaultTaskActions());
+  assert.deepEqual(commandFields([...kitty.command, kitty.prompt]), ['Model', 'Spec']);
+  for (const prompt of ['', 1, '\x1b[31m', 'x'.repeat(4001)]) assert.equal(validCustomActions([{ ...action, prompt }]), false, JSON.stringify(prompt));
   // Only the main process may send a command to the backend; both operations are well-formed there.
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));
   assert.equal(validParams('action_command', { id: 1, revision: 'r', directory: '/x', command: [], handoff: true }), false);
