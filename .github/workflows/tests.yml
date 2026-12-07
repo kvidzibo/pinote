@@ -8,14 +8,61 @@ permissions:
   contents: read
 
 jobs:
+  # Decides which jobs a pull request needs: see "CI" in AGENTS.md. Everything else (the run before publishing) runs
+  # all of them.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.affected.outputs.backend }}
+      pi: ${{ steps.affected.outputs.pi }}
+      electron: ${{ steps.affected.outputs.electron }}
+      android: ${{ steps.affected.outputs.android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's merge commit and its first parent, the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: affected
+        env:
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          all=true backend=false pi=false electron=false android=false
+          if [ "$PULL_REQUEST" = true ]; then
+            all=false
+            files=$(git -c core.quotePath=false diff --name-only HEAD^1 HEAD)
+            echo "$files"
+            while IFS= read -r file; do
+              case "$file" in
+                '' | docs/* | README.md | AGENTS.md | LICENSE) ;;
+                backend/*) backend=true ;;
+                pi/*) pi=true ;;
+                # Shared with the Android unit tests.
+                electron/tests/phone-vectors.json) electron=true android=true ;;
+                electron/*) electron=true ;;
+                android/*) android=true ;;
+                # Workflows and anything unclassified.
+                *) all=true ;;
+              esac
+            done <<< "$files"
+          fi
+          # pi/ builds and runs backend/; electron/ builds backend/ and imports pi/.
+          [ "$all" = false ] || backend=true android=true
+          [ "$backend" = false ] || pi=true
+          [ "$pi" = false ] || electron=true
+          printf '%s\n' "backend=$backend" "pi=$pi" "electron=$electron" "android=$android" | tee -a "$GITHUB_OUTPUT"
+
   pi:
+    needs: changes
+    if: needs.changes.outputs.pi == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         node: ["22.19.0", "24"]
-        # Keep required check names: shard 1 runs the long engine scenario alone,
-        # shard 2 runs every other file.
+        # Shard 1 runs the long engine scenario alone, shard 2 runs every other file.
         shard: [1, 2]
     defaults:
       run:
@@ -43,6 +90,8 @@ jobs:
         if: matrix.shard == 1
 
   backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -57,6 +106,8 @@ jobs:
       - run: npm --prefix backend run test:package
 
   desktop:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,6 +119,8 @@ jobs:
       - run: xvfb-run -a npm --prefix backend run test:desktop
 
   android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -81,6 +134,8 @@ jobs:
       - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 
   electron:
+    needs: changes
+    if: needs.changes.outputs.electron == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -189,6 +244,8 @@ jobs:
   # lack the OpenGL Kitty needs, so a stand-in implements the Kitty remote-control
   # subset Pinote uses.
   macos:
+    needs: changes
+    if: needs.changes.outputs.electron == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -226,3 +283,13 @@ jobs:
             ${{ runner.temp }}/failure*.txt
             ${{ runner.temp }}/*.api.log
           if-no-files-found: ignore
+
+  # The one required status check. A skipped job passes; `android` and `macos` stay advisory.
+  ci:
+    if: always()
+    needs: [changes, pi, backend, desktop, electron]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
