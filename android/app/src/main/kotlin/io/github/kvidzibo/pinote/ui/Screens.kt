@@ -177,13 +177,23 @@ private fun time(at: Long): String {
 fun App(model: Model) {
     MaterialTheme(Colors, typography = Type) {
         Surface(Modifier.fillMaxSize()) {
+            // The camera's picture fills the screen, under the system bars.
+            if (model.screen == Screen.SCAN && !model.unreadable) Scanner(model) { model.screen = Screen.TASKS }
             // The keyboard is part of these insets: the format bar sits on it.
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 when {
                     model.unreadable -> Text("The tasks saved on this phone cannot be read, so Pinote shows and changes nothing. Reinstalling the app removes them.", Modifier.padding(24.dp))
                     model.screen == Screen.TASKS -> TasksScreen(model)
                     else -> EditorScreen(model)
                 }
+            }
+            if (model.syncing) AlertDialog(
+                model::cancelSync,
+                confirmButton = { TextButton(model::cancelSync) { Text("Cancel") } },
+                text = { Text("Syncing with ${model.pairing?.name?.ifEmpty { null } ?: "the computer"}…") },
+            )
+            model.syncNote?.let { note ->
+                AlertDialog({ model.syncNote = null }, confirmButton = { TextButton({ model.syncNote = null }) { Text("OK") } }, text = { Text(note) })
             }
         }
     }
@@ -201,7 +211,7 @@ private fun Action(name: String, enabled: Boolean = true, onClick: () -> Unit, c
     Named(name) { IconButton(onClick, Modifier.semantics { contentDescription = name }, enabled = enabled, content = content) }
 
 @Composable
-private fun IconAction(@DrawableRes icon: Int, name: String, enabled: Boolean = true, onClick: () -> Unit) =
+internal fun IconAction(@DrawableRes icon: Int, name: String, enabled: Boolean = true, onClick: () -> Unit) =
     Action(name, enabled, onClick) { Icon(painterResource(icon), null) }
 
 @Composable
@@ -347,7 +357,7 @@ private fun TasksScreen(model: Model) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var done by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
     val shown = model.all.filter {
         (filter == null || (it.tag ?: "") == filter) && (done || it.state != TaskState.DONE) && (query.isNullOrBlank() || it.text.contains(query!!.trim(), ignoreCase = true))
     }.sortedByDescending { it.updated }
@@ -380,6 +390,9 @@ private fun TasksScreen(model: Model) {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text(if (done) "Hide completed" else "Show completed") }, { done = !done; menu = false })
+                        HorizontalDivider(color = Rule)
+                        if (model.pairing != null) DropdownMenuItem({ Text("Sync with computer") }, { menu = false; model.sync() })
+                        DropdownMenuItem({ Text(if (model.pairing == null) "Pair with computer" else "Pair again") }, { menu = false; model.save(); model.screen = Screen.SCAN })
                     }
                 }
             }

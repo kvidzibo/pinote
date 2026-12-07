@@ -25,9 +25,8 @@ class MainActivity : ComponentActivity() {
         val model = model
         // Every launch starts a new task; a rotation keeps the one being written, and so does a return to the app
         // after Android closed it in the background.
-        if (savedInstanceState == null) model.next() else savedInstanceState.getString(TASK)?.let {
-            model.reopen(it, Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name), TextRange(savedInstanceState.getInt(FROM), savedInstanceState.getInt(TO)))
-        }
+        if (savedInstanceState == null) model.next()
+        else model.reopen(savedInstanceState.getLong(TASK), Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name), TextRange(savedInstanceState.getInt(FROM), savedInstanceState.getInt(TO)))
         setContent { App(model) }
     }
 
@@ -39,7 +38,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(TASK, model.id)
+        outState.putLong(TASK, model.id)
         outState.putString(SCREEN, model.screen.name)
         outState.putInt(FROM, model.editor.selection.start)
         outState.putInt(TO, model.editor.selection.end)

@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.kvidzibo.pinote"
         minSdk = 35
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The key of the published APKs, see docs/development.md. Only a build given it can update an installed release.
@@ -42,11 +42,21 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+    // A computer's side of the link, for the unit tests and for the emulator tests.
+    sourceSets {
+        getByName("test").kotlin.directories += "src/sharedTest/kotlin"
+        getByName("androidTest").kotlin.directories += "src/sharedTest/kotlin"
+    }
     lint {
         warningsAsErrors = true
         // targetSdk 35 and the pinned versions are decisions, see docs/development.md.
         disable += setOf("OldTargetApi", "GradleDependency")
     }
+}
+
+// FramesTest reads the frames it shares with the desktop tests: a change there runs the tests again.
+tasks.withType<Test>().configureEach {
+    inputs.file("../../electron/tests/phone-vectors.json")
 }
 
 // Gradle removes the app after the emulator tests: on a phone in use that would delete its tasks. They run only where
@@ -75,6 +85,10 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+    implementation(libs.zxing.core)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test)

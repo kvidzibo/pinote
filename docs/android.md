@@ -2,8 +2,9 @@
 
 [Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
 
-A task editor for the phone. It works on its own: tasks are written and kept on
-the phone, and nothing is sent to the computer. It is for Android 15.
+A task editor for the phone. Tasks are written and kept on the phone, and sync
+with Pinote on the computer when you ask, over the local network. It is for
+Android 15.
 
 ## Install and update
 
@@ -70,9 +71,39 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
 - **More → Show completed** lists completed tasks too.
 - **+** starts a new task.
 
+## Sync with the computer
+
+The phone syncs with the Electron window through its
+[phone link](phone-link.md), on the same Wi-Fi.
+
+1. **Pair once:** on the computer open **Settings → Phone** and switch on
+   **Allow a paired phone to connect**. On the phone open **Tasks → More → Pair
+   with computer** and point the camera at the code. The camera is used only
+   for this scan. **Pair again** replaces the pairing, for example after **New
+   pairing code** on the computer.
+2. **Sync:** with the link switched on, open **Tasks → More → Sync with
+   computer**. Nothing can be changed until the sync ends; **Cancel** stops
+   waiting, and the next sync makes up for it. Then the phone says how many
+   tasks it sent, received and removed, and how many the computer did not
+   take, such as one with a character it refuses. The computer's window shows
+   the details.
+
+What a sync does is in [Phone link](phone-link.md#what-a-sync-does). In short:
+the phone sends every task written on it, and receives the computer's open
+tasks; after that, edits, tags, states and deletions pass both ways. A tag or
+state changed on both sides keeps the computer's; a text edited on both sides
+keeps the computer's, and the phone's becomes a new task titled `[phone] …` on
+both. The tag lists offer the computer's tags too.
+
+A sync that fails changes nothing on either side: it says why, and the phone
+keeps its changes for the next one.
+
 ## Limits
 
-- The tasks are only on the phone: they are not sent to Pinote on the computer.
-- They are not in any backup or device transfer, and uninstalling the app
+- Tasks reach the computer only when you sync, with the link switched on in the
+  open Electron window.
+- A scheduled task on the computer is open on the phone; reminders stay on the
+  computer.
+- The tasks are not in any backup or device transfer, and uninstalling the app
   deletes them. **Share** and **Copy** take a task's text out.
 - No images, templates, reminders or agent fields.

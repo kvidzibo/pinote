@@ -1,5 +1,6 @@
 package io.github.kvidzibo.pinote
 
+import android.Manifest
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsEnabled
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -135,6 +137,49 @@ class ScreensTest : AppTest() {
         tap("Search")
         screen.onNode(hasContentDescription("Search") and hasSetTextAction()).performTextInput("zzz")
         await("No tasks to show.")
+    }
+
+    @Test fun aPairedPhoneSyncsFromTheMenuAndSaysWhyNot() {
+        tap("Tasks")
+        tap("More")
+        assertTrue(screen.onAllNodes(hasText("Sync with computer")).fetchSemanticsNodes().isEmpty())
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        tap("Pair with computer")
+        await("camera")
+        shot("scanner")
+        tap("Close")
+        val computer = FakeComputer()
+        try {
+            pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+            // Waiting for an answer can be cancelled.
+            computer.transport = { _, _ -> Thread.sleep(3000) }
+            tap("More")
+            await("Pair again")
+            shot("menu")
+            tap("Sync with computer")
+            await("Syncing with desk…")
+            shot("syncing")
+            tap("Cancel")
+            gone("Syncing with desk…")
+            computer.transport = { socket, reply -> computer.respond(socket, "200 OK", reply) }
+            computer.answer = { request ->
+                if (request["link"].toString() == "null") """{"ok":true,"reset":true,"link":"l1"}"""
+                else """{"ok":true,"seq":1,"ids":[],"tasks":[{"pc":5,"text":"# From the desk","tag":"Desk","state":"open"}],"tags":["Desk"],"refused":[]}"""
+            }
+            tap("More")
+            tap("Sync with computer")
+            await("Synced with desk: 1 received.")
+            tap("OK")
+            await("From the desk")
+        } finally {
+            computer.close()
+        }
+        // The link is off now.
+        tap("More")
+        tap("Sync with computer")
+        await("The connection to desk was refused.")
+        shot("sync-failed")
+        tap("OK")
     }
 
     @Test fun aFailedSaveIsShownUntilOneSucceeds() {

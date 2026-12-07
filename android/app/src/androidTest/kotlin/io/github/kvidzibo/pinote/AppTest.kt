@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.ui.Model
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 
@@ -19,7 +20,7 @@ import org.junit.Rule
 abstract class AppTest {
     @get:Rule val screen = createEmptyComposeRule()
     protected val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val app = instrumentation.targetContext.applicationContext as PinoteApp
+    protected val app = instrumentation.targetContext.applicationContext as PinoteApp
     protected val dir = File(app.cacheDir, "test-${System.nanoTime()}")
     private lateinit var activity: ActivityScenario<MainActivity>
 
@@ -40,6 +41,13 @@ abstract class AppTest {
         if (::activity.isInitialized) activity.close()
         app.model = Model(dir)
         activity = ActivityScenario.launch(MainActivity::class.java)
+    }
+
+    /** Pairs as a scan does, without the camera. */
+    protected fun pair(uri: String) {
+        var answer: String? = "no answer"
+        instrumentation.runOnMainSync { app.model.pair(uri) { answer = it } }
+        assertNull(answer)
     }
 
     protected fun shown(what: SemanticsMatcher) = screen.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
