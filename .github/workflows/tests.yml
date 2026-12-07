@@ -78,7 +78,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 
   electron:
     runs-on: ubuntu-latest
