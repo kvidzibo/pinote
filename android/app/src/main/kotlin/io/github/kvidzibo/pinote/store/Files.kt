@@ -29,9 +29,10 @@ internal fun File.replaceWith(json: JsonElement) {
     syncDirectory()
 }
 
-/** Removes the file durably: it does not come back after a power loss. */
+/** Removes the file durably, with what an interrupted replacement left beside it: it does not come back after a power loss. */
 internal fun File.remove() {
     Files.deleteIfExists(toPath())
+    Files.deleteIfExists(File(parentFile, "$name.tmp").toPath())
     syncDirectory()
 }
 

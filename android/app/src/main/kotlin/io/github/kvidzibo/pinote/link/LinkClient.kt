@@ -14,6 +14,7 @@ import java.security.ProviderException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.concurrent.thread
 import javax.crypto.SecretKey
 
 sealed interface Outcome {
@@ -58,20 +59,24 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
             connection.setFixedLengthStreamingMode(frame.size)
             connection.setRequestProperty("Content-Type", "application/octet-stream")
             connection.setRequestProperty("Connection", "close")
+            val began = System.nanoTime()
             try {
                 connection.connect()
             } catch (error: IOException) {
                 connection.disconnect()
-                if (error is ConnectException && refuses(host, port)) refused++
+                // Asked within what is left of this address's time to connect.
+                val left = connectMs - ((System.nanoTime() - began) / 1_000_000).toInt()
+                if (error is ConnectException && left > 0 && refuses(host, port, left)) refused++
                 continue
             }
             // The reply time is a limit on the whole exchange, not on each read. Nothing can cut a read short on
-            // every platform, so the exchange runs on a thread of its own and is left behind at the limit; the
-            // read timeout ends it soon after.
+            // every platform, so the exchange runs on a thread of its own and is left behind at the limit. It then
+            // ends by itself: at the next byte it reads, or at the read timeout, or when the disconnect takes hold.
+            val deadline = System.nanoTime() + replyMs * 1_000_000L
             val exchange = FutureTask {
                 try {
                     connection.outputStream.use { it.write(frame) }
-                    val reply = if (connection.responseCode == 200) connection.inputStream.use(::read) else null
+                    val reply = if (connection.responseCode == 200) connection.inputStream.use { read(it, deadline) } else null
                     reply?.let { openReply(key, it, frame.copyOf(NONCE_BYTES)) }?.let(::parseReply)?.let { Outcome.Answered(it, host) } ?: Outcome.NoUsableAnswer
                 } catch (_: IOException) {
                     Outcome.NoUsableAnswer
@@ -85,6 +90,8 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
             return try {
                 exchange.get(replyMs.toLong(), TimeUnit.MILLISECONDS)
             } catch (_: TimeoutException) {
+                // Not from this thread: where a read is under way, disconnecting can wait for it.
+                thread(isDaemon = true) { connection.disconnect() }
                 Outcome.NoUsableAnswer
             }
         }
@@ -95,19 +102,20 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
      * Whether the address refuses connections. Asked of a bare socket after a failed connection, because Android's
      * `HttpURLConnection` reports a refusal and an unreachable network with the same exception and message.
      */
-    private fun refuses(host: String, port: Int): Boolean = try {
-        Socket(Proxy.NO_PROXY).use { it.connect(InetSocketAddress(host, port), connectMs) }
+    private fun refuses(host: String, port: Int, withinMs: Int): Boolean = try {
+        Socket(Proxy.NO_PROXY).use { it.connect(InetSocketAddress(host, port), withinMs) }
         false
     } catch (error: IOException) {
         error is ConnectException && error.message?.contains("refused", ignoreCase = true) == true
     }
 
-    /** The whole reply, or nothing if it is longer than the limit. */
-    private fun read(stream: InputStream): ByteArray? {
+    /** The whole reply, or nothing if it is longer than the limit or not complete by the deadline. */
+    private fun read(stream: InputStream, deadline: Long): ByteArray? {
         val bytes = ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)
         while (true) {
             val count = stream.read(chunk)
+            if (System.nanoTime() > deadline) return null
             if (count < 0) return bytes.toByteArray()
             if (bytes.size() + count > maxReplyBytes) return null
             bytes.write(chunk, 0, count)
