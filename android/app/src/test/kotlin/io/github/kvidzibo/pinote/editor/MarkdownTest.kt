@@ -85,6 +85,7 @@ class MarkdownTest {
         check("# T|", "# T|", ::indent)
         check("# T\n###### Part|", "# T\n###### Part|", ::indent)
         check("# T\n|### Part", "# T\n|## Part", ::indent)
+        check("# T\n##|# Part", "# T\n#|# Part", ::indent)
         assertEquals(Edit("# T\n- a\n- b", 6, 10), indent(Edit("# T\n- a\n- b", 6, 10)))
     }
 
@@ -127,6 +128,8 @@ class MarkdownTest {
         assertTrue(isEmptyTask("# \n- "))
         assertTrue(isEmptyTask("# ****"))
         assertFalse(isEmptyTask("- a"))
+        assertTrue(isEmptyTask("# \n+ \n> \n~~~\n~~~"))
+        assertFalse(isEmptyTask("# `++`"))
     }
 
     @Test fun stylesKeepEveryMarkerInTheText() {

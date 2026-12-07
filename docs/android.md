@@ -21,7 +21,8 @@ being written.
   app meanwhile, so keep it open. A task with nothing but markers is not kept.
 - **+** saves what is in the editor and clears it for the next task.
 - The **tag** button chooses, creates or clears the task's tag. A new task
-  starts with the tag chosen last, also after the app was closed.
+  starts with the tag of the task that was in the editor before it, also after
+  the app was closed.
 - The text is Markdown **source**, styled as typed: headings, bold, italic,
   code and links, with their markers left visible.
 - **Enter** follows the [desktop editor](electron.md#composer-and-editor): after

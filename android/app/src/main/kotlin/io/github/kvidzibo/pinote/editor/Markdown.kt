@@ -46,8 +46,10 @@ private fun Edit.replace(from: Int, to: Int, insert: String): Edit {
 /** The first line without its heading marker: what a list shows for the task. */
 fun title(text: String): String = text.substringBefore('\n').replace(Regex("^ {0,3}#{1,6}[ \t]+"), "").trim()
 
-/** Nothing but markers and blanks, as the format bar and Enter leave them: not a task yet. */
-fun isEmptyTask(text: String): Boolean = text.all { it in "#-+*>`~[]()" || it.isWhitespace() }
+private val NO_TEXT = Regex("^[ \t>]*(?:#{1,6}|[-+*])?[ \t*`~\\[\\]()]*$")
+
+/** Nothing but line markers and empty bold, code or link marks, as the format bar and Enter leave them: not a task yet. */
+fun isEmptyTask(text: String): Boolean = text.lineSequence().all(NO_TEXT::matches)
 
 /**
  * Enter, by the rules of the desktop editor. A single plain line becomes `# Title` with a bullet below; a heading or
@@ -144,9 +146,9 @@ fun indent(edit: Edit): Edit {
     BULLET.find(line)?.let { return edit.replace(from, from + it.groupValues[1].length, it.groupValues[1].replace("\t", "  ") + "  ") }
     val heading = HEADING.find(line) ?: return edit
     if (from == 0 || heading.groupValues[2].length == 6 || inFencedCode(edit.text, from)) return edit
-    // After the marker, so that a caret before it stays there.
-    val at = from + heading.groupValues[1].length + heading.groupValues[2].length
-    return edit.replace(at, at, "#")
+    val at = from + heading.groupValues[1].length
+    // A caret before the marker stays there.
+    return edit.replace(at, at, "#").let { if (edit.start == at && edit.end == at) it.copy(start = at, end = at) else it }
 }
 
 /** Shift+Tab: a bullet steps out one level, and at the top level loses its marker; a heading below the title loses a level, down to `##`. */

@@ -110,19 +110,22 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     fun useTag(next: String?) {
         tag = next?.trim()?.ifEmpty { null }
         unsaved = true
-        save(tag)
+        save()
     }
 
     /** Saves what is in the editor and clears it for a new task with the same tag. */
     fun next() {
-        save(tag)
+        save()
         start(UUID.randomUUID().toString(), blank())
         screen = Screen.EDITOR
     }
 
     /** The task that was in the editor when Android closed the app in the background, if it was kept. */
-    fun reopen(task: String, on: Screen) {
-        if (task != id) all.find { it.id == task }?.let(::open)
+    fun reopen(task: String, on: Screen, selection: TextRange) {
+        if (task != id) all.find { it.id == task }?.let {
+            open(it)
+            if (selection.max <= it.text.length) editor = editor.copy(selection = selection)
+        }
         screen = on
     }
 
@@ -145,8 +148,8 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         commit(saved?.delete(task))
     }
 
-    /** Saves now what the editor holds: another task takes the editor, or the app is left. With [lastTag], also the tag new tasks start with. */
-    fun save(lastTag: String? = saved?.lastTag) {
+    /** Saves now what the editor holds, and its tag as the one the next launch starts with: another task takes the editor, or the app is left. */
+    fun save() {
         main.removeCallbacks(saveLater)
         saveWaits = false
         val text = editor.text
@@ -157,7 +160,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
             else -> saved?.put(id, text, tag, at, erased?.state ?: TaskState.OPEN, erased?.created ?: at)
         }
         unsaved = false
-        commit(next?.copy(lastTag = lastTag))
+        commit(next?.copy(lastTag = tag))
     }
 
     /** The app is left: saves, and waits for the file, since Android may close the app once this returns. */
@@ -172,7 +175,6 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     private fun start(task: String, text: TextFieldValue) {
         id = task
         editor = text
-        tag = saved?.lastTag
         erased = null
         undone.clear()
         canUndo = false
