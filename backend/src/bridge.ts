@@ -168,7 +168,8 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision };
       let changed: boolean;
       if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag }) };
-      if (op === 'phone_sync') return store.phone_sync(p as PhoneSync);
+      // As in the window, nothing is written while the configuration does not load.
+      if (op === 'phone_sync') { GuiConfig.load(); return store.phone_sync(p as PhoneSync); }
       if (op === 'image_add') { const { changed, hash, mime, width, height } = store.add_image(decodeImage(p.data)); return { changed, hash, mime, width, height }; }
       if (op === 'image_prune') { const removed = store.prune_images(p.keep); return { changed: removed.length > 0, removed }; }
       if (op === 'transition') { changed = store.transition(id!, p.action, { ...options, expected_states: new Set([p.state]) }); if (!changed) conflict(); }

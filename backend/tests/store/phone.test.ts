@@ -96,8 +96,18 @@ test('the phone is told nothing of a task it never received, and a deletion conf
   s.schedule(c,'2999-01-01T00:00:00.000000+00:00'); assert.deepEqual(sync().reply.tasks,[{pc:c,text:'c',tag:null,state:'open'}]);
   const cursor=s.completion_events().cursor; sync([task(3,Number(c),'c','done')]);
   assert.deepEqual([s.get(c).state,s.get(c).remind_at,s.completion_events(cursor).events.map(e=>e.task_id)],['done',null,[c]]);
+  // So it does when the phone restored and completed it between two syncs.
+  sync([task(3,Number(c),'c','deleted')]); const before=s.completion_events().cursor; sync([task(3,Number(c),'c','done')]);
+  assert.deepEqual([s.get(c).state,s.completion_events(before).events.map(e=>e.task_id)],['done',[c]]);
   // The copy of a conflicting text keeps the phone's tag, saved again if it was renamed away here.
   s.edit(a,'a newer',{expected_updated_at:s.get(a).updated_at});
   const conflict=sync([task(1,Number(a),'a phone','open','Old')]);
   assert.deepEqual([s.get(conflict.report.conflicts[0].copy).tag,s.tags(),conflict.report.tags],['Old',['New','Old'],['Old']]);
+});
+
+test('a reply too large for one answer is sent in parts',t=>{
+  const {store:s,sync}=fixture(t), text='x'.repeat(32768);
+  for(let i=0;i<1100;i++) s.add(text);
+  const first=sync(), rest=sync();
+  assert.deepEqual([first.reply.more,first.reply.tasks.length<1100,rest.reply.more,first.reply.tasks.length+rest.reply.tasks.length,sync().reply.tasks],[true,true,undefined,1100,[]]);
 });

@@ -6,8 +6,9 @@ import { MAX_PHONE_PENDING, MAX_PHONE_REQUEST, PHONE_CLOCK_SKEW_MS, lanAddresses
 import type { PhoneRequest } from '../src/phone-link.ts';
 
 test('phone link answers only frames sealed with the pairing key', async () => {
-  const key = randomBytes(32), now = 1_800_000_000_000, seen: PhoneRequest[] = [];
-  const link = await startPhoneLink({ port: 0, key: () => key, now: () => now, handle: async request => { seen.push(request); return { ok: true, tasks: (request.tasks as unknown[] | undefined)?.length ?? 0 }; } });
+  const key = randomBytes(32), now = 1_800_000_000_000, seen: PhoneRequest[] = [], taken: number[] = [];
+  // A request whose time cannot be saved is not handled: it could be replayed after a restart.
+  const link = await startPhoneLink({ port: 0, key: () => key, now: () => now, latest: now - 5, onTaken: async ts => { if (ts === now - 4) throw new Error('disk'); taken.push(ts); }, handle: async request => { seen.push(request); return { ok: true, tasks: (request.tasks as unknown[] | undefined)?.length ?? 0 }; } });
   const post = (body: Uint8Array, path = '/v1', method = 'POST') => fetch(`http://127.0.0.1:${link.port}${path}`, { method, ...(method === 'POST' ? { body: body as BodyInit } : {}) });
   const call = async (payload: unknown, with_ = key) => {
     const frame = seal(with_, payload), response = await post(frame), bytes = Buffer.from(await response.arrayBuffer());
@@ -15,7 +16,9 @@ test('phone link answers only frames sealed with the pairing key', async () => {
   };
   try {
     const params = { link: null, last: 0, tasks: [{ id: 1, pc: null, text: '# From the phone ☘', tag: null, state: 'open' }] }, note = { v: 2, ts: now, op: 'sync', ...params };
+    assert.deepEqual([((await call({ ...note, ts: now - 5 })).reply as { ok: boolean }).ok, ((await call({ ...note, ts: now - 4 })).reply as { ok: boolean }).ok, seen], [false, false, []]);
     const added = await call(note);
+    assert.deepEqual(taken, [now]);
     assert.deepEqual([added.status, added.reply], [200, { ok: true, tasks: 1 }]);
     assert.deepEqual(seen, [params]);
     // A reply opens only as the answer to its own request, and never as a request.

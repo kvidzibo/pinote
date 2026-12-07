@@ -96,10 +96,10 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
 /**
  * Listens on every interface. Anything but a frame sealed with the current key gets an empty 404; a sealed request gets
  * a sealed reply. Requests are taken in the order of their timestamps: one no newer than the last taken, such as a
- * replay or an attempt overtaken by its retry, is refused; `latest` is the last one taken before, and `onTaken` hears of each. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
+ * replay or an attempt overtaken by its retry, is refused; `latest` is the last one taken before, and `onTaken` saves each before it is handled. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
  * nothing is answered.
  */
-export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; latest?: number; onTaken?: (ts: number) => void; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
+export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; latest?: number; onTaken?: (ts: number) => Promise<void>; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
   const now = options.now ?? (() => Date.now());
   let pending = 0, latest = options.latest ?? -Infinity, idle: ReturnType<typeof idleTimer> | undefined;
   const server: Server = createServer((request, response) => {
@@ -111,7 +111,10 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
       let parsed = parsePhoneRequest(opened.payload, now());
       if (typeof parsed !== 'string') {
         const ts = (opened.payload as { ts: number }).ts;
-        if (ts <= latest) parsed = 'This request is older than one already answered. Sync again.'; else { latest = ts; options.onTaken?.(ts); idle?.again(); }
+        if (ts <= latest) parsed = 'This request is older than one already answered. Sync again.'; else {
+          latest = ts; idle?.again();
+          try { await options.onTaken?.(ts); } catch { parsed = 'Pinote cannot save the phone link state.'; }
+        }
       }
       let reply: PhoneReply;
       if (typeof parsed === 'string') reply = { ok: false, error: parsed };

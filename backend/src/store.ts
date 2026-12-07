@@ -15,6 +15,7 @@ export type PhoneState='open'|'in_progress'|'done'|'deleted';
 /** `id` is the phone's own number for the task, `pc` this computer's once the phone has learnt it. A deleted task carries no text. */
 export interface PhoneTask { id:number; pc:number|null; text:string; tag:string|null; state:PhoneState }
 /** `link` and `last` are the phone's copies of what the previous reply gave it. */
+const PHONE_REPLY_BYTES=32*1024*1024;
 export interface PhoneSync { link:string|null; last:number; tasks:PhoneTask[] }
 type PhoneEntry={id:Id;text:string};
 /** What a sync did, for the computer's user, with each task's title as `text`. `tags` came from the phone and have no folder. */
@@ -309,8 +310,8 @@ export class Store {
     this.run('INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,previous_text,tag,previous_tag,remind_at,previous_remind_at,agent_notes,previous_agent_notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',id,action,r.state,r.state,when,text,r.text,tag,r.tag,r.remind_at,r.remind_at,r.agent_notes,r.agent_notes);
   }
   private phoneTransition(id:Id,from:string,to:PhoneState):void {
-    // A scheduled task is started or completed as the open task the phone took it for, so the events read as for any other.
-    if(from==='scheduled'&&(to==='in_progress'||to==='done')) { this.changeState(id,'restore',from,'active'); from='active'; }
+    // A scheduled or removed task is started or completed as the open task it was on the phone, so the events read as for any other.
+    if((from==='scheduled'||from==='removed')&&(to==='in_progress'||to==='done')) { this.changeState(id,'restore',from,'active'); from='active'; }
     const action=to==='in_progress'?'start':to==='done'?'done':to==='deleted'?'rm':from==='in_progress'?'reset':'restore';
     this.changeState(id,action,from,{open:'active',in_progress:'in_progress',done:'done',deleted:'removed'}[to]);
   }
@@ -416,9 +417,14 @@ export class Store {
       }
       // Numbers beyond what JSON carries exactly would reach the phone rounded.
       if((this.row('SELECT COALESCE(MAX(id),0) AS id FROM notes')!.id as bigint)>9007199254740991n) throw new NoteError('Task IDs exceed the supported range.');
-      const tasks=this.query('SELECT note_id,pending FROM phone_tasks WHERE pending IS NOT NULL ORDER BY note_id').map(r=>{ const values=JSON.parse(r.pending) as Values; return values.state==='deleted'?{pc:r.note_id,state:values.state}:{pc:r.note_id,...values}; });
+      // One reply carries at most 32 MiB of tasks: the rest stay unsent, for the sync the phone starts on `more`.
+      const tasks:object[]=[]; let bytes=0;
+      for(const r of this.query('SELECT note_id,pending FROM phone_tasks WHERE pending IS NOT NULL ORDER BY note_id')) {
+        if((bytes+=Buffer.byteLength(r.pending))>PHONE_REPLY_BYTES&&tasks.length) { this.run('UPDATE phone_tasks SET pending=NULL WHERE note_id=?',r.note_id); continue; }
+        const values=JSON.parse(r.pending) as Values; tasks.push(values.state==='deleted'?{pc:r.note_id,state:values.state}:{pc:r.note_id,...values});
+      }
       const seq=(link.seq as bigint)+1n; this.run('UPDATE phone_link SET seq=?',seq);
-      return {reply:{seq,ids,tasks,tags:this.tags(),refused},report};
+      return {reply:{seq,ids,tasks,tags:this.tags(),refused,...(bytes>PHONE_REPLY_BYTES?{more:true}:{})},report};
     });
   }
   import_notes(source:string,entries:[string,string,string|null][]):ImportSummary|null {

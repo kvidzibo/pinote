@@ -155,8 +155,8 @@ The only `op` is `sync`:
 | --- | --- |
 | `link` | The `link` of the last reply that carried one, or `null` |
 | `last` | The `seq` of the last reply received under this link, or `0` |
-| `tasks` | Every task of the phone that changed since the last request that was answered; at most 20000, in a sealed request of at most 4 MiB |
-| `id` | The phone's own number for the task: a positive integer, never reused, once per request |
+| `tasks` | Every task of the phone that changed since the last request that got a reply with `seq`; at most 20000, in a sealed request of at most 4 MiB |
+| `id` | The phone's own number for the task: a positive integer of at most 2^53 − 1, never reused, once per request |
 | `pc` | The computer's number for it, or `null` while the phone has not learnt one |
 | `text`, `tag` | As on the phone; ignored for a deleted task |
 | `state` | `open`, `in_progress`, `done` or `deleted` |
@@ -186,6 +186,7 @@ and syncs again with all its tasks. Otherwise the reply is:
 | `tasks` | What the phone must now hold under each `pc`: a task it lacks is added, a `deleted` one deleted |
 | `tags` | Every saved tag name |
 | `refused` | The `id`s of request tasks whose text or tag cannot be saved |
+| `more` | Present, and `true`, when further tasks wait that did not fit this reply of at most 32 MiB of tasks: the phone syncs again |
 
 - The phone applies only the reply to the last request it sent: once it has
   sent another attempt, an earlier one's reply is discarded.
