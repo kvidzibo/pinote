@@ -29,6 +29,7 @@ const api: PinoteApi = {
   copy: text => ipcRenderer.invoke('copy', text),
   saveCustomActions: actions => ipcRenderer.invoke('save-custom-actions', actions),
   chooseActionIcon: () => ipcRenderer.invoke('choose-action-icon'),
+  actionFolder: task => ipcRenderer.invoke('action-folder', task),
   runAction: (action, target) => ipcRenderer.invoke('run-action', action, target),
   exportNote: note => ipcRenderer.invoke('export-note', note),
   openLink: url => ipcRenderer.invoke('open-link', url),

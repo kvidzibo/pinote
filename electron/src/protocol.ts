@@ -56,18 +56,19 @@ export type CustomAction = { id: string; name: string; icon: string; command: st
 export type CustomActionId = `custom:${string}`;
 export const customActionId = (action: Pick<CustomAction, 'id'>): CustomActionId => `custom:${action.id}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
-export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, argument: 4096 } as const;
+/** `command` bounds all arguments together, so the confirmation shows every one in full. */
+export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, argument: 4096, command: 2000 } as const;
 /** Shipped Lucide icons, `icons/lucide-<name>.svg`. An icon may instead name a file copied into the app data. */
 export const CUSTOM_ACTION_ICONS = ['play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical'] as const;
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
 export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/lucide-${icon}.svg`;
-/** The command a text area holds: one argument per line, blank lines skipped. */
-export const commandLines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
+/** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
+export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** Field names a command reads with {field:Name}. */
 export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:([^{}]+)\}/g), match => match[1])))];
 /** Why a custom action list cannot be saved, or nothing. */
 export function customActionProblem(actions: readonly CustomAction[]): string | undefined {
-  const { count, name: nameLimit, arguments: argumentLimit, argument } = CUSTOM_ACTION_LIMITS;
+  const { count, name: nameLimit, arguments: argumentLimit, argument, command: commandLimit } = CUSTOM_ACTION_LIMITS;
   if (actions.length > count) return `At most ${count} custom actions can be saved.`;
   const ids = new Set<string>();
   for (const { id, name, icon, command, mode, start, handoff } of actions) {
@@ -79,6 +80,7 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
     if (!Array.isArray(command) || !command.length) return `Action “${name}” needs a command.`;
     if (command.length > argumentLimit) return `A command takes at most ${argumentLimit} arguments.`;
     if (!command.every(part => typeof part === 'string' && part && part.length <= argument && !/[\x00\n\r\uD800-\uDFFF]/u.test(part))) return `Each argument of “${name}” is one non-empty line of at most ${argument} characters.`;
+    if (command.join('').length > commandLimit) return `The command of “${name}” takes at most ${commandLimit} characters.`;
     if (!['kitty', 'background'].includes(mode) || typeof start !== 'boolean' || typeof handoff !== 'boolean') return `Action “${name}” has invalid options.`;
   }
   return undefined;
@@ -255,9 +257,12 @@ export type PinoteApi = BackendApi & {
   saveCustomActions(actions: CustomAction[]): Promise<boolean>;
   /** Asks for an SVG or PNG file and copies it into the app data; resolves to its icon name, or null when cancelled. */
   chooseActionIcon(): Promise<string | null>;
-  /** Runs a saved custom action for a task in its folder. A Kitty launch answers like `kitty`; a background run
-   * resolves when the command ends. */
-  runAction(action: string, target: Target & { directory: string }): Promise<Result<Mutation> | ActionFailure>;
+  /** Settles where a custom action will run for a task: its tag's folder, or one asked for in a native dialog when the
+   * tag has none. False when that was cancelled. */
+  actionFolder(task: number): Promise<boolean>;
+  /** Runs a saved custom action for a task in the folder `actionFolder` settled. A Kitty launch answers like `kitty`;
+   * a background run resolves when the command ends. */
+  runAction(action: string, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
   exportNote(note: ExportNote): Promise<string | null>;
   openLink(url: string): Promise<void>;

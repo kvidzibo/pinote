@@ -46,7 +46,7 @@ node --test --experimental-strip-types $(ls tests/*.test.ts test-load.ts | grep 
 
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the workflow checks and `--part=3` editor
-autosave. CI runs `tests/images-e2e.mjs` and `tests/autosave-e2e.mjs` before part 2 and
+autosave. CI runs `tests/images-e2e.mjs`, `tests/autosave-e2e.mjs` and `tests/custom-actions-e2e.mjs` before part 2 and
 `tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs` before part 3; the flags do not include them. Without
 `--part`, `tests/e2e.mjs` runs all three parts in one application. Locally,
 `npm run test:e2e` starts those servers itself and runs the three parts and the

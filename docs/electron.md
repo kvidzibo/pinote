@@ -281,9 +281,11 @@ you set.
   [Lucide](https://lucide.dev) icons, found by search, or your own SVG or PNG
   file of at most 256 KiB, which is copied into `electron/action-icons` beside
   the database. A PNG keeps its own colours.
-- **Command** is an argument list, one argument per line, at most 64. The
-  first is the program. It runs without a shell, so quotes, `$` and `;` are
-  plain text; run `sh` with `-c` yourself when you want one.
+- **Command** is an argument list, one argument per line, at most 64 and 2000
+  characters together. The first is the program. Each line is kept as written,
+  spaces included; empty lines are skipped. It runs without a shell, so
+  quotes, `$` and `;` are plain text; run `sh` with `-c` yourself when you
+  want one.
 - The command runs in the task folder: the folder of the task's tag. When the
   tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
 - **Run in**:
@@ -293,7 +295,8 @@ you set.
     ends. A command that cannot start or exits with a non-zero status shows a
     notice with the status and the end of its error output (of its standard
     output when there is none). Closing Pinote does not stop a running
-    command; its result is then not shown.
+    command; its result is then not shown, and its output stays in a
+    `pinote-action-*` folder in the temporary directory.
 - **Start the task first** marks an unstarted task in progress before the
   command runs, as **Start in Kitty…** does.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
@@ -316,14 +319,16 @@ whatever the value holds:
   ticket, and so does `--ticket={field:Ticket}`. A flag that takes no value,
   placed just before an optional argument, is dropped the same way: put it
   elsewhere.
-- A field the task does not have, or a name no field has, is empty. The editor
-  warns about names that match no field.
+- A field the task has no value for is empty. The editor warns about names
+  that match no field in **Settings → Fields**; a value a task still holds
+  under such a name is used.
 - The first argument must not come out empty; other text in braces is left as
   written.
 
 Custom actions are trusted commands that run with your permissions. Saving a
 new action, or one whose command, run mode or handoff changed, asks for
-confirmation in a native dialog that shows the command. Editing settings never
+confirmation in a native dialog that shows the whole command. The folder a
+command runs in is the tag's or one you pick in a native dialog. Editing settings never
 runs an action. Custom actions are saved in Electron's `state.json` and affect
 Electron only.
 

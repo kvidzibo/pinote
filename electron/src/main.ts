@@ -1,9 +1,9 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
-import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { homedir, hostname, networkInterfaces } from 'node:os';
+import { homedir, hostname, networkInterfaces, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
@@ -16,7 +16,7 @@ import { backendCommand } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
 import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, PhoneAdded, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validPhoneAdded, validState, validWindowStartup } from './security.ts';
 
@@ -100,22 +100,25 @@ function persist(proposal?: { templates: Template[] | undefined }) {
 }
 // A background custom action: no shell, no input. Resolves to nothing for exit status 0, otherwise to what went wrong
 // with the end of the error output (of the standard output when there is none).
-function runBackground(command: string[], cwd: string, launch?: string): Promise<ActionFailure | null> {
-  return new Promise(resolve => {
-    const tails = [Buffer.alloc(0), Buffer.alloc(0)]; let done = false;
-    const finish = (summary?: string) => {
+// Output goes to files, not pipes: a command still running when Pinote closes keeps a place to write.
+async function runBackground(command: string[], cwd: string, launch?: string): Promise<ActionFailure | null> {
+  const directory = await mkdtemp(join(tmpdir(), 'pinote-action-')), files = await Promise.all(['out', 'err'].map(name => open(join(directory, name), 'w+', 0o600)));
+  const tail = async (file: typeof files[number]) => { const size = (await file.stat()).size, bytes = Buffer.alloc(Math.min(size, 8192)); await file.read(bytes, 0, bytes.length, size - bytes.length); return bytes; };
+  try { return await new Promise(resolve => {
+    let done = false;
+    const finish = async (summary?: string) => {
       if (done) return; done = true;
+      const tails = summary ? await Promise.all(files.map(tail)).catch(() => [Buffer.alloc(0), Buffer.alloc(0)]) : [Buffer.alloc(0), Buffer.alloc(0)];
       const text = (tails[1].length ? tails[1] : tails[0]).toString('utf8').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r\n?/g, '\n').replace(/[^\n\t\P{C}]|\ufffd/gu, '');
       resolve(summary ? { summary, output: text.trim().split('\n').slice(-12).join('\n').slice(-2000) } : null);
     };
     const env = { ...process.env }; delete env.PINOTE_LAUNCH_TASK; if (launch !== undefined) env.PINOTE_LAUNCH_TASK = launch;
     try {
-      const child = spawn(command[0], command.slice(1), { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
-      [child.stdout, child.stderr].forEach((stream, index) => stream.on('data', (chunk: Buffer) => { tails[index] = Buffer.concat([tails[index], chunk]).subarray(-8192); }));
-      child.on('error', error => finish(`could not start ${command[0]} (${(error as NodeJS.ErrnoException).code ?? 'error'})`));
-      child.on('close', (code, signal) => finish(code === 0 ? undefined : signal ? `terminated by ${signal}` : `exit status ${code}`));
-    } catch { finish(`could not start ${command[0]}`); }
-  });
+      const child = spawn(command[0], command.slice(1), { cwd, env, shell: false, stdio: ['ignore', files[0].fd, files[1].fd] });
+      child.on('error', error => void finish(`could not start ${command[0]} (${(error as NodeJS.ErrnoException).code ?? 'error'})`));
+      child.on('close', (code, signal) => void finish(code === 0 ? undefined : signal ? `terminated by ${signal}` : `exit status ${code}`));
+    } catch { void finish(`could not start ${command[0]}`); }
+  }); } finally { await Promise.all(files.map(file => file.close().catch(() => {}))); await rm(directory, { recursive: true, force: true }).catch(() => {}); }
 }
 function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
   if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame || event.senderFrame?.origin !== origin) throw new Error('Untrusted IPC sender');
@@ -213,7 +216,7 @@ async function boot() {
   // Icon files no saved action uses were picked for an action that was never saved, or deleted with theirs.
   if (!readonly) {
     const directory = join(dataDir, 'action-icons'), used = new Set((state.customActions ?? []).map(action => action.icon));
-    for (const name of await readdir(directory).catch(() => [])) if (!used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
+    for (const name of await readdir(directory).catch(() => [])) if (customIconFile(name) && !used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
   }
   try {
     const value: unknown = JSON.parse(await readFile(join(dataDir, 'phone.json'), 'utf8'));
@@ -431,7 +434,7 @@ async function boot() {
     }
     return { enabled: true, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false;
+  let actionSaving = false; const actionFolders = new Map<number, string>();
   const callBackend = async (op: unknown, params: unknown) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
@@ -569,7 +572,8 @@ async function boot() {
         const runs = (action: CustomAction) => JSON.stringify([action.command, action.mode, action.handoff]);
         const changed = value.filter(action => !saved.has(action.id) || runs(saved.get(action.id)!) !== runs(action));
         if (changed.length) {
-          const shown = (action: CustomAction) => { const text = action.command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' '); return `${action.name} (${action.mode === 'kitty' ? 'Kitty tab' : 'background'}):\n${text.length > 600 ? `${text.slice(0, 600)}…` : text}`; };
+          // Every argument in full: the saved limits keep a command short enough to read here.
+          const shown = (action: CustomAction) => `${action.name} (${action.mode === 'kitty' ? 'Kitty tab' : 'background'}${action.handoff ? ', gets the task in PINOTE_LAUNCH_TASK' : ''}):\n${action.command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' ')}`;
           const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Save custom actions?',
             detail: `Custom actions are trusted commands, not sandboxed. Each runs with your permissions and credentials in the task folder when you use it:\n\n${changed.map(shown).join('\n\n')}`,
             buttons: ['Cancel', 'Save'], defaultId: 0, cancelId: 0 });
@@ -602,16 +606,36 @@ async function boot() {
       await writeFile(join(directory, name), bytes, { mode: 0o600 });
       return name;
     },
+    // The folder a command runs in is never the page's to name: the tag's, or one picked in the native dialog here.
+    'action-folder': async (_event, id: unknown) => {
+      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
+      actionFolders.delete(id);
+      const snapshot = await backend.call('snapshot', { view: 'active' });
+      if (!snapshot.ok) throw new Error(snapshot.error.message);
+      const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
+      if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
+      const tag = tags.find(saved => saved.name === note.tag);
+      let directory = tag?.folder && tag.available !== false ? tag.folder : undefined;
+      if (!directory) {
+        const result = await dialog.showOpenDialog(window!, { title: 'Folder to run the action in', properties: ['openDirectory'] });
+        directory = result.canceled ? undefined : result.filePaths[0];
+      }
+      if (!directory) return false;
+      actionFolders.set(id, directory); return true;
+    },
     'run-action': async (_event, id: unknown, target: unknown) => {
       const action = (state.customActions ?? []).find(saved => saved.id === id);
-      if (!action || closing || !validParams('kitty', target) || Object.keys(target as object).length !== 3) throw new Error('Invalid action');
-      const { kittyStartPrompt: prompt, kittyTabTitle: tabTitle } = state, run = { ...target as Operations['kitty']['params'], command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
+      if (!action || closing || !validParams('edit', { ...target as object, text: '' }) || Object.keys(target as object).length !== 2) throw new Error('Invalid action');
+      const task = (target as { id: number }).id, directory = actionFolders.get(task);
+      if (!directory) throw new Error('Invalid action');
+      actionFolders.delete(task);
+      const { kittyStartPrompt: prompt, kittyTabTitle: tabTitle } = state, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
       if (!expanded.ok) return expanded;
-      const { command, directory, launch } = expanded.result as Operations['action_command']['result'];
-      return await runBackground(command, directory, launch) ?? { protocol:1,ok:true,result:{ changed: false, id: run.id } };
+      const result = expanded.result as Operations['action_command']['result'];
+      return await runBackground(result.command, result.directory, result.launch) ?? { protocol:1,ok:true,result:{ changed: false, id: run.id } };
     },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {

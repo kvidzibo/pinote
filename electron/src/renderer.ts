@@ -1328,7 +1328,7 @@ function editCustomAction(existing: CustomAction | undefined, saved: () => void)
   const unknown = el('p', undefined, 'warning'); unknown.setAttribute('role', 'status');
   const checkFields = () => {
     const missing = commandFields(commandLines(command.value)).filter(field => !fieldDefinitions.some(definition => definition.name === field));
-    unknown.textContent = missing.length ? `No field named ${missing.map(field => `“${field}”`).join(', ')}: ${missing.length > 1 ? 'they expand' : 'it expands'} to empty.` : ''; unknown.hidden = !missing.length;
+    unknown.textContent = missing.length ? `No field named ${missing.map(field => `“${field}”`).join(', ')}: empty unless a task has a value under that name.` : ''; unknown.hidden = !missing.length;
   };
   command.addEventListener('input', checkFields); checkFields();
   const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
@@ -1432,8 +1432,8 @@ async function startKitty(task: Task): Promise<void> {
 async function runCustomAction(task: Task, action: CustomAction): Promise<void> {
   const key = `${customActionId(action)}:${task.id}`;
   if (runningActions.has(key)) return;
-  await launch(task, action.start, action.name, async (launchTask, directory) => {
-    const params = { ...target(launchTask), directory };
+  await launch(task, action.start, action.name, async launchTask => {
+    const params = target(launchTask);
     if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
     if (readonly || closing) return;
     runningActions.add(key);
@@ -1441,17 +1441,18 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
       if ('summary' in result) report(`${action.name} failed on task ${task.id}: ${result.summary}${result.output ? `\n${result.output}` : ''}`);
       else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);
     }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
-  });
+  }, async () => { try { return await api.actionFolder(task.id); } catch (error) { throw new Error(ipcMessage(error)); } });
 }
-/** Resolves the task folder, asking for one when the tag has none, starts the task first when `start`, then runs `run`. */
-async function launch(task: Task, start: boolean, what: string, run: (task: Task, directory: string) => Promise<void>): Promise<void> {
+/** Resolves the task folder, asking for one when the tag has none, starts the task first when `start`, then runs `run`.
+ * With `settle` the main process resolves the folder and keeps it: false cancels. */
+async function launch(task: Task, start: boolean, what: string, run: (task: Task, directory: string) => Promise<void>, settle?: () => Promise<boolean>): Promise<void> {
   if (readonly || busyTasks.has(task.id)) return;
   busyTasks.add(task.id); renderTasks();
   try {
     const folder = active?.tags.find(t => t.name === task.tag)?.folder;
     const available = active?.tags.find(t => t.name === task.tag)?.available;
-    const directory = folder && available !== false ? folder : await api.chooseFolder();
-    if (!directory) return;
+    const directory = settle ? '' : folder && available !== false ? folder : await api.chooseFolder();
+    if (settle ? !await settle() : !directory) return;
     let launchTask = task;
     if (start && !isProgress(task)) {
       const started = await call('transition', { ...target(task), action: 'start', state: task.state });
@@ -1466,7 +1467,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
       launchTask = current;
     }
     // Progress is already saved and visible, even if launching fails.
-    await run(launchTask, directory);
+    await run(launchTask, directory ?? '');
   } finally { busyTasks.delete(task.id); renderTasks(); await refresh(); }
 }
 

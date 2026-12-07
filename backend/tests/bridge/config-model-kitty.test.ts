@@ -125,8 +125,12 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true);
   const launch = tools.calls()[1];
   assert.equal(launch.some((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')), false);
+  // The tab is named as it opens: a command that has already ended leaves nothing to rename, and that is no failure.
+  assert.ok(launch.some((x: string) => x.startsWith('--tab-title=')));
+  process.env.TEST_KITTY_FAIL = 'focus-window'; assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); delete process.env.TEST_KITTY_FAIL;
   const shell = launch.indexOf('/bin/sh');
   assert.deepEqual([launch[shell + 1], launch[shell + 3], ...launch.slice(shell + 4)], ['-c', 'sh', ...expanded]);
+  assert.match(launch[shell + 2], /^\/usr\/bin\/env "\$@"; /);
   // Nothing starts when the program itself is empty for the task, or the request is malformed.
   const before = tools.calls().length;
   assert.match((await respond({ protocol: 1, operation: 'kitty', params: { ...params, command: ['{field:Branch}', 'x'] } }, paths)).error.message, /no program/);

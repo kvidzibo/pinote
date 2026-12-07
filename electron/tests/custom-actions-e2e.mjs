@@ -75,7 +75,7 @@ try {
   // One argument per line: the script, then what it gets as $1 and $2. Nothing is parsed by a shell on the way.
   const script = 'echo "$1|$2" >> out.txt; echo boom >&2; exit 3';
   await editor.getByRole('textbox',{name:/^Command/}).fill(['/bin/sh','-c',script,'sh','{field:Ticket}','--missing','{field:Nope}','{title}; $(touch bad)'].join('\n'));
-  assert.equal(await editor.getByRole('status').textContent(),'No field named “Nope”: it expands to empty.');
+  assert.equal(await editor.getByRole('status').textContent(),'No field named “Nope”: empty unless a task has a value under that name.');
   await editor.getByRole('radio',{name:'Background',exact:true}).click();
   await shot('action-editor');
   // Editing runs nothing; saving asks first, naming the command.
@@ -103,6 +103,8 @@ try {
   // A page cannot run a command of its own, or change a saved one without the confirmation.
   const direct = await page.evaluate(({id,revision,directory})=>window.pinote.kitty({id,revision,directory,command:['touch','direct'],handoff:false}),{id:task.id,revision:current().updated_at,directory:project});
   assert.equal(direct.ok,false);
+  // Nor name the folder a saved one runs in: without one settled by the main process nothing runs.
+  await assert.rejects(page.evaluate(({action,id,revision})=>window.pinote.runAction(action,{id,revision}),{action:action.id,id:task.id,revision:current().updated_at}),/Invalid action/);
   await page.evaluate(async()=>{ const state = await window.pinote.loadState(); state.customActions[0].command=['touch','direct']; await window.pinote.saveState(state); });
   assert.equal((await saved()).customActions[0].command[0],'/bin/sh');
 
@@ -128,6 +130,7 @@ try {
   assert.ok(launch.includes(`--cwd=${project}`));
   assert.equal(JSON.parse(launch.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,task.id);
   assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),['/bin/sh','-c',script,'sh','T-1','Run me; $(touch bad)']);
+  assert.ok(launch.some(arg=>arg.startsWith('--tab-title=')),'The tab is named as it opens');
   await until(async()=>current().state==='in_progress','The task is started first');
 
   // Deleting an action removes its placements.

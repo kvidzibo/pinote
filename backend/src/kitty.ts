@@ -134,7 +134,8 @@ export function expand_command(command: string[], note: Note): string[] {
 }
 export const launch_request = (note: Note, prompt: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at, prompt });
 // Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
-const HOLD_FAILED = '"$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
+// env finds the program on PATH like a background run does: the shell would run its own `test` or `read` instead.
+const HOLD_FAILED = '/usr/bin/env "$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
 export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
   const summary = Array.from(first_line(note));
   // Repeated placeholders can expand far beyond a useful name; stay well within one process argument.
@@ -155,6 +156,14 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
   if (target) {
+    if (custom) {
+      // The tab is named as it opens and focused if it is still there: a command that has already ended closed it.
+      let window: string;
+      try { window = await remote(kitty, target, 'launch', '--type=tab', `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
+      catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
+      await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
+      return;
+    }
     try {
       const window = await remote(kitty, target, 'launch', '--type=tab', `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run);
       await remote(kitty, target, 'set-tab-title', `--match=window_id:${window}`, '--', title);
@@ -168,7 +177,9 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     if (!directory) throw new NoteError('Start in Kitty on macOS needs TMPDIR to be a private directory owned by you.');
     socket = join(directory, 'mykitty-');
   }
-  const child = spawn(kitty, ['--session=none', `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true });
+  const child = spawn(kitty, ['--session=none', `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true,
+    // Without the handoff the command gets no task, not one Pinote itself was started with.
+    env: handoff ? process.env : Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'PINOTE_LAUNCH_TASK')) });
   let failed: NodeJS.ErrnoException | undefined; child.on('error', error => { failed = error; }); child.unref();
   target = `unix:${socket}${child.pid}`;
   const deadline = performance.now() + 5000; let last = '';
@@ -177,6 +188,8 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     try { await remote(kitty, target, 'set-tab-title', '--', title); return; } catch (error) { last = (error as Error).message; await sleep(100); }
   }
   if (failed) throw new NoteError(`Cannot start ${shown(kitty)}: ${shown(failed.code ?? failed.message)}`);
+  // A custom command that succeeded has closed its window; a failed one keeps it open.
+  if (custom && child.exitCode === 0) return;
   // Pi may already have run in a window that has since closed.
   if (child.exitCode !== null || child.signalCode !== null) throw new UncertainLaunch(`Kitty exited (${child.exitCode ?? child.signalCode}) before accepting remote control at ${shown(target)}`);
   throw new UncertainLaunch(`Kitty did not accept remote control within 5 s; ${last}`);
