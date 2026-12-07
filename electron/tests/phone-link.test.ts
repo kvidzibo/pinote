@@ -92,7 +92,7 @@ test('phone link reports when no sealed request arrives for the idle time', asyn
 
 test('phone link settings and pairing code', () => {
   const key = newPhoneKey(), config = { port: 50000, key };
-  assert.ok(validPhoneConfig(config));
+  assert.ok(validPhoneConfig(config) && validPhoneConfig({ ...config, latest: 1765000000000 }));
   for (const bad of [null, { ...config, port: 80 }, { ...config, key: key.slice(1) }, { ...config, key: `${key}=` }, { ...config, enabled: true }, { ...config, extra: 1 }]) assert.ok(!validPhoneConfig(bad));
   const uri = new URL(pairingUri(config, ['192.168.1.20', '10.0.0.5'], 'desk'));
   assert.equal(uri.protocol, 'pinote:');

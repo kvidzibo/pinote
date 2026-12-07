@@ -15,7 +15,8 @@ export const MAX_PHONE_PENDING = 4;
 const REQUEST = Buffer.from(`pinote-phone/${PHONE_PROTOCOL} request`), RESPONSE = Buffer.from(`pinote-phone/${PHONE_PROTOCOL} response`);
 const NONCE = 12, TAG = 16;
 
-export type PhoneConfig = { port: number; key: string };
+/** `latest` is the timestamp of the last request taken under this key. */
+export type PhoneConfig = { port: number; key: string; latest?: number };
 /** The members of a `sync` request other than `v`, `ts` and `op`: main checks them as the backend's `phone_sync` parameters. */
 export type PhoneRequest = Record<string, unknown>;
 export type PhoneReply = { ok: true; [key: string]: unknown } | { ok: false; error: string };
@@ -26,7 +27,7 @@ const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 export const newPhoneKey = () => randomBytes(32).toString('base64url');
 const validKey = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v) && Buffer.from(v, 'base64url').length === 32;
 export function validPhoneConfig(value: unknown): value is PhoneConfig {
-  return record(value) && Object.keys(value).length === 2 &&
+  return record(value) && Object.keys(value).every(k => ['port', 'key', 'latest'].includes(k)) && (value.latest === undefined || Number.isFinite(value.latest)) &&
     Number.isInteger(value.port) && (value.port as number) >= 1024 && (value.port as number) <= 65535 && validKey(value.key);
 }
 
@@ -95,12 +96,12 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
 /**
  * Listens on every interface. Anything but a frame sealed with the current key gets an empty 404; a sealed request gets
  * a sealed reply. Requests are taken in the order of their timestamps: one no newer than the last taken, such as a
- * replay or an attempt overtaken by its retry, is refused. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
+ * replay or an attempt overtaken by its retry, is refused; `latest` is the last one taken before, and `onTaken` hears of each. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
  * nothing is answered.
  */
-export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
+export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; latest?: number; onTaken?: (ts: number) => void; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
   const now = options.now ?? (() => Date.now());
-  let pending = 0, latest = -Infinity, idle: ReturnType<typeof idleTimer> | undefined;
+  let pending = 0, latest = options.latest ?? -Infinity, idle: ReturnType<typeof idleTimer> | undefined;
   const server: Server = createServer((request, response) => {
     const refuse = () => { response.writeHead(404, { 'Content-Length': 0, Connection: 'close' }).end(); };
     void (async () => {
@@ -110,7 +111,7 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
       let parsed = parsePhoneRequest(opened.payload, now());
       if (typeof parsed !== 'string') {
         const ts = (opened.payload as { ts: number }).ts;
-        if (ts <= latest) parsed = 'This request is older than one already answered. Sync again.'; else { latest = ts; idle?.again(); }
+        if (ts <= latest) parsed = 'This request is older than one already answered. Sync again.'; else { latest = ts; options.onTaken?.(ts); idle?.again(); }
       }
       let reply: PhoneReply;
       if (typeof parsed === 'string') reply = { ok: false, error: parsed };

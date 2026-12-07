@@ -148,7 +148,9 @@ try {
   assert.ok(await closeApp(app)); page = await launch();
   await assert.rejects(sync());
   const again = await switchOn(page);
-  assert.deepEqual(await saved(), pairing);
+  // The pairing is as saved, with the time of the last request taken under it.
+  const kept = await saved();
+  assert.deepEqual([kept.key, kept.port, kept.latest > 0], [pairing.key, pairing.port, true]);
   // Off and on again in the same session is confirmed again.
   await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(sync());

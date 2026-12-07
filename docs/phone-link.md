@@ -93,13 +93,11 @@ only a notice.
 - Every request and reply is encrypted and authenticated with the 256-bit
   pairing key. Without the key the port gives only an empty error or closes
   the connection, and reveals nothing.
-- The key is stored unencrypted in `electron/phone.json` beside `notes.db`,
+- The key is stored unencrypted, with the timestamp of the last request taken, in `electron/phone.json` beside `notes.db`,
   readable only by your user.
 - A captured request cannot be read, and is refused when sent again: requests
-  are taken in the order of their timestamps. Only after the link was switched
-  off and on again can it be replayed,
-  while its timestamp is within five minutes of the computer's clock. A
-  replayed sync can undo later changes to the tasks it names.
+  are taken in the order of their timestamps, and the last one taken is saved
+  with the pairing.
 
 ## Protocol
 
@@ -158,7 +156,7 @@ The only `op` is `sync`:
 | `link` | The `link` of the last reply that carried one, or `null` |
 | `last` | The `seq` of the last reply received under this link, or `0` |
 | `tasks` | Every task of the phone that changed since the last request that was answered; at most 20000, in a sealed request of at most 4 MiB |
-| `id` | The phone's own number for the task: a positive integer, never reused |
+| `id` | The phone's own number for the task: a positive integer, never reused, once per request |
 | `pc` | The computer's number for it, or `null` while the phone has not learnt one |
 | `text`, `tag` | As on the phone; ignored for a deleted task |
 | `state` | `open`, `in_progress`, `done` or `deleted` |
@@ -189,6 +187,8 @@ and syncs again with all its tasks. Otherwise the reply is:
 | `tags` | Every saved tag name |
 | `refused` | The `id`s of request tasks whose text or tag cannot be saved |
 
+- The phone applies only the reply to the last request it sent: once it has
+  sent another attempt, an earlier one's reply is discarded.
 - The phone applies `ids` first, then `tasks`, and saves them together with
   `seq`: by naming a `seq` it confirms having everything that reply held. It
   must not let the user change tasks between building the request and applying

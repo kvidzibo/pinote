@@ -69,6 +69,9 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'phone_sync') {
     if (!exact(p, fields[op]) || !(p.link === null || wellFormed(p.link) && p.link.length <= 64) || !(p.last === 0 || safe_id(p.last)) ||
       !Array.isArray(p.tasks) || p.tasks.length > MAX_PHONE_TASKS || !p.tasks.every(phoneTask)) invalid();
+    // Each task once: a number named twice would merge two tasks into one.
+    const known = p.tasks.filter((task: any) => task.pc !== null);
+    if (new Set(p.tasks.map((task: any) => task.id)).size !== p.tasks.length || new Set(known.map((task: any) => task.pc)).size !== known.length) invalid();
     return [op, p];
   }
   let allowed = fields[op];

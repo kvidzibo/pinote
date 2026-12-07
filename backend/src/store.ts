@@ -309,6 +309,8 @@ export class Store {
     this.run('INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,previous_text,tag,previous_tag,remind_at,previous_remind_at,agent_notes,previous_agent_notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',id,action,r.state,r.state,when,text,r.text,tag,r.tag,r.remind_at,r.remind_at,r.agent_notes,r.agent_notes);
   }
   private phoneTransition(id:Id,from:string,to:PhoneState):void {
+    // A scheduled task is started or completed as the open task the phone took it for, so the events read as for any other.
+    if(from==='scheduled'&&(to==='in_progress'||to==='done')) { this.changeState(id,'restore',from,'active'); from='active'; }
     const action=to==='in_progress'?'start':to==='done'?'done':to==='deleted'?'rm':from==='in_progress'?'reset':'restore';
     this.changeState(id,action,from,{open:'active',in_progress:'in_progress',done:'done',deleted:'removed'}[to]);
   }
@@ -344,11 +346,12 @@ export class Store {
       const ids:[number,Id][]=[], refused:number[]=[], seen=new Set<Id>(), copies=new Set<Id>();
       // The report names tasks by their titles: the texts themselves go to the phone only.
       const title=(text:string)=>Array.from(text.split('\n',1)[0]).slice(0,200).join('');
-      const tags=new Map(this.tags().map(name=>[caseFold(name),name]));
+      // As registerTag chooses: the tag as spelt, else the first saved one that differs only by case.
+      const spelt=new Set(this.tags()), tags=new Map<string,string>(); for(const name of spelt) if(!tags.has(caseFold(name))) tags.set(caseFold(name),name);
       const register=(tag:string|null)=>{
-        if(tag===null) return null;
+        if(tag===null||spelt.has(tag)) return tag;
         const saved=tags.get(caseFold(tag)); if(saved!==undefined) return saved;
-        this.run('INSERT INTO tags(name,default_folder) VALUES (?,NULL)',tag); tags.set(caseFold(tag),tag); report.tags.push(tag); return tag;
+        this.run('INSERT INTO tags(name,default_folder) VALUES (?,NULL)',tag); spelt.add(tag); tags.set(caseFold(tag),tag); report.tags.push(tag); return tag;
       };
       const clean=(task:PhoneTask):[string,string|null]|null=>{
         try { return [validate_text(task.text),validate_tag(task.tag)]; }

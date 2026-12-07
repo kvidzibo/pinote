@@ -92,6 +92,10 @@ test('the phone is told nothing of a task it never received, and a deletion conf
   assert.deepEqual(sync().reply.tasks,[{pc:a,state:'deleted'}]);
   const restored=sync([task(1,Number(a),'a','open','Old')]);
   assert.deepEqual([s.get(a).state,s.get(a).text,restored.reply.tasks],['active','a new',[{pc:a,text:'a new',tag:'New',state:'open'}]]);
+  // Scheduled here, the task is open to the phone; completed there, it completes as an open task does.
+  s.schedule(c,'2999-01-01T00:00:00.000000+00:00'); assert.deepEqual(sync().reply.tasks,[{pc:c,text:'c',tag:null,state:'open'}]);
+  const cursor=s.completion_events().cursor; sync([task(3,Number(c),'c','done')]);
+  assert.deepEqual([s.get(c).state,s.get(c).remind_at,s.completion_events(cursor).events.map(e=>e.task_id)],['done',null,[c]]);
   // The copy of a conflicting text keeps the phone's tag, saved again if it was renamed away here.
   s.edit(a,'a newer',{expected_updated_at:s.get(a).updated_at});
   const conflict=sync([task(1,Number(a),'a phone','open','Old')]);

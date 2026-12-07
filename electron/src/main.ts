@@ -192,7 +192,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(3[7-9]|[4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.37.0+ with protocol 1.'); // Earlier backends lack the placeholders Start in Kitty and start prompts may use.
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(3[89]|[4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.37.0+ with protocol 1.'); // Earlier backends lack the placeholders Start in Kitty and start prompts may use.
   const hash = createHash('sha256').update(identity.database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
   const profile = join(xdg('XDG_STATE_HOME', '.local/state'), 'pinote', 'electron', hash);
@@ -370,6 +370,9 @@ async function boot() {
   // apply. The same request sent again changes nothing more, so a phone that got no reply simply repeats it.
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting || closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
+    // As in the window, nothing is written while the tasks and configuration do not load.
+    const loads = await backend.call('snapshot', { view: 'active' });
+    if (!loads.ok) return { ok: false, error: loads.error.message };
     const before = state.warning, response = await callBackend('phone_sync', request), done = 'result' in response ? response.result as Operations['phone_sync']['result'] : undefined;
     // An outcome that is unknown or could not be recorded puts the window into recovery, as for its own writes.
     const warning = state.warning === before ? '' : state.warning;
@@ -378,9 +381,11 @@ async function boot() {
   };
   const listenPhone = async () => {
     if (!phoneOn || !phone || phoneServer) return;
-    const port = phone.port;
+    const port = phone.port, paired = phone.key;
     phoneUnheard?.stop();
-    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
+    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle, latest: phone.latest,
+      // Saved, so that a request captured earlier is still refused after the link or Pinote starts again.
+      onTaken: ts => { if (phone?.key === paired) { phone = { ...phone, latest: ts }; void savePhone().catch(() => log('Cannot save phone link state.')); } }, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
     catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
   };
   // By the switch, or after the idle time: the pairing stays.
@@ -466,7 +471,7 @@ async function boot() {
           const previous = phone;
           let port = original?.port ?? 0;
           if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
-          phone = { port, key };
+          phone = fresh ? { port, key } : original!;
           // An existing pairing is switched on without writing anything.
           if (fresh) try { await savePhone(); }
           catch { phone = previous; throw new Error('Cannot save phone link settings.'); }
