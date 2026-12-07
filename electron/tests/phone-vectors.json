@@ -1,0 +1,14 @@
+{
+  "about": "AES-256-GCM. frame = nonce (12) | ciphertext | tag (16), base64. Payloads are the exact UTF-8 text that is sealed.",
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "request": {
+    "payload": "{\"v\":2,\"ts\":1765000000000,\"op\":\"sync\",\"link\":\"5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11\",\"last\":3,\"tasks\":[{\"id\":12,\"pc\":null,\"text\":\"# Pienas\\n\\\"ąžuolas\\\" 🥛\",\"tag\":\"Namai\",\"state\":\"open\"},{\"id\":4,\"pc\":7,\"text\":\"\",\"tag\":null,\"state\":\"deleted\"}]}",
+    "nonce": "oKGio6Slpqeoqaqr",
+    "frame": "oKGio6SlpqeoqaqrnToKD3/5Lp0WFqXpNk3260CcaSCih3JcrCIE6Q+JTyOhDymcjQ5xUTbyb+ozWLafd3h0K1K1N0Ynbm5zkBGxg5mF4V9SiNSExIHLereq/tz8OomI5634CZpXBKmduDn1/O9YiTn19Ln3vyRqtLrBClQzQ5SwQPdQA+2qwcwh0HfnMpAvuifudkQFkNcwjhQTNqzCB9+jpq7dPSJQNOUYCbJ5eJOMSA5372tCAEPwxZUWUpi6OETBTufsVERw+T0+UBR2/Uzzy47RZ3fja1BXzSbL3sodT/rMjKZ63zOztgtEc0FV2Bm8HfqeJjoubjQab5+/YvRdoYgF370NWhdyU/a+/I4E"
+  },
+  "reply": {
+    "payload": "{\"ok\":true,\"seq\":4,\"ids\":[[12,31]],\"tasks\":[{\"pc\":9,\"text\":\"Paskambinti\",\"tag\":null,\"state\":\"in_progress\"},{\"pc\":8,\"state\":\"deleted\"}],\"tags\":[\"Namai\"],\"refused\":[]}",
+    "nonce": "sLGys7S1tre4ubq7",
+    "frame": "sLGys7S1tre4ubq74nc1wM73zy0ynbuAvjj54L4IZfB8SvwXZJXZwG6uwSdYFg8YF7/V09Z5mhFHm/LWD1cu6zlPJ4g5qFYSVPpTlNOFXN1kyA/4Nf7WP/kk2F8z/KWeigsBvIGeWqoJMGHgE9IRPLyyRWV8MzansKqjojeOm7UAh6xOHSXN+3prQ0c9yMOsflO/DBY0alUOJWo5zdwpsaJBHjGTg0a7PLKZ8NDomqFC8h35cN6r2RLJVB5QhnzKow=="
+  }
+}

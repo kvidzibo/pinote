@@ -356,6 +356,23 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .data-grid h3 { grid-column: 1 / -1; margin: 2px 0; font-size: 12px; }
 .data-grid hr { grid-column: 1 / -1; width: 100%; margin: 6px 0; border: 0; border-top: 1px solid #4b5563; }
 .data-grid button { justify-self: center; }
+.phone-code { width: 220px; background: #fff; border-radius: 4px; margin: 6px 0; }
+.phone-code svg { display: block; width: 100%; }
+.phone-address { display: flex; align-items: center; gap: 8px; }
+.phone-report { display: flex; flex-direction: column; gap: 10px; }
+.phone-section { display: flex; flex-direction: column; gap: 4px; }
+.phone-section h3 { margin: 0; color: #b6bfce; font-size: 11px; text-transform: uppercase; }
+.phone-section.attention h3 { color: #e5b567; }
+.phone-card { display: flex; align-items: center; gap: 6px; background: #453725; border: 1px solid #c69b51; border-radius: 4px; padding: 4px 6px; }
+.phone-card > div { flex: 1; min-width: 0; }
+.phone-card p { margin: 2px 0; overflow-wrap: anywhere; }
+.phone-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.phone-task { flex: 1; min-width: 0; justify-content: flex-start; gap: 6px; text-align: left; }
+.phone-task span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.phone-note { color: #b6bfce; white-space: nowrap; }
+.phone-card .phone-note { color: #e9d9b8; white-space: normal; }
+.phone-tag { background: #35445b; border-radius: 4px; padding: 3px 7px; overflow-wrap: anywhere; }
+.phone-section summary { cursor: pointer; padding: 4px; }
 .data-label, .data-size { color: #b6bfce; white-space: nowrap; }
 .data-value { grid-column: 2 / -1; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
 .data-value span { white-space: nowrap; }

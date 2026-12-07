@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { Store, NoteError } from './store.ts';
+import { Store, NoteError, type PhoneSync } from './store.ts';
 import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, timestamp, type AgentNotes, type AgentValue } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
 import { parse_reminder_time } from './reminders.ts';
@@ -15,7 +15,11 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], edit: ['id', 'revision', 'text'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], edit: ['id', 'revision', 'text'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], phone_sync: ['link', 'last', 'tasks'] };
+/** Tasks one phone sync may carry; their texts are judged one by one in the store, which refuses a task rather than the sync. */
+const MAX_PHONE_TASKS = 20000;
+const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'pc', 'text', 'tag', 'state']) && safe_id(v.id) && (v.pc === null || safe_id(v.pc)) && typeof v.text === 'string' &&
+  (v.tag === null || typeof v.tag === 'string') && ['open', 'in_progress', 'done', 'deleted'].includes(v.state);
 // A bounded recursive-descent decoder retains numeric token types and rejects duplicate
 // keys before JSON.parse could silently erase either distinction.
 export function decode(data: Uint8Array): unknown {
@@ -62,6 +66,11 @@ export function validate(request: any): [string, Record<string, any>] {
   if (!isObject(request) || !exact(request, ['protocol', 'operation', 'params']) || request.protocol !== 1) invalid();
   const op = request.operation, p = request.params;
   if (typeof op !== 'string' || !Object.hasOwn(fields, op) || !isObject(p)) invalid();
+  if (op === 'phone_sync') {
+    if (!exact(p, fields[op]) || !(p.link === null || wellFormed(p.link) && p.link.length <= 64) || !(p.last === 0 || safe_id(p.last)) ||
+      !Array.isArray(p.tasks) || p.tasks.length > MAX_PHONE_TASKS || !p.tasks.every(phoneTask)) invalid();
+    return [op, p];
+  }
   let allowed = fields[op];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt'].filter(key => Object.hasOwn(p, key))];
@@ -156,6 +165,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision };
       let changed: boolean;
       if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag }) };
+      if (op === 'phone_sync') return store.phone_sync(p as PhoneSync);
       if (op === 'image_add') { const { changed, hash, mime, width, height } = store.add_image(decodeImage(p.data)); return { changed, hash, mime, width, height }; }
       if (op === 'image_prune') { const removed = store.prune_images(p.keep); return { changed: removed.length > 0, removed }; }
       if (op === 'transition') { changed = store.transition(id!, p.action, { ...options, expected_states: new Set([p.state]) }); if (!changed) conflict(); }
