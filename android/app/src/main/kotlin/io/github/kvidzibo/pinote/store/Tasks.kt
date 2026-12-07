@@ -5,8 +5,8 @@ enum class TaskState { OPEN, IN_PROGRESS, DONE }
 /** A task on this phone: Markdown text whose first line is the title. [id] is never given to another task. */
 data class Task(val id: Long, val text: String, val tag: String?, val state: TaskState, val created: Long, val updated: Long)
 
-/** The computer the phone syncs with, from its pairing code. The key is in the Keystore. */
-data class Pairing(val hosts: List<String>, val port: Int, val name: String)
+/** The computer the phone syncs with, from its pairing code. The key is in the Keystore under [key]. */
+data class Pairing(val hosts: List<String>, val port: Int, val name: String, val key: String)
 
 /**
  * Everything the phone keeps: its tasks, the tag a new task starts with, the computer's tags as the last sync gave

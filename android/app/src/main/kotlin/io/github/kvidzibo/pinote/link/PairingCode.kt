@@ -13,7 +13,8 @@ class BadPairingCode(val why: Why) : Exception(why.name) {
 
 private const val PREFIX = "pinote://pair?"
 private val OCTET = "(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])"
-private val IPV4 = Regex("$OCTET(\\.$OCTET){3}")
+/** An IPv4 address as a pairing code may hold one: the app never resolves names. */
+internal val IPV4 = Regex("$OCTET(\\.$OCTET){3}")
 private val KEY = Regex("[A-Za-z0-9_-]{43}")
 
 /** The pairing code in a scanned text. Host names are refused: the app never resolves names. */

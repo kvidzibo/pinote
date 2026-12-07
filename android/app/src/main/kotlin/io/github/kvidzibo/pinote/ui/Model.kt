@@ -34,6 +34,7 @@ import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -67,7 +68,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     /** The saved tasks cannot be read: nothing is shown or written, so that they are not replaced. */
     val unreadable = saved == null
     var screen by mutableStateOf(Screen.EDITOR)
-    var all by mutableStateOf(saved?.tasks ?: emptyList()); private set
+    val all get() = saved?.tasks ?: emptyList()
     /** The task in the editor. It is in [all] while it has text. */
     var id by mutableLongStateOf(newId()); private set
     var editor by mutableStateOf(blank()); private set
@@ -210,16 +211,25 @@ class Model(dir: File, private val pauseMs: Long = 650) {
             return done(error.why.text())
         }
         if (syncing) return done("A sync is under way. Scan again when it has ended.")
+        val previous = saved?.pairing
+        val alias = "pairing-${UUID.randomUUID()}"
         try {
-            KeystoreVault.put(code.key)
+            KeystoreVault.put(alias, code.key)
         } catch (_: GeneralSecurityException) {
             return done(NO_KEY)
         } catch (_: ProviderException) {
             return done(NO_KEY)
         }
-        commit(saved?.copy(pairing = Pairing(code.hosts, code.port, code.name)))
-        // Done once written: the write reports its outcome before this.
-        files.execute { main.post { done(if (saveFailed) "This phone could not save the pairing. Scan the code again." else null) } }
+        commit(saved?.copy(pairing = Pairing(code.hosts, code.port, code.name, alias)))
+        // Done once written, which reports its outcome before this. The key before goes only then: until the new
+        // pairing is saved, the one saved still needs it.
+        files.execute {
+            main.post {
+                if (saveFailed) return@post done("This phone could not save the pairing. Scan the code again.")
+                previous?.let { KeystoreVault.delete(it.key) }
+                done(null)
+            }
+        }
     }
 
     /**
@@ -242,12 +252,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         val started = Attempt()
         attempt = started
         linker.execute {
-            val note = try {
-                rounds(tasks, computer, started, expected)
-            } catch (_: Exception) {
-                // The store could not read or save: what it holds is as before the answer, which the computer sends again.
-                "Not synced: this phone could not save the tasks. Sync again."
-            }
+            val note = rounds(tasks, computer, started, expected)
             main.post {
                 if (attempt !== started) return@post
                 attempt = null
@@ -267,7 +272,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     /** One request after the other until the computer has nothing more to send, or a request fails. */
     private fun rounds(store: TaskStore, pairing: Pairing, attempt: Attempt, expected: Saved?): String? {
         val name = pairing.name.ifEmpty { "the computer" }
-        val key = KeystoreVault.get() ?: return NOT_PAIRED
+        val key = KeystoreVault.get(pairing.key) ?: return NOT_PAIRED
         var sent = 0
         var received = 0
         var removed = 0
@@ -283,22 +288,23 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                 else -> "Not synced. $problem"
             }
         }
-        repeat(MAX_ROUNDS) { round ->
-            val outbox = files.submit(Callable { if (round == 0 && store.read() != expected) null else store.outbox() }).get()
-                ?: return "Not synced: the last change is not saved. Tap Retry, then sync again."
-            val request = outbox.tasks?.let { syncRequest(timestamp(), outbox.link, outbox.last, it) }?.takeIf { it.toByteArray().size + 28 <= MAX_REQUEST_BYTES }
-                ?: return said("This phone has more changes than one sync can carry, $MAX_REQUEST_TASKS tasks or 4 MB.")
-            // A sync cancelled while waiting for the one before sends nothing.
-            if (attempt.state.get() == CANCELLED) return null
-            val reply = when (val outcome = client.send(pairing.hosts, pairing.port, key, request, SYNC_REPLY_MS)) {
-                is Outcome.Answered -> outcome.reply
-                else -> return said(outcome.text(name))
-            }
-            if (reply is Reply.Failed) return said(reply.error.ifEmpty { "${name.capitalised()} refused without saying why." })
-            if (!attempt.state.compareAndSet(WAITING, TAKING)) return null
-            when (reply) {
-                is Reply.Reset -> files.submit { store.reset(reply.link) }.get()
-                is Reply.Synced -> {
+        // What could not be read or saved is as before the answer, which the computer sends again.
+        try {
+            repeat(MAX_ROUNDS) { round ->
+                val outbox = files.submit(Callable { if (round == 0 && store.read() != expected) null else store.outbox() }).get()
+                    ?: return "Not synced: the last change is not saved. Tap Retry, then sync again."
+                val request = outbox.tasks?.let { syncRequest(timestamp(), outbox.link, outbox.last, it) }?.takeIf { it.toByteArray().size + 28 <= MAX_REQUEST_BYTES }
+                    ?: return said("This phone has more changes than one sync can carry, $MAX_REQUEST_TASKS tasks or 4 MB.")
+                // A sync cancelled while waiting for the one before sends nothing.
+                if (attempt.state.get() == CANCELLED) return null
+                val reply = when (val outcome = client.send(pairing.hosts, pairing.port, key, request, SYNC_REPLY_MS)) {
+                    is Outcome.Answered -> outcome.reply
+                    else -> return said(outcome.text(name))
+                }
+                if (reply is Reply.Failed) return said(reply.error.ifEmpty { "${name.capitalised()} refused without saying why." })
+                if (!attempt.state.compareAndSet(WAITING, TAKING)) return null
+                if (reply is Reply.Reset) files.submit { store.reset(reply.link) }.get()
+                else if (reply is Reply.Synced) {
                     val taken = files.submit(Callable { store.take(reply) }).get()
                     main.post { took(taken) }
                     answered = true
@@ -308,9 +314,10 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                     refused += reply.refused.size
                     if (!reply.more) return said(null)
                 }
-                is Reply.Failed -> {}
+                attempt.state.set(WAITING)
             }
-            attempt.state.set(WAITING)
+        } catch (_: Exception) {
+            return said("This phone could not save the tasks. Sync again.")
         }
         return said("Sync again for the rest.")
     }
@@ -327,15 +334,16 @@ class Model(dir: File, private val pauseMs: Long = 650) {
 
     /** What a sync saved: the task in the editor shows what it holds now, or the editor is cleared when it is gone. */
     private fun took(taken: Saved) {
+        val had = saved?.tasks?.any { it.id == id } == true || erased?.id == id
         saved = taken
-        all = taken.tasks
         val mine = taken.tasks.find { it.id == id }
         when {
             mine != null -> {
                 if (mine.text != editor.text) start(id, TextFieldValue(mine.text, TextRange(mine.text.length)))
                 tag = mine.tag
             }
-            erased == null && !isEmptyTask(editor.text) -> start(newId(), blank())
+            // Deleted by the computer: typing on would bring it back.
+            had -> start(newId(), blank())
         }
     }
 
@@ -374,7 +382,6 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         // Nothing new to write, but a write that failed is tried again.
         if (next == saved) { if (saveFailed) write(); return }
         saved = next
-        all = next.tasks
         write()
     }
 

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Size
 import androidx.activity.compose.BackHandler
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,15 +84,18 @@ fun Scanner(model: Model, onClose: () -> Unit) {
     }
     var busy by remember { mutableStateOf(false) }
     var refusedText by remember { mutableStateOf<String?>(null) }
+    var refusedAt by remember { mutableLongStateOf(0L) }
     var problem by remember { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize()) {
         Camera({ problem = "This phone's camera cannot be used: $it" }) { text ->
-            if (busy || text == refusedText) return@Camera
+            // A code refused is read again only after a while, so that the reason can be read and a failed save retried.
+            if (busy || text == refusedText && SystemClock.uptimeMillis() - refusedAt < 3000) return@Camera
             busy = true
             model.pair(text) { error ->
                 busy = false
                 if (error == null) return@pair onClose()
                 refusedText = text
+                refusedAt = SystemClock.uptimeMillis()
                 problem = error
             }
         }

@@ -12,7 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.ui.Model
 import java.io.File
 import org.junit.After
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 
@@ -46,11 +46,11 @@ abstract class AppTest {
     protected fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
     /** Pairs as a scan does, without the camera. */
-    protected fun pair(uri: String) {
+    protected fun pair(uri: String, error: String? = null) {
         var answer: String? = "no answer"
         instrumentation.runOnMainSync { app.model.pair(uri) { answer = it } }
         screen.waitUntil("paired", 10_000) { answer != "no answer" }
-        assertNull(answer)
+        assertEquals(error, answer)
     }
 
     protected fun shown(what: SemanticsMatcher) = screen.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()

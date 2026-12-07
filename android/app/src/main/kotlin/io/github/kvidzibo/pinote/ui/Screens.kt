@@ -253,7 +253,7 @@ private fun ConfirmDelete(paired: Boolean, onDelete: () -> Unit, onClose: () -> 
     onClose,
     confirmButton = { TextButton({ onDelete(); onClose() }) { Text("Delete", color = Danger) } },
     dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    text = { Text(if (paired) "Delete this task? Once synced, the computer keeps it in its archive." else "Delete this task? It cannot be brought back.") },
+    text = { Text(if (paired) "Delete this task? A computer that has it keeps it in its archive." else "Delete this task? It cannot be brought back.") },
 )
 
 private enum class Over { TAGS, NEW_TAG, MENU, DELETE }
@@ -266,7 +266,8 @@ private fun ColumnScope.EditorScreen(model: Model) {
     // A menu or dialog belongs to the task it was opened for.
     var over by rememberSaveable(model.id) { mutableStateOf<Over?>(null) }
     val text = model.editor.text
-    val written = !isEmptyTask(text)
+    // A task from the computer may hold nothing but a marker.
+    val written = !isEmptyTask(text) || model.all.any { it.id == model.id }
     // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
     LaunchedEffect(over, model.id) {
         if (over == null) {

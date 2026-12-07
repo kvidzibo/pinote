@@ -2,6 +2,7 @@ package io.github.kvidzibo.pinote.store
 
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
+import io.github.kvidzibo.pinote.link.IPV4
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_TASKS
 import io.github.kvidzibo.pinote.link.Reply
@@ -105,6 +106,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
      * every change written before, and the phone holds what the answer told it to.
      */
     fun take(reply: Reply.Synced): Saved {
+        var taken = written
         sqlite {
             transaction {
                 for ((id, pc) in reply.ids) db.execSQL("UPDATE tasks SET pc = ? WHERE id = ?", arrayOf<Any?>(pc, id))
@@ -130,10 +132,12 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 setSetting("tags", JsonArray(reply.tags.map(::JsonPrimitive)).toString())
                 setSetting("last", reply.seq.toString())
                 setSetting("synced", long("SELECT COALESCE(MAX(rev), 0) FROM tasks").toString())
+                // Read before the answer is confirmed: what the phone shows is what it confirms.
+                taken = tasks()
             }
         }
-        written = tasks()
-        return written
+        written = taken
+        return taken
     }
 
     /** The computer does not know this phone: it gets every task again, under [link], and no deletion. */
@@ -202,10 +206,15 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         }
         fun bad(): Nothing = throw IOException("tasks.db is not readable")
         val tags = setting("tags")?.let { saved -> (json(saved) as? JsonArray ?: bad()).map { it.string() ?: bad() } } ?: emptyList()
+        // Held to what a scanned code may hold.
         val pairing = setting("pairing")?.let { saved ->
             val it = json(saved) as? JsonObject ?: bad()
-            Pairing((it["hosts"] as? JsonArray ?: bad()).map { host -> host.string() ?: bad() }, it["port"].long()?.toInt() ?: bad(), it["name"].string() ?: bad())
+            Pairing(
+                (it["hosts"] as? JsonArray ?: bad()).map { host -> host.string()?.takeIf(IPV4::matches) ?: bad() }.ifEmpty { bad() },
+                it["port"].long()?.takeIf { port -> port in 1024..65535 }?.toInt() ?: bad(), it["name"].string() ?: bad(), it["key"].string() ?: bad(),
+            )
         }
+        for (name in listOf("last", "synced")) setting(name)?.let { it.toLongOrNull() ?: bad() }
         return Saved(tasks, setting("lastTag"), tags, pairing)
     }
 
@@ -226,7 +235,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         )
         if (from.lastTag != to.lastTag) setSetting("lastTag", to.lastTag)
         if (from.pairing != to.pairing) setSetting("pairing", to.pairing?.let {
-            buildJsonObject { put("hosts", JsonArray(it.hosts.map(::JsonPrimitive))); put("port", it.port); put("name", it.name) }.toString()
+            buildJsonObject { put("hosts", JsonArray(it.hosts.map(::JsonPrimitive))); put("port", it.port); put("name", it.name); put("key", it.key) }.toString()
         })
     }
 
