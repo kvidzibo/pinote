@@ -40,7 +40,5 @@ class ListCache(dir: File) {
         put("tags", JsonArray(cached.lists.tags.map(::JsonPrimitive)))
     })
 
-    @Synchronized internal fun clear() {
-        file.delete()
-    }
+    @Synchronized internal fun clear() = file.remove()
 }

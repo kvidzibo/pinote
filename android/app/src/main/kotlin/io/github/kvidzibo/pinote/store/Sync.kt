@@ -42,14 +42,16 @@ class Sync(
      * before each note: the request in progress is never cancelled.
      */
     fun sendAll(stop: () -> Boolean): Run {
-        val (pairing, key) = pairings.current() ?: return Run(stoppedBy = Problem.NotPaired)
-        val queue = notes.all().filter { it.stateUnder(pairing.ref) != NoteState.TO_CHECK }.map { it.id }
+        val current = pairings.current()
+        val queue = notes.all().filter { it.stateUnder(current?.first?.ref) != NoteState.TO_CHECK }
+        val (pairing, key) = current ?: return Run(notSent = queue.size, stoppedBy = Problem.NotPaired)
         var run = Run()
         var hosts = pairing.order()
-        for ((index, id) in queue.withIndex()) {
+        for ((index, before) in queue.withIndex()) {
+            val id = before.id
             if (stop() || pairings.current()?.first?.number != pairing.number) return run.copy(notSent = queue.size - index)
-            // Nothing if the note was edited or resolved since the run began: not this run's note any more.
-            val before = notes.beginSend(id, pairing.ref) ?: continue
+            // Edited or resolved since the run began: not this run's note any more.
+            if (!notes.beginSend(before, pairing.ref)) continue
             try {
                 when (val outcome = client.send(hosts, pairing.port, key, addRequest(now(), before.id, before.text, before.tag), ADD_REPLY_MS)) {
                     is Outcome.Answered -> {

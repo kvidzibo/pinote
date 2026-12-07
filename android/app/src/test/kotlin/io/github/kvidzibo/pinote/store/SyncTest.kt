@@ -126,7 +126,8 @@ class SyncTest {
 
     @Test fun refreshKeepsTheLastListThroughFailures() {
         assertEquals(Problem.NotPaired, sync.refresh())
-        assertEquals(Run(stoppedBy = Problem.NotPaired), sync.sendAll { false })
+        notes.keep("a", null)
+        assertEquals(Run(notSent = 1, stoppedBy = Problem.NotPaired), sync.sendAll { false })
         pair()
         computer.answer = { list }
         assertNull(sync.refresh())

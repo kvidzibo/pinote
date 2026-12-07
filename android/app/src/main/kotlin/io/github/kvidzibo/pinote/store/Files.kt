@@ -15,14 +15,28 @@ import kotlinx.serialization.json.JsonObject
 /** Replaces the file as a whole and durably: a reader sees the old text or the new one, also after a crash. */
 internal fun File.replaceWith(json: JsonElement) {
     val next = File(parentFile, "$name.tmp")
-    FileOutputStream(next).use {
-        it.write(json.toString().toByteArray())
-        it.fd.sync()
+    try {
+        FileOutputStream(next).use {
+            it.write(json.toString().toByteArray())
+            it.fd.sync()
+        }
+        Files.move(next.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } catch (error: IOException) {
+        // A write that failed, as on a full disk, leaves nothing behind to keep it full.
+        next.delete()
+        throw error
     }
-    Files.move(next.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    // The rename itself is on disk before this returns: a note marked as sent stays so through a power loss.
-    FileChannel.open(toPath().toAbsolutePath().parent, StandardOpenOption.READ).use { it.force(true) }
+    syncDirectory()
 }
+
+/** Removes the file durably: it does not come back after a power loss. */
+internal fun File.remove() {
+    Files.deleteIfExists(toPath())
+    syncDirectory()
+}
+
+// The rename or removal itself is on disk before this returns: a note marked as sent stays so through a power loss.
+private fun File.syncDirectory() = FileChannel.open(toPath().toAbsolutePath().parent, StandardOpenOption.READ).use { it.force(true) }
 
 /** The saved object, or nothing if there is no file. */
 internal fun File.readObject(): JsonObject? {

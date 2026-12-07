@@ -99,13 +99,14 @@ class Notes(dir: File, private val now: () -> Long = System::currentTimeMillis, 
 
     /**
      * Marks the note "sent, no reply" before its request leaves, so that this also holds if the app is killed
-     * mid-request. Returns the note as it was, for [refused] and [notConnected], or nothing if it is not to be sent.
+     * mid-request. False if the note is not to be sent, or is no longer as [note] shows it: what was edited or
+     * resolved after a run began is not sent by that run.
      */
-    @Synchronized fun beginSend(id: String, to: PairingRef): Note? {
-        val note = idle(id)?.takeIf { it.stateUnder(to) != NoteState.TO_CHECK } ?: return null
-        replace(id, note.copy(state = NoteState.SENT_NO_REPLY, requested = true, sentAt = now(), sentTo = to, message = null))
-        sending += id
-        return note
+    @Synchronized fun beginSend(note: Note, to: PairingRef): Boolean {
+        if (idle(note.id) != note || note.stateUnder(to) == NoteState.TO_CHECK) return false
+        replace(note.id, note.copy(state = NoteState.SENT_NO_REPLY, requested = true, sentAt = now(), sentTo = to, message = null))
+        sending += note.id
+        return true
     }
 
     /** The computer has the note. */

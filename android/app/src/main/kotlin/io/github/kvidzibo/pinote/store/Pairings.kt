@@ -42,8 +42,8 @@ class Pairings(dir: File, private val vault: KeyVault, private val cache: ListCa
     }
 
     /**
-     * Replaces the pairing. The file is removed first, so an interruption leaves the phone not paired rather than
-     * with one computer's address and another's key.
+     * Replaces the pairing. The file is removed first and durably, so an interruption leaves the phone not paired
+     * rather than with one computer's address and another's key.
      */
     @Synchronized fun pair(code: PairingCode): Pairing {
         unpair()
@@ -52,7 +52,7 @@ class Pairings(dir: File, private val vault: KeyVault, private val cache: ListCa
     }
 
     @Synchronized fun unpair() {
-        file.delete()
+        file.remove()
         vault.delete()
         cache.clear()
     }

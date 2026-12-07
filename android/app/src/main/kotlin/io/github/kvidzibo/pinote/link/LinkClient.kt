@@ -11,6 +11,8 @@ import java.net.Socket
 import java.net.URI
 import java.security.GeneralSecurityException
 import java.security.ProviderException
+import java.util.Timer
+import kotlin.concurrent.schedule
 import javax.crypto.SecretKey
 
 sealed interface Outcome {
@@ -62,6 +64,8 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
                     if (error is ConnectException && refuses(host, port)) refused++
                     continue
                 }
+                // The reply time is a limit on the whole exchange, not on each read: at its end the connection is cut.
+                val limit = Timer(true).apply { schedule(replyMs.toLong()) { connection.disconnect() } }
                 return try {
                     connection.outputStream.use { it.write(frame) }
                     val reply = if (connection.responseCode == 200) connection.inputStream.use(::read) else null
@@ -70,6 +74,8 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
                     Outcome.NoUsableAnswer
                 } catch (_: OutOfMemoryError) {
                     Outcome.TooLarge
+                } finally {
+                    limit.cancel()
                 }
             } finally {
                 connection.disconnect()

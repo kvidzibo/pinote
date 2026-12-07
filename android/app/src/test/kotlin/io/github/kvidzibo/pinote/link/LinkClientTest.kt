@@ -75,6 +75,14 @@ class LinkClientTest {
     @Test fun givesUpWhenNoReplyComesInTime() {
         computer.transport = { _, _ -> Thread.sleep(2000) }
         assertEquals(Outcome.NoUsableAnswer, send(replyMs = 300))
+        // Nor when it keeps arriving, slowly: the time is for the whole reply.
+        computer.transport = { socket, reply ->
+            val bytes = "HTTP/1.1 200 OK\r\nContent-Length: ${reply.size}\r\n\r\n".toByteArray() + reply
+            for (byte in bytes) { socket.getOutputStream().apply { write(byte.toInt()); flush() }; Thread.sleep(20) }
+        }
+        val started = System.nanoTime()
+        assertEquals(Outcome.NoUsableAnswer, send(replyMs = 400))
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 1500)
     }
 
     @Test fun writesARequestOnce() {

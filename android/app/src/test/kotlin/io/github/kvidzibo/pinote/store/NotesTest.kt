@@ -16,6 +16,9 @@ class NotesTest {
     private val desk = PairingRef("desk", 1)
     private val rescanned = PairingRef("desk", 2)
 
+    /** Begins a request for the note as it is now and returns it, or nothing if it is not to be sent. */
+    private fun Notes.beginSend(id: String, to: PairingRef): Note? = all().first { it.id == id }.takeIf { beginSend(it, to) }
+
     /** As after the app was closed or killed: only what is on disk. */
     private fun open() = Notes(folder.root, { clock++ }, { "id-${++ids}" })
 
@@ -78,6 +81,11 @@ class NotesTest {
         assertTrue(notes.edit("id-1", "b", null, desk))
         assertEquals(listOf(Note("id-2", "b", null, 100, NoteState.TO_SEND)), open().all())
         assertFalse(notes.edit("id-1", "c", null, desk))
+        // A run that began before an edit does not send the note it no longer knows.
+        val seen = notes.all().single()
+        assertTrue(notes.edit("id-2", "c", null, desk))
+        assertFalse(notes.beginSend(seen, desk))
+        assertEquals(listOf(Note("id-2", "c", null, 100, NoteState.TO_SEND)), open().all())
     }
 
     @Test fun uncertainAndSentNotes() {
