@@ -34,7 +34,39 @@ class MarkdownTest {
         check("# T\n## Part\n- |", "# T\n## Part|", ::newline)
     }
 
-    @Test fun enterInFencedCodeIsOnlyANewline() = check("# T\n```\nkeys:\n|\n```", "# T\n```\nkeys:|\n```", ::newline)
+    @Test fun enterInFencedCodeIsOnlyANewline() {
+        check("# T\n```\nkeys:\n|\n```", "# T\n```\nkeys:|\n```", ::newline)
+        // A shorter fence, or one of the other character, is text of the block.
+        check("# T\n````\n```\n~~~~\nkeys:\n|\n````", "# T\n````\n```\n~~~~\nkeys:|\n````", ::newline)
+        check("# T\n```\nx\n```\nkeys:\n- |", "# T\n```\nx\n```\nkeys:|", ::newline)
+    }
+
+    @Test fun hashTypedMakesAHeadingAndAddsLevels() {
+        fun hash(expected: String?, from: String) = assertEquals(expected, typed(edit(from), '#')?.let(::marked))
+        hash("# T\n## |", "# T\n- |")
+        hash("# T\n### A\n### |b", "# T\n### A\n|- b")
+        hash(null, "# T\n- b|")
+        hash("# T\n## |text", "# T\n|text")
+        hash("# T\n###| A", "# T\n##| A")
+        hash("# T\n###### |A", "# T\n###### |A")
+        hash(null, "# T\n## A|b")
+        hash(null, "|T")
+        hash(null, "# T\n```\n|\n```")
+        assertEquals("# T\n- |", marked(typed(edit("# T\n## |"), '-')!!))
+        assertEquals(null, typed(edit("# T\n## A|"), '-'))
+        assertEquals(null, typed(edit("# T\n- |"), 'x'))
+    }
+
+    @Test fun backspaceStepsABulletOutAndAHeadingDown() {
+        fun back(expected: String?, from: String) = assertEquals(expected, backspace(edit(from))?.let(::marked))
+        back("# T\n- |a", "# T\n  - |a")
+        back("# T\n|a", "# T\n- |a")
+        back(null, "# T\n- a|")
+        back("# T\n## |A", "# T\n### |A")
+        back("# T\n|A", "# T\n## |A")
+        back(null, "# |T")
+        back(null, "# T\n## A|")
+    }
 
     @Test fun enterReplacesTheSelection() = check("# T\n- a\n- |c", "# T\n- a|b|c", ::newline)
 
@@ -56,6 +88,9 @@ class MarkdownTest {
 
     @Test fun headingTakesTheLevelAboveAndTurnsBackIntoText() {
         check("# T\n## |part", "# T\n- |part", ::heading)
+        // The caret follows a marker put where it stands.
+        check("# T\n## |", "# T\n|", ::heading)
+        check("# T\n- |", "# T\n|", ::bullet)
         check("# T\n### A\n- b\n### part|", "# T\n### A\n- b\npart|", ::heading)
         check("# T\npart|", "# T\n## part|", ::heading)
         check("# Title|", "Title|", ::heading)
@@ -86,7 +121,10 @@ class MarkdownTest {
         assertTrue(isEmptyTask("# "))
         assertTrue(isEmptyTask("#\n\n"))
         assertFalse(isEmptyTask("# a"))
-        assertFalse(isEmptyTask("- "))
+        // What Enter and the format bar leave without anything typed.
+        assertTrue(isEmptyTask("# \n- "))
+        assertTrue(isEmptyTask("# ****"))
+        assertFalse(isEmptyTask("- a"))
     }
 
     @Test fun stylesKeepEveryMarkerInTheText() {
@@ -104,5 +142,6 @@ class MarkdownTest {
             styles("[a](b)"),
         )
         assertEquals(listOf(Span(0, 3, Style.CODE), Span(4, 9, Style.CODE), Span(10, 13, Style.CODE)), styles("```\n**x**\n```"))
+        assertEquals(listOf(Span(0, 4, Style.CODE), Span(5, 8, Style.CODE), Span(9, 12, Style.CODE), Span(13, 17, Style.CODE)), styles("````\n```\n`a`\n````"))
     }
 }

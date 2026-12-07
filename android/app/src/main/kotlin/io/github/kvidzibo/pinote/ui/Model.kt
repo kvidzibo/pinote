@@ -9,11 +9,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.kvidzibo.pinote.editor.Edit
+import io.github.kvidzibo.pinote.editor.backspace
 import io.github.kvidzibo.pinote.editor.isEmptyTask
 import io.github.kvidzibo.pinote.editor.newline
+import io.github.kvidzibo.pinote.editor.typed
+import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.Task
+import io.github.kvidzibo.pinote.store.TaskFile
 import io.github.kvidzibo.pinote.store.TaskState
-import io.github.kvidzibo.pinote.store.Tasks
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -25,42 +28,57 @@ private const val START = "# "
 private fun blank() = TextFieldValue(START, TextRange(START.length))
 
 /**
- * What the screens show and do. The state is read and changed on the main thread only; the file is written on one
- * other thread, in the order asked.
+ * What the screens show and do. The state is read and changed on the main thread only, and holds every change at
+ * once; the file is written on one other thread, as a whole and in the order asked, so that it catches up with the
+ * state.
  */
 class Model(dir: File, private val pauseMs: Long = 650) {
     private val main = Handler(Looper.getMainLooper())
     private val files = Executors.newSingleThreadExecutor()
-    private val tasks: Tasks? = try { Tasks(dir) } catch (_: IOException) { null }
+    private val file = TaskFile(dir)
+    private var saved = try { file.read() } catch (_: IOException) { null }
     private val saveLater = Runnable { save() }
+    private var saveWaits = false
+    private var unsaved = false
     private val undone = ArrayDeque<TextFieldValue>()
     private var typedAt = 0L
-    private var unsaved = false
-    /** The tag a new task starts with: the one chosen last. */
-    private var lastTag = tasks?.lastTag()
-    /** The task in the editor. It is in [all] from its first text on. */
-    var id = UUID.randomUUID().toString(); private set
 
     /** The saved tasks cannot be read: nothing is shown or written, so that they are not replaced. */
-    val unreadable get() = tasks == null
+    val unreadable = saved == null
     var screen by mutableStateOf(Screen.EDITOR)
-    var all by mutableStateOf(tasks?.all() ?: emptyList()); private set
+    var all by mutableStateOf(saved?.tasks ?: emptyList()); private set
+    /** The task in the editor. It is in [all] while it has text. */
+    var id by mutableStateOf(UUID.randomUUID().toString()); private set
     var editor by mutableStateOf(blank()); private set
-    var tag by mutableStateOf(lastTag); private set
+    var tag by mutableStateOf(saved?.lastTag); private set
     var canUndo by mutableStateOf(false); private set
-    /** The last save failed: shown until one succeeds. */
+    /** The file does not hold the state: shown until a write succeeds. */
     var saveFailed by mutableStateOf(false); private set
 
     /** The tags in use, for the lists that offer them. */
     val tags get() = (all.mapNotNull { it.tag } + listOfNotNull(tag)).distinct().sortedBy { it.lowercase() }
 
-    /** What the text field reports: typing, a moved caret, or Enter, which follows the desktop editor's rules. */
+    /** What the text field reports: a moved caret, or typing, where Enter, `#`, `-` and Backspace follow the desktop editor's rules. */
     fun type(next: TextFieldValue) {
         val before = editor
-        val at = next.selection.start
-        val entered = next.selection.collapsed && at > 0 && next.text[at - 1] == '\n' && next.text.count { it == '\n' } == before.text.count { it == '\n' } + 1
-        editor = if (entered) newline(Edit(next.text.removeRange(at - 1, at), at - 1)).let { TextFieldValue(it.text, TextRange(it.start)) } else next
-        if (editor.text != before.text) changed(before, entered)
+        val (old, new) = Pair(before.text, next.text)
+        if (old == new) { editor = next; return }
+        val head = old.commonPrefixWith(new).length
+        val tail = minOf(old.commonSuffixWith(new).length, minOf(old.length, new.length) - head)
+        val (removed, inserted) = Pair(old.substring(head, old.length - tail), new.substring(head, new.length - tail))
+        val was = Edit(old, before.selection.min, before.selection.max)
+        val caret = next.selection.start
+        val ruled = when {
+            !next.selection.collapsed || caret != new.length - tail -> null
+            // Enter alone, or with the word before it corrected. Pasted lines stay as they are.
+            inserted.endsWith('\n') && inserted.count { it == '\n' } == 1 && (inserted.length == 1 || removed.isNotEmpty()) -> newline(Edit(new.removeRange(caret - 1, caret), caret - 1))
+            was.start != was.end -> null
+            removed.isEmpty() && inserted.length == 1 && head == was.start -> typed(was, inserted[0])
+            inserted.isEmpty() && removed.length == 1 && head + 1 == was.start -> backspace(was)
+            else -> null
+        }
+        editor = ruled?.let { TextFieldValue(it.text, TextRange(it.start, it.end)) } ?: next
+        if (editor.text != old) changed(before, ruled != null)
     }
 
     /** A button of the format bar. */
@@ -74,22 +92,20 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     fun undo() {
         editor = undone.removeLastOrNull() ?: return
         canUndo = undone.isNotEmpty()
+        typedAt = 0
         saveSoon()
     }
 
     /** Chooses the tag of the task in the editor and of the tasks started after it. */
     fun useTag(next: String?) {
-        val chosen = next?.trim()?.ifEmpty { null }
-        tag = chosen
-        lastTag = chosen
+        tag = next?.trim()?.ifEmpty { null }
         unsaved = true
-        save()
-        write { rememberTag(chosen) }
+        save(tag)
     }
 
-    /** Saves what is in the editor and clears it for a new task. */
+    /** Saves what is in the editor and clears it for a new task with the same tag. */
     fun next() {
-        save()
+        save(tag)
         start(UUID.randomUUID().toString(), blank())
         screen = Screen.EDITOR
     }
@@ -103,65 +119,69 @@ class Model(dir: File, private val pauseMs: Long = 650) {
 
     /** A task completed or deleted while in the editor leaves it empty for a new one. */
     fun setState(task: String, state: TaskState) {
-        val leaves = task == id && state == TaskState.DONE
-        if (leaves) save()
-        write { setState(task, state) }
-        if (leaves) clear()
+        save()
+        commit(saved?.setState(task, state, System.currentTimeMillis()))
+        if (task == id && state == TaskState.DONE) start(UUID.randomUUID().toString(), blank())
     }
 
     fun delete(task: String) {
-        if (task == id) clear()
-        write { delete(task) }
+        if (task == id) { unsaved = false; start(UUID.randomUUID().toString(), blank()) } else save()
+        commit(saved?.delete(task))
     }
 
-    /** Saves now what a pause in typing would save: the app is left, or another task takes the editor. */
-    fun save() {
+    /** Saves now what the editor holds: the app is left, or another task takes the editor. With [lastTag], also the tag new tasks start with. */
+    fun save(lastTag: String? = saved?.lastTag) {
         main.removeCallbacks(saveLater)
-        if (!unsaved && !saveFailed) return
+        saveWaits = false
+        val text = editor.text
+        val next = if (!unsaved) saved else if (isEmptyTask(text)) saved?.delete(id) else saved?.put(id, text, tag, System.currentTimeMillis())
         unsaved = false
-        val (task, text, chosen) = Triple(id, editor.text, tag)
-        write { if (isEmptyTask(text)) delete(task) else put(task, text, chosen) }
+        commit(next?.copy(lastTag = lastTag))
     }
 
-    private fun clear() {
-        main.removeCallbacks(saveLater)
-        unsaved = false
-        start(UUID.randomUUID().toString(), blank())
-    }
+    /** Writes the file again after a write that failed. */
+    fun retry() = write()
 
     private fun start(task: String, text: TextFieldValue) {
         id = task
         editor = text
-        tag = lastTag
+        tag = saved?.lastTag
         undone.clear()
         canUndo = false
     }
 
     private fun changed(before: TextFieldValue, whole: Boolean) {
         val at = SystemClock.uptimeMillis()
-        // Typing without a pause is undone as one step.
+        // Typing without a pause is undone as one step; a rule or a button is a step of its own.
         if (whole || undone.isEmpty() || at - typedAt > pauseMs) {
             undone.addLast(before)
             if (undone.size > 200) undone.removeFirst()
         }
-        typedAt = at
+        typedAt = if (whole) 0 else at
         canUndo = true
         saveSoon()
     }
 
+    /** The text is saved within the pause of the change, also while the typing goes on. */
     private fun saveSoon() {
         unsaved = true
-        main.removeCallbacks(saveLater)
+        if (saveWaits) return
+        saveWaits = true
         main.postDelayed(saveLater, pauseMs)
     }
 
-    /** Changes the saved tasks and shows the result. */
-    private fun write(change: Tasks.() -> Unit) {
-        val tasks = tasks ?: return
+    private fun commit(next: Saved?) {
+        if (next == null || next == saved) return
+        saved = next
+        all = next.tasks
+        write()
+    }
+
+    private fun write() {
+        val whole = saved ?: return
         files.execute {
-            val failed = try { tasks.change(); false } catch (_: IOException) { true }
-            val saved = tasks.all()
-            main.post { all = saved; saveFailed = failed }
+            val failed = try { file.write(whole); false } catch (_: IOException) { true }
+            main.post { saveFailed = failed }
         }
     }
 }

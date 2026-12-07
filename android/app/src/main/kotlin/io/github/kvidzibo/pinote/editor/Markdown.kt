@@ -11,30 +11,43 @@ private val STRUCTURED = Regex("^\\s*(?:#{1,6}(?:\\s|$)|[>*+-](?:\\s|$)|\\d+[.)]
 private fun lineStart(text: String, at: Int) = text.lastIndexOf('\n', at - 1) + 1
 private fun lineEnd(text: String, at: Int) = text.indexOf('\n', at).let { if (it < 0) text.length else it }
 
+/** Follows fenced code down the lines of a text. A block ends at a fence of the opening character, at least as long, with nothing after it. */
+private class Fences {
+    private var opening: String? = null
+
+    /** Whether [line], the next one, is code: inside a block, or one of its fences. */
+    fun code(line: String): Boolean {
+        val fence = FENCE.find(line)?.groupValues?.get(1)
+        val opened = opening
+        if (opened == null) opening = fence
+        else if (fence != null && fence[0] == opened[0] && fence.length >= opened.length && line.trim() == fence) opening = null
+        return opened != null || fence != null
+    }
+}
+
 /** Whether the line holding [at] is inside a fenced code block, its fence lines included. */
 private fun inFencedCode(text: String, at: Int): Boolean {
-    var open = false
+    val fences = Fences()
     var from = 0
     while (true) {
         val to = lineEnd(text, from)
-        val fence = FENCE.containsMatchIn(text.substring(from, to))
-        if (at <= to) return open || fence
-        if (fence) open = !open
+        val code = fences.code(text.substring(from, to))
+        if (at <= to) return code
         from = to + 1
     }
 }
 
-/** Replaces [from]..[to] with [insert]; the selection keeps its place in the text around the change. */
+/** Replaces [from]..[to] with [insert]; the selection keeps its place in the text around the change, and one at or in the change follows it. */
 private fun Edit.replace(from: Int, to: Int, insert: String): Edit {
-    fun moved(at: Int) = if (at <= from) at else if (at >= to) at + insert.length - (to - from) else from + insert.length
+    fun moved(at: Int) = if (at < from) at else if (at > to) at + insert.length - (to - from) else from + insert.length
     return Edit(text.replaceRange(from, to, insert), moved(start), moved(end))
 }
 
 /** The first line without its heading marker: what a list shows for the task. */
 fun title(text: String): String = text.substringBefore('\n').replace(Regex("^ {0,3}#{1,6}[ \t]+"), "").trim()
 
-/** Nothing but heading markers and blanks: not a task yet. */
-fun isEmptyTask(text: String): Boolean = text.all { it == '#' || it.isWhitespace() }
+/** Nothing but markers and blanks, as the format bar and Enter leave them: not a task yet. */
+fun isEmptyTask(text: String): Boolean = text.all { it in "#-*`[]()" || it.isWhitespace() }
 
 /**
  * Enter, by the rules of the desktop editor. A single plain line becomes `# Title` with a bullet below; a heading or
@@ -69,6 +82,60 @@ fun newline(edit: Edit): Edit {
     return Edit(mark + text.replaceRange(cut, if (colon) lastEnd else end, insert), mark.length + cut + insert.length)
 }
 
+/**
+ * A character typed at the caret, where the desktop editor does more than insert it; otherwise nothing. `#` at the
+ * start of a line below the title, before its bullet or anywhere in an empty bullet makes the line a heading, at the
+ * level of the heading above or `##`; in a heading's marker it adds a level. `-` in a heading without text makes it a
+ * bullet.
+ */
+fun typed(edit: Edit, char: Char): Edit? {
+    val (text, start, end) = edit
+    val from = lineStart(text, start)
+    val line = text.substring(from, lineEnd(text, start))
+    if (start != end || from == 0 || inFencedCode(text, from)) return null
+    val at = start - from
+    val heading = HEADING.find(line)
+    if (char == '-') return if (heading != null && heading.value.length == line.length) Edit(text.replaceRange(from, from + line.length, "- "), from + 2) else null
+    if (char != '#') return null
+    if (heading != null) {
+        val indent = heading.groupValues[1].length
+        if (at > heading.value.length || (at > 0 && at < indent)) return null
+        return if (heading.groupValues[2].length == 6) edit else Edit(text.replaceRange(from + indent, from + indent, "#"), start + 1)
+    }
+    val bullet = Regex("^([ \t]*)(?:-(?:[ \t]+|$))?").find(line)!!
+    val (indent, marker) = Pair(bullet.groupValues[1].length, bullet.value.length)
+    // An empty bullet converts wherever the caret is; a bullet with text only before its marker.
+    val limit = if (marker == indent) 0 else if (marker == line.length) line.length else indent
+    if (at > limit || line.getOrNull(indent) == '#') return null
+    val mark = "#".repeat(levelAbove(text, from)) + " "
+    return Edit(text.replaceRange(from, from + marker, mark), from + mark.length)
+}
+
+/** Backspace where the desktop editor does more than delete: at the start of a bullet's text it steps the bullet out, after a heading's marker it removes a level, then the marker. */
+fun backspace(edit: Edit): Edit? {
+    val (text, start, end) = edit
+    val from = lineStart(text, start)
+    val line = text.substring(from, lineEnd(text, start))
+    if (start != end) return null
+    if (BULLET.find(line)?.value?.length == start - from) return outdent(edit)
+    val heading = HEADING.find(line) ?: return null
+    val level = heading.groupValues[2].length
+    if (from == 0 || level < 2 || start - from != heading.value.length || inFencedCode(text, from)) return null
+    val marker = from + heading.groupValues[1].length
+    return if (level > 2) Edit(text.removeRange(marker, marker + 1), start - 1) else Edit(text.removeRange(marker, start), marker)
+}
+
+/** The level of the nearest heading above the line at [from] that is below the title's, or two. */
+private fun levelAbove(text: String, from: Int): Int {
+    var above = from
+    while (above > 0) {
+        above = lineStart(text, above - 1)
+        val found = HEADING.find(text.substring(above, lineEnd(text, above)))?.groupValues?.get(2)?.length ?: 0
+        if (found > 1 && !inFencedCode(text, above)) return found
+    }
+    return 2
+}
+
 /** Tab: a bullet goes one level deeper, a heading below the title gains a level. */
 fun indent(edit: Edit): Edit {
     val from = lineStart(edit.text, edit.start)
@@ -100,14 +167,7 @@ fun heading(edit: Edit): Edit {
     val line = text.substring(from, lineEnd(text, edit.start))
     if (from > 0 && inFencedCode(text, from)) return edit
     HEADING.find(line)?.let { return edit.replace(from, from + it.value.length, "") }
-    var level = if (from == 0) 1 else 2
-    var above = from
-    while (above > 0 && from > 0) {
-        above = lineStart(text, above - 1)
-        val found = HEADING.find(text.substring(above, lineEnd(text, above)))?.groupValues?.get(2)?.length ?: 0
-        if (found > 1 && !inFencedCode(text, above)) { level = found; break }
-    }
-    return edit.replace(from, from + (BULLET.find(line)?.value?.length ?: 0), "#".repeat(level) + " ")
+    return edit.replace(from, from + (BULLET.find(line)?.value?.length ?: 0), "#".repeat(if (from == 0) 1 else levelAbove(text, from)) + " ")
 }
 
 /** Makes the line a bullet, keeping its indent; a bullet becomes plain text. */
@@ -145,15 +205,13 @@ private val LIST_ITEM = Regex("^([ \t]*)[-*+](?:[ \t]+|$)")
 /** How the source is styled as typed: the markers stay in the text. */
 fun styles(text: String): List<Span> {
     val spans = ArrayList<Span>()
-    var open = false
+    val fences = Fences()
     var from = 0
     while (from <= text.length) {
         val to = lineEnd(text, from)
         val line = text.substring(from, to)
-        val fence = FENCE.containsMatchIn(line)
-        if (open || fence) {
+        if (fences.code(line)) {
             if (to > from) spans += Span(from, to, Style.CODE)
-            if (fence) open = !open
         } else {
             var content = 0
             HEADING.find(line)?.let {

@@ -189,14 +189,16 @@ fun App(model: Model) {
     }
 }
 
-/** An action as an icon or a letter, named for screen readers and by a tooltip on a long press. */
+/** Names a control by a tooltip on a long press. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Action(name: String, enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) {
-    TooltipBox(TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above), { PlainTooltip { Text(name) } }, rememberTooltipState()) {
-        IconButton(onClick, Modifier.semantics { contentDescription = name }, enabled = enabled, content = content)
-    }
-}
+private fun Named(name: String, content: @Composable () -> Unit) =
+    TooltipBox(TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above), { PlainTooltip { Text(name) } }, rememberTooltipState(), content = content)
+
+/** An action as an icon or a letter, named for screen readers and by its tooltip. */
+@Composable
+private fun Action(name: String, enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) =
+    Named(name) { IconButton(onClick, Modifier.semantics { contentDescription = name }, enabled = enabled, content = content) }
 
 @Composable
 private fun IconAction(@DrawableRes icon: Int, name: String, enabled: Boolean = true, onClick: () -> Unit) =
@@ -216,14 +218,14 @@ private fun Bar(content: @Composable RowScope.() -> Unit) {
 @Composable
 private fun Chooser(name: String, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val shape = RoundedCornerShape(6.dp)
-    Row(
+    Named(name) { Row(
         Modifier.clip(shape).background(Button).border(1.dp, Edge, shape).clickable(onClickLabel = name, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = name }.height(40.dp).padding(start = 8.dp, end = 2.dp),
         Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
     ) {
         content()
         Icon(painterResource(R.drawable.ic_down), null, tint = Muted)
-    }
+    } }
 }
 
 /** Shown only while the last save has failed. */
@@ -232,7 +234,7 @@ private fun NotSaved(model: Model) {
     if (model.saveFailed) Row(Modifier.fillMaxWidth().background(DangerGround).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_warning), null, Modifier.size(18.dp), Danger)
         Text("Not saved", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
-        TextButton(model::save) { Text("Retry", color = Danger, fontWeight = FontWeight.Bold) }
+        TextButton(model::retry) { Text("Retry", color = Danger, fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -254,8 +256,8 @@ private fun ColumnScope.EditorScreen(model: Model) {
     var over by rememberSaveable { mutableStateOf<Over?>(null) }
     val text = model.editor.text
     val written = !isEmptyTask(text)
-    // The editor has the keyboard from the start, and again after a menu or a dialog has closed.
-    LaunchedEffect(over) {
+    // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
+    LaunchedEffect(over, model.id) {
         if (over == null) {
             focus.requestFocus()
             keyboard?.show()
@@ -393,8 +395,8 @@ private fun TasksScreen(model: Model) {
                 item("end") { Spacer(Modifier.height(96.dp)) }
             }
         }
-        FloatingActionButton(model::next, Modifier.align(Alignment.BottomEnd).padding(20.dp), CircleShape, Accent, OnAccent) {
-            Icon(painterResource(R.drawable.ic_add), "New task")
+        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+            Named("New task") { FloatingActionButton(model::next, shape = CircleShape, containerColor = Accent, contentColor = OnAccent) { Icon(painterResource(R.drawable.ic_add), "New task") } }
         }
     }
     deleting?.let { id -> ConfirmDelete({ model.delete(id) }) { deleting = null } }

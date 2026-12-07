@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,8 +37,8 @@ class ScreensTest : AppTest() {
         written("# Fix the extractor\n- order parts:\n  - 100 mm duct")
         screen.onNodeWithContentDescription("Next task").assertIsEnabled()
         shot("editor-writing")
-        // Saved by the pause alone: a new process finds it.
-        Thread.sleep(1500)
+        // Saved by typing alone, before anything closes.
+        screen.waitUntil("the task is in the file", 5_000) { File(dir, "tasks.json").let { it.exists() && "100 mm duct" in it.readText() } }
         launch()
         written("# ")
         tap("Tasks")
@@ -66,11 +67,22 @@ class ScreensTest : AppTest() {
         await("Second")
         screen.onNodeWithText("2").assertExists()
         shot("tasks")
-        // Editing a task changes that task, and a new one still starts with the tag chosen last.
+        // Editing a task changes that task.
         tap("First")
         type(" thing")
         tap("Tasks")
         await("First thing")
+        // Plus keeps the tag of the task it leaves, and so does the next launch.
+        tap("First thing")
+        tap("Tag")
+        tap("New tag…")
+        screen.onNode(hasSetTextAction() and !hasContentDescription("Task")).performTextInput("Work")
+        tap("Use")
+        tap("Tasks")
+        tap("Second")
+        screen.onNode(hasContentDescription("Tag") and hasText("Home")).assertExists()
+        tap("Next task")
+        screen.onNode(hasContentDescription("Tag") and hasText("Home")).assertExists()
         launch()
         screen.onNode(hasContentDescription("Tag") and hasText("Home")).assertExists()
     }

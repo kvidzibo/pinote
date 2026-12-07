@@ -1,5 +1,6 @@
 package io.github.kvidzibo.pinote
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -18,6 +19,12 @@ class MainActivity : ComponentActivity() {
         // Every launch starts a new task; a rotation keeps the one being written.
         if (savedInstanceState == null) model.next()
         setContent { App(model) }
+    }
+
+    /** The launcher brings the app back: that is a launch too. Returning from another app is not, and keeps the task. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        model.next()
     }
 
     /** Leaving the screen saves at once what a pause in typing would save. */

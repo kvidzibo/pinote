@@ -1,6 +1,5 @@
 import type { FieldOption, FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { ExportNote } from './export.ts';
-import type { PhoneStatus } from './phone-link.ts';
 export type { FieldOption, FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
@@ -43,7 +42,6 @@ export type BackendStats = { database: { path: string; bytes: number; modified: 
 /** Settings → Data: the backend's counts, plus the shared settings file and the home directory to abbreviate paths with. */
 export type DataStats = BackendStats & { settings: { path: string; bytes: number | null }; home: string };
 /** `uncertain`: the add was dispatched without a confirmed outcome, so the task may exist. */
-export type PhoneAdded = { id: number } | { error: string; uncertain: boolean };
 export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
@@ -147,7 +145,7 @@ export function normalizeToolbar(value?: ToolbarSettings): ToolbarSettings {
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
-export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields', 'watchers', 'kitty', 'window', 'phone', 'data'] as const;
+export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields', 'watchers', 'kitty', 'window', 'data'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;
@@ -265,9 +263,6 @@ export type PinoteApi = BackendApi & {
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
   kittySettings(): Promise<KittySettings>; saveKittySettings(oneTaskPerTab: boolean, onTaskComplete: TaskCompletionAction, raw: string | null): Promise<string>;
   windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView): Promise<void>;
-  phoneLink(): Promise<PhoneStatus>;
-  /** Turns the phone link on or off; `renew` replaces the pairing code. Resolves to the resulting status. */
-  setPhoneLink(enabled: boolean, renew: boolean): Promise<PhoneStatus>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
   chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;
   /** Replaces the custom actions. A new or changed command is confirmed in a native dialog first; false when declined. */
@@ -286,10 +281,6 @@ export type PinoteApi = BackendApi & {
   /** Opens a stored image; true means this window should show it itself. */
   viewImage(hash: string): Promise<boolean>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
-  /** A note from the paired phone to add as a task: claimed with `phoneClaim` just before it is submitted, which is false
-   * once main no longer waits for it, and answered once with `phoneAdded` under the same token. */
-  onPhoneAdd(callback: (token: number, text: string, tag: string | null) => void): void;
-  phoneAdded(token: number, added: PhoneAdded): Promise<void>; phoneClaim(token: number): Promise<boolean>;
   onCloseRequested(callback: () => void): void; finishClose(): Promise<void>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi; pinotePreview: PreviewApi } }

@@ -4,8 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { commandFields, commandLines, CUSTOM_ACTION_ICONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { BuiltinTaskActionId, CustomAction, Mutation, PhoneAdded, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
-import type { PhoneStatus } from './phone-link';
+import type { BuiltinTaskActionId, CustomAction, Mutation, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import type { FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -91,7 +90,7 @@ const icons = {
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
   close: 'window-close', kitty: 'utilities-terminal', schedule: 'preferences-system-notifications',
-  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
+  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -214,31 +213,28 @@ async function pruneImages(): Promise<void> {
   } catch (e) { report(`Unused images were not deleted: ${message(e)}`); }
   finally { pruning = false; if (pruneQueued) void pruneImages(); }
 }
-// `gate.submit`, asked last before a write is dispatched, can still withhold it: nothing awaits between its yes and the
-// dispatch. `gate.unknown` is set when this write, not another, ended with an unknown outcome.
-function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, gate?: { submit(): Promise<boolean>; unknown?: boolean }): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, gate);
+function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false): Promise<Operations[K]['result'] | null> {
+  return submit(name !== 'snapshot' && name !== 'completions', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit);
 }
-async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, gate?: { submit(): Promise<boolean>; unknown?: boolean }): Promise<T | null> {
+async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
   // Flush the submitted text before dispatch; debounce alone cannot protect fast failures.
   if (write) {
     try { await persist(); } catch { report('Drafts could not be saved; the operation was not submitted. Keep this window open or copy your text.'); return null; }
     // Closing drains accepted callbacks, but recovery must stop writes not yet dispatched.
     if (readonly) return null;
-    if (gate && !await gate.submit()) return null;
   }
   try {
     const result = await track(send());
     if (!result.ok) {
       report(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
-      if (result.error.code === 'unknown') { if (gate) gate.unknown = true; recoveryWarning(result.error.message, true); }
+      if (result.error.code === 'unknown') recoveryWarning(result.error.message, true);
       return null;
     }
     if (result.warning) recoveryWarning(result.warning, true);
     return result.result;
   } catch (e) {
-    if (write) { if (gate) gate.unknown = true; recoveryWarning(`Outcome unknown; inspect tasks before retrying. ${message(e)}`, true); }
+    if (write) recoveryWarning(`Outcome unknown; inspect tasks before retrying. ${message(e)}`, true);
     else report(`Refresh failed: ${message(e)}`);
     return null;
   }
@@ -499,7 +495,7 @@ type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?: boolean) => void][] = [
   ['tags', 'Tags', manageTags], ['templates', 'Templates', manageTemplates], ['actions', 'Actions', configureTaskActions], ['editor', 'Editor', configureComposer], ['fields', 'Fields', configureFields],
-  ['watchers', 'Watchers', configureWatchers], ['kitty', 'Kitty', configureKitty], ['window', 'Window', configureWindow], ['phone', 'Phone', configurePhone], ['data', 'Data', configureData],
+  ['watchers', 'Watchers', configureWatchers], ['kitty', 'Kitty', configureKitty], ['window', 'Window', configureWindow], ['data', 'Data', configureData],
 ];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
@@ -879,57 +875,6 @@ function configureWindow(modal: Pane): void {
   }, true);
   for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
   controls(modal.panel).append(save); modal.saveWith(save); void load();
-}
-// The link is switched and its pairing code replaced at once, so the tab is never dirty.
-function configurePhone(modal: Pane): void {
-  const toggle = el('input'); toggle.type = 'checkbox';
-  const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', 'Allow a paired phone to connect'));
-  const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
-  const address = el('span', undefined, 'data-path');
-  const issue = el('p', undefined, 'watcher-problem'); issue.setAttribute('role', 'status'); issue.hidden = true;
-  let status: PhoneStatus | undefined, busy = false;
-  const apply = async (enabled: boolean, renew: boolean) => {
-    if (busy || stopped()) return;
-    busy = true; update();
-    try { status = await api.setPhoneLink(enabled, renew); shown = JSON.stringify([status, readonly]); issue.textContent = status.problem ?? ''; }
-    catch (error) { issue.textContent = ipcMessage(error); }
-    finally { busy = false; update(); }
-  };
-  const renew = button('refresh', 'New pairing code', () => apply(true, true));
-  const row = el('div', undefined, 'phone-address'); row.append(el('span', 'Address', 'data-label'), address, renew);
-  const hint = el('p', 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.', 'tag-hint');
-  const update = () => {
-    renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
-    if (!busy) toggle.checked = !!status?.enabled;
-    issue.hidden = !issue.textContent;
-    row.hidden = hint.hidden = !status?.enabled;
-    address.textContent = status?.listening ? status.hosts.map(host => `${host}:${status!.port}`).join(', ') || `Port ${status.port}` : 'Not listening';
-    code.hidden = !status?.qr;
-    if (status?.qr) {
-      // A light quiet zone of four modules surrounds the code, as scanners expect.
-      const size = status.qr.length + 8, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('shape-rendering', 'crispEdges');
-      path.setAttribute('fill', '#000');
-      path.setAttribute('d', status.qr.flatMap((line, y) => [...line].map((module, x) => module === '1' ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join(''));
-      svg.append(path); code.replaceChildren(svg);
-    } else code.replaceChildren();
-  };
-  toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
-  modal.panel.append(label, el('p', 'While this is on, a phone on the same network that scanned the pairing code can add tasks and read the open task list. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
-  // Reread with every refresh while the tab shows: the addresses in the code change with the network.
-  let loading = false, shown = '';
-  const load = () => {
-    if (loading || busy || modal.panel.hidden) return;
-    loading = true;
-    void api.phoneLink().then(loaded => {
-      const next = JSON.stringify([loaded, readonly]);
-      if (busy || next === shown) return;
-      shown = next; status = loaded; issue.textContent = loaded.problem ?? ''; update();
-    }, error => { if (!status) { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
-  };
-  modal.update = load; update(); load();
-  // Also by itself, until Settings closes: the link switches itself off whether or not the tasks refresh.
-  const poll = setInterval(() => { if (modal.panel.isConnected) load(); else clearInterval(poll); }, 2000);
 }
 const formatBytes = (bytes: number) => {
   const units = ['B', 'kB', 'MB', 'GB']; let value = bytes, unit = 0;
@@ -2996,24 +2941,6 @@ function setClosing(value: boolean): void {
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();
 }
-// A note from the phone is added like a typed task: `call` applies the read-only, recovery and closing rules and shows
-// any failure here. Entering recovery during the add means its outcome is unknown.
-api.onPhoneAdd((token, text, tag) => {
-  void track((async () => {
-    const answer = (error: string) => api.phoneAdded(token, { error: error.slice(0, 500), uncertain: false });
-    if (closing) return answer('Pinote is closing.');
-    const refuse = (error: string) => { report(`A note from the phone was not saved: ${error}`); return answer(error); };
-    // The backend would create an unknown tag: check the saved ones now, not this window's last refresh.
-    const tags = tag === null ? null : await api.snapshot({ view: 'active' });
-    if (tags && !tags.ok) return refuse(tags.error.message);
-    if (tags && !tags.result.tags.some(known => known.name === tag)) return refuse('This tag no longer exists on the computer.');
-    // Claimed as the last step before the add is dispatched: nothing is submitted for a note main has stopped waiting for.
-    const gate: { submit(): Promise<boolean>; unknown?: boolean } = { submit: () => api.phoneClaim(token) };
-    const result = await call('add', { text, tag }, false, gate);
-    await api.phoneAdded(token, result?.id ? { id: result.id } : { error: 'Pinote on the computer could not save this note; its window shows why.', uncertain: !!gate.unknown });
-    if (result) void track(refresh());
-  })()).catch(e => console.error(message(e)));
-});
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

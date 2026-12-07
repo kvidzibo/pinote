@@ -48,7 +48,7 @@ node --test --experimental-strip-types $(ls tests/*.test.ts test-load.ts | grep 
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the workflow checks and `--part=3` editor
 autosave. CI runs `tests/images-e2e.mjs`, `tests/autosave-e2e.mjs` and `tests/custom-actions-e2e.mjs` before part 2 and
-`tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs` before part 3; the flags do not include them. Without
+`tests/watchers-e2e.mjs` and `tests/fields-e2e.mjs` before part 3; the flags do not include them. Without
 `--part`, `tests/e2e.mjs` runs all three parts in one application. Locally,
 `npm run test:e2e` starts those servers itself and runs the three parts and the
 other suites concurrently: `E2E_SCREEN` sets the screen (default `1280x900x24`)
@@ -187,8 +187,12 @@ including its tasks.
 - A save replaces `tasks.json` as a whole and durably: a reader finds the old
   tasks or the new ones, also after a crash. A file that cannot be read is
   never replaced; the app then shows and changes nothing.
-- The state is changed on the main thread only and the file written on one
-  other thread, in the order asked.
+- The state is changed on the main thread only and holds every change at once.
+  The file is written as a whole on one other thread, in the order asked; after
+  a failed write, **Retry** or the next change writes the current state.
+- The editing rules work on plain lines, without a Markdown parser: unlike the
+  desktop editor they do not see a heading inside a quote, and take a `##` line
+  inside an HTML block for one.
 - Styling never changes the text: no character is added or hidden.
 - Nothing is backed up or transferred to another device.
 - Action buttons are icons or letters with a content description and a tooltip;

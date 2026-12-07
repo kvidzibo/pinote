@@ -10,13 +10,15 @@ describes.
 ## Writing a task
 
 The app opens on a new task that already holds `# `, with the keyboard up: type
-the title. Reopening the app starts a new task again; the earlier ones are under
-**Tasks**.
+the title. Opening the app from the launcher starts a new task each time; the
+earlier ones are under **Tasks**. Coming back from another app keeps the task
+being written.
 
 - **Saving** needs nothing from you. The first text after the `#` adds the task;
-  every pause in typing, and leaving the app, updates it. Nothing is shown while
-  that works. **Not saved**, with **Retry**, appears only when a save failed and
-  stays until one succeeds. A task with no text is not kept.
+  what is typed after it is saved within a second, and at once when the app is
+  left. Nothing is shown while that works. **Not saved**, with **Retry**, appears
+  only when a save failed and stays until one succeeds; the tasks stay in the
+  app meanwhile, so keep it open. A task with nothing but markers is not kept.
 - **+** saves what is in the editor and clears it for the next task.
 - The **tag** button chooses, creates or clears the task's tag. A new task
   starts with the tag chosen last, also after the app was closed.
@@ -25,7 +27,10 @@ the title. Reopening the app starts a new task again; the earlier ones are under
 - **Enter** follows the [desktop editor](electron.md#composer-and-editor): after
   the title or a bullet it starts a bullet, after a line ending in `:` it nests
   one level, on an empty nested bullet it steps out one level, and on an empty
-  top-level bullet it ends the list.
+  top-level bullet it ends the list. So do **#**, typed at the start of a line
+  below the title or in an empty bullet to make it a heading, **-** in a heading
+  without text, and **Backspace** at the start of a bullet's text or after a
+  heading's marker, which steps one level out.
 - The bar above the keyboard has what a phone keyboard lacks. **Outdent** and
   **Indent** move a bullet one level, or change the level of a heading below the
   title. **Heading** and **Bullet** turn the line into one, or back into text.
@@ -50,8 +55,7 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
 
 ## Limits
 
-- The tasks are only on the phone. They are not sent to Pinote on the computer,
-  and the app does not use the Electron [phone link](phone-link.md).
+- The tasks are only on the phone: they are not sent to Pinote on the computer.
 - They are not in any backup or device transfer, and uninstalling the app
   deletes them. **Share** and **Copy** take a task's text out.
 - No images, templates, reminders or agent fields.
