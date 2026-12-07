@@ -3,8 +3,8 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { commandFields, commandLines, CUSTOM_ACTION_ICONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, initialState, normalizeTaskActions, TASK_ACTION_STATES } from './protocol';
-import type { BuiltinTaskActionId, CustomAction, Mutation, PhoneAdded, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template } from './protocol';
+import { commandFields, commandLines, CUSTOM_ACTION_ICONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { BuiltinTaskActionId, CustomAction, Mutation, PhoneAdded, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { fillPreview } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -91,7 +91,7 @@ const icons = {
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
   close: 'window-close', kitty: 'utilities-terminal', schedule: 'preferences-system-notifications',
-  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', refresh: 'view-refresh',
+  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -427,7 +427,27 @@ const collapseControl = button('collapse', 'Collapse checklist', async () => {
 });
 const moveControl = button('move', 'Drag to move window', () => undefined); moveControl.className = 'move-handle';
 const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('aria-haspopup', 'menu');
-toolbar.append(tagControl, templateControl, composerFields, filterControl, collapseControl, moveControl, menuControl, button('settings', 'Settings', () => openSettings()));
+// Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
+const toolbarItems: Record<ToolbarItemId, { icon: Icon; label: string; node: HTMLElement }> = {
+  tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
+  fields: { icon: 'list', label: 'Field pickers', node: composerFields }, space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
+  filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
+  move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
+  settings: { icon: 'settings', label: 'Settings', node: button('settings', 'Settings', () => openSettings()) },
+  scheduled: { icon: 'schedule', label: 'Scheduled reminders', node: button('schedule', 'Scheduled reminders', () => auxiliary('scheduled')) },
+  archive: { icon: 'remove', label: 'Archive', node: button('remove', 'Archive', () => auxiliary('archive')) },
+  drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
+};
+/** The shown items of `settings` in order: the toolbar's own, or copies for a preview. */
+function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
+  return settings.order.filter(id => !settings.hidden.includes(id)).map(id => {
+    const node = copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
+    // A copy must not drag the window.
+    if (copy) node.classList.remove('move-handle');
+    node.classList.toggle('compact', settings.compact.includes(id)); return node;
+  });
+}
+function placeToolbar(): void { toolbar.replaceChildren(...toolbarNodes(normalizeToolbar(state.toolbar))); fitWindow(); }
 function renderToolbar(): void {
   tagLabel.textContent = creationTag ?? 'Untagged';
   tagControl.title = `New-task tag: ${creationTag ?? 'Untagged'}`; tagControl.setAttribute('aria-label', tagControl.title);
@@ -627,8 +647,50 @@ function configureComposer(modal: Pane): void {
   modal.panel.append(markdown.label, el('p', 'Start new drafts with # and heading formatting. Off keeps the current plain-text start. Existing text is kept.'),
     atTop.label, el('p', 'Show the new task editor and toolbar above the tasks, with in-progress tasks right below. Off keeps them at the bottom.'),
     automatic.label, el('p', 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.'));
-  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.input.checked !== (state.composerAtTop === true) || automatic.input.checked !== autosave());
+  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.input.checked !== (state.composerAtTop === true) || automatic.input.checked !== autosave() || toolbarKey(draft) !== toolbarKey(state.toolbar));
   for (const input of [toggle, atTop.input, automatic.input]) input.addEventListener('change', () => { mark(); modal.edited(true); });
+  // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
+  const draft = normalizeToolbar(state.toolbar);
+  // Hidden and compact items are sets: their order carries no meaning.
+  const toolbarKey = (settings?: ToolbarSettings) => { const all = normalizeToolbar(settings); return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]); };
+  let holding = false;
+  const preview = el('div', undefined, 'toolbar-preview layout-preview'); preview.setAttribute('aria-label', 'Toolbar preview'); preview.inert = true;
+  const headings = el('div', undefined, 'action-setting headings'); headings.append(el('span'), el('span', 'Item'), el('span', 'Style'), el('span', 'Show'));
+  const list = el('div', undefined, 'toolbar-settings-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Toolbar order');
+  const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
+  const changed = () => { mark(); modal.edited(true); };
+  const itemName = (id: ToolbarItemId) => {
+    const label = el('span', undefined, 'action-name'), image = el('img');
+    image.src = iconUrl(toolbarItems[id].icon); image.alt = '';
+    label.append(image, el('span', toolbarItems[id].label)); return label;
+  };
+  function draw(focus?: ToolbarItemId): void {
+    const locked = readonly || holding;
+    preview.replaceChildren(...toolbarNodes(draft, true));
+    orderedList(list, draft.order, id => toolbarItems[id].label, itemName, () => readonly || holding, (id, to) => {
+      draw(id); changed(); position.textContent = `${toolbarItems[id].label}, position ${to + 1} of ${draft.order.length}`;
+    }, (row, id) => {
+      const label = toolbarItems[id].label;
+      if (TOOLBAR_LABELLED.includes(id)) {
+        const style = el('select'); style.title = `${label} style`; style.setAttribute('aria-label', style.title); style.disabled = locked;
+        style.append(new Option(id === 'filter' ? 'Icon + count' : 'Icon + name', 'full'), new Option('Icon only', 'compact'));
+        style.value = draft.compact.includes(id) ? 'compact' : 'full';
+        style.addEventListener('change', () => { draft.compact = style.value === 'compact' ? [...draft.compact, id] : draft.compact.filter(value => value !== id); draw(); changed(); });
+        row.append(style);
+      } else row.append(el('span'));
+      if (TOOLBAR_REQUIRED.includes(id)) { row.append(el('span', 'Required', 'required-element')); return; }
+      const shown = el('input'); shown.type = 'checkbox'; shown.checked = !draft.hidden.includes(id); shown.disabled = locked;
+      shown.title = `Show ${label} in the toolbar`; shown.setAttribute('aria-label', shown.title);
+      shown.addEventListener('change', () => { draft.hidden = shown.checked ? draft.hidden.filter(value => value !== id) : [...draft.hidden, id]; draw(); changed(); });
+      row.append(shown);
+    });
+    reset.disabled = locked; focusHandle(list, focus);
+  }
+  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; Object.assign(draft, defaultToolbar()); draw(); changed(); }, readonly);
+  const heading = el('div', undefined, 'toolbar-heading'); heading.append(el('p', 'Toolbar', 'settings-heading'), reset);
+  modal.panel.append(heading, preview, headings, list, position,
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
+  draw();
   // A changed start is ready to type into once the page closes.
   let saving = false, applied = false;
   modal.close = () => { if (applied && !closing && !layers.length) composerEditor.view.focus(); };
@@ -636,19 +698,21 @@ function configureComposer(modal: Pane): void {
     if (readonly || stopped() || saving || !stateLoaded) return;
     // With Autosave the checkboxes stay enabled: a change made meanwhile is saved next.
     const quiet = autosave();
-    saving = true; save.disabled = true; if (!quiet) toggle.disabled = atTop.input.disabled = automatic.input.disabled = true; modal.busy(true);
-    const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop] as const;
+    saving = true; save.disabled = true; if (!quiet) { toggle.disabled = atTop.input.disabled = automatic.input.disabled = holding = true; draw(); } modal.busy(true);
+    const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] as const;
     // Only a changed value is written.
     if (toggle.checked !== (previous[0] === true)) state.composerStartAsMarkdown = toggle.checked;
     if (atTop.input.checked !== (previous[2] === true)) state.composerAtTop = atTop.input.checked;
     if (automatic.input.checked !== autosave()) state.autosave = automatic.input.checked ? undefined : false;
+    if (toolbarKey(draft) !== toolbarKey(previous[3])) state.toolbar = structuredClone(draft);
     try {
       await persist();
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      placeComposer(); applied = true; mark(); modal.saved();
-    } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop] = previous; throw error; }
+      placeComposer(); placeToolbar(); applied = true; mark(); modal.saved();
+    } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] = previous; throw error; }
     finally {
       saving = false; save.disabled = toggle.disabled = atTop.input.disabled = automatic.input.disabled = readonly; modal.busy(false);
+      if (holding) { holding = false; if (modal.panel.isConnected) draw(); }
       // Open editors and the other tabs follow Autosave at once.
       if (previous[1] !== state.autosave) for (const open of layers) if (open.kind === 'edit' || open.kind === 'settings') open.update?.();
     }
@@ -1151,6 +1215,54 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconS
 function actionBlocked(task: Task, id: TaskAction): boolean {
   return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
 }
+// Settings lists share one keyboard and pointer interaction: drag a handle, or press ↑ / ↓ on it. `moved` runs once an item has changed place.
+function orderedList<T extends string>(container: HTMLElement, order: T[], label: (id: T) => string, name: (id: T) => HTMLElement, locked: () => boolean, moved: (id: T, to: number) => void, populate: (row: HTMLElement, id: T) => void): void {
+  let dragging: T | undefined;
+  const clearDrop = () => { for (const row of container.children) row.classList.remove('drop-before', 'drop-after'); };
+  const move = (id: T, to: number) => {
+    const from = order.indexOf(id);
+    if (locked() || from === to || to < 0 || to >= order.length) return;
+    order.splice(from, 1); order.splice(to, 0, id); moved(id, to);
+  };
+  container.replaceChildren();
+  for (const id of order) {
+    const row = el('div', undefined, 'action-setting'); row.dataset.element = id;
+    const handle = button('grip', `Reorder ${label(id)}`, () => undefined, locked());
+    handle.className = 'action-drag'; handle.draggable = !locked();
+    handle.title = `Drag to reorder ${label(id)}; ↑ / ↓ to move`;
+    handle.setAttribute('aria-description', 'Drag, or press Arrow Up or Arrow Down to reorder.');
+    handle.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault(); move(id, order.indexOf(id) + (event.key === 'ArrowUp' ? -1 : 1));
+    });
+    handle.addEventListener('dragstart', event => {
+      if (locked() || !event.dataTransfer) { event.preventDefault(); return; }
+      dragging = id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id);
+    });
+    handle.addEventListener('dragend', () => { dragging = undefined; clearDrop(); });
+    row.addEventListener('dragover', event => {
+      if (!dragging || locked()) return;
+      event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      clearDrop();
+      const rect = row.getBoundingClientRect();
+      row.classList.add(event.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
+    });
+    row.addEventListener('dragleave', event => { if (!row.contains(event.relatedTarget as Node | null)) row.classList.remove('drop-before', 'drop-after'); });
+    row.addEventListener('drop', event => {
+      if (!dragging || locked()) return;
+      event.preventDefault();
+      const from = order.indexOf(dragging), rect = row.getBoundingClientRect();
+      const at = order.indexOf(id) + (event.clientY < rect.top + rect.height / 2 ? 0 : 1);
+      const moved = dragging; dragging = undefined; clearDrop(); move(moved, at > from ? at - 1 : at);
+    });
+    row.append(handle, name(id)); populate(row, id); container.append(row);
+  }
+}
+function focusHandle(container: HTMLElement, id?: string): void {
+  if (!id) return;
+  const handle = container.querySelector<HTMLButtonElement>(`[data-element="${id}"] .action-drag`);
+  handle?.focus({ preventScroll: true }); handle?.scrollIntoView({ block: 'nearest' });
+}
 function configureTaskActions(modal: Pane): void {
   modal.panel.classList.add('action-settings');
   const draft = actionSettings();
@@ -1193,55 +1305,8 @@ function configureTaskActions(modal: Pane): void {
     image.src = iconUrl(choice(id).icon); image.alt = '';
     label.append(image, el('span', choice(id).label)); return label;
   };
-  // Row order and menu order use the same keyboard and pointer interaction.
-  function orderedList<T extends TaskRowElementId>(container: HTMLElement, order: T[], redraw: (focus?: T) => void, populate: (row: HTMLElement, id: T) => void): void {
-    let dragging: T | undefined;
-    const clearDrop = () => { for (const row of container.children) row.classList.remove('drop-before', 'drop-after'); };
-    const move = (id: T, to: number) => {
-      const from = order.indexOf(id);
-      if (readonly || saving || from === to || to < 0 || to >= order.length) return;
-      order.splice(from, 1); order.splice(to, 0, id); redraw(id); mark();
-      status.textContent = `${choice(id).label}, position ${to + 1} of ${order.length}`;
-    };
-    container.replaceChildren();
-    for (const id of order) {
-      const row = el('div', undefined, 'action-setting'); row.dataset.element = id;
-      const handle = button('grip', `Reorder ${choice(id).label}`, () => undefined, readonly || saving);
-      handle.className = 'action-drag'; handle.draggable = !readonly && !saving;
-      handle.title = `Drag to reorder ${choice(id).label}; ↑ / ↓ to move`;
-      handle.setAttribute('aria-description', 'Drag, or press Arrow Up or Arrow Down to reorder.');
-      handle.addEventListener('keydown', event => {
-        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-        event.preventDefault(); move(id, order.indexOf(id) + (event.key === 'ArrowUp' ? -1 : 1));
-      });
-      handle.addEventListener('dragstart', event => {
-        if (readonly || saving || !event.dataTransfer) { event.preventDefault(); return; }
-        dragging = id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id);
-      });
-      handle.addEventListener('dragend', () => { dragging = undefined; clearDrop(); });
-      row.addEventListener('dragover', event => {
-        if (!dragging || readonly || saving) return;
-        event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-        clearDrop();
-        const rect = row.getBoundingClientRect();
-        row.classList.add(event.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
-      });
-      row.addEventListener('dragleave', event => { if (!row.contains(event.relatedTarget as Node | null)) row.classList.remove('drop-before', 'drop-after'); });
-      row.addEventListener('drop', event => {
-        if (!dragging || readonly || saving) return;
-        event.preventDefault();
-        const from = order.indexOf(dragging), rect = row.getBoundingClientRect();
-        const at = order.indexOf(id) + (event.clientY < rect.top + rect.height / 2 ? 0 : 1);
-        const moved = dragging; dragging = undefined; clearDrop(); move(moved, at > from ? at - 1 : at);
-      });
-      row.append(handle, name(id)); populate(row, id); container.append(row);
-    }
-  }
-  function focusHandle(container: HTMLElement, id?: TaskRowElementId): void {
-    if (!id) return;
-    const handle = container.querySelector<HTMLButtonElement>(`[data-element="${id}"] .action-drag`);
-    handle?.focus({ preventScroll: true }); handle?.scrollIntoView({ block: 'nearest' });
-  }
+  const ordered = <T extends TaskRowElementId>(container: HTMLElement, order: T[], redraw: (focus?: T) => void, populate: (row: HTMLElement, id: T) => void) =>
+    orderedList(container, order, id => choice(id).label, name, () => readonly || saving, (id, to) => { redraw(id); mark(); status.textContent = `${choice(id).label}, position ${to + 1} of ${order.length}`; }, populate);
   function availableActions(): void {
     const picker = layer('Available actions'); picker.panel.classList.add('action-settings');
     // A saved custom action changes the lists here and in the page below: both are drawn again.
@@ -1259,7 +1324,7 @@ function configureTaskActions(modal: Pane): void {
     const menu = button('add', 'Add Actions to row', () => { add('actions'); menu.disabled = true; }, readonly || preferences.row.includes('actions'));
     const menuLine = el('div', undefined, 'action-menu-choice'); menuLine.append(name('actions'), menu); picker.panel.append(menuLine);
     const redraw = (focus?: TaskActionId) => {
-      orderedList(items, preferences.order, redraw, (row, id) => {
+      ordered(items, preferences.order, redraw, (row, id) => {
         const shown = el('input'); shown.type = 'checkbox'; shown.checked = !preferences.hidden.includes(id);
         shown.setAttribute('aria-label', `Show ${choice(id).label} in menu`); shown.title = `Show ${choice(id).label} in menu`;
         shown.disabled = readonly || saving;
@@ -1287,7 +1352,7 @@ function configureTaskActions(modal: Pane): void {
     const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     previewRow.replaceChildren(taskContent(sample, preferences, true));
-    orderedList(list, preferences.row, draw, (row, id) => {
+    ordered(list, preferences.row, draw, (row, id) => {
       const required = id === 'task-tag' || id === 'task-text';
       if (required) row.append(el('span', 'Required', 'required-element'));
       else row.append(button('close', `Remove ${choice(id).label} from row`, () => {
@@ -2967,7 +3032,7 @@ async function init(): Promise<void> {
   composerEditor.readOnly = true;
   try { state = await api.loadState(); stateLoaded = true; if (state.warning) { readonly = true; report(`Read-only draft recovery: ${state.warning}`); } }
   catch (e) { readonly = true; report(`Read-only: local drafts could not be loaded: ${message(e)}. Existing state will not be overwritten.`); }
-  creationTag = state.creationTag ?? null; creationFields = { ...state.creationFields }; renderComposerFields(); collapsed = state.collapsed ?? false; checklist.hidden = collapsed; placeComposer();
+  creationTag = state.creationTag ?? null; creationFields = { ...state.creationFields }; placeToolbar(); renderComposerFields(); collapsed = state.collapsed ?? false; checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;

@@ -130,6 +130,21 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
   });
   return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
+// The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
+export const TOOLBAR_ITEMS = ['tag', 'template', 'fields', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts'] as const;
+export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
+/** Shown always: Settings is where the toolbar is changed back. */
+export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
+/** Items with text beside their icon; `compact` lists those shown without it. */
+export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'filter'];
+export type ToolbarSettings = { order: ToolbarItemId[]; hidden: ToolbarItemId[]; compact: ToolbarItemId[] };
+export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: ['scheduled', 'archive', 'drafts'], compact: [] });
+// An item a saved order lacks follows the saved ones, shown or hidden as by default.
+export function normalizeToolbar(value?: ToolbarSettings): ToolbarSettings {
+  if (!value) return defaultToolbar();
+  const missing = TOOLBAR_ITEMS.filter(id => !value.order.includes(id)), defaults = defaultToolbar();
+  return { order: [...value.order, ...missing], hidden: [...value.hidden, ...missing.filter(id => defaults.hidden.includes(id))], compact: [...value.compact] };
+}
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
 export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields', 'watchers', 'kitty', 'window', 'phone', 'data'] as const;
@@ -142,6 +157,7 @@ export type UIState = {
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
+  toolbar?: ToolbarSettings;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
   customActions?: CustomAction[];
 };
