@@ -17,7 +17,7 @@ export interface PhoneTask { id:number; pc:number|null; text:string; tag:string|
 /** `link` and `last` are the phone's copies of what the previous reply gave it. */
 export interface PhoneSync { link:string|null; last:number; tasks:PhoneTask[] }
 type PhoneEntry={id:Id;text:string};
-/** What a sync did, for the computer's user. `tags` came from the phone and have no folder. */
+/** What a sync did, for the computer's user, with each task's title as `text`. `tags` came from the phone and have no folder. */
 export interface PhoneReport {
   tags:string[]; conflicts:(PhoneEntry&{copy:Id;copyText:string})[]; added:PhoneEntry[]; sent:PhoneEntry[];
   changes:(PhoneEntry&{what:'text'|'tag'|'state';by:'phone'|'computer';state:PhoneState})[];
@@ -315,10 +315,10 @@ export class Store {
   /**
    * Merges the phone's changed tasks into the notes and returns what the phone must change in turn.
    *
-   * `phone_tasks` holds, per synced note, the text, tag and state both sides had after the last sync. A side changed a
-   * value if its own differs from that. A value only one side changed is taken; where both did, the computer's stays,
-   * and a text the phone changed too is added as a new task marked `[phone]`. `sent` is 0 until the phone confirms, by
-   * `last`, the reply that told it of the row: until then its changes are not trusted to be based on that row.
+   * `phone_tasks` holds, per synced note, the text, tag and state the phone has, and in `pending` those the last reply
+   * told it to take. The phone has taken them exactly when it names that reply in `last`; otherwise it never saw it. A
+   * side changed a value if its own differs from the phone's last known one. A value only one side changed is taken;
+   * where both did, the computer's stays, and a text the phone changed too is added as a new task marked `[phone]`.
    *
    * Notes reach the phone when they are `active`; from then on every change to them does. The same request sent again
    * changes nothing more, so a phone without a reply simply repeats it.
@@ -326,22 +326,32 @@ export class Store {
   phone_sync(request:PhoneSync):{reply:Record<string,unknown>;report:PhoneReport|null} {
     return this.transaction(()=>{
       // Created on first use, like the images table, so earlier backends still open this schema-8 database.
-      this.connection.exec('CREATE TABLE IF NOT EXISTS phone_tasks (note_id INTEGER PRIMARY KEY REFERENCES notes(id), phone_id INTEGER UNIQUE, text TEXT NOT NULL, tag TEXT, state TEXT NOT NULL, sent INTEGER NOT NULL)');
+      this.connection.exec('CREATE TABLE IF NOT EXISTS phone_tasks (note_id INTEGER PRIMARY KEY REFERENCES notes(id), phone_id INTEGER UNIQUE, text TEXT NOT NULL, tag TEXT, state TEXT NOT NULL, pending TEXT)');
       this.connection.exec('CREATE TABLE IF NOT EXISTS phone_link (id INTEGER PRIMARY KEY CHECK (id = 1), link TEXT NOT NULL, seq INTEGER NOT NULL)');
       const link=this.row('SELECT link,seq FROM phone_link');
-      // Another phone, or one that lost its data: what was agreed with the previous one says nothing about it.
-      if(!link||link.link!==request.link) {
+      // Another phone, one that lost its data, or a database older than the phone's last sync: what is saved as agreed
+      // says nothing about this phone.
+      if(!link||link.link!==request.link||BigInt(request.last)>link.seq) {
         const fresh=randomUUID(); this.run('DELETE FROM phone_tasks'); this.run('INSERT OR REPLACE INTO phone_link(id,link,seq) VALUES (1,?,0)',fresh);
         return {reply:{reset:true,link:fresh},report:null};
       }
-      if(BigInt(request.last)===link.seq) this.run('UPDATE phone_tasks SET sent=1');
+      if(BigInt(request.last)===link.seq) this.run("UPDATE phone_tasks SET text=pending->>'text',tag=pending->>'tag',state=pending->>'state',pending=NULL WHERE pending IS NOT NULL");
       const report:PhoneReport={tags:[],conflicts:[],added:[],sent:[],changes:[],removed:[],refused:[]};
       const ids:[number,Id][]=[], refused:number[]=[], seen=new Set<Id>(), copies=new Set<Id>();
-      const register=(tag:string|null)=>{ const known=this.tags().length, saved=this.registerTag(tag); if(saved!==null&&this.tags().length>known) report.tags.push(saved); return saved; };
+      // The report names tasks by their titles: the texts themselves go to the phone only.
+      const title=(text:string)=>Array.from(text.split('\n',1)[0]).slice(0,200).join('');
+      const tags=new Map(this.tags().map(name=>[caseFold(name),name]));
+      const register=(tag:string|null)=>{
+        if(tag===null) return null;
+        const saved=tags.get(caseFold(tag)); if(saved!==undefined) return saved;
+        this.run('INSERT INTO tags(name,default_folder) VALUES (?,NULL)',tag); tags.set(caseFold(tag),tag); report.tags.push(tag); return tag;
+      };
       const clean=(task:PhoneTask):[string,string|null]|null=>{
         try { return [validate_text(task.text),validate_tag(task.tag)]; }
-        catch(e) { if(!(e instanceof NoteError)) throw e; refused.push(task.id); report.refused.push({text:task.text.slice(0,200),error:e.message}); return null; }
+        catch(e) { if(!(e instanceof NoteError)) throw e; refused.push(task.id); report.refused.push({text:title(task.text),error:e.message}); return null; }
       };
+      type Values={text:string;tag:string|null;state:PhoneState};
+      const save=(id:Id,has:Values,pending:Values|null)=>this.run('UPDATE phone_tasks SET text=?,tag=?,state=?,pending=? WHERE note_id=?',has.text,has.tag,has.state,pending&&JSON.stringify(pending),id);
       for(const task of request.tasks) {
         checkCancelled();
         const row=task.pc!==null?this.row('SELECT * FROM phone_tasks WHERE note_id=?',task.pc):this.row('SELECT * FROM phone_tasks WHERE phone_id=?',task.id);
@@ -351,45 +361,53 @@ export class Store {
           const values=clean(task); if(!values) continue;
           const text=values[0], tag=register(values[1]), id=this.insert(text,'active','add',timestamp(),tag);
           if(task.state!=='open') this.phoneTransition(id,'active',task.state);
-          this.run('INSERT INTO phone_tasks(note_id,phone_id,text,tag,state,sent) VALUES (?,?,?,?,?,?)',id,task.id,text,tag,task.state,text===task.text&&tag===task.tag?1:0);
-          ids.push([task.id,id]); seen.add(id); report.added.push({id,text});
+          this.run('INSERT INTO phone_tasks(note_id,phone_id,text,tag,state,pending) VALUES (?,?,?,?,?,?)',id,task.id,text,tag,task.state,text===task.text&&tag===task.tag?null:JSON.stringify({text,tag,state:task.state}));
+          ids.push([task.id,id]); seen.add(id); report.added.push({id,text:title(text)});
           continue;
         }
-        const id=row.note_id as Id, note=this.row('SELECT * FROM notes WHERE id=?',id)!, trusted=row.sent===1n;
+        const id=row.note_id as Id, note=this.row('SELECT * FROM notes WHERE id=?',id)!;
         seen.add(id); if(task.pc===null) ids.push([task.id,id]);
-        const gone=task.state==='deleted', values=gone?null:clean(task), theirs=values??[row.text as string,row.tag as string|null];
-        const mine={text:note.text as string,tag:note.tag as string|null,state:phoneState(note.state)}, phone={text:theirs[0],tag:theirs[1],state:task.state};
-        // The phone's value where only the phone changed it, and it knew what it was changing.
-        const pick=<T>(base:T,own:T,other:T):T=>trusted&&own===base?other:own;
-        const text=pick(row.text,mine.text,phone.text), state=pick(row.state as PhoneState,mine.state,phone.state);
-        let tag=pick(row.tag as string|null,mine.tag,phone.tag), copied=false;
-        if(tag!==mine.tag) tag=register(tag);
-        if(text!==phone.text&&phone.text!==row.text) {
-          const marked=phoneCopy(phone.text), copyText=codepointLength(marked)>32768?phone.text:marked, copy=this.insert(copyText,'active','add',timestamp(),register(phone.tag));
-          copied=true; copies.add(copy); report.conflicts.push({id,text,copy,copyText});
+        const has:Values={text:row.text,tag:row.tag,state:row.state}, mine:Values={text:note.text,tag:note.tag,state:phoneState(note.state)};
+        // A deleted task says nothing of its text and tag, and one that cannot be saved changes nothing here.
+        const gone=task.state==='deleted', values=gone?null:clean(task), phone:Values=gone?{...has,state:'deleted'}:values?{text:values[0],tag:values[1],state:task.state}:has;
+        if(phone.tag!==has.tag) phone.tag=register(phone.tag);
+        const pick=<T>(known:T,own:T,other:T):T=>own===known?other:own;
+        const merged:Values={text:pick(has.text,mine.text,phone.text),tag:pick(has.tag,mine.tag,phone.tag),state:pick(has.state,mine.state,phone.state)};
+        const copied=merged.text!==phone.text&&phone.text!==has.text;
+        if(copied) {
+          const marked=phoneCopy(phone.text), copyText=codepointLength(marked)>32768?validate_text(Array.from(marked).slice(0,32768).join('')):marked;
+          const copy=this.insert(copyText,'active','add',timestamp(),phone.tag);
+          copies.add(copy); report.conflicts.push({id,text:title(merged.text),copy,copyText:title(copyText)});
         }
-        if(text!==mine.text) this.rewrite(id,'edit',text,mine.tag);
-        if(tag!==mine.tag) this.rewrite(id,'tag',text,tag);
-        if(state!==mine.state) this.phoneTransition(id,note.state,state);
-        if(state==='deleted') { if(mine.state!=='deleted') report.removed.push({id,text,revision:this.row('SELECT updated_at FROM notes WHERE id=?',id)!.updated_at}); }
-        else for(const [what,result] of [['text',text],['tag',tag],['state',state]] as const)
-          if(result!==mine[what]) report.changes.push({id,text,what,by:'phone',state});
-          else if(result!==phone[what]&&!(what==='text'&&copied)) report.changes.push({id,text,what,by:'computer',state});
-        const same=state===task.state&&(gone||text===task.text&&tag===task.tag);
-        this.run('UPDATE phone_tasks SET text=?,tag=?,state=?,sent=? WHERE note_id=?',text,tag,state,same?1:0,id);
+        if(merged.text!==mine.text) this.rewrite(id,'edit',merged.text,mine.tag);
+        if(merged.tag!==mine.tag) this.rewrite(id,'tag',merged.text,merged.tag);
+        if(merged.state!==mine.state) this.phoneTransition(id,note.state,merged.state);
+        // The phone has what it sent; where that is not the outcome, it is told.
+        const same=!!(gone||values)&&merged.state===task.state&&(gone||merged.text===task.text&&merged.tag===task.tag), pending=same?null:JSON.stringify(merged);
+        const entry={id,text:title(merged.text),state:merged.state};
+        if(merged.state==='deleted'&&mine.state!=='deleted') report.removed.push({id,text:entry.text,revision:this.row('SELECT updated_at FROM notes WHERE id=?',id)!.updated_at});
+        else for(const what of ['text','tag','state'] as const)
+          if(merged[what]!==mine[what]) report.changes.push({...entry,what,by:'phone'});
+          else if(merged[what]!==phone[what]&&pending!==row.pending&&!(what==='text'&&copied)) report.changes.push({...entry,what,by:'computer'});
+        save(id,same?merged:phone,same?null:merged);
       }
-      // What changed here alone.
+      // What changed here alone: the phone still has what it had.
       for(const row of this.query('SELECT phone_tasks.*,notes.text AS note_text,notes.tag AS note_tag,notes.state AS note_state FROM phone_tasks JOIN notes ON notes.id=note_id ORDER BY note_id')) {
-        const state=phoneState(row.note_state), entry={id:row.note_id as Id,text:row.note_text as string,by:'computer' as const,state};
-        if(seen.has(row.note_id)||row.note_text===row.text&&row.note_tag===row.tag&&state===row.state) continue;
-        for(const what of ['text','tag','state'] as const) if((what==='state'?state:row[`note_${what}`])!==row[what]) report.changes.push({...entry,what});
-        this.run('UPDATE phone_tasks SET text=?,tag=?,state=?,sent=0 WHERE note_id=?',row.note_text,row.note_tag,state,row.note_id);
+        if(seen.has(row.note_id)) continue;
+        const has:Values={text:row.text,tag:row.tag,state:row.state}, mine:Values={text:row.note_text,tag:row.note_tag,state:phoneState(row.note_state)};
+        const changed=(['text','tag','state'] as const).filter(what=>mine[what]!==has[what]), pending=changed.length?JSON.stringify(mine):null;
+        if(pending===row.pending) continue;
+        for(const what of changed) report.changes.push({id:row.note_id,text:title(mine.text),what,by:'computer',state:mine.state});
+        save(row.note_id,has,changed.length?mine:null);
       }
+      // A note the phone lacks is, to it, a deleted one.
       for(const note of this.query("SELECT id,text,tag FROM notes WHERE state='active' AND id NOT IN (SELECT note_id FROM phone_tasks) ORDER BY id")) {
-        this.run("INSERT INTO phone_tasks(note_id,phone_id,text,tag,state,sent) VALUES (?,NULL,?,?,'open',0)",note.id,note.text,note.tag);
-        if(!copies.has(note.id)) report.sent.push({id:note.id,text:note.text});
+        this.run("INSERT INTO phone_tasks(note_id,phone_id,text,tag,state,pending) VALUES (?,NULL,'',NULL,'deleted',?)",note.id,JSON.stringify({text:note.text,tag:note.tag,state:'open'}));
+        if(!copies.has(note.id)) report.sent.push({id:note.id,text:title(note.text)});
       }
-      const tasks=this.query('SELECT note_id,text,tag,state FROM phone_tasks WHERE sent=0 ORDER BY note_id').map(r=>r.state==='deleted'?{pc:r.note_id,state:r.state}:{pc:r.note_id,text:r.text,tag:r.tag,state:r.state});
+      // Numbers beyond what JSON carries exactly would reach the phone rounded.
+      if((this.row('SELECT COALESCE(MAX(id),0) AS id FROM notes')!.id as bigint)>9007199254740991n) throw new NoteError('Task IDs exceed the supported range.');
+      const tasks=this.query('SELECT note_id,pending FROM phone_tasks WHERE pending IS NOT NULL ORDER BY note_id').map(r=>{ const values=JSON.parse(r.pending) as Values; return values.state==='deleted'?{pc:r.note_id,state:values.state}:{pc:r.note_id,...values}; });
       const seq=(link.seq as bigint)+1n; this.run('UPDATE phone_link SET seq=?',seq);
       return {reply:{seq,ids,tasks,tags:this.tags(),refused},report};
     });

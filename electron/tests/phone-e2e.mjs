@@ -1,5 +1,5 @@
 // Phone link in the running desktop: the opt-in confirmation, pairing, and a phone syncing its tasks, with the report that follows.
-// The phone below implements docs/phone-link.md on its own, as the Android app does.
+// The phone below implements docs/phone-link.md on its own, as a phone client must.
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';

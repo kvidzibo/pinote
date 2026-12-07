@@ -45,7 +45,7 @@ export type BackendStats = { database: { path: string; bytes: number; modified: 
 /** Settings → Data: the backend's counts, plus the shared settings file and the home directory to abbreviate paths with. */
 export type DataStats = BackendStats & { settings: { path: string; bytes: number | null }; home: string };
 type PhoneEntry = { id: number; text: string };
-/** What a sync with the phone did. `tags` came from the phone and have no folder; `conflicts` pair a task with the copy that holds the phone's text. */
+/** What a sync with the phone did, with each task's title as `text`. `tags` came from the phone and have no folder; `conflicts` pair a task with the copy that holds the phone's text. */
 export type PhoneReport = { tags: string[]; conflicts: (PhoneEntry & { copy: number; copyText: string })[]; added: PhoneEntry[]; sent: PhoneEntry[];
   changes: (PhoneEntry & { what: 'text' | 'tag' | 'state'; by: 'phone' | 'computer'; state: 'open' | 'in_progress' | 'done' | 'deleted' })[];
   removed: (PhoneEntry & { revision: string })[]; refused: { text: string; error: string }[] };
@@ -326,8 +326,8 @@ export type PinoteApi = BackendApi & {
   /** Opens a stored image; true means this window should show it itself. */
   viewImage(hash: string): Promise<boolean>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
-  /** A sync with the paired phone has been saved. */
-  onPhoneSynced(callback: (report: PhoneReport) => void): void;
+  /** A sync with the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
+  onPhoneSynced(callback: (report: PhoneReport | null, warning: string) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(): Promise<void>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi; pinotePreview: PreviewApi } }

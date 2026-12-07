@@ -7,7 +7,7 @@ import type { PhoneRequest } from '../src/phone-link.ts';
 
 test('phone link answers only frames sealed with the pairing key', async () => {
   const key = randomBytes(32), now = 1_800_000_000_000, seen: PhoneRequest[] = [];
-  const link = await startPhoneLink({ port: 0, key: () => key, now: () => now, handle: async request => { seen.push(request); return { ok: true, op: request.op }; } });
+  const link = await startPhoneLink({ port: 0, key: () => key, now: () => now, handle: async request => { seen.push(request); return { ok: true, tasks: (request.tasks as unknown[] | undefined)?.length ?? 0 }; } });
   const post = (body: Uint8Array, path = '/v1', method = 'POST') => fetch(`http://127.0.0.1:${link.port}${path}`, { method, ...(method === 'POST' ? { body: body as BodyInit } : {}) });
   const call = async (payload: unknown, with_ = key) => {
     const frame = seal(with_, payload), response = await post(frame), bytes = Buffer.from(await response.arrayBuffer());
@@ -16,8 +16,8 @@ test('phone link answers only frames sealed with the pairing key', async () => {
   try {
     const params = { link: null, last: 0, tasks: [{ id: 1, pc: null, text: '# From the phone ☘', tag: null, state: 'open' }] }, note = { v: 2, ts: now, op: 'sync', ...params };
     const added = await call(note);
-    assert.deepEqual([added.status, added.reply], [200, { ok: true, op: 'sync' }]);
-    assert.deepEqual(seen, [{ op: 'sync', params }]);
+    assert.deepEqual([added.status, added.reply], [200, { ok: true, tasks: 1 }]);
+    assert.deepEqual(seen, [params]);
     // A reply opens only as the answer to its own request, and never as a request.
     assert.equal(unseal(key, added.bytes, randomBytes(12)), undefined);
     assert.equal(unseal(key, added.bytes), undefined);
@@ -40,7 +40,7 @@ test('phone link answers only frames sealed with the pairing key', async () => {
       assert.equal(status, 200); assert.equal((reply as { ok: boolean }).ok, false);
     }
     assert.equal(seen.length, 1);
-    assert.deepEqual((await call({ v: 2, ts: now + PHONE_CLOCK_SKEW_MS, op: 'sync' })).reply, { ok: true, op: 'sync' });
+    assert.deepEqual((await call({ v: 2, ts: now + PHONE_CLOCK_SKEW_MS, op: 'sync' })).reply, { ok: true, tasks: 0 });
   } finally { await link.close(); }
   await assert.rejects(post(seal(key, { v: 2, ts: now, op: 'sync' })));
 });
@@ -100,7 +100,7 @@ test('phone link settings and pairing code', () => {
   assert.deepEqual(lanAddresses({ lo: [net('127.0.0.1', true)], docker0: [net('172.17.0.1')], wlan: [net('169.254.7.9')] }), ['169.254.7.9']);
 });
 
-test('phone link opens the fixed frames the phone app is tested against', () => {
+test('phone link opens the fixed frames a phone client can be tested against', () => {
   const vectors = JSON.parse(readFileSync(new URL('phone-vectors.json', import.meta.url), 'utf8'));
   const key = Buffer.from(vectors.key, 'base64url'), nonce = Buffer.from(vectors.request.nonce, 'base64');
   const request = Buffer.from(vectors.request.frame, 'base64'), reply = Buffer.from(vectors.reply.frame, 'base64');

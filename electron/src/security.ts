@@ -157,7 +157,7 @@ const reported = (v: unknown, more: Record<string, (v: unknown) => boolean> = {}
 const PHONE_REPORT: Record<string, (v: unknown) => boolean> = {
   tags: v => str(v, 256), conflicts: v => reported(v, { copy: id, copyText: taskText }), added: v => reported(v), sent: v => reported(v),
   changes: v => reported(v, { what: oneOf('text', 'tag', 'state'), by: oneOf('phone', 'computer'), state: oneOf('open', 'in_progress', 'done', 'deleted') }),
-  removed: v => reported(v, { revision: v => str(v, 128) && !!v }), refused: v => exact(v, ['text', 'error']) && str(v.text, 200) && str(v.error, 500),
+  removed: v => reported(v, { revision: v => str(v, 128) && !!v }), refused: v => exact(v, ['text', 'error']) && str(v.text, 400) && str(v.error, 500),
 };
 export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!record(value) || value.protocol !== 1 || typeof value.ok !== 'boolean') return false;

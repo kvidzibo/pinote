@@ -3139,7 +3139,13 @@ const PHONE_STATES = { open: 'open', in_progress: 'in progress', done: 'done', d
 let phoneReport: { shown: PhoneReport; draw(): void } | undefined;
 function showPhoneReport(next: PhoneReport): void {
   if (PHONE_SECTIONS.every(key => !next[key].length)) { if (!phoneReport) report('Phone sync: nothing to change.'); return; }
-  if (phoneReport) { for (const key of PHONE_SECTIONS) (phoneReport.shown[key] as unknown[]).push(...next[key]); phoneReport.draw(); return; }
+  if (phoneReport) {
+    const shown = phoneReport.shown, later = new Set([...next.changes, ...next.removed].map(entry => entry.id));
+    // A removal that a later sync has overtaken can no longer be undone from here.
+    shown.removed = shown.removed.filter(removed => !later.has(removed.id));
+    for (const key of PHONE_SECTIONS) (shown[key] as unknown[]).push(...next[key]);
+    phoneReport.draw(); return;
+  }
   const modal = layer('Phone sync', 'phone-report'), shown = next, body = el('div', undefined, 'phone-report scroll');
   modal.panel.append(body);
   const close = modal.close; modal.close = () => { phoneReport = undefined; close(); };
@@ -3185,7 +3191,7 @@ function showPhoneReport(next: PhoneReport): void {
   };
   phoneReport = { shown, draw }; draw();
 }
-api.onPhoneSynced(synced => { showPhoneReport(synced); void track(refresh()); });
+api.onPhoneSynced((synced, warning) => { if (warning) recoveryWarning(warning, true); if (synced) showPhoneReport(synced); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

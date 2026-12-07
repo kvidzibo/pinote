@@ -77,7 +77,8 @@ only a notice.
   `192.168.*`), or its other IPv4 addresses when it has none.
 - One phone at a time. A second phone, or the same phone after its data was
   cleared, starts over: its tasks are added again and it receives the open
-  tasks again.
+  tasks again. So does the phone after `notes.db` was replaced by an older
+  copy.
 - While the window is read-only, shows a saved-state warning or is closing, a
   sync is refused and changes nothing; the phone keeps its changes for the next
   one.
@@ -157,8 +158,10 @@ The only `op` is `sync`:
 | `text`, `tag` | As on the phone; ignored for a deleted task |
 | `state` | `open`, `in_progress`, `done` or `deleted` |
 
-A reply to a request whose `link` is not the computer's current one changes
-nothing and tells the phone to start over:
+A request whose `link` is not the computer's current one, or whose `last` is
+ahead of the computer's `seq` (its database is older than the phone's last
+sync), changes no task. The computer forgets what it had agreed with the phone
+before, takes a new `link` and tells the phone to start over:
 
 ```json
 {"ok":true,"reset":true,"link":"9a1e…"}
@@ -181,19 +184,23 @@ and syncs again with all its tasks. Otherwise the reply is:
 | `tags` | Every saved tag name |
 | `refused` | The `id`s of request tasks whose text or tag cannot be saved |
 
-- The phone applies `ids` first, then `tasks`, and must not let the user change
-  tasks between building the request and applying the reply.
+- The phone applies `ids` first, then `tasks`, and saves them together with
+  `seq`: by naming a `seq` it confirms having everything that reply held. It
+  must not let the user change tasks between building the request and applying
+  the reply.
+- A task in `tasks` that the phone lacks can be in any state but `deleted`.
 - Text is saved with CRLF turned into LF and surrounding whitespace removed.
   What remains must not be empty, must have at most 32768 Unicode code points,
   and must contain no control characters other than tab and newline. A tag is
   one line of at most 64 characters. A new task that fails this is refused and
-  stays only on the phone; a synced one gets the computer's text back.
+  stays only on the phone; for a synced one nothing the phone changed is taken,
+  and it gets the computer's values back.
 - A phone that got no reply sends the same request again, with what changed
   since: tasks already taken are recognised by their `id` and added once.
-- Until a reply is confirmed by a later `last`, the computer sends its tasks
-  again, and does not take the phone's changes to those tasks as based on them:
-  for the tag and state its own values stay, and a changed text is kept as a
-  `[phone]` copy.
+- Until a reply is confirmed by a later `last`, the computer takes the phone
+  to hold what it held before that reply, and sends its tasks again.
+- The title of a `[phone]` copy has the mark after any heading marks; a text at
+  the length limit is cut at its end to make room.
 - Pinote answers at most four requests at once and refuses further ones with a
   failure to retry. It accepts at most eight connections and drops further ones
   without a reply. It drops a connection that stops reading a reply for 30

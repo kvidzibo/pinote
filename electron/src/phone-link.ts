@@ -17,7 +17,7 @@ const NONCE = 12, TAG = 16;
 
 export type PhoneConfig = { port: number; key: string };
 /** The members of a `sync` request other than `v`, `ts` and `op`: main checks them as the backend's `phone_sync` parameters. */
-export type PhoneRequest = { op: 'sync'; params: Record<string, unknown> };
+export type PhoneRequest = Record<string, unknown>;
 export type PhoneReply = { ok: true; [key: string]: unknown } | { ok: false; error: string };
 /** What Settings shows; `qr` is the pairing code as rows of `0` and `1` modules. */
 export type PhoneStatus = { enabled: boolean; listening: boolean; port?: number; hosts: string[]; qr?: string[]; problem?: string };
@@ -54,7 +54,7 @@ export function parsePhoneRequest(payload: unknown, now: number): PhoneRequest |
   if (typeof payload.ts !== 'number' || !Number.isFinite(payload.ts) || Math.abs(now - payload.ts) > PHONE_CLOCK_SKEW_MS) return 'The phone and computer clocks differ by more than five minutes.';
   if (payload.op !== 'sync') return 'Invalid phone link request.';
   const { v: _v, ts: _ts, op: _op, ...params } = payload;
-  return { op: 'sync', params };
+  return params;
 }
 
 /** IPv4 addresses a phone on the same network can reach, in interface order: the private ones, or failing those any other. Container and VM bridges are skipped, Docker's by its `br-<network id>` name. */

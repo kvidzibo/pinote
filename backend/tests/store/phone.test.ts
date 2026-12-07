@@ -59,3 +59,23 @@ test('deletions pass both ways, and a reply that was lost is sent again without 
   // Restored here, the task returns to the phone.
   s.transition(a,'restore'); assert.deepEqual(sync().reply.tasks,[{pc:a,text:'a',tag:null,state:'open'}]);
 });
+
+test('a repeated conflict is copied once, and what only the phone changed is taken although a reply was lost',t=>{
+  const {store:s,sync,link}=fixture(t);
+  const [a,b,c,d]=['a','b','c','d'].map(text=>s.add(text)); sync();
+  const edit=(id:bigint,text:string)=>s.edit(id,text,{expected_updated_at:s.get(id).updated_at});
+  edit(a,'a computer'); edit(b,'b computer'); s.set_tag(c,'Desk',{expected_updated_at:s.get(c).updated_at}); s.transition(d,'rm');
+  // The phone never sees the reply that tells it of these changes, and sends its own twice.
+  sync([],true);
+  const tasks=[task(1,Number(a),'a phone'),task(2,Number(b),'b','done','Errands'),task(3,Number(c),'c','open','Phone only'),task(4,Number(d),'d phone'),task(5,Number(c)+10,'unknown')];
+  const lost=sync(tasks,true), again=sync(tasks);
+  assert.deepEqual(s.notes({all_states:true}).map(n=>[n.text,n.state,n.tag]),[['a computer','active',null],['b computer','done','Errands'],['c','active','Desk'],['d phone','removed',null],['[phone] a phone','active',null]]);
+  assert.deepEqual(s.tags(),['Desk','Errands','Phone only']); assert.deepEqual(lost.report.tags,['Errands','Phone only']);
+  assert.deepEqual(lost.report.changes.map((x:any)=>[x.id,x.what,x.by,x.state]),[[b,'text','computer','done'],[b,'tag','phone','done'],[b,'state','phone','done'],[d,'text','phone','deleted'],[d,'state','computer','deleted']]);
+  assert.deepEqual(again.report,{tags:[],conflicts:[],added:[],sent:[],changes:[],removed:[],refused:[]}); assert.deepEqual(again.reply.tasks,lost.reply.tasks);
+  // A task that cannot be saved changes nothing, its state included, and gets the computer's text back.
+  const refused=sync([task(2,Number(b),' ','open')]);
+  assert.deepEqual([s.get(b).state,refused.reply.refused,refused.reply.tasks],['done',[2],[{pc:b,text:'b computer',tag:'Errands',state:'done'}]]);
+  // A database older than the phone's last sync starts over.
+  assert.equal(s.phone_sync({link,last:99,tasks:[]}).reply.reset,true);
+});
