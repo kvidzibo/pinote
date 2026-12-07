@@ -76,6 +76,7 @@ class MarkdownTest {
         check("# T\n|a", "# T\n- |a", ::outdent)
         check("# T\n  - a|", "# T\n\t\t- a|", ::outdent)
         check("# T\nplain|", "# T\nplain|", ::indent)
+        check("# T\n  |  - a", "# T\n|  - a", ::indent)
     }
 
     @Test fun indentAndOutdentChangeAHeadingBelowTheTitle() {
@@ -130,6 +131,8 @@ class MarkdownTest {
         assertFalse(isEmptyTask("- a"))
         assertTrue(isEmptyTask("# \n+ \n> \n~~~\n~~~"))
         assertFalse(isEmptyTask("# `++`"))
+        assertFalse(isEmptyTask("# `[]`"))
+        assertTrue(isEmptyTask("# ``\n- []() ****"))
     }
 
     @Test fun stylesKeepEveryMarkerInTheText() {

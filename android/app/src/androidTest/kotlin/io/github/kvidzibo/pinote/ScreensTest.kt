@@ -99,10 +99,12 @@ class ScreensTest : AppTest() {
         tap("Tasks")
         tap("Second")
         screen.onNode(hasContentDescription("Tag") and hasText("Home")).assertExists()
-        tap("Next task")
-        screen.onNode(hasContentDescription("Tag") and hasText("Home")).assertExists()
         launch()
         screen.onNode(hasContentDescription("Tag") and hasText("Home")).assertExists()
+        tap("Tasks")
+        tap("First thing")
+        tap("Next task")
+        screen.onNode(hasContentDescription("Tag") and hasText("Work")).assertExists()
     }
 
     @Test fun tasksAreStartedCompletedFilteredAndDeleted() {

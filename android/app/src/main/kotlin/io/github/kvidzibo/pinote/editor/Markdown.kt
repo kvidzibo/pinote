@@ -43,10 +43,16 @@ private fun Edit.replace(from: Int, to: Int, insert: String): Edit {
     return Edit(text.replaceRange(from, to, insert), moved(start), moved(end))
 }
 
+/** Gives the line at [from] the [indent] in place of its first [old] characters; the selection moves with the line's text. */
+private fun Edit.reindent(from: Int, old: Int, indent: String): Edit {
+    fun moved(at: Int) = if (at < from) at else maxOf(from, at + indent.length - old)
+    return Edit(text.replaceRange(from, from + old, indent), moved(start), moved(end))
+}
+
 /** The first line without its heading marker: what a list shows for the task. */
 fun title(text: String): String = text.substringBefore('\n').replace(Regex("^ {0,3}#{1,6}[ \t]+"), "").trim()
 
-private val NO_TEXT = Regex("^[ \t>]*(?:#{1,6}|[-+*])?[ \t*`~\\[\\]()]*$")
+private val NO_TEXT = Regex("^[ \t>]*(?:#{1,6}|[-+*])?(?:[ \t*~]|`{2,}|\\[]\\(\\))*$")
 
 /** Nothing but line markers and empty bold, code or link marks, as the format bar and Enter leave them: not a task yet. */
 fun isEmptyTask(text: String): Boolean = text.lineSequence().all(NO_TEXT::matches)
@@ -143,7 +149,7 @@ fun indent(edit: Edit): Edit {
     val from = lineStart(edit.text, edit.start)
     if (lineStart(edit.text, edit.end) != from) return edit
     val line = edit.text.substring(from, lineEnd(edit.text, edit.start))
-    BULLET.find(line)?.let { return edit.replace(from, from + it.groupValues[1].length, it.groupValues[1].replace("\t", "  ") + "  ") }
+    BULLET.find(line)?.let { return edit.reindent(from, it.groupValues[1].length, it.groupValues[1].replace("\t", "  ") + "  ") }
     val heading = HEADING.find(line) ?: return edit
     if (from == 0 || heading.groupValues[2].length == 6 || inFencedCode(edit.text, from)) return edit
     val at = from + heading.groupValues[1].length
@@ -158,7 +164,7 @@ fun outdent(edit: Edit): Edit {
     val line = edit.text.substring(from, lineEnd(edit.text, edit.start))
     BULLET.find(line)?.let {
         val indent = it.groupValues[1].replace("\t", "  ")
-        return if (indent.isEmpty()) edit.replace(from, from + it.value.length, "") else edit.replace(from, from + it.groupValues[1].length, indent.dropLast(2))
+        return if (indent.isEmpty()) edit.replace(from, from + it.value.length, "") else edit.reindent(from, it.groupValues[1].length, indent.dropLast(2))
     }
     val heading = HEADING.find(line) ?: return edit
     if (from == 0 || heading.groupValues[2].length <= 2 || inFencedCode(edit.text, from)) return edit
