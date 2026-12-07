@@ -53,9 +53,9 @@ export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean; prompt?: string };
 export type CustomActionId = `custom:${string}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
-/** Start in Kitty until it is edited. A saved action with this identifier, which no other action can have, takes its
- * place wherever `kitty` is placed. */
-export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty', icon: 'square-terminal', command: ['pi'], mode: 'kitty', start: true, handoff: true };
+/** Start in Kitty as shipped. A saved action with this identifier, which no other action can have, takes its place
+ * wherever `kitty` is placed. */
+export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'square-terminal', command: ['pi'], mode: 'kitty', start: true, handoff: true };
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, argument: 4096, command: 2000 } as const;
@@ -66,7 +66,7 @@ export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-ic
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** Field names a command or prompt reads with {field:Name}: those without a default, which come out empty when unset. */
-export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:(\|*[^{}|]+)\}/g), match => match[1])))];
+export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:(\|[^{}]*|[^{}|]+)\}/g), match => match[1])))];
 /** Why a custom action list cannot be saved, or nothing. */
 export function customActionProblem(actions: readonly CustomAction[]): string | undefined {
   const { count, name: nameLimit, arguments: argumentLimit, argument, command: commandLimit } = CUSTOM_ACTION_LIMITS;
@@ -184,7 +184,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   return undefined;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };

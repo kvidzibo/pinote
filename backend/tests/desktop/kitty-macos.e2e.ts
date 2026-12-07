@@ -15,12 +15,13 @@ const kitty = '/Applications/kitty.app/Contents/MacOS/kitty';
 assert.equal(process.platform, 'darwin', 'This test needs macOS');
 assert.ok(process.env.CI, 'This test starts Kitty instances; run it on a disposable session with CI=1');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-kitty-')));
-const home = join(root, 'home'), temp = join(root, 'tmp'), records = join(root, 'pi'), folder = join(root, 'work'), bin = join(root, 'bin');
-for (const directory of [home, temp, records, folder, bin]) mkdirSync(directory, { recursive: true, mode: 0o700 });
-// Pi stand-in on PATH: it records what Kitty started it with and stays open.
-writeFileSync(join(bin, 'pi'), `#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" "$PATH" > '${records}/'$$\nexec /bin/sleep 600\n`, { mode: 0o700 });
-// Kitty is not on PATH, as for an app opened from the Dock.
-const path = `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`;
+const home = join(root, 'home'), temp = join(root, 'tmp'), records = join(root, 'pi'), folder = join(root, 'work');
+for (const directory of [home, temp, records, folder]) mkdirSync(directory, { recursive: true, mode: 0o700 });
+// Pi stand-in found only in ~/.pi/agent/bin: it records what Kitty started it with and stays open.
+mkdirSync(join(home, '.pi/agent/bin'), { recursive: true });
+writeFileSync(join(home, '.pi/agent/bin/pi'), `#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" "$PATH" > '${records}/'$$\nexec /bin/sleep 600\n`, { mode: 0o700 });
+// Neither kitty nor pi is on PATH, as for an app opened from the Dock.
+const path = `${dirname(process.execPath)}:/usr/bin:/bin`;
 Object.assign(process.env, { HOME: home, TMPDIR: temp, PATH: path });
 for (const name of ['KITTY_LISTEN_ON', 'KITTY_WINDOW_ID', 'DISPLAY']) delete process.env[name];
 

@@ -3,6 +3,7 @@
 //   node kitty-stub.mjs --install /Applications/kitty.app
 // Server: kitty [--listen-on=unix:PATH] [--directory=DIR] [--title=T] [options] [program...]
 // Client: kitty @ --to unix:PATH ls|launch|set-tab-title|focus-window ...
+// A tab's program runs in its own process group, ended with the stub: Pinote wraps the program in a shell.
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { spawn } from 'node:child_process';
@@ -38,7 +39,7 @@ if (args[0] === '--install') {
 } else {
   const tabs = [], children = [];
   const run = (program, cwd, env, title) => {
-    if (program.length) children.push(spawn(program[0], program.slice(1), { cwd, env, stdio: 'ignore' }));
+    if (program.length) children.push(spawn(program[0], program.slice(1), { cwd, env, stdio: 'ignore', detached: true }));
     tabs.push({ id: tabs.length + 1, title });
     return tabs.length;
   };
@@ -59,9 +60,8 @@ if (args[0] === '--install') {
       return `${run(rest.filter(arg => !arg.startsWith('--')), option(rest, 'cwd') || process.cwd(), env, option(rest, 'tab-title') || 'kitty')}\n`;
     },
     'set-tab-title': rest => {
-      const match = rest.length === 3 ? /^--match=window_id:(\d+)$/.exec(rest[0])?.[1] : rest.length === 2 ? tabs.length : undefined;
-      if (match === undefined || rest.at(-2) !== '--') fail(`Unsupported set-tab-title: ${rest}`);
-      tab(match).title = rest.at(-1); return '';
+      if (rest.length !== 2 || rest[0] !== '--') fail(`Unsupported set-tab-title: ${rest}`);
+      tab(tabs.length).title = rest[1]; return '';
     },
     'focus-window': rest => { tab(rest.length === 1 ? /^--match=id:(\d+)$/.exec(rest[0])?.[1] : undefined); return ''; },
   };
@@ -78,6 +78,6 @@ if (args[0] === '--install') {
     server.on('error', error => { process.stderr.write(`${error}\n`); process.exit(1); });
     // Start the program only once Pinote can reach it, so a failed start leaves no child.
     server.listen(isAbsolute(listen) ? listen : join(process.env.TMPDIR || '/tmp', listen), start);
-    process.on('SIGTERM', () => { for (const child of children) child.kill(); server.close(() => process.exit(0)); });
+    process.on('SIGTERM', () => { for (const child of children) try { process.kill(-child.pid, 'SIGTERM'); } catch { /* Already ended. */ } server.close(() => process.exit(0)); });
   } else start();
 }

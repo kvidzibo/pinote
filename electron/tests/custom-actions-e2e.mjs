@@ -25,6 +25,8 @@ await mkdir(bin); await mkdir(project);
 // Kitty only records what it was asked to do.
 await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');\n`);
 await chmod(join(bin,'kitty'),0o700);
+// Programs named without a folder are found on Pinote's PATH before the tab is asked for.
+for (const name of ['pi','show']) await writeFile(join(bin,name),'#!/bin/sh\n',{mode:0o700});
 const iconFile = join(root,'own.svg');
 await writeFile(iconFile,'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#f38ba8"/></svg>');
 // A narrow fixed size, like the window in use: the saved geometry disables the content-height fit.
@@ -148,7 +150,7 @@ try {
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
   const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.equal(shipped.at(-1),':pi'); assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
+  assert.equal(shipped.at(-1),`:${join(bin,'pi')}`); assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
   assert.equal(JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1');
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
@@ -175,7 +177,7 @@ try {
   await kitty.waitFor({state:'detached'});
   assert.equal((await saved()).customActions,undefined); assert.equal((await confirmations()).length,2);
   await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
-  await kitty.getByRole('textbox',{name:/^Command/}).fill(['printf','%s','{folder}','--model','{field:Ticket|none}','--effort','{field:Ticket2}','{state}'].join('\n'));
+  await kitty.getByRole('textbox',{name:/^Command/}).fill(['show','%s','{folder}','--model','{field:Ticket|none}','--effort','{field:Ticket2}','{state}'].join('\n'));
   await kitty.getByRole('textbox',{name:/^Start prompt/}).fill('Ticket {field:Ticket} is {state}, {field:Ticket2|unset}');
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).scrollIntoViewIfNeeded();
   await shot('start-in-kitty-editor');
@@ -186,10 +188,10 @@ try {
   assert.equal(JSON.stringify(await saved()).includes('custom:'),false);
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
-  await selectTaskAction(page,task.id,'Start in Kitty');
+  await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by the edited Start in Kitty');
   const started = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.deepEqual(started.slice(started.indexOf('sh',started.indexOf('/bin/sh')+3)+1),['printf','%s',project,'--model','T-1','in_progress'].map(part=>`:${part}`));
+  assert.deepEqual(started.slice(started.indexOf('sh',started.indexOf('/bin/sh')+3)+1),[join(bin,'show'),'%s',project,'--model','T-1','in_progress'].map(part=>`:${part}`));
   assert.equal(JSON.parse(started.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1 is in_progress, unset');
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();

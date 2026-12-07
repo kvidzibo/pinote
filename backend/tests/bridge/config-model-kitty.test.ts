@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, rmdirSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, chmodSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, rmdirSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, renameSync, chmodSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -90,7 +90,7 @@ test('application id uses canonical database without exposing paths', () => {
 function fakeTools() {
   const bin = join(root, 'bin'); mkdirSync(bin); const log = join(root, 'kitty.log');
   writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
-  writeFileSync(join(bin, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  for (const name of ['pi', 'run']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
   process.env.PATH = bin + ':' + env.PATH; process.env.TEST_KITTY_LOG = log;
   return { bin, log, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
 }
@@ -134,7 +134,9 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   assert.ok(launch.some((x: string) => x.startsWith('--tab-title=')));
   process.env.TEST_KITTY_FAIL = 'focus-window'; assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); delete process.env.TEST_KITTY_FAIL;
   const shell = launch.indexOf('/bin/sh');
-  assert.deepEqual(launch.slice(shell), custom_command(expanded, false));
+  // The program is found on Pinote's PATH, not the tab's; one that is nowhere on it starts nothing.
+  assert.deepEqual(launch.slice(shell), custom_command([join(tools.bin, 'run'), ...expanded.slice(1)], false));
+  assert.match((await respond({ protocol: 1, operation: 'kitty', params: { ...params, command: ['absent-program'] } }, paths)).error.message, /cannot find absent-program on PATH/);
   // The tab's own command: literal arguments, the named program rather than a shell builtin or an option of env,
   // no task without the handoff, and a failure held until Enter.
   const tab = (command: string[], handoff = false) => { const [program, ...args] = custom_command(command, handoff); return spawnSync(program, args, { input: '\n', encoding: 'utf8', env: { PATH: process.env.PATH, PINOTE_LAUNCH_TASK: 'stale' } }); };
@@ -179,16 +181,16 @@ test('Kitty new-window argv and unavailable tool/directory validation', async ()
   assert.equal(await address(join(tools.bin, 'kitty')), null);
   await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true); await sleep(300);
   const calls = tools.calls(), launch = calls.find((a: string[]) => a[0] === '--session=none');
-  assert.ok(launch.includes('--listen-on=unix:@mykitty-{kitty_pid}')); assert.ok(launch.includes('--override=allow_remote_control=socket-only')); assert.ok(launch.includes('/usr/bin/env')); assert.equal(launch.at(-1), ':pi');
+  assert.ok(launch.includes('--listen-on=unix:@mykitty-{kitty_pid}')); assert.ok(launch.includes('--override=allow_remote_control=socket-only')); assert.ok(launch.includes('/usr/bin/env')); assert.equal(launch.at(-1), `:${join(tools.bin, 'pi')}`);
   await assert.rejects(() => start_in_kitty(join(root, 'absent'), note, 'title', 'prompt', ['pi'], true));
   process.env.TEST_KITTY_FAIL = 'set-tab-title'; // A window that closed with status 0 ran its command.
   await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true);
-  process.env.PATH = '/nonexistent'; await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), /cannot find kitty on PATH\. PATH: \/nonexistent$/);
+  process.env.PATH = '/nonexistent'; await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), /cannot find kitty and pi on PATH\. PATH: \/nonexistent$/);
   process.env.PATH = '/x'.repeat(10000); await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), (error: Error) => error.message.length < 1200 && error.message.endsWith('…'));
 });
-test('Kitty on macOS passes PATH and reuses only private $TMPDIR sockets', async () => {
-  const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id));
-  mkdirSync(join(root, 'tmp'), { mode: 0o700 });
+test('Kitty on macOS finds pi in ~/.pi/agent/bin, passes PATH and reuses only private $TMPDIR sockets', async () => {
+  const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id)), agent = join(process.env.HOME!, '.pi/agent/bin');
+  mkdirSync(agent, { recursive: true }); mkdirSync(join(root, 'tmp'), { mode: 0o700 }); renameSync(join(tools.bin, 'pi'), join(agent, 'pi'));
   const temp = realpathSync(join(root, 'tmp')); // The host's temporary directory may be a symlink, as on macOS.
   symlinkSync(temp, join(root, 'tmp-link')); // Sockets use the resolved, checked directory.
   process.env.PATH = tools.bin; process.env.TMPDIR = join(root, 'tmp-link/'); process.env.DISPLAY = ':0'; process.env.TEST_KITTY_PREFIX = `unix:${temp}/`;
@@ -198,7 +200,7 @@ test('Kitty on macOS passes PATH and reuses only private $TMPDIR sockets', async
   try {
     await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true);
     let calls = tools.calls(); assert.deepEqual(calls.slice(0, 2), [['@', '--to', 'unix:@stale', 'ls'], ['@', '--to', `unix:${temp}/mykitty-1`, 'ls']]); delete process.env.KITTY_LISTEN_ON; calls = calls.slice(1);
-    assert.deepEqual(calls[1].slice(2, 5), [`unix:${temp}/mykitty-1`, 'launch', '--type=tab']); assert.ok(calls[1].includes(`--env=PATH=${tools.bin}`)); assert.equal(calls[1].at(-1), ':pi');
+    assert.deepEqual(calls[1].slice(2, 5), [`unix:${temp}/mykitty-1`, 'launch', '--type=tab']); assert.ok(calls[1].includes(`--env=PATH=${tools.bin}`)); assert.equal(calls[1].at(-1), `:${join(agent, 'pi')}`);
     chmodSync(temp, 0o777); rmSync(tools.log); // A shared directory is neither searched nor used.
     await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), /needs TMPDIR to be a private directory/); assert.equal(existsSync(tools.log), false);
     chmodSync(temp, 0o700); await new Promise(done => server.close(done));

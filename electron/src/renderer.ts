@@ -1143,9 +1143,10 @@ function actionsVersion(): number {
   if (now !== actionsSeen) { actionsSeen = now; actionsCount++; }
   return actionsCount;
 }
-const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id);
-const actionChoices: Record<BuiltinTaskActionId, { icon: Icon; label: string }> = {
-  kitty: { icon: 'kitty', label: 'Start in Kitty…' }, copy: { icon: 'copy', label: 'Copy note' }, export: { icon: 'export', label: 'Export to Markdown…' },
+/** The custom action placed as `id`; for `kitty`, Start in Kitty as saved or as shipped. */
+const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
+const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: Icon; label: string }> = {
+  copy: { icon: 'copy', label: 'Copy note' }, export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
   schedule: { icon: 'schedule', label: 'Set reminder…' }, tag: { icon: 'tag', label: 'Change tag…' },
@@ -1158,7 +1159,7 @@ const actionStateLabels: Record<TaskActionState, string> = { active: 'Not starte
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
   if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
   const custom = customAction(id);
-  return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as BuiltinTaskActionId];
+  return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
@@ -1281,8 +1282,8 @@ function configureTaskActions(modal: Pane): void {
         shown.disabled = readonly || saving;
         shown.addEventListener('change', () => { preferences.hidden = shown.checked ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; mark(); });
         const added = preferences.row.includes(id);
-        const custom = customAction(id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
-        if (custom) { const editing = button('edit', `Edit ${custom.name}…`, () => editCustomAction(custom, customSaved)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
+        const custom = customAction(id);
+        if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => editCustomAction(custom, customSaved)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
         row.append(shown, button(added ? 'done' : 'add', added ? `${choice(id).label} already in row` : `Add ${choice(id).label} to row`, () => add(id), readonly || saving || added));
       });
       focusHandle(items, focus);
@@ -1340,7 +1341,7 @@ function configureTaskActions(modal: Pane): void {
  * command is confirmed in a native dialog. Nothing here runs a command. Start in Kitty is edited here too: it is saved
  * as an action of its own identifier, and resetting it removes that. */
 function editCustomAction(existing: CustomAction | undefined, saved: () => void): void {
-  const modal = layer(existing ? `Edit ${existing.name}` : 'New custom action'); modal.panel.classList.add('action-editor');
+  const modal = layer(existing ? `Edit ${existing.name.replace(/…$/, '')}` : 'New custom action'); modal.panel.classList.add('action-editor');
   const all = state.customActions ?? [], listed = all.some(other => other.id === existing?.id);
   const name = field('Name', existing?.name ?? ''); name.input.maxLength = CUSTOM_ACTION_LIMITS.name; name.input.disabled = readonly;
   let icon = existing?.icon ?? 'play', mode = existing?.mode ?? 'kitty', busy = false, stored = false;
@@ -1436,7 +1437,6 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
   if (closing) return;
   if (!active?.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) { report('Task changed while its actions were open. Reopen them to use the latest version.'); return; }
   switch (action) {
-    case 'kitty': await runCustomAction(task, customAction(action) ?? KITTY_ACTION); break;
     case 'copy': await api.copy(task.text); break;
     case 'export': await exportNote(task); break;
     case 'preview': await preview(task, point, source); break;
@@ -1470,8 +1470,8 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
     }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
   });
 }
-/** Resolves the task folder, asking for one when the tag has none, starts the task first when `start`, then runs `run`.
- * With `settle` the main process resolves the folder and keeps it: false cancels. */
+/** Settles the task folder, asking for one when the tag has none, starts the task first when `start`, then runs `run`.
+ * The main process resolves the folder and keeps it. */
 async function launch(task: Task, start: boolean, what: string, run: (task: Task) => Promise<void>): Promise<void> {
   if (readonly || busyTasks.has(task.id)) return;
   busyTasks.add(task.id); renderTasks();

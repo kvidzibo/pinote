@@ -308,7 +308,10 @@ you set.
 - **Run in**:
   - **Kitty tab** opens a tab like **Start in Kitty…**, with the same tab
     name. A command that fails keeps its tab open until you press **Enter**.
-    A program named `-`, or with `=` in its name, cannot run in a tab.
+    A program named `-`, or with `=` in its name, cannot run in a tab. A
+    program named without a folder is looked for in the absolute folders of
+    Pinote's `PATH` before the tab opens, not on the `PATH` of a running
+    Kitty; one that is not found starts nothing.
   - **Background** runs unseen. Its button shows a spinner until the command
     ends. A command that cannot start or exits with a non-zero status shows a
     notice with the status and the end of its error output (of its standard
@@ -392,8 +395,8 @@ externally only on explicit activation.
 Pinote and runs `pi`; this describes it as shipped. It uses the tag's default
 folder, or opens a directory chooser. Electron marks the task in progress
 before launching; on failure, progress is retained and the error names the
-cause. A `pi` that cannot start or exits with a non-zero status keeps its tab
-open until you press **Enter**. If the error says the outcome is
+cause. A `pi` that exits with a non-zero status keeps its tab open until you
+press **Enter**. If the error says the outcome is
 uncertain, check for a new Kitty tab or window before retrying.
 
 Requirements:
@@ -427,9 +430,9 @@ The first two are saved with Electron's working state; the last two are shared
 with Pi through `pi-note.json`.
 
 On macOS, Pinote also looks for `kitty` in `/Applications/kitty.app` and
-`~/Applications/kitty.app`, `/opt/homebrew/bin` and `/usr/local/bin`. `pi` is
-found on Pinote's `PATH` only: when Pinote is opened from the Dock and `pi` is
-not there, edit Start in Kitty and give its full path. Without a reachable `KITTY_LISTEN_ON`, it reuses
+`~/Applications/kitty.app`, for `pi` in `~/.pi/agent/bin`, and for both, and
+any other program a Kitty-tab action names, in `/opt/homebrew/bin` and
+`/usr/local/bin`. Without a reachable `KITTY_LISTEN_ON`, it reuses
 same-user Kitty sockets named `mykitty-<pid>` in the private per-user `$TMPDIR`;
 configure `allow_remote_control socket-only` and `listen_on unix:mykitty`. New
 windows also listen in `$TMPDIR`; a shared one, such as `/tmp`, is refused.
