@@ -50,7 +50,7 @@ export class ReminderModel {
       s.set_tag(options.note.id, validated, { expected_updated_at: options.note.updated_at, folder: options.folder }); return s.get(options.note.id).tag!; });
   }
   rename_tag(old: string, name: string): Promise<boolean> { return this.write(s => s.rename_tag(old, name)); }
-  delete_tag(name: string): Promise<boolean> { return this.write(s => s.delete_tag(name)); }
+  delete_tag(name: string, archive = false): Promise<boolean> { return this.write(s => s.delete_tag(name, archive)); }
   add(text: string, options: { tag?: string | null } = {}): Promise<Id> { return this.write(s => s.add(text, options)); }
   edit(note: Note, text: string): Promise<boolean> { return this.write(s => s.edit(note.id, text, { expected_updated_at: note.updated_at })); }
   set_tag(note: Note, tag: string | null): Promise<boolean> { return this.write(s => s.set_tag(note.id, tag, { expected_updated_at: note.updated_at })); }

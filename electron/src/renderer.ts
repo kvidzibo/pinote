@@ -350,9 +350,11 @@ function field(label: string, value = ''): { wrapper: HTMLLabelElement; input: H
   const wrapper = el('label', label), input = el('input'); input.value = value; wrapper.append(input); return { wrapper, input };
 }
 function controls(panel: HTMLElement): HTMLElement { const bar = el('div', undefined, 'controls'); panel.append(bar); return bar; }
-function confirmAction(title: string, description: string, action: () => Promise<void>, confirm = 'Confirm'): void {
-  const modal = layer(title); modal.panel.append(el('p', description));
-  const bar = controls(modal.panel); bar.append(textButton('Cancel', modal.close), textButton(confirm, async () => { await action(); modal.close(); }));
+/** `option` adds an unchecked checkbox; the action gets whether it was checked. */
+function confirmAction(title: string, description: string, action: (option: boolean) => Promise<void>, confirm = 'Confirm', option?: string): void {
+  const modal = layer(title), toggle = el('input'); modal.panel.append(el('p', description));
+  if (option) { toggle.type = 'checkbox'; const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', option)); modal.panel.append(label); }
+  const bar = controls(modal.panel); bar.append(textButton('Cancel', modal.close), textButton(confirm, async () => { await action(toggle.checked); modal.close(); }));
 }
 // Keep controls mounted: polling must not steal keyboard focus or break dialog focus return.
 const tagControl = button('tag', 'New-task tag', () => tagsMenu('creation'));
@@ -2072,14 +2074,14 @@ function manageTags(modal: Pane, selected?: string): void {
       el('p', 'Used by “Start in Kitty…”. Folder changes apply immediately.', 'tag-hint'));
     const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
     explanation.append(el('p', 'Delete saved tag', 'tag-editor-label'), el('p', 'Clears it from tasks. Tasks and history stay.', 'tag-hint'));
-    danger.append(explanation, button('trash', 'Delete saved tag…', () => confirmAction('Delete tag?', `Delete “${tag.name}” and clear it from every task? Tasks and history are kept.`, () => save(async () => {
-      const result = await call('delete_tag', { name: tag.name });
+    danger.append(explanation, button('trash', 'Delete saved tag…', () => confirmAction('Delete tag?', `Delete “${tag.name}” and clear it from every task? Tasks and history are kept.`, archive => save(async () => {
+      const result = await call('delete_tag', archive ? { name: tag.name, archive } : { name: tag.name });
       if (result) {
         if (creationTag === tag.name) creationTag = null;
         if (state.filters) { state.filters = state.filters.filter(t => t !== tag.name); if (!state.filters.length) state.filters = null; }
         saveSoon(); selected = undefined; await refresh();
       }
-    }))));
+    }), 'Confirm', 'Also move its tasks to the archive')));
     editor.append(folder, danger);
   };
   const draw = () => {

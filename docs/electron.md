@@ -341,7 +341,8 @@ Electron only.
   active; in-progress tasks stay visible regardless of filters.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   default Kitty folder, creates tags, and deletes them after confirmation
-  (keeping tasks and history).
+  (keeping tasks and history). The confirmation can also move the tag's
+  open tasks, scheduled ones included, to the archive as removed.
 - **Base folder** prefills each new tag's folder with `<base folder>/<tag>` (`/`
   in the name becomes `-`). Creating the tag creates that folder; if that fails,
   the tag is not created. Existing tags and renames keep their folders.

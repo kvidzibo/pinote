@@ -31,6 +31,16 @@ test('lifecycle, revisions, private creation, no-ops and transactional rollback'
  assert.equal(s.add('second'),2n); assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]);
 });
 
+test('deleting a tag can archive its open tasks as removed',t=>{
+ const {store:s}=fixture(t);
+ const [active,started,scheduled,done,other,kept]=['active','started','scheduled','done','other','kept'].map(text=>s.add(text,{tag:text==='other'?'Other':text==='kept'?'Kept':'Work'}));
+ s.transition(started,'start'); s.schedule(scheduled,'2999-01-01T00:00:00.123456+00:00'); s.transition(done,'done');
+ assert.equal(s.delete_tag('Kept'),true); assert.equal(s.get(kept).state,'active');
+ assert.equal(s.delete_tag('Work',true),true); assert.deepEqual(s.tags(),['Other']);
+ assert.deepEqual([active,started,scheduled,done,other].map(id=>[s.get(id).state,s.get(id).tag,s.get(id).remind_at]),[['removed',null,null],['removed',null,null],['removed',null,null],['done',null,null],['active','Other',null]]);
+ const history=s.history(active); assert.deepEqual(history.map(r=>r.action),['add','rm','tag']);
+ assert.equal(s.transition(active,'restore'),true); assert.equal(s.get(active).state,'active');
+});
 test('Unicode normalization, whitespace, folding, length, codepoint ordering',t=>{
  const {store:s}=fixture(t);
  assert.equal(validate_text('\x1c x \x85'),'x'); assert.equal(validate_text('\ufeffx\ufeff'),'\ufeffx\ufeff');
