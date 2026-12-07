@@ -35,6 +35,14 @@ baselineProfile {
     useConnectedDevices = false
 }
 
+// Nothing here runs on a connected device, whatever is asked.
+check(!providers.gradleProperty("androidx.baselineprofile.forceonlyconnecteddevices").isPresent) {
+    "The startup profiles are generated only on the managed emulator: remove androidx.baselineprofile.forceonlyconnecteddevices"
+}
+tasks.matching { it.name.startsWith("connected") }.configureEach {
+    doFirst { error("The startup profiles are generated only on the managed emulator, not on a connected device") }
+}
+
 dependencies {
     implementation(libs.test.ext.junit)
     implementation(libs.benchmark.macro)

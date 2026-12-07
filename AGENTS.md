@@ -18,4 +18,4 @@
 - Do not rerun or wait for jobs skipped as unaffected.
 
 # Android
-- A change to `android/app/src/main`, `android/app/build.gradle.kts`, `android/gradle/libs.versions.toml` or `android/baselineprofile` → run `android/scripts/baseline-profile.sh` (about 8 minutes, starts its own emulator) and commit the profiles and `android/app/baseline-profile.sha256` it changes; the required `android-profile` check fails until then.
+- A change under `android/` other than tests, `scripts/` or Markdown → run `android/scripts/baseline-profile.sh` (about 8 minutes, starts its own emulator) and commit the profiles and `android/app/baseline-profile.sha256` it changes; the required `android-profile` check fails until then.

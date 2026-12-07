@@ -32,8 +32,9 @@ class Generator {
         device.executeShellCommand("input text second:")
         device.pressEnter()
         device.executeShellCommand("input text nested")
+        check(device.wait(Until.hasObject(By.textContains("nested")), 5_000)) { "The text was not typed" }
         device.findObject(By.desc("Tasks")).click()
-        device.wait(Until.hasObject(By.text("Tasks")), 5_000)
+        check(device.wait(Until.hasObject(By.textContains("Profile")), 5_000)) { "The task is not in the list" }
         device.pressBack()
     }
 

@@ -190,9 +190,10 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 
 ### Startup profiles
 
-The release build carries the app's startup profiles: the classes and methods
-the start and the writing of a task run, which the phone compiles ahead of time
-instead of interpreting them at first, and which R8 puts first in the APK.
+The release build carries the app's profiles: the baseline profile lists the
+classes and methods the start and the writing of a task run, which the phone
+compiles ahead of time instead of interpreting them at first; the startup
+profile lists those of the start alone, which R8 puts first in the APK.
 `scripts/baseline-profile.sh` generates them, and they are committed:
 
 ```sh
@@ -204,11 +205,11 @@ scripts/baseline-profile.sh --check   # as CI
   task on an emulator Gradle creates and removes itself. It never uses a
   connected device: it installs and removes the app, which on the phone would
   delete the tasks.
-- The script also writes `app/baseline-profile.sha256`, a hash of what the
-  profiles depend on: `app/src/main`, `app/build.gradle.kts`,
-  `gradle/libs.versions.toml` and `baselineprofile/`. The required
-  `android-profile` check fails when that hash no longer matches, so a change
-  there comes with new profiles.
+- The script also writes `app/baseline-profile.sha256`: a hash of everything
+  under `android/` that goes into the app or the generator, which leaves out
+  the tests, `scripts/` and Markdown, and a hash of the profiles. The required
+  `android-profile` check fails when either no longer matches, so such a change
+  comes with new profiles.
 
 ### Launch time
 
