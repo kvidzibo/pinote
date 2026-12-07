@@ -2,8 +2,6 @@ package io.github.kvidzibo.pinote.store
 
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
-import android.util.JsonReader
-import android.util.JsonToken
 import java.io.File
 import java.io.IOException
 
@@ -98,63 +96,5 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         } finally {
             db.endTransaction()
         }
-    }
-}
-
-/** The tasks of `tasks.json`, or nothing if there is no file. A file that is not that, and nothing else, is refused. */
-private fun readOldTasks(file: File): Saved? {
-    if (!file.exists()) return null
-    fun bad(): Nothing = throw IOException("${file.name} is not readable")
-    // The reader takes a number for a string and a string for a number.
-    fun JsonReader.string() = if (peek() == JsonToken.STRING) nextString() else bad()
-    fun JsonReader.stringOrNull() = if (peek() == JsonToken.NULL) { nextNull(); null } else string()
-    fun JsonReader.long() = if (peek() == JsonToken.NUMBER) nextLong() else bad()
-    fun JsonReader.members(read: (String) -> Unit) {
-        beginObject()
-        while (hasNext()) read(nextName())
-        endObject()
-    }
-    return try {
-        JsonReader(file.reader()).use { json ->
-            var tasks: List<Task>? = null
-            var lastTag: String? = null
-            var tagged = false
-            json.members { name ->
-                when (name) {
-                    "tasks" -> {
-                        json.beginArray()
-                        tasks = buildList {
-                            while (json.hasNext()) {
-                                var id: String? = null; var text: String? = null; var tag: String? = null; var tagRead = false
-                                var state: TaskState? = null; var created: Long? = null; var updated: Long? = null
-                                json.members {
-                                    when (it) {
-                                        "id" -> id = json.string()
-                                        "text" -> text = json.string()
-                                        "tag" -> { tag = json.stringOrNull(); tagRead = true }
-                                        "state" -> state = json.string().let { name -> TaskState.entries.firstOrNull { it.name == name } }
-                                        "created" -> created = json.long()
-                                        "updated" -> updated = json.long()
-                                        else -> json.skipValue()
-                                    }
-                                }
-                                if (!tagRead) bad()
-                                add(Task(id ?: bad(), text ?: bad(), tag, state ?: bad(), created ?: bad(), updated ?: bad()))
-                            }
-                        }
-                        json.endArray()
-                    }
-                    "lastTag" -> { lastTag = json.stringOrNull(); tagged = true }
-                    else -> json.skipValue()
-                }
-            }
-            if (json.peek() != JsonToken.END_DOCUMENT || !tagged) bad()
-            // Two tasks under one ID would be one row.
-            Saved(tasks ?: bad(), lastTag).also { if (it.tasks.distinctBy(Task::id).size != it.tasks.size) bad() }
-        }
-    } catch (_: IllegalStateException) {
-        bad()
-    } catch (_: NumberFormatException) {
-        bad()
     }
 }

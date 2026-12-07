@@ -158,7 +158,8 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
   build its libraries and missing SDK packages. It needs JDK 21, which also
   compiles the app; no toolchain is downloaded.
 - All versions are pinned in `gradle/libs.versions.toml`. The root build file
-  pins the Kotlin version the Android plugin uses.
+  pins Kotlin, because the Android plugin's own is too old for
+  `kotlinx.serialization`.
 - `minSdk` and `targetSdk` are 35, Android 15: the one phone the app is for.
   `compileSdk` is newer only because the libraries require it.
 
@@ -285,6 +286,8 @@ A tag of that name without a release fails the job.
 - Versions before 0.3 kept the tasks in `files/tasks.json`. The first start
   takes them into the database in the transaction that makes its tables, then
   deletes the file; one that cannot be read is kept and the app shows nothing.
+  The file is read as those versions read it, which is all
+  `kotlinx.serialization` is still there for.
   A file that appears beside a database already made, as after going back to
   such a version and forward again, is neither read nor deleted.
 - The state is changed on the main thread only and holds every change at once.
