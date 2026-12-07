@@ -15,16 +15,20 @@ export LC_ALL=C
 stamp=app/baseline-profile.sha256
 profiles=app/src/release/generated/baselineProfiles
 
-# Paths with their contents as Git stores them, so that line-ending conversion does not count, as one hash. Files not
-# yet added to Git count too.
+# Paths with their contents as Git stores them, as one hash: an unchanged file counts as committed, whatever its line
+# endings on this computer. Files changed or not yet added to Git count as they would be added.
 digest() {
-  local list
-  list=$(git ls-files -z --cached --others --exclude-standard -- "$@" | sort -zu |
-    while IFS= read -r -d '' file; do [ -f "$file" ] && printf '%s\n' "$file"; done)
-  [ -n "$list" ] || { echo "No files in $*" >&2; return 1; }
-  # git hash-object reads the paths from the top of the repository.
-  paste -d ' ' <(printf '%s\n' "$list") <(printf '%s\n' "$list" | sed "s|^|$(git rev-parse --show-prefix)|" |
-    git -C "$(git rev-parse --show-toplevel)" hash-object --stdin-paths) | sha256sum | cut -d' ' -f1
+  local -A blob=()
+  local line file
+  while IFS= read -r -d '' line; do
+    file=${line#*$'\t'} line=${line#* }
+    blob[$file]=${line%% *}
+  done < <(git ls-files -s -z -- "$@")
+  while IFS= read -r -d '' file; do
+    if [ -f "$file" ]; then blob[$file]=$(git hash-object -- "$file"); else unset "blob[$file]"; fi
+  done < <(git ls-files -z --modified --others --exclude-standard -- "$@")
+  [ ${#blob[@]} -gt 0 ] || { echo "No files in $*" >&2; return 1; }
+  for file in "${!blob[@]}"; do printf '%s %s\n' "$file" "${blob[$file]}"; done | sort | sha256sum | cut -d' ' -f1
 }
 
 # Everything under android/ but the tests, the scripts and what the generation writes.
