@@ -664,7 +664,8 @@ function configureComposer(modal: Pane): void {
     image.src = iconUrl(toolbarItems[id].icon); image.alt = '';
     label.append(image, el('span', toolbarItems[id].label)); return label;
   };
-  function draw(focus?: ToolbarItemId): void {
+  // `control` keeps the keyboard on a row's Style or Show control once the list is drawn again.
+  function draw(focus?: ToolbarItemId, control?: 'select' | 'input'): void {
     const locked = readonly || holding;
     preview.replaceChildren(...toolbarNodes(draft, true));
     orderedList(list, draft.order, id => toolbarItems[id].label, itemName, () => readonly || holding, (id, to) => {
@@ -675,16 +676,17 @@ function configureComposer(modal: Pane): void {
         const style = el('select'); style.title = `${label} style`; style.setAttribute('aria-label', style.title); style.disabled = locked;
         style.append(new Option(id === 'filter' ? 'Icon + count' : 'Icon + name', 'full'), new Option('Icon only', 'compact'));
         style.value = draft.compact.includes(id) ? 'compact' : 'full';
-        style.addEventListener('change', () => { draft.compact = style.value === 'compact' ? [...draft.compact, id] : draft.compact.filter(value => value !== id); draw(); changed(); });
+        style.addEventListener('change', () => { draft.compact = style.value === 'compact' ? [...draft.compact, id] : draft.compact.filter(value => value !== id); draw(id, 'select'); changed(); });
         row.append(style);
       } else row.append(el('span'));
       if (TOOLBAR_REQUIRED.includes(id)) { row.append(el('span', 'Required', 'required-element')); return; }
       const shown = el('input'); shown.type = 'checkbox'; shown.checked = !draft.hidden.includes(id); shown.disabled = locked;
       shown.title = `Show ${label} in the toolbar`; shown.setAttribute('aria-label', shown.title);
-      shown.addEventListener('change', () => { draft.hidden = shown.checked ? draft.hidden.filter(value => value !== id) : [...draft.hidden, id]; draw(); changed(); });
+      shown.addEventListener('change', () => { draft.hidden = shown.checked ? draft.hidden.filter(value => value !== id) : [...draft.hidden, id]; draw(id, 'input'); changed(); });
       row.append(shown);
     });
-    reset.disabled = locked; focusHandle(list, focus);
+    reset.disabled = locked;
+    if (focus && control) list.querySelector<HTMLElement>(`[data-element="${focus}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
   }
   const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; Object.assign(draft, defaultToolbar()); draw(); changed(); }, readonly);
   const heading = el('div', undefined, 'toolbar-heading'); heading.append(el('p', 'Toolbar', 'settings-heading'), reset);

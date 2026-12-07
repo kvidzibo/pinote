@@ -143,7 +143,7 @@ export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS
 export function normalizeToolbar(value?: ToolbarSettings): ToolbarSettings {
   if (!value) return defaultToolbar();
   const missing = TOOLBAR_ITEMS.filter(id => !value.order.includes(id)), defaults = defaultToolbar();
-  return { order: [...value.order, ...missing], hidden: [...value.hidden, ...missing.filter(id => defaults.hidden.includes(id))], compact: [...value.compact] };
+  return { order: [...value.order, ...missing], hidden: [...new Set([...value.hidden, ...missing.filter(id => defaults.hidden.includes(id))])], compact: [...value.compact] };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };

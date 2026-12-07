@@ -335,6 +335,8 @@ test('toolbar settings keep Settings shown and take items added since they were 
   assert.ok(accepts(older));
   assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'fields', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts'], hidden: ['filter', 'scheduled', 'archive', 'drafts'], compact: ['tag'] });
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
+  // An item hidden without a place in the order is hidden once.
+  assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));
   for (const invalid of [
     { ...defaults, order: defaults.order.filter(id => id !== 'settings') }, { ...defaults, hidden: ['settings'] }, { ...defaults, hidden: ['space'] },
     { ...defaults, compact: ['menu'] }, { ...defaults, order: [...defaults.order, 'tag'] }, { ...defaults, order: ['settings', 'quit'] },

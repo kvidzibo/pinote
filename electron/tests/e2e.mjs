@@ -1126,6 +1126,7 @@ try {
     assert.ok(before.includes('Drag to move window') && !before.includes('Scheduled reminders'),`Default toolbar: ${before}`);
     await openSettingsTab(page,'editor');
     await pane.getByLabel('Template style',{exact:true}).selectOption('compact');
+    assert.ok(await pane.getByLabel('Template style',{exact:true}).evaluate(node => node === document.activeElement),'A changed style keeps the keyboard');
     await pane.getByLabel('Show Scheduled reminders in the toolbar',{exact:true}).check();
     await pane.getByLabel('Show Move window in the toolbar',{exact:true}).uncheck();
     await pane.getByRole('button',{name:'Reorder Scheduled reminders',exact:true}).focus();
@@ -1135,6 +1136,8 @@ try {
     assert.deepEqual(await pane.locator('.toolbar-preview > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
     await store();
     assert.deepEqual(await names(),expected,'The toolbar follows the saved order and visibility');
+    const stored = (await page.evaluate(()=>window.pinote.loadState())).toolbar;
+    assert.deepEqual([stored.hidden.includes('move'),stored.hidden.includes('scheduled'),stored.compact,stored.order.indexOf('scheduled')<stored.order.indexOf('space')],[true,false,['template'],true],'The layout is in the stored state');
     assert.equal(await page.locator('#toolbar .template-control.compact').count(),1,'Template is an icon only');
     assert.equal(await page.locator('#toolbar .template-control span').first().isVisible(),false);
     await page.getByRole('button',{name:'Scheduled reminders',exact:true}).click();

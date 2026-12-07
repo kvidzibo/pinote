@@ -96,6 +96,11 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .toolbar-space { flex: 1 1 0; min-width: 0; }
 /* Settings → Editor: an item shown as its icon only. */
 #toolbar .compact span, .toolbar-preview .compact span { display: none; }
+/* More shown items than a narrow window holds scroll sideways: none is cut off for good. */
+#toolbar, .toolbar-preview { overflow-x: auto; scrollbar-width: none; }
+#toolbar::-webkit-scrollbar, .toolbar-preview::-webkit-scrollbar { display: none; }
+#toolbar > button, .toolbar-preview > button { flex-shrink: 0; }
+#toolbar > .creation-tag, .toolbar-preview > .creation-tag { flex-shrink: 1; }
 .move-handle { -webkit-app-region: drag; app-region: drag; cursor: move; }
 .recovery-text { width: 100%; height: 90px; }
 .filter-active { background: #35445b; border-color: #66758b; }
