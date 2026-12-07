@@ -47,8 +47,9 @@ data class Draft(val text: String, val tag: String?)
 /** The notes that wait on the phone, oldest first, and the text being typed. Every change is saved before it returns. */
 class Notes(dir: File, private val now: () -> Long = System::currentTimeMillis, private val newId: () -> String = { UUID.randomUUID().toString() }) {
     private val file = File(dir, "notes.json")
-    private val draftFile = File(dir, "draft.json")
-    private var notes: List<Note> = (file.readObject()?.get("notes") as? JsonArray)?.map { read(it as? JsonObject) } ?: emptyList()
+    private val saved = file.readObject()
+    private var notes: List<Note> = (saved?.get("notes") as? JsonArray)?.map { read(it as? JsonObject) } ?: emptyList()
+    private var draft = (saved?.get("draft") as? JsonObject)?.let { Draft(it["text"].string() ?: "", it["tag"].string()) } ?: Draft("", null)
     private val sending = HashSet<String>()
 
     @Synchronized fun all(): List<Note> = notes
@@ -56,20 +57,18 @@ class Notes(dir: File, private val now: () -> Long = System::currentTimeMillis, 
     /** A request for this note is under way: it offers no action until the request has ended. */
     @Synchronized fun isSending(id: String): Boolean = id in sending
 
-    @Synchronized fun draft(): Draft = try {
-        draftFile.readObject()?.let { Draft(it["text"].string() ?: "", it["tag"].string()) }
-    } catch (_: IOException) {
-        null
-    } ?: Draft("", null)
+    @Synchronized fun draft(): Draft = draft
 
-    @Synchronized fun saveDraft(draft: Draft) = draftFile.replaceWith(buildJsonObject { put("text", draft.text); put("tag", draft.tag) })
+    @Synchronized fun saveDraft(draft: Draft) = save(notes, draft)
 
-    /** Keeps the text as a new note and empties the draft, or says why the computer would refuse it. */
+    /**
+     * Keeps the text as a new note and empties the draft, or says why the computer would refuse it. Both in one write:
+     * an interruption never leaves the note kept and its text still waiting to be kept.
+     */
     @Synchronized fun keep(text: String, tag: String?): TextProblem? {
         val kept = normalise(text)
         textProblem(kept)?.let { return it }
-        save(notes + Note(newId(), kept, tag, now(), NoteState.TO_SEND))
-        saveDraft(Draft("", null))
+        save(notes + Note(newId(), kept, tag, now(), NoteState.TO_SEND), Draft("", null))
         return null
     }
 
@@ -137,10 +136,14 @@ class Notes(dir: File, private val now: () -> Long = System::currentTimeMillis, 
 
     private fun replace(id: String, with: Note?) = save(notes.mapNotNull { if (it.id == id) with else it })
 
-    private fun save(next: List<Note>) {
-        if (next == notes) return
-        file.replaceWith(buildJsonObject { put("notes", JsonArray(next.map(::write))) })
+    private fun save(next: List<Note>, nextDraft: Draft = draft) {
+        if (next == notes && nextDraft == draft) return
+        file.replaceWith(buildJsonObject {
+            put("draft", buildJsonObject { put("text", nextDraft.text); put("tag", nextDraft.tag) })
+            put("notes", JsonArray(next.map(::write)))
+        })
         notes = next
+        draft = nextDraft
     }
 
     private fun write(note: Note) = buildJsonObject {

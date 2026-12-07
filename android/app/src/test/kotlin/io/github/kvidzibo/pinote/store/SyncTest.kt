@@ -92,6 +92,40 @@ class SyncTest {
         assertEquals(emptyList<String>(), states())
     }
 
+    @Test fun aNoteEditedDuringTheRunWaitsForTheNext() {
+        pair()
+        notes.keep("a", null)
+        notes.keep("b", null)
+        computer.answer = {
+            notes.edit("id-2", "c", null, pairings.current()!!.first.ref)
+            if (it["op"]!!.jsonPrimitive.content == "list") list else """{"ok":true,"task":7,"duplicate":false}"""
+        }
+        assertEquals(Run(sent = 1, notSent = 1), sync.sendAll { false })
+        assertEquals(listOf("add id-1", "list"), ops())
+        assertEquals(listOf("c"), notes.all().map { it.text })
+    }
+
+    @Test fun aSecondRunWaitsForTheFirst() {
+        pair()
+        notes.keep("a", null)
+        notes.keep("b", null)
+        // Started while the first note is on its way: it sends nothing until that run is over.
+        var second: Thread? = null
+        var arrivedMeanwhile = -1
+        computer.answer = {
+            if (second == null) {
+                second = kotlin.concurrent.thread { sync.sendAll { false } }
+                Thread.sleep(300)
+                arrivedMeanwhile = computer.requests.size
+            }
+            """{"ok":true,"task":7,"duplicate":false}"""
+        }
+        assertEquals(Run(sent = 2), sync.sendAll { false }.copy(list = null))
+        second?.join()
+        assertEquals(1, arrivedMeanwhile)
+        assertEquals(listOf("add id-1", "add id-2"), ops().filter { it != "list" })
+    }
+
     @Test fun stopEndsTheRunAfterTheNoteInProgress() {
         pair()
         for (text in listOf("a", "b", "c")) notes.keep(text, null)

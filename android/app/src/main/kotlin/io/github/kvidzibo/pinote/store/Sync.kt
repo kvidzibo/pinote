@@ -37,11 +37,16 @@ class Sync(
     private val notes: Notes, private val pairings: Pairings, private val client: LinkClient = LinkClient(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    private val runs = Any()
+
     /**
      * Sends the notes one at a time, oldest first, then refreshes the lists unless it ended early. [stop] is asked
-     * before each note: the request in progress is never cancelled.
+     * before each note: the request in progress is never cancelled. A run started during another waits for it, so
+     * that two notes are never on their way at once.
      */
-    fun sendAll(stop: () -> Boolean): Run {
+    fun sendAll(stop: () -> Boolean): Run = synchronized(runs) { run(stop) }
+
+    private fun run(stop: () -> Boolean): Run {
         val current = pairings.current()
         val queue = notes.all().filter { it.stateUnder(current?.first?.ref) != NoteState.TO_CHECK }
         val (pairing, key) = current ?: return Run(notSent = queue.size, stoppedBy = Problem.NotPaired)
@@ -49,9 +54,12 @@ class Sync(
         var hosts = pairing.order()
         for ((index, before) in queue.withIndex()) {
             val id = before.id
-            if (stop() || pairings.current()?.first?.number != pairing.number) return run.copy(notSent = queue.size - index)
+            if (stop() || pairings.current()?.first?.number != pairing.number) return run.copy(notSent = run.notSent + queue.size - index)
             // Edited or resolved since the run began: not this run's note any more.
-            if (!notes.beginSend(before, pairing.ref)) continue
+            if (!notes.beginSend(before, pairing.ref)) {
+                run = run.copy(notSent = run.notSent + 1)
+                continue
+            }
             try {
                 when (val outcome = client.send(hosts, pairing.port, key, addRequest(now(), before.id, before.text, before.tag), ADD_REPLY_MS)) {
                     is Outcome.Answered -> {
@@ -61,21 +69,21 @@ class Sync(
                                 if (reply.uncertain) run.copy(toCheck = run.toCheck + 1).also { notes.uncertain(id, reply.error) }
                                 else run.copy(refused = run.refused + 1).also { notes.refused(before, reply.error) }
                         }
-                        hosts = listOf(outcome.host) + (hosts - outcome.host)
+                        hosts = pairing.copy(lastHost = outcome.host).order()
                         pairings.worked(pairing.number, outcome.host)
                     }
                     Outcome.NoKey -> {
                         notes.notConnected(before)
-                        return run.copy(notSent = queue.size - index, stoppedBy = Problem.NotPaired)
+                        return run.copy(notSent = run.notSent + queue.size - index, stoppedBy = Problem.NotPaired)
                     }
                     // The next note would fail the same way.
                     Outcome.Refused, Outcome.Unreachable -> {
                         notes.notConnected(before)
-                        return run.copy(notSent = queue.size - index, stoppedBy = if (outcome == Outcome.Refused) Problem.Refused else Problem.Unreachable)
+                        return run.copy(notSent = run.notSent + queue.size - index, stoppedBy = if (outcome == Outcome.Refused) Problem.Refused else Problem.Unreachable)
                     }
                     Outcome.NoUsableAnswer, Outcome.TooLarge -> {
                         notes.unanswered(id)
-                        return run.copy(notSent = queue.size - index, stoppedBy = Problem.NoUsableAnswer)
+                        return run.copy(notSent = run.notSent + queue.size - index, stoppedBy = Problem.NoUsableAnswer)
                     }
                 }
             } finally {

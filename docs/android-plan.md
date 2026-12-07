@@ -132,7 +132,8 @@ it only if the computer would accept it:
 3. It holds no control character other than tab and newline and no unpaired
    surrogate.
 
-The text being typed is saved as it changes, so it survives the app being closed.
+The text being typed is saved as it changes, in the same file as the notes, so it
+survives the app being closed and is emptied in the same write that keeps it.
 
 A note is in one of three states:
 

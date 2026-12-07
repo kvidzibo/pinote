@@ -80,7 +80,15 @@ class LinkClientTest {
             val bytes = "HTTP/1.1 200 OK\r\nContent-Length: ${reply.size}\r\n\r\n".toByteArray() + reply
             for (byte in bytes) { socket.getOutputStream().apply { write(byte.toInt()); flush() }; Thread.sleep(20) }
         }
-        val started = System.nanoTime()
+        var started = System.nanoTime()
+        assertEquals(Outcome.NoUsableAnswer, send(replyMs = 400))
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 1500)
+        // The same once the headers are in.
+        computer.transport = { socket, reply ->
+            socket.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Length: ${reply.size}\r\nConnection: close\r\n\r\n".toByteArray()); flush() }
+            for (byte in reply) { socket.getOutputStream().apply { write(byte.toInt()); flush() }; Thread.sleep(50) }
+        }
+        started = System.nanoTime()
         assertEquals(Outcome.NoUsableAnswer, send(replyMs = 400))
         assertTrue((System.nanoTime() - started) / 1_000_000 < 1500)
     }

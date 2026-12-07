@@ -64,11 +64,13 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
                     if (error is ConnectException && refuses(host, port)) refused++
                     continue
                 }
-                // The reply time is a limit on the whole exchange, not on each read: at its end the connection is cut.
+                // The reply time is a limit on the whole exchange, not on each read: at its end the connection is cut,
+                // and what still arrives is not read.
+                val deadline = System.nanoTime() + replyMs * 1_000_000L
                 val limit = Timer(true).apply { schedule(replyMs.toLong()) { connection.disconnect() } }
                 return try {
                     connection.outputStream.use { it.write(frame) }
-                    val reply = if (connection.responseCode == 200) connection.inputStream.use(::read) else null
+                    val reply = if (connection.responseCode == 200) connection.inputStream.use { read(it, deadline) } else null
                     reply?.let { openReply(key, it, frame.copyOf(NONCE_BYTES)) }?.let(::parseReply)?.let { Outcome.Answered(it, host) } ?: Outcome.NoUsableAnswer
                 } catch (_: IOException) {
                     Outcome.NoUsableAnswer
@@ -95,12 +97,13 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
         error is ConnectException && error.message?.contains("refused", ignoreCase = true) == true
     }
 
-    /** The whole reply, or nothing if it is longer than the limit. */
-    private fun read(stream: InputStream): ByteArray? {
+    /** The whole reply, or nothing if it is longer than the limit or not complete by the deadline. */
+    private fun read(stream: InputStream, deadline: Long): ByteArray? {
         val bytes = ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)
         while (true) {
             val count = stream.read(chunk)
+            if (System.nanoTime() > deadline) return null
             if (count < 0) return bytes.toByteArray()
             if (bytes.size() + count > maxReplyBytes) return null
             bytes.write(chunk, 0, count)
