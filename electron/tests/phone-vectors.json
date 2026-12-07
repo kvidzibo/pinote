@@ -1,0 +1,14 @@
+{
+  "about": "AES-256-GCM. frame = nonce (12) | ciphertext | tag (16), base64. Payloads are the exact UTF-8 text that is sealed.",
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "request": {
+    "payload": "{\"v\":1,\"ts\":1765000000000,\"op\":\"add\",\"id\":\"0b0e7a52-3c1d-4f6a-9a51-6c8f5e2d1b70\",\"text\":\"# Pienas\\n\\\"ąžuolas\\\" 🥛\",\"tag\":null}",
+    "nonce": "oKGio6Slpqeoqaqr",
+    "frame": "oKGio6SlpqeoqaqrnToKD3/6Lp0WFqXpNk3260CcaSCih3JcrCIE6Q+JTyOzEiPdgwA6WX2mJvhrSubOJi50ZVGzKxpsam1oxV280YGNqFlTnYLVkdCbKe35/JjhKd/BvbW7QMxWHsrY/yP1/NhF9yFqCl4grmk85PuxCgSg/gtFF7ceW665ho47hyGpbFX9LRVrf5aw6pzzLSMg76g="
+  },
+  "reply": {
+    "payload": "{\"ok\":true,\"task\":7,\"duplicate\":false}",
+    "nonce": "sLGys7S1tre4ubq7",
+    "frame": "sLGys7S1tre4ubq74nc1wM73zy0ynbuAuTz7qaYGfv43SvpFMqfhkCjn0CxjKk9JBqPLPO2aVWJCKn3hG6rQloCJ"
+  }
+}
