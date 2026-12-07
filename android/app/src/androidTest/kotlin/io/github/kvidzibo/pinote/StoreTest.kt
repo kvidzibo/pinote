@@ -39,12 +39,16 @@ class StoreTest {
     @Test fun everythingIsThereAfterARestart() {
         assertEquals(Saved(), TaskStore(dir).read())
         TaskStore(dir).write(two)
-        assertEquals(two, TaskStore(dir).read())
+        // Also a text larger than what a cursor returns.
+        val long = two.put("c", "# Long\n" + "ž".repeat(3_000_000), null, 3500)
+        TaskStore(dir).write(long)
+        assertEquals(long, TaskStore(dir).read())
+        TaskStore(dir) { 4500 }.write(two)
         val changed = two.delete("a").put("b", "# Two!", "Work", 4000).copy(lastTag = null)
         TaskStore(dir) { 5000 }.run { write(changed); write(changed) }
         assertEquals(Saved(listOf(Task("b", "# Two!", "Work", TaskState.IN_PROGRESS, 2000, 4000))), TaskStore(dir).read())
         // Each change has the next number, and a deleted task stays as a row without its text.
-        assertEquals("a||5000|4;b|# Two!||3", database { DatabaseUtils.stringForQuery(it, "SELECT group_concat(id || '|' || text || '|' || coalesce(deleted, '') || '|' || rev, ';') FROM (SELECT * FROM tasks ORDER BY id)", null) })
+        assertEquals("a||5000|6;b|# Two!||5;c||4500|4", database { DatabaseUtils.stringForQuery(it, "SELECT group_concat(id || '|' || text || '|' || coalesce(deleted, '') || '|' || rev, ';') FROM (SELECT * FROM tasks ORDER BY id)", null) })
         // Text typed again into a task that was erased brings it back.
         TaskStore(dir).write(changed.put("a", "# One", null, 6000))
         assertEquals(listOf("# One", "# Two!"), TaskStore(dir).read().tasks.map { it.text })
@@ -58,7 +62,8 @@ class StoreTest {
     }
 
     @Test fun aFileThatIsNotTasksIsRefusedAndKept() {
-        for (text in listOf("not json", "[]", "{}", """{"tasks":{"a":{"text":"old"}},"lastTag":null}""", """{"tasks":[{"id":"a"}],"lastTag":null}""", """{"tasks":[],"lastTag":7}""", """{"tasks":[]}""")) {
+        for (text in listOf("not json", "[]", "{}", """{"tasks":{"a":{"text":"old"}},"lastTag":null}""", """{"tasks":[{"id":"a"}],"lastTag":null}""", """{"tasks":[],"lastTag":7}""", """{"tasks":[]}""", """{"tasks":[],"lastTag":null}{"tasks":[]}""",
+            """{"tasks":[{"id":"a","text":"# One","tag":null,"state":"OPEN","created":1,"updated":1},{"id":"a","text":"# Two","tag":null,"state":"OPEN","created":1,"updated":1}],"lastTag":null}""")) {
             json.writeText(text)
             assertThrows(text, IOException::class.java) { TaskStore(dir) }
             assertEquals(text, json.readText())

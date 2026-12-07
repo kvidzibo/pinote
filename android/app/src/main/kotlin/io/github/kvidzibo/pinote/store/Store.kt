@@ -6,8 +6,11 @@ import java.io.File
 import java.io.IOException
 import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 
 private const val VERSION = 1
+/** A row that a cursor holds whole: its window has 2 MB, and a character takes up to three bytes. */
+private const val WINDOW_CHARS = 500_000
 
 private inline fun <T> sqlite(work: () -> T): T = try { work() } catch (error: SQLException) { throw IOException(error) }
 
@@ -57,11 +60,14 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         }
         // Its tasks are in the database since the transaction that made the tables.
         old.delete()
-        val tasks = db.rawQuery("SELECT id, text, tag, state, created, updated FROM tasks WHERE deleted IS NULL ORDER BY rowid", null).use { rows ->
+        val tasks = db.rawQuery("SELECT id, CASE WHEN length(text) <= $WINDOW_CHARS THEN text END, tag, state, created, updated FROM tasks WHERE deleted IS NULL ORDER BY rowid", null).use { rows ->
             buildList {
                 while (rows.moveToNext()) {
                     val state = TaskState.entries.firstOrNull { it.name == rows.getString(3) } ?: throw IOException("tasks.db is not readable")
-                    add(Task(rows.getString(0), rows.getString(1), rows.getString(2), state, rows.getLong(4), rows.getLong(5)))
+                    val id = rows.getString(0)
+                    // A longer text is read without a cursor, which refuses a row larger than its window.
+                    val text = rows.getString(1) ?: db.compileStatement("SELECT text FROM tasks WHERE id = ?").use { it.bindString(1, id); it.simpleQueryForString() }
+                    add(Task(id, text, rows.getString(2), state, rows.getLong(4), rows.getLong(5)))
                 }
             }
         }
@@ -101,7 +107,9 @@ private fun readOldTasks(file: File): Saved? {
     fun JSONObject.stringOrNull(name: String) = if (opt(name) == JSONObject.NULL) null else string(name)
     fun JSONObject.long(name: String) = when (val value = opt(name)) { is Int -> value.toLong(); is Long -> value; else -> bad() }
     return try {
-        val saved = JSONObject(file.readText())
+        val whole = JSONTokener(file.readText())
+        val saved = whole.nextValue() as? JSONObject ?: bad()
+        if (whole.nextClean() != '\u0000') bad()
         val tasks = saved.optJSONArray("tasks") ?: bad()
         Saved(
             List(tasks.length()) { index ->
@@ -110,7 +118,8 @@ private fun readOldTasks(file: File): Saved? {
                 Task(task.string("id"), task.string("text"), task.stringOrNull("tag"), state, task.long("created"), task.long("updated"))
             },
             saved.stringOrNull("lastTag"),
-        )
+        // Two tasks under one ID would be one row.
+        ).also { if (it.tasks.distinctBy(Task::id).size != it.tasks.size) bad() }
     } catch (_: JSONException) {
         bad()
     }

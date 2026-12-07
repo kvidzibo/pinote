@@ -240,9 +240,11 @@ that built it. A build signed with another key, such as a [released](#release)
 one, needs an uninstall first, which deletes the tasks on the phone.
 
 A debug build can be inspected over `adb` by a computer the phone has accepted,
-including its tasks; a release build cannot:
+including its tasks; a release build cannot. Stop the app first, so that it
+writes nothing between the two files:
 
 ```sh
+adb -s <serial> shell am force-stop io.github.kvidzibo.pinote
 for each in tasks.db tasks.db-wal; do adb -s <serial> exec-out run-as io.github.kvidzibo.pinote cat files/$each > $each; done
 sqlite3 tasks.db "SELECT text FROM tasks WHERE deleted IS NULL"
 ```
