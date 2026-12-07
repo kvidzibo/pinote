@@ -137,6 +137,7 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK']).stdout.split('\n')[0], ''); assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK'], true).stdout, 'stale\n');
   const failed = tab(['test', '1', '=', '2']); assert.equal(failed.status, 1); assert.match(failed.stdout, /\[exit status 1\] Press Enter to close\. $/);
   assert.equal(tab(['--version']).status, 127);
+  for (const program of ['-', 'a=b', './a=b']) assert.throws(() => custom_command([program, 'printf', 'x'], false), /cannot run a program named/);
   // Nothing starts when the program itself is empty for the task, or the request is malformed.
   const before = tools.calls().length;
   assert.match((await respond({ protocol: 1, operation: 'kitty', params: { ...params, command: ['{field:Branch}', 'x'] } }, paths)).error.message, /no program/);

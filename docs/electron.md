@@ -292,11 +292,12 @@ you set.
 - **Run in**:
   - **Kitty tab** opens a tab like **Start in Kitty…**, with the same tab
     name. A command that fails keeps its tab open until you press **Enter**.
+    A program named `-`, or with `=` in its name, cannot run in a tab.
   - **Background** runs unseen. Its button shows a spinner until the command
     ends. A command that cannot start or exits with a non-zero status shows a
     notice with the status and the end of its error output (of its standard
-    output when there is none). Closing Pinote stops the background
-    commands still running.
+    output when there is none). Closing Pinote asks the background commands
+    still running, and the processes they started, to end (`SIGTERM`).
 - **Start the task first** marks an unstarted task in progress before the
   command runs, as **Start in Kitty…** does.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
@@ -323,7 +324,8 @@ whatever the value holds:
   that match no field in **Settings → Fields**; a value a task still holds
   under such a name is used.
 - The first argument must not come out empty; other text in braces is left as
-  written.
+  written. A field whose name holds `{` or `}` cannot be named in a
+  placeholder.
 
 Custom actions are trusted commands that run with your permissions. Saving a
 new action, or one whose command, run mode or handoff changed, asks for

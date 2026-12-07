@@ -101,8 +101,9 @@ function persist(proposal?: { templates: Template[] | undefined }) {
 // A background custom action: no shell, no input. Resolves to nothing for exit status 0, otherwise to what went wrong
 // with the end of the error output (of the standard output when there is none). Only the end of the output is kept.
 // The commands end with Pinote: left running, their next write would fail on the closed pipes at some later time.
-const backgroundActions = new Set<ReturnType<typeof spawn>>();
-app.on('quit', () => { for (const child of backgroundActions) child.kill(); });
+// Each leads its own process group, so the processes it started are asked to end with it.
+const backgroundActions = new Set<number>();
+app.on('quit', () => { for (const pid of backgroundActions) try { process.kill(-pid, 'SIGTERM'); } catch { /* Already gone. */ } });
 function runBackground(command: string[], cwd: string, launch?: string): Promise<ActionFailure | null> {
   return new Promise(resolve => {
     const tails = [Buffer.alloc(0), Buffer.alloc(0)]; let done = false;
@@ -113,11 +114,14 @@ function runBackground(command: string[], cwd: string, launch?: string): Promise
     };
     const env = { ...process.env }; delete env.PINOTE_LAUNCH_TASK; if (launch !== undefined) env.PINOTE_LAUNCH_TASK = launch;
     try {
-      const child = spawn(command[0], command.slice(1), { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
-      backgroundActions.add(child);
+      const child = spawn(command[0], command.slice(1), { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      const pid = child.pid; if (pid) backgroundActions.add(pid);
+      const ended = (code: number | null, signal: NodeJS.Signals | null) => finish(code === 0 ? undefined : signal ? `terminated by ${signal}` : `exit status ${code}`);
       [child.stdout!, child.stderr!].forEach((stream, index) => stream.on('data', (chunk: Buffer) => { tails[index] = Buffer.concat([tails[index], chunk]).subarray(-8192); }));
-      child.on('error', error => { backgroundActions.delete(child); finish(`could not start ${command[0]} (${(error as NodeJS.ErrnoException).code ?? 'error'})`); });
-      child.on('close', (code, signal) => { backgroundActions.delete(child); finish(code === 0 ? undefined : signal ? `terminated by ${signal}` : `exit status ${code}`); });
+      child.on('error', error => { if (pid) backgroundActions.delete(pid); finish(`could not start ${command[0]} (${(error as NodeJS.ErrnoException).code ?? 'error'})`); });
+      // A process the command left behind can hold the pipes open: the result waits for the output only briefly.
+      child.on('exit', (code, signal) => { setTimeout(ended, 200, code, signal); });
+      child.on('close', (code, signal) => { if (pid) backgroundActions.delete(pid); ended(code, signal); });
     } catch { finish(`could not start ${command[0]}`); }
   });
 }
@@ -601,7 +605,7 @@ async function boot() {
       const file = await stat(path).catch(() => null);
       if (!file?.isFile() || file.size > 256 * 1024) throw new Error(problem);
       const bytes = await readFile(path), png = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-      if (!png && !/<svg[\s>]/i.test(bytes.subarray(0, 4096).toString('utf8'))) throw new Error(problem);
+      if (!png && !/<(?:[\w.-]+:)?svg[\s>]/i.test(bytes.toString('utf8'))) throw new Error(problem);
       const name = `${createHash('sha256').update(bytes).digest('hex')}.${png ? 'png' : 'svg'}`, directory = join(dataDir, 'action-icons');
       await mkdir(directory, { recursive: true, mode: 0o700 });
       await writeFile(join(directory, name), bytes, { mode: 0o600 });
