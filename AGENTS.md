@@ -16,3 +16,6 @@
 - New job → gate it with `needs: changes` and an `if:` on one of its outputs. Add it to `ci`'s `needs` only if it must block merging.
 - `ci` is the only required status check. Never require a matrix job by name: a skipped matrix job reports no per-combination check, so the pull request waits forever.
 - Do not rerun or wait for jobs skipped as unaffected.
+
+# Android
+- A change to `android/app/src/main`, `android/app/build.gradle.kts`, `android/gradle/libs.versions.toml` or `android/baselineprofile` → run `android/scripts/baseline-profile.sh` (about 8 minutes, starts its own emulator) and commit the profiles and `android/app/baseline-profile.sha256` it changes; the required `android-profile` check fails until then.
