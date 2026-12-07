@@ -1136,8 +1136,8 @@ try {
     assert.deepEqual(await pane.locator('.toolbar-preview > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
     await store();
     assert.deepEqual(await names(),expected,'The toolbar follows the saved order and visibility');
-    const stored = (await page.evaluate(()=>window.pinote.loadState())).toolbar;
-    assert.deepEqual([stored.hidden.includes('move'),stored.hidden.includes('scheduled'),stored.compact,stored.order.indexOf('scheduled')<stored.order.indexOf('space')],[true,false,['template'],true],'The layout is in the stored state');
+    const stored = JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'utf8')).toolbar;
+    assert.deepEqual([stored.hidden.includes('move'),stored.hidden.includes('scheduled'),stored.compact,stored.order.indexOf('scheduled')<stored.order.indexOf('space')],[true,false,['template'],true],'The layout is in the state file');
     assert.equal(await page.locator('#toolbar .template-control.compact').count(),1,'Template is an icon only');
     assert.equal(await page.locator('#toolbar .template-control span').first().isVisible(),false);
     await page.getByRole('button',{name:'Scheduled reminders',exact:true}).click();

@@ -382,6 +382,8 @@ const pickCreationField = (field: FieldDefinition, value?: string) => {
 };
 // Rebuilt only when a definition or pick changes: polling must not steal keyboard focus.
 let composerFieldsKey = '';
+// Set while Settings → Editor is open: its toolbar preview copies the pickers.
+let refreshToolbarPreview: (() => void) | undefined;
 function renderComposerFields(): void {
   const fields = composerChoices(), key = JSON.stringify([fields, fields.map(field => creationValue(field))]);
   if (key === composerFieldsKey) return;
@@ -395,7 +397,7 @@ function renderComposerFields(): void {
     control.addEventListener('contextmenu', e => { e.preventDefault(); pickCreationField(field); });
     return control;
   }));
-  fitWindow();
+  refreshToolbarPreview?.(); fitWindow();
 }
 function choiceMenu(field: FieldDefinition): void {
   const name = field.label || field.name, menu = layer(name, 'choice'), current = creationValue(field);
@@ -443,7 +445,7 @@ function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
   return settings.order.filter(id => !settings.hidden.includes(id)).map(id => {
     const node = copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window.
-    if (copy) node.classList.remove('move-handle');
+    if (copy) { node.classList.remove('move-handle'); node.inert = true; }
     node.classList.toggle('compact', settings.compact.includes(id)); return node;
   });
 }
@@ -654,7 +656,7 @@ function configureComposer(modal: Pane): void {
   // Hidden and compact items are sets: their order carries no meaning.
   const toolbarKey = (settings?: ToolbarSettings) => { const all = normalizeToolbar(settings); return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]); };
   let holding = false;
-  const preview = el('div', undefined, 'toolbar-preview layout-preview'); preview.setAttribute('aria-label', 'Toolbar preview'); preview.inert = true;
+  const preview = el('div', undefined, 'toolbar-preview layout-preview'); preview.setAttribute('role', 'group'); preview.setAttribute('aria-label', 'Toolbar preview'); preview.tabIndex = 0;
   const headings = el('div', undefined, 'action-setting headings'); headings.append(el('span'), el('span', 'Item'), el('span', 'Style'), el('span', 'Show'));
   const list = el('div', undefined, 'toolbar-settings-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Toolbar order');
   const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
@@ -665,9 +667,15 @@ function configureComposer(modal: Pane): void {
     label.append(image, el('span', toolbarItems[id].label)); return label;
   };
   // `control` keeps the keyboard on a row's Style or Show control once the list is drawn again.
+  refreshToolbarPreview = () => preview.replaceChildren(...toolbarNodes(draft, true));
+  /** The row and control holding the keyboard, for `draw` to return it to. */
+  const focused = (): [ToolbarItemId?, ('select' | 'input')?] => {
+    const active = document.activeElement, row = active instanceof HTMLElement ? active.closest<HTMLElement>('.toolbar-settings-list [data-element]') : null;
+    return row ? [row.dataset.element as ToolbarItemId, active instanceof HTMLSelectElement ? 'select' : active instanceof HTMLInputElement ? 'input' : undefined] : [];
+  };
   function draw(focus?: ToolbarItemId, control?: 'select' | 'input'): void {
     const locked = readonly || holding;
-    preview.replaceChildren(...toolbarNodes(draft, true));
+    refreshToolbarPreview?.();
     orderedList(list, draft.order, id => toolbarItems[id].label, itemName, () => readonly || holding, (id, to) => {
       draw(id); changed(); position.textContent = `${toolbarItems[id].label}, position ${to + 1} of ${draft.order.length}`;
     }, (row, id) => {
@@ -695,11 +703,12 @@ function configureComposer(modal: Pane): void {
   draw();
   // A changed start is ready to type into once the page closes.
   let saving = false, applied = false;
-  modal.close = () => { if (applied && !closing && !layers.length) composerEditor.view.focus(); };
+  modal.close = () => { refreshToolbarPreview = undefined; if (applied && !closing && !layers.length) composerEditor.view.focus(); };
   const save = button('save', 'Save new task editor settings', async () => {
     if (readonly || stopped() || saving || !stateLoaded) return;
     // With Autosave the checkboxes stay enabled: a change made meanwhile is saved next.
     const quiet = autosave();
+    const at = focused();
     saving = true; save.disabled = true; if (!quiet) { toggle.disabled = atTop.input.disabled = automatic.input.disabled = holding = true; draw(); } modal.busy(true);
     const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] as const;
     // Only a changed value is written.
@@ -714,7 +723,7 @@ function configureComposer(modal: Pane): void {
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] = previous; throw error; }
     finally {
       saving = false; save.disabled = toggle.disabled = atTop.input.disabled = automatic.input.disabled = readonly; modal.busy(false);
-      if (holding) { holding = false; if (modal.panel.isConnected) draw(); }
+      if (holding) { holding = false; if (modal.panel.isConnected) draw(...at); }
       // Open editors and the other tabs follow Autosave at once.
       if (previous[1] !== state.autosave) for (const open of layers) if (open.kind === 'edit' || open.kind === 'settings') open.update?.();
     }
