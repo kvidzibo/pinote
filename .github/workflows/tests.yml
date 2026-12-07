@@ -154,8 +154,8 @@ jobs:
           persist-credentials: false
       - run: android/scripts/baseline-profile.sh --check
 
-  # Cold starts of the release build on an emulator, the pull request's against its base's, in turn on the same
-  # emulator. Advisory: emulator times show a change, not the phone's times. android-launch-comment posts the report.
+  # Cold starts and memory of the release build on an emulator, the pull request's against its base's, in turn on the
+  # same emulator. Advisory: emulator times show a change, not the phone's times. android-launch-comment posts the report.
   android-launch:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'
@@ -201,7 +201,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Measure cold starts
+      - name: Measure cold starts and memory
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           APKS: ${{ runner.temp }}/apks
@@ -225,9 +225,9 @@ jobs:
           times="$RUNNER_TEMP/times"
           {
             echo '<!-- android-launch -->'
-            echo '### Android launch time'
+            echo '### Android launch time and memory'
             echo
-            echo "Cold start to the first frame of the release build, with 200 tasks, on an API 35 emulator: 4 rounds of 5 launches, the base and this pull request in turn. Base: \`$BASE\` at $(git rev-parse --short HEAD^1); pull request: ${HEAD_SHA:0:7}."
+            echo "Cold start to the first frame of the release build, with 200 tasks, on an API 35 emulator: 4 rounds of 5 launches, the base and this pull request in turn. Memory: in each round, the proportional set size 10 s after the app was left for the home screen, with Keep running in background on; a version without that setting is measured as Android keeps it cached. Base: \`$BASE\` at $(git rev-parse --short HEAD^1); pull request: ${HEAD_SHA:0:7}."
             echo
             if [ -f "$times/base.txt" ]; then
               android/scripts/launch-report.sh "$times" base pr
@@ -237,7 +237,7 @@ jobs:
               android/scripts/launch-report.sh "$times" pr
             fi
             echo
-            echo '<sub>Emulator times show a change against the base; they are not the phone'"'"'s times.</sub>'
+            echo '<sub>Emulator times and memory show a change against the base; they are not the phone'"'"'s.</sub>'
           } > "$RUNNER_TEMP/android-launch.md"
           cat "$RUNNER_TEMP/android-launch.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

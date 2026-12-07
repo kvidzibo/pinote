@@ -57,7 +57,7 @@ pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 | `macos` | 24 | [Disabled](#macos); pull requests only: backend unit tests and two smoke tests |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
-| `android-launch` | JDK 21 | Pull requests only: [launch time](#launch-time) against the base, in the run's summary |
+| `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
 To reproduce the `pi` shards (the long engine scenario, then everything else) in `pi/`:
@@ -225,8 +225,11 @@ The app should be ready to type in at once. `scripts/launch-times.sh` measures
 cold starts, from the launcher's intent to the first frame, of one or more APKs:
 each is installed in turn over the other, which keeps the tasks, compiled with
 its startup profile as a phone does after installation, and launched five times
-per round, in four rounds. `scripts/launch-report.sh` turns the times into a
-table.
+per round, in four rounds. On an emulator under `adb root`, which alone can
+change the app's setting, each round then measures the memory the app holds
+with **Keep running in background** on, 10 seconds after it was left for the
+home screen; a version without that setting is measured as Android keeps it
+cached. `scripts/launch-report.sh` turns the times and memory into a table.
 
 ```sh
 ANDROID_SERIAL=<serial> scripts/launch-times.sh /tmp/launch debug=app/build/outputs/apk/debug/app-debug.apk release=app/build/outputs/apk/release/app-release.apk
@@ -306,7 +309,14 @@ A tag of that name without a release fails the job.
 
 ### Rules the app keeps
 
-- It asks for no permission and makes no connection.
+- It asks for no permission and makes no connection. Those Android grants at
+  installation are for **Keep running in background**: a foreground service
+  and a start after the phone has started.
+- **Keep running in background** is whether the receiver `Boot` is enabled,
+  which Android keeps through updates; no file holds it. While it is, the
+  service `KeepRunning` keeps the process, started by every launch, by the
+  phone's start and by an update. The app does not ask to post notifications,
+  so the service's notification is not shown.
 - The tasks are in `files/tasks.db`, SQLite as Android has it, without a
   library. A save writes the tasks that changed in one transaction, which is on
   disk before the save returns: the tasks are the old ones or the new ones, also
