@@ -1,0 +1,108 @@
+package io.github.kvidzibo.pinote.editor
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MarkdownTest {
+    // "|" marks the caret, or both ends of the selection.
+    private fun edit(marked: String): Edit {
+        val (first, last) = Pair(marked.indexOf('|'), marked.lastIndexOf('|'))
+        return Edit(marked.replace("|", ""), first, if (last == first) first else last - 1)
+    }
+
+    private fun marked(edit: Edit) = StringBuilder(edit.text).apply { if (edit.end != edit.start) insert(edit.end, '|'); insert(edit.start, '|') }.toString()
+
+    private fun check(expected: String, from: String, change: (Edit) -> Edit) = assertEquals(expected, marked(change(edit(from))))
+
+    @Test fun enterStartsABulletAfterTheTitle() {
+        check("# Title\n- |", "# Title|", ::newline)
+        check("# Buy milk\n- |", "Buy milk|", ::newline)
+        check("# \n- |", "# |", ::newline)
+    }
+
+    @Test fun enterContinuesNestsAndLeavesAList() {
+        check("# T\n- a\n- |", "# T\n- a|", ::newline)
+        check("# T\n- a\n- |b", "# T\n- a|b", ::newline)
+        check("# T\n- parts:\n  - |", "# T\n- parts:  |", ::newline)
+        check("# T\n- a\n  - b\n  - |", "# T\n- a\n  - b|", ::newline)
+        check("# T\n- a\n- |", "# T\n- a\n  - |", ::newline)
+        check("# T\n|", "# T\n- |", ::newline)
+        check("# T\nlist:\n- |", "# T\nlist:|", ::newline)
+        check("# T\nplain\n|", "# T\nplain|", ::newline)
+        check("# T\n## Part\n- |", "# T\n## Part|", ::newline)
+    }
+
+    @Test fun enterInFencedCodeIsOnlyANewline() = check("# T\n```\nkeys:\n|\n```", "# T\n```\nkeys:|\n```", ::newline)
+
+    @Test fun enterReplacesTheSelection() = check("# T\n- a\n- |c", "# T\n- a|b|c", ::newline)
+
+    @Test fun indentAndOutdentMoveABulletOneLevel() {
+        check("# T\n  - a|", "# T\n- a|", ::indent)
+        check("# T\n- a|", "# T\n  - a|", ::outdent)
+        check("# T\n|a", "# T\n- |a", ::outdent)
+        check("# T\n  - a|", "# T\n\t\t- a|", ::outdent)
+        check("# T\nplain|", "# T\nplain|", ::indent)
+    }
+
+    @Test fun indentAndOutdentChangeAHeadingBelowTheTitle() {
+        check("# T\n### Part|", "# T\n## Part|", ::indent)
+        check("# T\n## Part|", "# T\n### Part|", ::outdent)
+        check("# T\n## Part|", "# T\n## Part|", ::outdent)
+        check("# T|", "# T|", ::indent)
+        check("# T\n###### Part|", "# T\n###### Part|", ::indent)
+    }
+
+    @Test fun headingTakesTheLevelAboveAndTurnsBackIntoText() {
+        check("# T\n## |part", "# T\n- |part", ::heading)
+        check("# T\n### A\n- b\n### part|", "# T\n### A\n- b\npart|", ::heading)
+        check("# T\npart|", "# T\n## part|", ::heading)
+        check("# Title|", "Title|", ::heading)
+        check("# T\n```\n- x|\n```", "# T\n```\n- x|\n```", ::heading)
+    }
+
+    @Test fun bulletTurnsTheLineIntoABulletAndBack() {
+        check("# T\n- text|", "# T\ntext|", ::bullet)
+        check("# T\n  - text|", "# T\n  text|", ::bullet)
+        check("# T\n- Part|", "# T\n## Part|", ::bullet)
+        check("# T\n  text|", "# T\n  - text|", ::bullet)
+    }
+
+    @Test fun wrapPutsMarkersAroundTheSelectionAndTakesThemAway() {
+        check("a **|b|** c", "a |b| c") { wrap(it, "**") }
+        check("a |b| c", "a **|b|** c") { wrap(it, "**") }
+        check("a `|`", "a |") { wrap(it, "`") }
+    }
+
+    @Test fun linkLeavesTheCaretWhereTheMissingPartGoes() {
+        check("see [docs](|)", "see |docs|", ::link)
+        check("see [|]()", "see |", ::link)
+    }
+
+    @Test fun titleIsTheFirstLineWithoutItsMarker() {
+        assertEquals("Fix the fan", title("# Fix the fan\n- order parts"))
+        assertEquals("plain", title("plain"))
+        assertTrue(isEmptyTask("# "))
+        assertTrue(isEmptyTask("#\n\n"))
+        assertFalse(isEmptyTask("# a"))
+        assertFalse(isEmptyTask("- "))
+    }
+
+    @Test fun stylesKeepEveryMarkerInTheText() {
+        assertEquals(listOf(Span(0, 1, Style.MARKER), Span(2, 7, Style.HEADING)), styles("# Title"))
+        assertEquals(
+            listOf(
+                Span(0, 1, Style.MARKER), Span(2, 4, Style.MARKER), Span(4, 5, Style.STRONG), Span(5, 7, Style.MARKER),
+                Span(8, 9, Style.MARKER), Span(9, 10, Style.EMPHASIS), Span(10, 11, Style.MARKER),
+                Span(12, 13, Style.MARKER), Span(13, 14, Style.CODE), Span(14, 15, Style.MARKER),
+            ),
+            styles("- **b** *i* `c`"),
+        )
+        assertEquals(
+            listOf(Span(0, 1, Style.MARKER), Span(1, 2, Style.LINK), Span(2, 4, Style.MARKER), Span(4, 5, Style.ADDRESS), Span(5, 6, Style.MARKER)),
+            styles("[a](b)"),
+        )
+        assertEquals(listOf(Span(0, 3, Style.CODE), Span(4, 9, Style.CODE), Span(10, 13, Style.CODE)), styles("```\n**x**\n```"))
+    }
+}

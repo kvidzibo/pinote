@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Nothing is backed up or transferred: a restored copy would hold notes and addresses without the pairing key. -->
+<!-- Nothing is backed up or transferred: the tasks stay on this phone. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" />

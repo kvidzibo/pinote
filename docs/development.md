@@ -114,17 +114,17 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 
 ## Android app
 
-`android/` is the phone client of the [phone link](phone-link.md), protocol 1:
-Kotlin, Jetpack Compose with Material 3, one activity. It is versioned on its
-own, like `pi/`, and installed as a debug build; it is not published.
+`android/` is [Pinote for Android](android.md), a task editor that keeps its
+tasks on the phone: Kotlin, Jetpack Compose with Material 3, one activity. It is
+versioned on its own, like `pi/`, and installed as a debug build; it is not
+published.
 
 | Directory under `android/app/src` | Holds |
 | --- | --- |
-| `main/…/link` | Frames, requests and replies, the pairing code, the HTTP client, the Keystore key |
-| `main/…/store` | Waiting notes, the pairing, the cached lists; **Send all** and refresh |
-| `main/…/ui` | The screens, the scanner, the messages |
+| `main/…/editor` | The editing rules and the styling of Markdown source, ported from `electron/src/markdown-editor.ts` |
+| `main/…/store` | The tasks and the tag used last, in one file |
+| `main/…/ui` | The two screens and their state |
 | `test` | JVM unit tests |
-| `sharedTest` | A stand-in for the computer, used by both kinds of test |
 | `androidTest` | Emulator tests |
 
 ### Toolchain
@@ -143,9 +143,7 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
   pins Kotlin, because the Android plugin's own is too old for
   `kotlinx.serialization`.
 - `minSdk` and `targetSdk` are 35, Android 15: the one phone the app is for.
-  From `targetSdk` 37 Android asks for a runtime permission before local
-  network access, which the app does not handle yet. `compileSdk` is newer only
-  because the libraries require it.
+  `compileSdk` is newer only because the libraries require it.
 
 ### Tests
 
@@ -157,31 +155,16 @@ adb -s emulator-5554 wait-for-device
 ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 ```
 
-- The emulator tests drive the screens against the stand-in computer and use
-  the real Keystore. They replace the pairing key, and Gradle removes the app
-  afterwards, so the task refuses to run unless `ANDROID_SERIAL` names one
-  emulator and no `--serial` is passed: a connected phone would lose its
-  pairing and its waiting notes.
+- The emulator tests drive the screens with their own directory of tasks.
+  Gradle removes the app afterwards, so the task refuses to run unless
+  `ANDROID_SERIAL` names one emulator and no `--serial` is passed: a connected
+  phone would lose its tasks.
 - Screenshots of each screen land in
   `app/build/outputs/connected_android_test_additional_output/`. Copy them to
   `/tmp` to look at them; do not commit them.
-- The end-to-end test runs the app in the emulator against the real Electron
-  window, which the emulator reaches at `10.0.2.2`. It pairs without the
-  camera, which only the test APK can do, from the code the window draws,
-  refreshes the tasks and sends a note; the
-  script then checks the task in the window. From `electron/`, with the
-  variables above and the emulator running:
-
-  ```sh
-  npm run build
-  ANDROID_SERIAL=emulator-5554 xvfb-run -a dbus-run-session -- node tests/android-e2e.mjs
-  ```
-
-- `electron/tests/phone-vectors.json` holds fixed frames that the desktop tests
-  and the Android unit tests both check, so the two implementations of the
-  encryption cannot drift apart unnoticed.
-- Not covered by anything automatic: the camera reading a code from a real
-  screen. The emulator's camera shows a fixed scene. Check it on the phone.
+- Not covered by anything automatic: typing on a real keyboard, whose
+  suggestions and corrections reach the editor differently from the tests'
+  input. Check Enter after a corrected word on the phone.
 
 ### Install on the phone
 
@@ -190,33 +173,26 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
 2. `./gradlew assembleDebug`, then `adb -s <serial> install -r
    app/build/outputs/apk/debug/app-debug.apk`.
 
-Updates install the same way and keep the pairing and the notes, as long as the
-APK is signed with the same key: the debug key in `~/.android/debug.keystore` of
-the computer that built it. A build signed elsewhere needs an uninstall first,
-which deletes the notes waiting on the phone.
+Updates install the same way and keep the tasks, as long as the APK is signed
+with the same key: the debug key in `~/.android/debug.keystore` of the computer
+that built it. A build signed elsewhere needs an uninstall first, which deletes
+the tasks on the phone.
 
 A debug build can be inspected over `adb` by a computer the phone has accepted,
-including the waiting notes; the pairing key still cannot be read out.
+including its tasks.
 
 ### Rules the app keeps
 
-- It connects only to the addresses and port of the pairing code: no name is
-  resolved, no redirect followed, no proxy used. Cleartext HTTP is allowed for
-  the whole app because Android can allow it only per host name; every body is
-  an encrypted frame. Permissions are `INTERNET` and `CAMERA`.
-- No other application can start a pairing: the app handles no `pinote://`
-  links, as a link from elsewhere could pair the phone with another computer.
-- The scanner is CameraX with ZXing `core`, neither of which needs Google Play
-  services.
-- A note's ID never stands for two texts. A note that may have reached the
-  computer is frozen; editing one that was refused gives it a new ID.
-- "Sent, no reply" is saved before a request leaves, and a request is written
-  once: the body is streamed at a fixed length, which `HttpURLConnection`
-  cannot silently send again.
-- Nothing is backed up: a restored copy would hold notes and addresses without
-  the key.
-- Action buttons are icons with a content description and a tooltip, drawn as
-  vector drawables in `app/src/main/res`.
+- It asks for no permission and makes no connection.
+- A save replaces `tasks.json` as a whole and durably: a reader finds the old
+  tasks or the new ones, also after a crash. A file that cannot be read is
+  never replaced; the app then shows and changes nothing.
+- The state is changed on the main thread only and the file written on one
+  other thread, in the order asked.
+- Styling never changes the text: no character is added or hidden.
+- Nothing is backed up or transferred to another device.
+- Action buttons are icons or letters with a content description and a tooltip;
+  the icons are vector drawables in `app/src/main/res`.
 
 ## Architecture and integration
 

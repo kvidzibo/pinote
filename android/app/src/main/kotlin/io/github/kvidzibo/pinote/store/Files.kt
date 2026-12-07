@@ -29,14 +29,7 @@ internal fun File.replaceWith(json: JsonElement) {
     syncDirectory()
 }
 
-/** Removes the file durably, with what an interrupted replacement left beside it: it does not come back after a power loss. */
-internal fun File.remove() {
-    Files.deleteIfExists(toPath())
-    Files.deleteIfExists(File(parentFile, "$name.tmp").toPath())
-    syncDirectory()
-}
-
-// The rename or removal itself is on disk before this returns: a note marked as sent stays so through a power loss.
+// The rename itself is on disk before this returns: a saved task stays saved through a power loss.
 private fun File.syncDirectory() = FileChannel.open(toPath().toAbsolutePath().parent, StandardOpenOption.READ).use { it.force(true) }
 
 /** The saved object, or nothing if there is no file. */
