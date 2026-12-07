@@ -119,8 +119,11 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$APK"
           # An APK signed with any other key cannot update an installed one.
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          "$APKSIGNER" verify --print-certs "$APK" |
-            grep -Fx "Signer #1 certificate SHA-256 digest: 0e6ad17b806b4b957ba721b958a163f096ac43db876b0de11e0c09de0a32ee01"
+          # The text before "certificate" differs between build-tools versions ("Signer #1", "V2 Signer:").
+          CERTS=$("$APKSIGNER" verify --print-certs "$APK")
+          echo "$CERTS"
+          DIGESTS=$(sed -n 's/.* certificate SHA-256 digest: //p' <<< "$CERTS" | sort -u)
+          [ "$DIGESTS" = 0e6ad17b806b4b957ba721b958a163f096ac43db876b0de11e0c09de0a32ee01 ]
       - name: Release
         if: steps.version.outputs.version
         env:
