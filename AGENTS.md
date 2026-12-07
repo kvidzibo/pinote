@@ -9,3 +9,10 @@
 - XDG paths do not isolate `pi-note.json`: tests that load it point `PI_CODING_AGENT_DIR` at a temporary directory and restore it, or personal handlers load.
 - Electron e2e: after enabling writes, wait for `#draft` to reach `aria-readonly="false"` before opening task actions; the late task render closes open action bars.
 - Fixed-size Electron screenshots: before launch, write `$XDG_DATA_HOME/pinote/electron/window.json` with the wanted `width` and `height`, which disables the content-height fit; an early `setBounds` is undone by it.
+
+# CI
+- A pull request runs only the jobs its changed files affect; a push to `main` runs them all before publishing. The path table is in `docs/development.md#ci`, the rules in the `changes` job of `.github/workflows/tests.yml`.
+- A job that starts reading files outside its paths (another package, `docs/`, a root file) → add that path to the `changes` job and the table in the same change. A new top-level path runs every job until it is classified there.
+- New job → gate it with `needs: changes` and an `if:` on one of its outputs. Add it to `ci`'s `needs` only if it must block merging.
+- `ci` is the only required status check. Never require a matrix job by name: a skipped matrix job reports no per-combination check, so the pull request waits forever.
+- Do not rerun or wait for jobs skipped as unaffected.

@@ -26,8 +26,23 @@ session and refuses to run outside `xvfb-run`.
 
 ### CI
 
-The full suite runs once per pull request update, and once before publishing on
-pushes to `main`.
+A pull request update runs only the jobs its changed files affect; a push to
+`main` runs the full suite before publishing. The `changes` job in
+`.github/workflows/tests.yml` decides, from the whole pull request diff:
+
+| Changed path | Jobs |
+| --- | --- |
+| `backend/**` | `backend`, `desktop`, `pi`, `electron`, `macos` |
+| `pi/**` | `pi`, `electron`, `macos` |
+| `electron/**` | `electron`, `macos` |
+| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android` |
+| `android/**` | `android` |
+| `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
+| anything else, such as `.github/**` | all |
+
+`ci` is the one required status check: it fails when `changes`, `pi`,
+`backend`, `desktop` or `electron` fails or is cancelled, and passes when they
+pass or are skipped. `android` and `macos` are advisory.
 
 | Job | Node | Runs |
 | --- | --- | --- |
