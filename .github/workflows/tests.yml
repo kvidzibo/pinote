@@ -133,7 +133,112 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+      - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease
+
+  # Cold starts of the release build on an emulator, the pull request's against its base's, in turn on the same
+  # emulator. Advisory: emulator times show a change, not the phone's times. android-launch-comment posts the report.
+  android-launch:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's merge commit and its first parent, the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build the release APKs of the base and the pull request
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apks"
+          (cd android && ./gradlew assembleRelease)
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apks/pr.apk"
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          # A base without a signed release build, or one that does not build, is left out of the report.
+          if (cd "$RUNNER_TEMP/base/android" && ./gradlew assembleRelease) && [ -f "$RUNNER_TEMP/base/android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp "$RUNNER_TEMP/base/android/app/build/outputs/apk/release/app-release.apk" "$RUNNER_TEMP/apks/base.apk"
+          fi
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Measure cold starts
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          APKS: ${{ runner.temp }}/apks
+          TIMES: ${{ runner.temp }}/times
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_8
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # The action runs each line on its own.
+          script: >-
+            adb root && sleep 3 && adb wait-for-device &&
+            android/scripts/launch-times.sh --tasks 200 "$TIMES" $( [ -f "$APKS/base.apk" ] && echo "base=$APKS/base.apk" ) "pr=$APKS/pr.apk"
+      - name: Write the report
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          times="$RUNNER_TEMP/times"
+          {
+            echo '<!-- android-launch -->'
+            echo '### Android launch time'
+            echo
+            echo "Cold start to the first frame of the release build, with 200 tasks, on an API 35 emulator: 4 rounds of 5 launches, the base and this pull request in turn. Base: \`$BASE\` at $(git rev-parse --short HEAD^1); pull request: ${HEAD_SHA:0:7}."
+            echo
+            if [ -f "$times/base.txt" ]; then
+              android/scripts/launch-report.sh "$times" base pr
+            else
+              echo '> The base has no signed release build: this pull request is measured alone.'
+              echo
+              android/scripts/launch-report.sh "$times" pr
+            fi
+            echo
+            echo '<sub>Emulator times show a change against the base; they are not the phone'"'"'s times.</sub>'
+          } > "$RUNNER_TEMP/android-launch.md"
+          cat "$RUNNER_TEMP/android-launch.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-launch
+          path: ${{ runner.temp }}/android-launch.md
+
+  # Posts the report as one comment on the pull request, updated on each run. Kept apart so that the token that can
+  # write to the pull request never runs its code. A fork's pull request gets no such token: its report stays in the
+  # run's summary.
+  android-launch-comment:
+    needs: android-launch
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-launch
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- android-launch -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" -F body=@android-launch.md > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" -F body=@android-launch.md > /dev/null
+          fi
 
   electron:
     needs: changes
