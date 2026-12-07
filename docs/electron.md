@@ -99,6 +99,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
 - With Autosave off, each tab saves with its Save button or **Ctrl+S** (from
   anywhere on the page, including the tab strip) and the page stays open. Unsaved
   changes survive switching tabs; a dot marks their tab.
+- A save that worked shows nothing; only one that failed is reported.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
 - **Phone** always applies its switch and **New pairing code** at once. The
@@ -168,15 +169,15 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   characters). The menu's **New template…** and **Manage templates…** open it,
   and right-clicking a template opens it there. Templates are saved with
   Electron's working state; deleting one leaves tasks created from it.
-- With Autosave the editor **saves after a 650 ms typing pause** and shows its
-  status in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
+- With Autosave the editor **saves after a 650 ms typing pause** and shows
+  only a failed or paused save in the footer. **Ctrl+Enter** saves and closes, from the text or an agent
   field. An entry typed in a list's new-entry row is added first by **Ctrl+Enter**,
   **Ctrl+S**, **Save**, **Escape/Close** and quitting; one that is refused (a repeat, too
   long) keeps its reason and stops the save (quitting drops it), and without Autosave
   **Escape/Close** then keeps the editor open too. **Escape/Close** dismisses
   the editor while the pending save finishes; closing the app also drains pending
   edits.
-- With Autosave off, text, tag (even a new one) and agent-field changes wait for the footer's
+- With Autosave off, the footer shows unsaved changes and a save under way, and nothing once saved. Text, tag (even a new one) and agent-field changes wait for the footer's
   **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). From the
   request until that save has settled (it first waits for images still being
   stored), text, fields and tag are read-only, so it writes exactly what was

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
-import { setAutosave } from './autosave.mjs';
+import { setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -45,7 +45,7 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();
   const dialog = page.locator('#settings-pane-fields'), list = dialog.getByRole('group',{name:'Fields',exact:true});
   const save = dialog.getByRole('button',{name:'Save field settings',exact:true}), status = dialog.getByRole('status');
-  const saveAll = async () => { await save.click(); await status.getByText('Saved.',{exact:true}).waitFor(); };
+  const saveAll = async () => { await save.click(); await settingsSaved(page,'Fields'); assert.equal(await status.textContent(),''); };
   const type = dialog.getByRole('combobox',{name:'Type',exact:true});
   const resize = async width => {
     for (let stable=0; stable<2;) {
@@ -144,7 +144,7 @@ try {
   // The task editor: a list is one entry per row and saves as an array.
   await selectTaskAction(page, task.id, 'Edit text…');
   const editor = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true});
-  const allSaved = () => editor.getByText('All changes saved',{exact:true}).waitFor();
+  const allSaved = () => editor.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   const group = name => editor.getByRole('group',{name:`Agent field ${name}`,exact:true});
   const entries = name => group(name).locator('.field-item:not(.field-add) input').evaluateAll(nodes=>nodes.map(node=>node.value));
   const add = async (name, value) => { const input = group(name).getByRole('textbox',{name:`Add ${name} entry`,exact:true}); await input.fill(value); await input.press('Enter'); };

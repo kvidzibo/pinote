@@ -227,7 +227,6 @@ body:has(#checklist[hidden]) #toolbar > .composer-fields { flex-wrap: nowrap; fl
 .edit-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .edit-feedback { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .edit-status { font-size: 12px; }
-.edit-status.saved::before { content: '●'; color: #a6e3a1; font-size: 9px; margin-right: 7px; }
 .edit-hint { color: #b6bfce; font-size: 10px; }
 .edit-footer .controls { margin-left: auto; }
 .edit-footer button { min-width: 32px; min-height: 32px; }
@@ -320,7 +319,6 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .overlay.settings-page { padding: var(--notice-height, 0px) 0 0; background: #232832; align-items: stretch; }
 .settings-page > .panel { border-color: #4b5563; box-shadow: none; height: 100%; overflow: hidden; }
 .settings-page > .panel > header { justify-content: flex-start; }
-.settings-status { margin-left: auto; color: #b6bfce; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .settings-tabs { display: flex; gap: 2px; flex-shrink: 0; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid #4b5563; }
 .settings-tabs::-webkit-scrollbar { display: none; }
 .settings-tabs button { padding: 4px 8px; color: #aab4c3; border-radius: 4px 4px 0 0; border-bottom: 3px solid transparent; }

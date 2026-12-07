@@ -494,7 +494,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // hidden and clicked after `edited`, unless `manual`; a disabled button (an invalid value) is not clicked. A save covers the
 // edits made before it started. Autosaves run one at a time, so each gets the revision the previous one wrote.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
-  saved: (from?: string | null, to?: string) => void; rebase?: (from: string | null, to: string) => void;
+  saved: (from: string | null, to: string) => void; rebase?: (from: string | null, to: string) => void;
   edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean) => void };
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?: boolean) => void][] = [
@@ -504,9 +504,8 @@ const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?:
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
-  const status = el('span', undefined, 'settings-status'); status.setAttribute('role', 'status');
   const header = page.panel.querySelector('header')!;
-  header.replaceChildren(button('back', 'Back', () => page.close()), header.querySelector('h2')!, status);
+  header.replaceChildren(button('back', 'Back', () => page.close()), header.querySelector('h2')!);
   const strip = el('div', undefined, 'settings-tabs'); strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Settings sections');
   const panes = new Map<SettingsTab, Pane>(), unsaved = new Set<SettingsTab>(), saving = new Set<SettingsTab>();
   // Autosave: each tab's pending save, its Save button's visibility, and stopping them on leaving.
@@ -550,11 +549,10 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     if (tabs[index].tabIndex === 0) tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   function select(id: SettingsTab): void {
-    const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, text, build] = settingsTabs[index];
+    const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , build] = settingsTabs[index];
     let pane = panes.get(chosen); const fresh = !pane;
     if (!pane) {
-      // The revision is handed over at once; the save is announced when its pane has settled.
-      let announce = false, edits = 0, tried = 0, button: HTMLButtonElement | undefined, manual = false, asked = false;
+      let edits = 0, tried = 0, button: HTMLButtonElement | undefined, manual = false, asked = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       // Edits already tried are not retried: a failed save waits for the next edit, unless a save is `asked` by hand.
       const flush = () => {
@@ -584,25 +582,23 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
             event.stopImmediatePropagation(); asked = true; waiting.add(chosen);
           }, { capture: true });
         },
-        saved: (from, to) => {
-          if (from !== undefined && to !== undefined) for (const other of panes.values()) if (other !== own) other.rebase?.(from, to);
-          if (saving.has(chosen)) announce = true; else status.textContent = `${text} saved.`;
-        },
-        // A save disables its focused button: focus returns to the page once it settles.
+        saved: (from, to) => { for (const other of panes.values()) if (other !== own) other.rebase?.(from, to); },
+        // A save disables its focused button: focus returns to the page once it settles. A save that worked shows
+        // nothing, and a pane reports its own failure; `data-saving` is for the tests.
         busy: value => {
-          if (value) { if (!saving.has(chosen)) { focused = document.activeElement as HTMLElement | null; tried = edits; } saving.add(chosen); return; }
+          if (value) { if (!saving.has(chosen)) { focused = document.activeElement as HTMLElement | null; tried = edits; } saving.add(chosen); page.panel.dataset.saving = ''; return; }
           if (!saving.delete(chosen)) return;
-          if (announce) { announce = false; status.textContent = `${text} saved.`; }
           // Edits made while saving are saved next, once the tab has settled; leaving waits for every save.
           if (autosave() && timer === undefined && edits !== tried) waiting.add(chosen);
           setTimeout(next);
-          if (layers[layers.length - 1] !== page || page.panel.contains(document.activeElement)) return;
-          (focused?.isConnected && !(focused as HTMLButtonElement).disabled && focused.getClientRects().length ? focused : tabs[index]).focus();
+          if (layers[layers.length - 1] === page && !page.panel.contains(document.activeElement))
+            (focused?.isConnected && !(focused as HTMLButtonElement).disabled && focused.getClientRects().length ? focused : tabs[index]).focus();
+          if (!saving.size) delete page.panel.dataset.saving;
         },
-        dirty: value => { if (value === unsaved.has(chosen)) return; if (value) { unsaved.add(chosen); status.textContent = ''; } else unsaved.delete(chosen); label(index); } };
+        dirty: value => { if (value === unsaved.has(chosen)) return; if (value) unsaved.add(chosen); else unsaved.delete(chosen); label(index); } };
       panes.set(chosen, pane);
     }
-    status.textContent = ''; current = chosen;
+    current = chosen;
     tabs.forEach((b, at) => { b.setAttribute('aria-selected', String(at === index)); b.tabIndex = at === index ? 0 : -1; });
     panels.forEach((panel, at) => { panel.hidden = at !== index; });
     // Builders measure their content, so a pane is shown before it is built.
@@ -719,7 +715,7 @@ function configureComposer(modal: Pane): void {
     try {
       await persist();
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
-      placeComposer(); placeToolbar(); applied = true; mark(); modal.saved();
+      placeComposer(); placeToolbar(); applied = true; mark();
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] = previous; throw error; }
     finally {
       saving = false; save.disabled = toggle.disabled = atTop.input.disabled = automatic.input.disabled = readonly; modal.busy(false);
@@ -802,7 +798,6 @@ function configureKitty(modal: Pane): void {
         const from = settings.raw, sent: [boolean, TaskCompletionAction] = [toggle.checked, action], to = await api.saveKittySettings(...sent, from);
         modal.saved(from, to); settings = { raw: to, oneTaskPerTab: sent[0], onTaskComplete: sent[1] };
       }
-      else modal.saved();
     } catch (error) { status.textContent = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
@@ -873,7 +868,7 @@ function configureWindow(modal: Pane): void {
     const fixedPosition = position.value(), fixedSize = size.value();
     if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
     if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-    try { await api.saveWindowSettings(startup, views.find(view => view.input.checked)!.input.value as ImageView); await load(quiet || autosave()); modal.saved(); }
+    try { await api.saveWindowSettings(startup, views.find(view => view.input.checked)!.input.value as ImageView); await load(quiet || autosave()); }
     catch (error) { status.textContent = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
@@ -1385,7 +1380,7 @@ function configureTaskActions(modal: Pane): void {
     const previous = state.taskActions;
     state.taskActions = structuredClone(draft);
     try {
-      await persist(); closeTaskActions(false); renderTasks(); modal.saved();
+      await persist(); closeTaskActions(false); renderTasks();
     } catch (error) {
       state.taskActions = previous; renderTasks();
       throw error;
@@ -1830,8 +1825,11 @@ async function edit(task: Task): Promise<void> {
     warning.textContent = readonly ? 'Saving paused. Copy your text and resolve the recovery notice before retrying.'
       : conflict ? 'Task changed elsewhere. Local changes kept; copy your text, then close and use draft recovery to reconcile with the latest task.'
       : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '';
-    status.textContent = readonly || conflict ? 'Saving paused' : saving || requested ? 'Saving…' : paused ? 'Not saved — retry' : unsaved() ? 'Unsaved changes' : 'All changes saved';
-    status.classList.toggle('saved', !readonly && !conflict && !saving && !requested && !paused && !unsaved());
+    // A save that worked shows nothing, and with Autosave neither does one under way or about to start: only what
+    // stops it is shown. `data-pending` marks those two hidden states for the tests.
+    const writing = saving || !!requested, pending = !readonly && !conflict && (writing || !paused && unsaved()), quiet = autosave();
+    status.textContent = readonly || conflict ? 'Saving paused' : writing ? (quiet ? '' : 'Saving…') : paused ? 'Not saved — retry' : unsaved() && !quiet ? 'Unsaved changes' : '';
+    status.toggleAttribute('data-pending', pending);
     if (readonly || conflict) clearTimeout(timer);
   }
   // A list entry typed but not added belongs to the request; a refused one stops it. Images pasted before it belong to
@@ -2287,7 +2285,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
       if (!target || saving || readonly || closing || !stateLoaded) return;
       const rest = templates().filter(t => t !== target), index = templates().indexOf(target);
       saving = true; error = ''; update();
-      try { await commit(rest); open(rest[Math.min(index, rest.length - 1)]); modal.saved(); }
+      try { await commit(rest); open(rest[Math.min(index, rest.length - 1)]); }
       catch (reason) { error = `Template not deleted: ${message(reason)}`; }
       finally { saving = false; draw(); }
       // Delete is hidden once none is left, so the closing dialog keeps focus on the re-enabled +.
@@ -2335,7 +2333,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     saving = true; update();
     // A Save shows the name as saved (trimmed) unless it was changed meanwhile; an autosave never rewrites what is being typed.
     const typed = name.input.value, quiet = autosave();
-    const work = commit(next).then(() => { editing = entry; if (!quiet && name.input.value === typed) name.input.value = entry.name; modal.saved(); },
+    const work = commit(next).then(() => { editing = entry; if (!quiet && name.input.value === typed) name.input.value = entry.name; },
       reason => { error = `Template not saved: ${message(reason)}`; }).finally(() => { saving = false; storing = undefined; draw(); });
     storing = work; return work;
   };
@@ -2471,7 +2469,7 @@ function configureFields(modal: Pane): void {
     busy = true; error = ''; update();
     const sent = JSON.stringify(input(draft)), footer = structuredClone(draft), quiet = autosave();
     try {
-      const from = settings.raw, to = await api.saveFieldSettings(input(draft), from); modal.saved(from, to); note = 'Saved.';
+      const from = settings.raw, to = await api.saveFieldSettings(input(draft), from); modal.saved(from, to); note = '';
       // A Save shows the file as written when nothing changed meanwhile. Otherwise, and always after an autosave, the
       // draft and its controls are kept: they hold what was saved, or newer edits. The sent draft is what is saved, even
       // where the file normalises it differently, with the revision of that write: a change made elsewhere since then
@@ -2730,7 +2728,7 @@ function configureWatchers(modal: Pane): void {
   const save = button('save', 'Save watcher settings…', async () => {
     if (!settings || busy || !dirty()) return;
     busy = true; error = ''; update();
-    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = 'Saved.'; await load(); } }
+    try { const from = settings.raw, to = await api.saveWatchers(draft.map(entry), from); if (to !== false) { modal.saved(from, to); note = ''; await load(); } }
     catch (reason) { error = ipcMessage(reason); }
     finally { busy = false; update(); }
   });
