@@ -10,6 +10,8 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -45,6 +47,22 @@ class ScreensTest : AppTest() {
         await("Fix the extractor")
         tap("Fix the extractor")
         written("# Fix the extractor\n- order parts:\n  - 100 mm duct")
+    }
+
+    @Test fun enterAndPasteInsideTheTextFollowTheCaret() {
+        type("T")
+        type("\n")
+        type("one")
+        type("\n")
+        type("two")
+        written("# T\n- one\n- two")
+        editor.performTextInputSelection(TextRange(9))
+        type("\n")
+        written("# T\n- one\n- \n- two")
+        // Pasted over a selection, a line stays as pasted.
+        editor.performTextInputSelection(TextRange(2, 3))
+        type("New\n")
+        written("# New\n\n- one\n- \n- two")
     }
 
     @Test fun plusSavesAndClearsAndTheTagIsRemembered() {

@@ -8,7 +8,7 @@ private val HEADING = Regex("^( {0,3})(#{1,6})(?:[ \t]+|$)")
 private val FENCE = Regex("^ {0,3}(`{3,}|~{3,})")
 private val STRUCTURED = Regex("^\\s*(?:#{1,6}(?:\\s|$)|[>*+-](?:\\s|$)|\\d+[.)]\\s|`{3,}|~{3,})")
 
-private fun lineStart(text: String, at: Int) = text.lastIndexOf('\n', at - 1) + 1
+internal fun lineStart(text: String, at: Int) = text.lastIndexOf('\n', at - 1) + 1
 private fun lineEnd(text: String, at: Int) = text.indexOf('\n', at).let { if (it < 0) text.length else it }
 
 /** Follows fenced code down the lines of a text. A block ends at a fence of the opening character, at least as long, with nothing after it. */
@@ -47,7 +47,7 @@ private fun Edit.replace(from: Int, to: Int, insert: String): Edit {
 fun title(text: String): String = text.substringBefore('\n').replace(Regex("^ {0,3}#{1,6}[ \t]+"), "").trim()
 
 /** Nothing but markers and blanks, as the format bar and Enter leave them: not a task yet. */
-fun isEmptyTask(text: String): Boolean = text.all { it in "#-*`[]()" || it.isWhitespace() }
+fun isEmptyTask(text: String): Boolean = text.all { it in "#-*`~[]()" || it.isWhitespace() }
 
 /**
  * Enter, by the rules of the desktop editor. A single plain line becomes `# Title` with a bullet below; a heading or

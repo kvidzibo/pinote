@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import io.github.kvidzibo.pinote.editor.Edit
 import io.github.kvidzibo.pinote.editor.backspace
 import io.github.kvidzibo.pinote.editor.isEmptyTask
+import io.github.kvidzibo.pinote.editor.lineStart
 import io.github.kvidzibo.pinote.editor.newline
 import io.github.kvidzibo.pinote.editor.typed
 import io.github.kvidzibo.pinote.store.Saved
@@ -42,6 +43,8 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     private var unsaved = false
     private val undone = ArrayDeque<TextFieldValue>()
     private var typedAt = 0L
+    /** The task of the editor as it was before its text was erased: text that comes back is that task still. */
+    private var erased: Task? = null
 
     /** The saved tasks cannot be read: nothing is shown or written, so that they are not replaced. */
     val unreadable = saved == null
@@ -63,18 +66,24 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         val before = editor
         val (old, new) = Pair(before.text, next.text)
         if (old == new) { editor = next; return }
-        val head = old.commonPrefixWith(new).length
-        val tail = minOf(old.commonSuffixWith(new).length, minOf(old.length, new.length) - head)
-        val (removed, inserted) = Pair(old.substring(head, old.length - tail), new.substring(head, new.length - tail))
         val was = Edit(old, before.selection.min, before.selection.max)
         val caret = next.selection.start
+        // Typing replaces the selection and leaves the caret after it. Read so, and not by comparing the texts, a
+        // character typed beside its like is placed where it was typed.
+        val grown = new.length - old.length + was.end - was.start
+        val inserted = if (next.selection.collapsed && grown >= 0 && caret == was.start + grown && new.startsWith(old.substring(0, was.start)) &&
+            new.endsWith(old.substring(was.end))) new.substring(was.start, caret) else null
         val ruled = when {
-            !next.selection.collapsed || caret != new.length - tail -> null
-            // Enter alone, or with the word before it corrected. Pasted lines stay as they are.
-            inserted.endsWith('\n') && inserted.count { it == '\n' } == 1 && (inserted.length == 1 || removed.isNotEmpty()) -> newline(Edit(new.removeRange(caret - 1, caret), caret - 1))
+            !next.selection.collapsed -> null
+            inserted == "\n" -> newline(was)
+            // Pasted text stays as it is.
+            inserted != null -> if (inserted.length == 1 && was.start == was.end) typed(was, inserted[0]) else null
             was.start != was.end -> null
-            removed.isEmpty() && inserted.length == 1 && head == was.start -> typed(was, inserted[0])
-            inserted.isEmpty() && removed.length == 1 && head + 1 == was.start -> backspace(was)
+            caret == was.start - 1 && new == old.removeRange(caret, was.start) -> backspace(was)
+            // Enter with the word before it corrected.
+            caret > 0 && new[caret - 1] == '\n' && new.length - caret == old.length - was.start && new.endsWith(old.substring(was.start)) &&
+                lineStart(new, caret - 1) == lineStart(old, was.start) && old.startsWith(new.substring(0, lineStart(new, caret - 1))) ->
+                newline(Edit(new.removeRange(caret - 1, caret), caret - 1))
             else -> null
         }
         editor = ruled?.let { TextFieldValue(it.text, TextRange(it.start, it.end)) } ?: next
@@ -110,6 +119,11 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         screen = Screen.EDITOR
     }
 
+    /** The task that was in the editor when Android closed the app in the background, if it was kept. */
+    fun reopen(task: String) {
+        if (task != id) all.find { it.id == task }?.let(::open)
+    }
+
     fun open(task: Task) {
         save()
         start(task.id, TextFieldValue(task.text, TextRange(task.text.length)))
@@ -134,7 +148,12 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         main.removeCallbacks(saveLater)
         saveWaits = false
         val text = editor.text
-        val next = if (!unsaved) saved else if (isEmptyTask(text)) saved?.delete(id) else saved?.put(id, text, tag, System.currentTimeMillis())
+        val at = System.currentTimeMillis()
+        val next = when {
+            !unsaved -> saved
+            isEmptyTask(text) -> { erased = saved?.tasks?.find { it.id == id } ?: erased; saved?.delete(id) }
+            else -> saved?.put(id, text, tag, at, erased?.state ?: TaskState.OPEN, erased?.created ?: at)
+        }
         unsaved = false
         commit(next?.copy(lastTag = lastTag))
     }
@@ -146,6 +165,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         id = task
         editor = text
         tag = saved?.lastTag
+        erased = null
         undone.clear()
         canUndo = false
     }
@@ -171,7 +191,9 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     }
 
     private fun commit(next: Saved?) {
-        if (next == null || next == saved) return
+        if (next == null) return
+        // Nothing new to write, but a write that failed is tried again.
+        if (next == saved) { if (saveFailed) write(); return }
         saved = next
         all = next.tasks
         write()

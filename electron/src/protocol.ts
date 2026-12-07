@@ -41,7 +41,6 @@ export type BackendStats = { database: { path: string; bytes: number; modified: 
   tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number }; events: number };
 /** Settings → Data: the backend's counts, plus the shared settings file and the home directory to abbreviate paths with. */
 export type DataStats = BackendStats & { settings: { path: string; bytes: number | null }; home: string };
-/** `uncertain`: the add was dispatched without a confirmed outcome, so the task may exist. */
 export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;

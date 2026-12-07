@@ -253,7 +253,8 @@ private fun ColumnScope.EditorScreen(model: Model) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    var over by rememberSaveable { mutableStateOf<Over?>(null) }
+    // A menu or dialog belongs to the task it was opened for.
+    var over by rememberSaveable(model.id) { mutableStateOf<Over?>(null) }
     val text = model.editor.text
     val written = !isEmptyTask(text)
     // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
