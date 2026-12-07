@@ -303,7 +303,7 @@ jobs:
             pi/package-lock.json
       - name: Install isolated desktop test prerequisites
         run: >-
-          sudo apt-get update && sudo apt-get install -y
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends --no-upgrade
           dbus-x11 xvfb xauth i3-wm xdotool imagemagick
           libgtk-3-0t64 libnss3 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64
           libcups2t64 libdrm2 libgbm1 libxcomposite1 libxdamage1 libxfixes3
@@ -318,8 +318,8 @@ jobs:
       - name: Type and unit checks
         if: matrix.screen == '800x600x24'
         run: npm --prefix electron run check && npm --prefix electron test
-      # The lifecycle sequence (part 1), the workflow checks (part 2) and the editor
-      # sequence (part 3) run concurrently, each on its own X server and private D-Bus session.
+      # Four sequences of about equal length run concurrently, one per runner CPU, each on its own X server and
+      # private D-Bus session.
       - name: Isolated desktop checks
         working-directory: electron
         env:
@@ -334,15 +334,14 @@ jobs:
           run() { timeout -s KILL 600 xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$E2E_LOG_DIR/sequence-$1.log" 2>&1 || { code=$?; echo "Sequence on display :$1 exited with status $code (137: killed at the time limit)" >> "$E2E_LOG_DIR/sequence-$1.log"; return "$code"; }; }
           # The processes still running 30 seconds before that, to show what a hung sequence waits on.
           ( sleep 570; ps -eo pid,ppid,pgid,user,stat,etime,args > "$E2E_LOG_DIR/processes.log" ) < /dev/null > /dev/null 2>&1 & watchdog=$!
-          run 101 'node tests/e2e.mjs --part=1' & lifecycle=$!
-          run 102 'node tests/images-e2e.mjs && node tests/autosave-e2e.mjs && node tests/custom-actions-e2e.mjs && node tests/e2e.mjs --part=2' & workflows=$!
-          run 103 'node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/phone-e2e.mjs && node tests/e2e.mjs --part=3' & editor=$!
+          run 101 'node tests/e2e.mjs --part=1' & one=$!
+          run 102 'node tests/custom-actions-e2e.mjs && node tests/e2e.mjs --part=2' & two=$!
+          run 103 'node tests/autosave-e2e.mjs && node tests/e2e.mjs --part=3' & three=$!
+          run 104 'node tests/images-e2e.mjs && node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/phone-e2e.mjs' & four=$!
           status=0
-          wait "$lifecycle" || status=1
-          wait "$workflows" || status=1
-          wait "$editor" || status=1
+          for job in "$one" "$two" "$three" "$four"; do wait "$job" || status=1; done
           pkill -P "$watchdog" 2>/dev/null || true; kill "$watchdog" 2>/dev/null || true
-          for n in 101 102 103; do echo "--- e2e display :$n ---"; cat "$E2E_LOG_DIR/sequence-$n.log"; done
+          for n in 101 102 103 104; do echo "--- e2e display :$n ---"; cat "$E2E_LOG_DIR/sequence-$n.log"; done
           if [ -s "$E2E_LOG_DIR/processes.log" ]; then echo "--- processes 9.5 minutes in ---"; cat "$E2E_LOG_DIR/processes.log"; fi
           exit "$status"
       # Uploaded after every run, and after a cancelled one if the runner still gets to this step: a passing run's
