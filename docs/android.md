@@ -68,6 +68,12 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
 - The filter button shows how many tasks are listed and limits them to one tag
   or to untagged ones. **Search** finds text anywhere in a task.
 - **More → Show completed** lists completed tasks too.
+- **More → Keep running in background** keeps the app open after you leave it,
+  so that it is back at once from the launcher, also after the phone restarts
+  or the app is updated. It is off at first; **Stop running in background**
+  turns it off. While on, Android lists Pinote among its active apps, where
+  **Stop** ends it until the app is next opened. It holds about 25 MB of
+  memory and uses next to no battery while you are not using it.
 - **+** starts a new task.
 
 ## Limits

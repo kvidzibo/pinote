@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034 # The tables are read through the name row() is given.
 # Summarizes what scripts/launch-times.sh measured as a Markdown table: for each label the median, 90th percentile and
-# fastest cold start and the APK size, and with two labels the change from the first to the second.
+# fastest cold start, the median memory kept in the background and the APK size, and with two labels the change from
+# the first to the second.
 #
 #   scripts/launch-report.sh [--noise PERCENT] OUT [BASE] NEW
 #
-# A change in time under --noise percent (default 5), or in size under 1%, is marked as no change.
+# A change in time or memory under --noise percent (default 5), or in size under 1%, is marked as no change.
 set -euo pipefail
 
 noise=5
@@ -33,39 +34,44 @@ change() {
   }'
 }
 
-declare -A median p90 fastest size
+declare -A median p90 fastest memory size
 for label in "${labels[@]}"; do
   read -r "median[$label]" "p90[$label]" "fastest[$label]" _ < <(stats "$out/$label.txt") ||
     { echo "No times in $out/$label.txt" >&2; exit 1; }
+  read -r "memory[$label]" _ < <(stats "$out/$label.memory") || { echo "No memory in $out/$label.memory" >&2; exit 1; }
   size[$label]=$(cat "$out/$label.size")
 done
 
+# A row of the table: its name, its unit, the noise in percent and the name of its values.
 row() {
-  local name=$1 unit=$2; shift 2
-  local -n values=$1
+  local name=$1 unit=$2 noise=$3
+  local -n values=$4
   printf '| %s |' "$name"
   for label in "${labels[@]}"; do
     if [ "$unit" = B ]; then printf ' %s |' "$(mib "${values[$label]}")"; else printf ' %.0f ms |' "${values[$label]}"; fi
   done
   if [ ${#labels[@]} = 2 ]; then
-    printf ' %s |' "$(change "${values[${labels[0]}]}" "${values[${labels[1]}]}" "$unit" "$([ "$unit" = B ] && echo 1 || echo "$noise")")"
+    printf ' %s |' "$(change "${values[${labels[0]}]}" "${values[${labels[1]}]}" "$unit" "$noise")"
   fi
   echo
 }
 
 printf '| |'; printf ' %s |' "${labels[@]}"; [ ${#labels[@]} = 2 ] && printf ' Change |'; echo
 printf '|---|'; printf -- '---:|%.0s' "${labels[@]}"; [ ${#labels[@]} = 2 ] && printf -- '---:|'; echo
-row 'Cold start, median' ms median
-row 'Cold start, 90th percentile' ms p90
-row 'Cold start, fastest' ms fastest
-row 'APK size' B size
+row 'Cold start, median' ms "$noise" median
+row 'Cold start, 90th percentile' ms "$noise" p90
+row 'Cold start, fastest' ms "$noise" fastest
+row 'Memory in the background, median' B "$noise" memory
+row 'APK size' B 1 size
 echo
 if [ ${#labels[@]} = 2 ]; then
-  echo "🔴 slower or larger · 🟢 faster or smaller · ⚪ under ${noise}% in time or 1% in size, which is noise"
+  echo "🔴 slower or larger · 🟢 faster or smaller · ⚪ under ${noise}% in time or memory or 1% in size, which is noise"
   echo
 fi
-echo "<details><summary>Each launch, in ms</summary>"
+echo "<details><summary>Each launch, in ms, and each memory measurement, in MiB</summary>"
 echo
-for label in "${labels[@]}"; do echo "- $label: $(paste -sd ' ' "$out/$label.txt")"; done
+for label in "${labels[@]}"; do
+  echo "- $label: $(paste -sd ' ' "$out/$label.txt"); $(awk '{ printf "%s%.1f", (NR > 1 ? " " : ""), $1 / 1048576 }' "$out/$label.memory")"
+done
 echo
 echo "</details>"

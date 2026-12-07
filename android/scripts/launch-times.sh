@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Measures cold starts of Pinote for Android: the time from the launch to the first frame, as `am start -W` reports it.
+# Measures cold starts of Pinote for Android: the time from the launch to the first frame, as `am start -W` reports it;
+# and the memory the app holds kept running in the background.
 #
 #   ANDROID_SERIAL=<serial> scripts/launch-times.sh [--rounds R] [--launches N] [--tasks N] OUT LABEL=APK...
 #
@@ -8,6 +9,11 @@
 # APKs in turn so that a device getting slower or faster affects them alike. The times, in ms, are written to
 # OUT/LABEL.txt, one per line, replacing earlier ones, and the APK's size in bytes to OUT/LABEL.size;
 # scripts/launch-report.sh summarizes them.
+#
+# After its launches each round measures the memory once, into OUT/LABEL.memory in bytes: the proportional set size of
+# the app with More → Keep running in background on, launched, then left for the home screen for 10 seconds. A version
+# without that setting is measured as Android keeps it cached. The launches are measured with the setting off; the
+# setting is as it was before when the script ends.
 #
 # Nothing is uninstalled, so the tasks on a phone stay. A phone installs neither an APK signed with another key than
 # the installed app nor, unless the app is a debug build, a lower version than the installed one: APKs compared on a
@@ -37,6 +43,7 @@ for each in "$@"; do
   [ -f "${each#*=}" ] || { echo "No APK at ${each#*=}" >&2; exit 2; }
   stat -c %s "${each#*=}" > "$out/${each%%=*}.size"
   : > "$out/${each%%=*}.txt"
+  : > "$out/${each%%=*}.memory"
 done
 
 shell() { adb shell "$@" | tr -d '\r'; }
@@ -73,6 +80,23 @@ install() {
   fi
 }
 
+# The setting is whether this receiver is enabled, see KeepRunning.kt.
+running=$package/.Boot
+# Before 0.4 there is no setting: Android refuses to enable what is not there.
+keep() { if [ "$1" = on ]; then shell pm enable "$running" > /dev/null 2>&1 || true; else shell pm default-state "$running" > /dev/null 2>&1 || true; fi; }
+
+memory() {
+  local pss
+  keep on
+  launch > /dev/null
+  shell input keyevent KEYCODE_HOME
+  sleep 10
+  pss=$(shell dumpsys meminfo "$package" | sed -n 's/^ *TOTAL PSS: *\([0-9]*\).*/\1/p')
+  keep off
+  [ -n "$pss" ] || { echo "The app did not stay in memory" >&2; return 1; }
+  echo $((pss * 1024))
+}
+
 seed() {
   local file now i
   file=$(mktemp)
@@ -97,6 +121,8 @@ seed() {
     chmod 600 files/tasks.json; chcon \$(stat -c %C .) files/tasks.json"
 }
 
+was=$( [[ $(shell dumpsys package "$package" 2>/dev/null | sed -n '/enabledComponents:/,/Components:/p') == *.Boot* ]] && echo on || echo off )
+keep off
 for ((round = 1; round <= rounds; round++)); do
   for each in "$@"; do
     label=${each%%=*}
@@ -105,7 +131,9 @@ for ((round = 1; round <= rounds; round++)); do
     # The first launch after an installation does work later ones do not; it is not counted.
     launch > /dev/null
     for ((i = 1; i <= launches; i++)); do launch >> "$out/$label.txt"; done
-    echo "Round $round/$rounds, $label: $(tail -n "$launches" "$out/$label.txt" | paste -sd ' ') ms" >&2
+    memory >> "$out/$label.memory"
+    echo "Round $round/$rounds, $label: $(tail -n "$launches" "$out/$label.txt" | paste -sd ' ') ms, $(($(tail -n 1 "$out/$label.memory") / 1048576)) MiB" >&2
   done
 done
 shell am force-stop "$package"
+keep "$was"

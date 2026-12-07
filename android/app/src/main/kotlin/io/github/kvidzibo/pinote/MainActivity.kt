@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
             model.reopen(it, Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name), TextRange(savedInstanceState.getInt(FROM), savedInstanceState.getInt(TO)))
         }
         setContent { App(model) }
+        if (KeepRunning.isOn(this)) KeepRunning.start(this)
     }
 
     /** The launcher brings the app back: that is a launch too. Returning from another app is not, and keeps the task. */
