@@ -16,8 +16,8 @@ import { backendCommand } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath } from './protocol.ts';
-import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -635,11 +635,13 @@ async function boot() {
       } finally { watcherSaving = false; }
     },
     'kitty-settings': async () => (await watcherHost()).kittySettings(),
-    'save-kitty-settings': async (_event, oneTaskPerTab: unknown, onTaskComplete: unknown, raw: unknown) => {
+    'save-kitty-settings': async (_event, settings: unknown, raw: unknown) => {
+      const { oneTaskPerTab, onTaskComplete, autostart, autostartSuffix } = (settings ?? {}) as Record<string, unknown>;
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Kitty settings.');
       if (exiting || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
+        !AUTOSTART_MODES.includes(autostart as AutostartMode) || typeof autostartSuffix !== 'string' || autostartSuffix.length > 200 ||
         !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Kitty settings');
-      return (await watcherHost()).saveKittySettings(oneTaskPerTab, onTaskComplete, raw);
+      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, autostart, autostartSuffix }, raw);
     },
     'window-settings': () => {
       const current = window!.getBounds();
