@@ -82,12 +82,13 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .layout-preview::after { display: none; }
 /* The row preview is ordered in place: every element shows, wrapping when the window is narrow. */
 .layout-preview .task-content { flex-wrap: wrap; }
-.layout-preview [data-row-element] { cursor: grab; user-select: none; }
+.layout-preview [draggable="true"] { cursor: grab; user-select: none; }
 .layout-preview [data-row-element].drop-before { box-shadow: -2px 0 #89b4fa; }
 .layout-preview [data-row-element].drop-after { box-shadow: 2px 0 #89b4fa; }
 /* The editor of a custom action: beside the lists in a wide window, in their place in a narrow one. */
 @media (min-width: 760px) {
   .action-settings.editing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px 12px; overflow: hidden; }
+  .action-settings.editing > .action-layout { overflow-y: auto; }
   .action-settings.editing > .action-editor { grid-column: 2; grid-row: 1 / span 2; min-height: 0; overflow-y: auto; border-left: 1px solid #4b5563; padding-left: 12px; }
 }
 @media (max-width: 759px) { .action-settings.editing > .action-layout, .action-settings.editing > .controls { display: none; } }

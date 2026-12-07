@@ -65,8 +65,7 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   const pane = page.locator('#settings-pane-actions');
   // One page: the lists of the task states, and the editor in their place in this narrow window.
-  const picker = pane;
-  await picker.getByRole('button',{name:'New custom action…',exact:true}).click();
+  await pane.getByRole('button',{name:'New custom action…',exact:true}).click();
   const editor = page.getByRole('region',{name:'New custom action',exact:true});
   await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Fail loudly');
   await editor.getByRole('button',{name:'Choose icon…',exact:true}).click();
@@ -102,9 +101,9 @@ try {
   await shot('action-editor');
   // Editing runs nothing; saving asks first, naming the command.
   await editor.getByRole('button',{name:'Save custom action',exact:true}).click();
-  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
+  await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
   assert.equal((await confirmations()).length,1); assert.match((await confirmations())[0],/Fail loudly \(background\):\n\/bin\/sh -c /);
-  assert.ok(await picker.getByRole('checkbox',{name:'Show Fail loudly in row',exact:true}).isChecked());
+  assert.ok(await pane.getByRole('checkbox',{name:'Show Fail loudly in row',exact:true}).isChecked());
   await shot('actions-page');
   const [action] = (await saved()).customActions; const id = `custom:${action.id}`;
   assert.deepEqual({ ...action, id:'' },{ id:'', name:'Fail loudly', icon:'flask-conical', command:['/bin/sh','-c',script,'sh','{field:Ticket}','--missing','{field:Nope}','{title}; $(touch bad)'], mode:'background', start:false, handoff:false, tags:['work'] });
@@ -140,7 +139,7 @@ try {
 
   // Kitty tab with the task started first and handed over, and an icon from a file.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
-  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
   const editing = page.getByRole('region',{name:'Edit Fail loudly',exact:true});
   // The editor takes the place of the lists in a narrow window and sits beside them in a wide one.
   const stateTab = pane.getByRole('tab',{name:'Not started',exact:true});
@@ -160,7 +159,7 @@ try {
   // The list under the editor already names the action: only the editor closing shows the save is done. An Escape
   // before that asks about discarding the changes instead of closing the list.
   await editing.waitFor({state:'detached'});
-  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
+  await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
   assert.equal((await confirmations()).length,2);
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await until(()=>rowButton.locator('img').evaluate(image=>/action-icons\/[0-9a-f]{64}\.svg$/.test(image.src) && image.naturalWidth>0),'The icon file is shown');
@@ -191,7 +190,7 @@ try {
 
   // A saved action is tried from its editor, and duplicated as a new one that is confirmed like any other.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
-  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
   await writeFile(kittyLog,'');
   await editing.getByRole('button',{name:`Test run: run the saved action for task #${task.id} now, without starting the task`,exact:true}).click();
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The test run asked Kitty for a tab');
@@ -201,19 +200,19 @@ try {
   // The copy starts in the rows of its original. Ctrl+S in the editor saves the action.
   assert.ok(await editor.getByRole('group',{name:'Show in row',exact:true}).getByRole('checkbox',{name:'Not started',exact:true}).isChecked());
   await editor.getByRole('textbox',{name:'Name',exact:true}).focus(); await page.keyboard.press('Control+s');
-  await picker.getByRole('button',{name:'Edit Fail loudly copy…',exact:true}).waitFor();
+  await pane.getByRole('button',{name:'Edit Fail loudly copy…',exact:true}).waitFor();
   assert.equal((await confirmations()).length,3);
   const [original, copy] = (await saved()).customActions;
   assert.notEqual(copy.id,original.id); assert.deepEqual({ ...copy, id:original.id, name:original.name },original);
   await until(async()=>(await saved()).taskActions.active.row.includes(`custom:${copy.id}`),'The copy is saved in the row of its original');
-  await picker.getByRole('button',{name:'Edit Fail loudly copy…',exact:true}).click();
+  await pane.getByRole('button',{name:'Edit Fail loudly copy…',exact:true}).click();
   const copied = page.getByRole('region',{name:'Edit Fail loudly copy',exact:true});
   await copied.getByRole('button',{name:'Delete Fail loudly copy…',exact:true}).click();
   await page.getByRole('dialog',{name:'Delete custom action',exact:true}).getByRole('button',{name:'Delete',exact:true}).click();
   await until(async()=>(await saved()).customActions.length===1,'The copy is deleted');
   await copied.waitFor({state:'detached'});
   // Deleting an action removes its placements.
-  await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
   await editing.getByRole('button',{name:'Delete Fail loudly…',exact:true}).click();
   await page.getByRole('dialog',{name:'Delete custom action',exact:true}).getByRole('button',{name:'Delete',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'The action is deleted');
@@ -221,10 +220,10 @@ try {
   assert.equal((await confirmations()).length,3,'Deleting needs no confirmation of a command');
   // As above: the list is drawn again once the editor has closed.
   await editing.waitFor({state:'detached'});
-  await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
-  assert.equal(await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).count(),0);
+  await pane.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
+  assert.equal(await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).count(),0);
   // Start in Kitty is edited like a custom action: it keeps its place, runs its own command and prompt, and resets to Pi.
-  await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   const kitty = page.getByRole('region',{name:'Edit Start in Kitty',exact:true});
   assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi');
   assert.equal(await kitty.getByRole('button',{name:/^Reset Start in Kitty/}).count(),0);
@@ -232,7 +231,7 @@ try {
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
   await kitty.waitFor({state:'detached'});
   assert.equal((await saved()).customActions,undefined); assert.equal((await confirmations()).length,3);
-  await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   await kitty.getByRole('textbox',{name:/^Command/}).fill(['show','%s','{folder}','--model','{field:Ticket|none}','--effort','{field:Ticket2}','{state}'].join('\n'));
   await kitty.getByRole('textbox',{name:/^Start prompt/}).fill('Ticket {field:Ticket} is {state}, {field:Ticket2|unset}');
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).scrollIntoViewIfNeeded();
@@ -250,14 +249,14 @@ try {
   assert.deepEqual(started.slice(started.indexOf('sh',started.indexOf('/bin/sh')+3)+1),[join(bin,'show'),'%s',project,'--model','T-1','in_progress'].map(part=>`:${part}`));
   assert.equal(JSON.parse(started.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1 is in_progress, unset');
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
-  await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();
   await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'Start in Kitty is reset');
   await kitty.waitFor({state:'detached'});
-  await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
+  await pane.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
   // Leaving the editor with changes asks first.
-  await picker.getByRole('button',{name:'New custom action…',exact:true}).click();
+  await pane.getByRole('button',{name:'New custom action…',exact:true}).click();
   await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Unsaved');
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionForTag, applyTaskActions, commandFields, splitArguments, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, forgetRemovedTab, validState, validWindowStartup } from '../src/security.ts';
 
@@ -340,6 +340,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   for (const tags of [[], 'pinote', [''], [1], ['a', 'a'], Array(1), Array.from({ length: 33 }, (_, i) => `t${i}`)]) assert.equal(validCustomActions([{ ...action, tags }]), false, JSON.stringify(tags));
   assert.ok(actionForTag({}, null)); assert.ok(actionForTag({ tags: ['pinote'] }, 'pinote'));
   assert.equal(actionForTag({ tags: ['pinote'] }, 'work'), false); assert.equal(actionForTag({ tags: ['pinote'] }, null), false);
+  assert.equal(shownCommand(['ls', 'a b', 'x\u202ey']), 'ls "a b" "x\\u202ey"');
   assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} '), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}']);
 });
 test('one state\'s row and menu apply to the others, which keep their own first button and actions', () => {

@@ -67,8 +67,10 @@ export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-ic
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** A line written like a shell command, as its arguments: split at spaces, except inside a placeholder. */
 export const splitArguments = (line: string) => line.match(/(?:\{[^{}]*\}|\S)+/g) ?? [];
-/** A command on one line, as the confirmation and the preview show it: an argument that is not plain is quoted. */
-export const shownCommand = (command: readonly string[]) => command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' ');
+/** A command on one line, as the confirmation and the preview show it: an argument that is not plain is quoted, and
+ * a character a task value brought that would reorder or hide the text is written as its escape. */
+export const shownCommand = (command: readonly string[]) => command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part
+  : JSON.stringify(part).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, character => `\\u${character.codePointAt(0)!.toString(16).padStart(4, '0')}`)).join(' ');
 /** Whether a task with this tag gets the action. */
 export const actionForTag = (action: Pick<CustomAction, 'tags'>, tag: string | null) => !action.tags || tag !== null && action.tags.includes(tag);
 /** Field names a command or prompt reads with {field:Name}: those without a default, which come out empty when unset. */
