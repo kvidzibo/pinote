@@ -35,7 +35,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
     if (request === undefined) delete process.env.PINOTE_LAUNCH_TASK;
     else process.env.PINOTE_LAUNCH_TASK = typeof request === 'string' ? request : JSON.stringify(request);
     const handlers = new Map<string, Function>(), commands = new Map<string, any>(), notices: string[] = [];
-    const choices: unknown[] = [];
+    const choices: unknown[] = [], sent: string[] = [];
     let shutdowns = 0, idle = true;
     const pi: any = {
       exec: (command: string, args: string[]) => exec(command, args),
@@ -45,7 +45,8 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
       },
       events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
-      sendMessage: (message: any, options?: { triggerTurn?: boolean }) => entries.push({ type: 'custom_message', ...message, ...(options?.triggerTurn ? { triggerTurn: true } : {}) }),
+      sendMessage: (message: any) => entries.push({ type: 'custom_message', ...message }),
+      sendUserMessage: (content: string) => { sent.push(`${content} after ${entries.at(-1)?.customType}`); },
       getActiveTools: () => [], setActiveTools() {},
     };
     pinote(pi);
@@ -80,7 +81,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
         },
         getEditorText: () => editor.text,
         setEditorText: (text: string) => { editor.text = text; editor.writes.push(text); } } };
-    const client = { handlers, ctx, entries, notices, editor,
+    const client = { handlers, ctx, entries, notices, editor, sent,
       cards: () => entries.filter((entry) => entry.customType === 'pinote-startup-task').map((entry) => entry.data),
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
@@ -166,14 +167,31 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
       assert.equal(invalid.selection().selectedId, null);
       assert.deepEqual(invalid.editor.writes, []);
     }
-    // A task ending in a question starts the agent after the context and the card, in place of the draft.
+    // By default a task ending with "?" has its start prompt sent after the context and the card, instead of drafted.
     const question = cli('agent', 'add', '--text=# How hard would it be\n- to start at once?\n');
     const asked = await open({ task_id: question.id, updated_at: question.updated_at, prompt: 'is task clear?' });
     assert.deepEqual(asked.editor.writes, []);
-    assert.deepEqual(asked.entries.filter((entry) => entry.triggerTurn).map((entry) => entry.customType), ['pinote-autostart']);
-    assert.deepEqual(asked.entries.slice(-2).map((entry) => entry.customType), ['pinote-startup-task', 'pinote-autostart']);
+    assert.deepEqual(asked.sent, ['is task clear? after pinote-startup-task']);
     assert.ok(asked.entries.some((entry) => entry.customType === 'pinote-context' && JSON.parse(entry.content).task.id === question.id));
-    assert.ok(!launched.entries.some((entry) => entry.triggerTurn), 'Other tasks only get the draft');
+    assert.deepEqual(launched.sent, [], 'Other tasks only get the draft');
+    const ask = { task_id: question.id, updated_at: cli('agent', 'get', String(question.id)).updated_at, prompt: 'is task clear?' };
+    const unprompted = await open({ ...ask, prompt: '' });
+    assert.equal(unprompted.selection().selectedId, question.id);
+    assert.deepEqual(unprompted.sent, [], 'Nothing to send without a start prompt');
+    // The autostart setting: never, always, or a title or text ending; an invalid one drafts. `current` is titled "Kitty launch target".
+    const configure = (value: object) => writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify(value));
+    for (const [config, questionSent, otherSent] of [[{ autostart: 'never' }, false, false], [{ autostart: 'always' }, true, true],
+      [{ autostartSuffix: 'at once?' }, true, false], [{ autostartSuffix: '!' }, false, false], [{ autostart: 'sometimes' }, false, false],
+      [{ autostart: 'title-ends-with' }, false, false], [{ autostart: 'title-ends-with', autostartSuffix: 'would it be' }, true, false],
+      [{ autostart: 'text-ends-with', autostartSuffix: 'would it be' }, false, false],
+      [{ autostart: 'title-or-text-ends-with', autostartSuffix: 'would it be' }, true, false], [{ autostart: 'title-or-text-ends-with' }, true, false]] as const) {
+      configure(config);
+      const again = await open(ask), plain = await open({ ...current, prompt: 'go' });
+      assert.equal(again.sent.length, +questionSent, JSON.stringify(config));
+      assert.deepEqual(again.editor.writes, questionSent ? [] : ['is task clear?'], JSON.stringify(config));
+      assert.equal(plain.sent.length, +otherSent, JSON.stringify(config));
+    }
+    rmSync(join(temp, 'agent', 'pi-note.json'));
     const other = cli('agent', 'add', '--text=Do not replace the resumed selection');
     const resumed = await open({ task_id: other.id, updated_at: other.updated_at }, [...launched.entries], 'resume');
     assert.equal(resumed.selection().selectedId, task.id);

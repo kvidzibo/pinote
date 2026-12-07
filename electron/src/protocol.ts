@@ -234,12 +234,16 @@ export type WatcherSettings = { raw: string | null; watchers: Watcher[]; fieldNa
 /** What Pi does after you complete its selected task: stay, exit, or exit and close its Kitty pane. */
 export const TASK_COMPLETION_ACTIONS = ['keep-open', 'close-pi', 'close-pane'] as const;
 export type TaskCompletionAction = typeof TASK_COMPLETION_ACTIONS[number];
+/** When a launch sends its start prompt at once instead of drafting it: by the ending (`autostartSuffix`) of the task's title, text or either. */
+export const AUTOSTART_MODES = ['always', 'title-ends-with', 'text-ends-with', 'title-or-text-ends-with', 'never'] as const;
+export type AutostartMode = typeof AUTOSTART_MODES[number];
 /** Kitty settings shared with Pi in pi-note.json. */
-export type KittySettings = { raw: string | null; oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction };
+export type KittyShared = { oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; autostart: AutostartMode; autostartSuffix: string };
+export type KittySettings = KittyShared & { raw: string | null };
 /** Start in Kitty's tab name when none is saved; the backend expands the placeholders. */
 export const DEFAULT_KITTY_TAB_TITLE = '{tag}{title:30}';
 export const validKittyTabTitle = (value: string) => !!value.trim() && Array.from(value).length <= 256 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
-/** Start in Kitty's draft for Pi's empty editor when none is saved (the backend's default); empty disables it. Never submitted. */
+/** Start in Kitty's draft for Pi's empty editor when none is saved (the backend's default); empty disables it. Sent instead when the autostart setting says so. */
 export const DEFAULT_KITTY_START_PROMPT = 'is task clear?';
 export const validKittyStartPrompt = (value: string) => Array.from(value).length <= 4000 && !/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(value);
 export const validTagBaseFolder = (value: string) => value.length <= 4096 && value.startsWith('/') && !/[\p{Cc}\p{Cs}]/u.test(value);
@@ -292,7 +296,7 @@ export type PinoteApi = BackendApi & {
   watcherSettings(): Promise<WatcherSettings>; chooseWatcher(): Promise<Watcher | null>;
   /** The saves of the file shared with Pi resolve to its written text; a watcher save declined in its confirmation, to false. */
   saveWatchers(watchers: WatcherEntry[], raw: string | null): Promise<string | false>;
-  kittySettings(): Promise<KittySettings>; saveKittySettings(oneTaskPerTab: boolean, onTaskComplete: TaskCompletionAction, raw: string | null): Promise<string>;
+  kittySettings(): Promise<KittySettings>; saveKittySettings(settings: KittyShared, raw: string | null): Promise<string>;
   windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView): Promise<void>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
   chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;

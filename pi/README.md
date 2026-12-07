@@ -105,11 +105,10 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
   `closed`, in that order. Unset without a PR.
 
 Electron's **Start in Kitty…** opens a named tab with the task selected and
-prefills an empty editor with its **Start prompt**, never submitting it. A task
-whose text ends with `?` starts the agent on the task instead, without the
-draft. The
+prefills an empty editor with its **Start prompt**, or sends it at once as your
+first message when [`autostart`](#sending-the-start-prompt) says so. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
-draft, never task text or tokens. Only a fresh session consumes it, and a missing
+prompt: never tokens, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, and a missing
 or stale revision fails closed. See
 [Start in Kitty](../docs/electron.md#start-in-kitty).
 
@@ -131,6 +130,20 @@ in the session file.
 - Selecting a task appends the Pi session ID to its persistent `pi-sessions`
   array. Reads, previews, reload/resume and carried selections do not. IDs are
   metadata only, not agent context: transcripts are not uploaded.
+
+### Sending the start prompt
+
+`autostart` in `pi-note.json` (Electron: **Kitty… → Send the start prompt at
+once**) decides whether a launch sends its start prompt instead of drafting it:
+
+- `text-ends-with` (default): when the task text ends with `autostartSuffix`.
+- `title-ends-with`: when the task's first line does.
+- `title-or-text-ends-with`: when either does.
+- `always` or `never`.
+
+`autostartSuffix` defaults to `?`: one line of 1 to 100 characters, without
+spaces around it. Whitespace after the ending in the task is ignored. An empty
+start prompt is never sent, and invalid settings draft the prompt.
 
 ### After completing a task
 
