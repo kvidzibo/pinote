@@ -53,10 +53,10 @@ if (args[0] === '--install') {
   const commands = {
     ls: () => JSON.stringify([{ id: 1, tabs: tabs.map(({ id, title }) => ({ id, title, windows: [{ id, title }] })) }]),
     launch: rest => {
-      if (option(rest, 'type') !== 'tab' || rest.some(arg => arg.startsWith('--') && !/^--(type|cwd|env)=/.test(arg))) fail(`Unsupported launch: ${rest}`);
+      if (option(rest, 'type') !== 'tab' || rest.some(arg => arg.startsWith('--') && !/^--(type|cwd|env|tab-title)=/.test(arg))) fail(`Unsupported launch: ${rest}`);
       const env = { ...process.env };
       for (const pair of rest.filter(arg => arg.startsWith('--env=')).map(arg => arg.slice(6))) env[pair.slice(0, pair.indexOf('='))] = pair.slice(pair.indexOf('=') + 1);
-      return `${run(rest.filter(arg => !arg.startsWith('--')), option(rest, 'cwd') || process.cwd(), env, 'kitty')}\n`;
+      return `${run(rest.filter(arg => !arg.startsWith('--')), option(rest, 'cwd') || process.cwd(), env, option(rest, 'tab-title') || 'kitty')}\n`;
     },
     'set-tab-title': rest => {
       const match = rest.length === 3 ? /^--match=window_id:(\d+)$/.exec(rest[0])?.[1] : rest.length === 2 ? tabs.length : undefined;

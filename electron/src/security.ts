@@ -35,7 +35,7 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   kitty: { id, revision: str, directory: str, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
-    command: v => v === undefined || command(v), handoff: v => v === undefined || typeof v === 'boolean' },
+    command: v => command(v), handoff: v => typeof v === 'boolean' },
   action_command: { id, revision: str, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },

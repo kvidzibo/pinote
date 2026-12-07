@@ -705,6 +705,9 @@ try {
     });
     await action('kitty').click({clickCount:2});
     await page.waitForFunction(id=>document.querySelector(`[data-id="${id}"] [data-row-element="kitty"]`)?.disabled,first);
+    // The main process reads the task before it asks for a folder.
+    for(let i=0;i<100 && await app.evaluate(()=>globalThis.__folderCalls)===0;i++) await page.waitForTimeout(20);
+    await page.waitForTimeout(100);
     assert.equal(await app.evaluate(()=>globalThis.__folderCalls),1,'Busy Kitty action must not dispatch twice');
     await app.evaluate(({dialog})=>{globalThis.__cancelFolder(); dialog.showOpenDialog=globalThis.__originalFolderDialog;});
     await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"] [data-row-element="kitty"]`)?.disabled,first);
@@ -964,18 +967,17 @@ try {
     const row = page.locator(`[data-id="${id}"]`); await row.waitFor();
     const before = call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
     await app.evaluate(({ipcMain,dialog},directory)=>{
-      const original = ipcMain._invokeHandlers.get('backend'), folder = dialog.showOpenDialog;
-      const probe = globalThis.__kittyStartProbe = {original,folder,requests:[],blockStart:true};
+      const original = ipcMain._invokeHandlers.get('backend'), run = ipcMain._invokeHandlers.get('run-action'), folder = dialog.showOpenDialog;
+      const probe = globalThis.__kittyStartProbe = {original,run,folder,requests:[],blockStart:true};
       dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});
       ipcMain.removeHandler('backend');
       ipcMain.handle('backend',(event,operation,params)=>{
         if(operation==='transition' && probe.blockStart) return {protocol:1,ok:false,error:{code:'busy',message:'Injected start rejection'}};
-        if(operation==='kitty') {
-          probe.requests.push(params);
-          return new Promise(resolve=>{probe.resolve=resolve;});
-        }
         return original(event,operation,params);
       });
+      // Start in Kitty runs as an action of the main process: its launch is held here.
+      ipcMain.removeHandler('run-action');
+      ipcMain.handle('run-action',(_event,_action,target)=>{ probe.requests.push(target); return new Promise(resolve=>{probe.resolve=resolve;}); });
     },root);
     await selectTaskAction(page,id,'Start in Kitty…');
     await page.getByText('busy: Injected start rejection',{exact:true}).waitFor();
@@ -995,7 +997,7 @@ try {
     await page.screenshot({path:join(root,'kitty-started-before-launch.png')});
     await app.evaluate(()=>globalThis.__kittyStartProbe.resolve({protocol:1,ok:true,result:{changed:true}}));
     await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"] [data-row-element="done"]`)?.disabled,id);
-    // A saved tab name and start prompt reach the launch; defaults are not sent.
+    // A tab name and start prompt are saved here; custom-actions-e2e.mjs follows them to the launch.
     {
       const kitty = page.locator('#settings-pane-kitty'), name = kitty.getByRole('textbox',{name:'Tab name',exact:true});
       const prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true});
@@ -1015,13 +1017,12 @@ try {
     await selectTaskAction(page,id,'Start in Kitty…');
     for(let i=0;i<100;i++) { if(await app.evaluate(()=>globalThis.__kittyStartProbe.requests.length)===2) break; await page.waitForTimeout(20); }
     assert.equal(await app.evaluate(()=>globalThis.__kittyStartProbe.requests.length),2);
-    assert.deepEqual(await app.evaluate(()=>globalThis.__kittyStartProbe.requests.map(r=>[r.tabTitle,r.prompt])),[[undefined,undefined],['{tag}{title}','Check scope\nthen wait']]);
     assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===id).updated_at,started.updated_at,'An already-started task is not started again');
     await app.evaluate(()=>globalThis.__kittyStartProbe.resolve({protocol:1,ok:false,error:{code:'busy',message:'Injected launch failure'}}));
     await page.getByText('busy: Injected launch failure',{exact:true}).waitFor();
     assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===id).state,'in_progress','Launch failure must not roll back progress');
     await app.evaluate(({ipcMain,dialog})=>{
-      const probe=globalThis.__kittyStartProbe; ipcMain.removeHandler('backend'); ipcMain.handle('backend',probe.original); dialog.showOpenDialog=probe.folder;
+      const probe=globalThis.__kittyStartProbe; ipcMain.removeHandler('backend'); ipcMain.handle('backend',probe.original); ipcMain.removeHandler('run-action'); ipcMain.handle('run-action',probe.run); dialog.showOpenDialog=probe.folder;
     });
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     call('transition',{id,revision:started.updated_at,state:'in_progress',action:'rm'});

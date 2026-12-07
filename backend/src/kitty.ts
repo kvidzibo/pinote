@@ -90,12 +90,10 @@ export function validate_directory(directory: string): string {
   throw new NoteError('Choose an existing directory.');
 }
 // Apps opened from the macOS Dock or Finder inherit a minimal PATH.
-function locate(name: 'kitty' | 'pi'): string | undefined {
-  const found = findExecutable(name);
+function locate(): string | undefined {
+  const found = findExecutable('kitty');
   if (found || !macos()) return found;
-  const home = expandHome('~');
-  const directories = name === 'kitty' ? ['/Applications/kitty.app/Contents/MacOS', `${home}/Applications/kitty.app/Contents/MacOS`] : [`${home}/.pi/agent/bin`];
-  return [...directories, '/opt/homebrew/bin', '/usr/local/bin'].map(directory => findExecutable(join(directory, name))).find(Boolean);
+  return ['/Applications/kitty.app/Contents/MacOS', `${expandHome('~')}/Applications/kitty.app/Contents/MacOS`, '/opt/homebrew/bin', '/usr/local/bin'].map(directory => findExecutable(join(directory, 'kitty'))).find(Boolean);
 }
 // Tab name for Start in Kitty: {tag} is "[tag] " when tagged, {id} the task number,
 // {title} the first line without a Markdown heading marker; {title:N} keeps its first N characters.
@@ -160,33 +158,22 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
   return strip(Array.from(template.replace(/\{tag\}|\{id\}|\{title(?::([1-9]\d{0,3}))?\}/g, (match, limit?: string) =>
     match === '{tag}' ? (note.tag ? `[${note.tag}] ` : '') : match === '{id}' ? String(note.id) : summary.slice(0, limit ? Number(limit) : undefined).join(''))).slice(0, 1024).join(''));
 }
-// `custom` runs an expanded custom action command instead of Pi; the task is handed over only when it asks.
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, custom?: { command: string[]; handoff: boolean }): Promise<void> {
+// Runs an action's expanded command in a Kitty tab; the task is handed over only when it asks.
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean): Promise<void> {
   const folder = validate_directory(directory);
-  const kitty = locate('kitty'), pi = custom ? undefined : locate('pi');
-  if (!kitty || !custom && !pi) {
-    const missing = [kitty ? '' : 'kitty', pi || custom ? '' : 'pi'].filter(Boolean).join(' and ');
-    throw new NoteError(`Start in Kitty cannot find ${missing} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
-  }
-  const handoff = !custom || custom.handoff, launch = handoff ? launch_request(note, prompt, folder) : '';
-  const run = custom ? custom_command(custom.command, custom.handoff) : [pi!];
+  const kitty = locate();
+  if (!kitty) throw new NoteError(`Start in Kitty cannot find kitty on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
+  const launch = handoff ? launch_request(note, prompt, folder) : '', run = custom_command(command, handoff);
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
   if (target) {
-    if (custom) {
-      // The tab is named as it opens and focused if it is still there: a command that has already ended closed it.
-      let window: string;
-      try { window = await remote(kitty, target, 'launch', '--type=tab', `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
-      catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
-      await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
-      return;
-    }
-    try {
-      const window = await remote(kitty, target, 'launch', '--type=tab', `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run);
-      await remote(kitty, target, 'set-tab-title', `--match=window_id:${window}`, '--', title);
-      await remote(kitty, target, 'focus-window', `--match=id:${window}`); return;
-    } catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
+    // The tab is named as it opens and focused if it is still there: a command that has already ended closed it.
+    let window: string;
+    try { window = await remote(kitty, target, 'launch', '--type=tab', `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
+    catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
+    await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
+    return;
   }
   checkCancelled();
   let socket = '@mykitty-';
@@ -204,9 +191,8 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     try { await remote(kitty, target, 'set-tab-title', '--', title); return; } catch (error) { last = (error as Error).message; await sleep(100); }
   }
   if (failed) throw new NoteError(`Cannot start ${shown(kitty)}: ${shown(failed.code ?? failed.message)}`);
-  // A custom command that succeeded has closed its window; a failed one keeps it open.
-  if (custom && child.exitCode === 0) return;
-  // Pi may already have run in a window that has since closed.
+  // A command that succeeded has closed its window; a failed one keeps it open.
+  if (child.exitCode === 0) return;
   if (child.exitCode !== null || child.signalCode !== null) throw new UncertainLaunch(`Kitty exited (${child.exitCode ?? child.signalCode}) before accepting remote control at ${shown(target)}`);
   throw new UncertainLaunch(`Kitty did not accept remote control within 5 s; ${last}`);
 }

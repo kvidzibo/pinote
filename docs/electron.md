@@ -286,14 +286,13 @@ you set.
 - **Settings → Actions → Add actions / configure menu → New custom action…**
   adds one; the pencil beside a custom action edits or deletes it. Up to 32
   can be saved. A deleted action leaves every row and menu.
-- **Start in Kitty…** is edited the same way, with the pencil beside it: its
-  default is the command `pi` in a Kitty tab, with the task started first and
-  handed over. Add arguments to pass task values to Pi, such as `--model` and
-  `{field:Model|sonnet}`. An edited Start in Kitty keeps its place in every
-  row and menu, counts as one of the 32, behaves like any custom action, and
-  cannot be deleted: **Reset Start in Kitty to default…** in its editor
-  restores the default, and so does saving it with the default values. Until edited, a failed `pi` closes its tab and `pi`
-  is also looked for in the usual macOS locations.
+- **Start in Kitty…** is a shipped action of the same kind, edited with the
+  pencil beside it: the command `pi` in a Kitty tab, with the task started
+  first and handed over. Add arguments to pass task values to Pi, such as
+  `--model` and `{field:Model|sonnet}`. It keeps its place in every row and
+  menu and cannot be deleted. Once edited it counts as one of the 32, and
+  **Reset Start in Kitty to default…** in its editor restores it, as does
+  saving it with the shipped values.
 - **Name** is the tooltip and accessible name. **Icon** is one of 48 shipped
   [Lucide](https://lucide.dev) icons, found by search, or your own SVG (UTF-8) or PNG
   file of at most 256 KiB, which is copied into `electron/action-icons` beside
@@ -343,8 +342,6 @@ whatever the value holds:
 - In a start prompt, an empty value without such text leaves nothing; control
   characters a value brings are removed, and the result is cut to 4000
   characters.
-- `{text}`, `{folder}`, `{state}`, `|` and placeholders in a start prompt
-  need backend 0.37.0+.
 - An argument holding an empty value is dropped. The argument before it is
   dropped too when it is a flag: it starts with `-`, has no placeholder and is
   not `--`. So `--ticket` and `{field:Ticket}` both go for a task without a
@@ -359,7 +356,8 @@ whatever the value holds:
   written. A field whose name holds `{` or `}` cannot be named in a
   placeholder.
 
-Custom actions are trusted commands that run with your permissions. Saving a
+Custom actions are trusted commands that run with your permissions. Start in
+Kitty as shipped needs no confirmation. Saving a
 new action, or one whose command, run mode or handoff changed, asks for
 confirmation in a native dialog that shows the whole command. The folder a
 command runs in is the tag's or one you pick in a native dialog. Editing settings never
@@ -390,12 +388,12 @@ externally only on explicit activation.
 
 ### Start in Kitty
 
-This describes **Start in Kitty…** as shipped; [edited](#custom-actions), it
-runs what you saved.
-
-**Start in Kitty…** uses the tag's default folder, or opens a directory chooser.
-Electron marks the task in progress before launching; on failure, progress is
-retained and the error names the cause. If the error says the outcome is
+**Start in Kitty…** is a [custom action](#custom-actions) that ships with
+Pinote and runs `pi`; this describes it as shipped. It uses the tag's default
+folder, or opens a directory chooser. Electron marks the task in progress
+before launching; on failure, progress is retained and the error names the
+cause. A `pi` that cannot start or exits with a non-zero status keeps its tab
+open until you press **Enter**. If the error says the outcome is
 uncertain, check for a new Kitty tab or window before retrying.
 
 Requirements:
@@ -429,8 +427,9 @@ The first two are saved with Electron's working state; the last two are shared
 with Pi through `pi-note.json`.
 
 On macOS, Pinote also looks for `kitty` in `/Applications/kitty.app` and
-`~/Applications/kitty.app`, for `pi` in `~/.pi/agent/bin`, and for both in
-`/opt/homebrew/bin` and `/usr/local/bin`. Without a reachable `KITTY_LISTEN_ON`, it reuses
+`~/Applications/kitty.app`, `/opt/homebrew/bin` and `/usr/local/bin`. `pi` is
+found on Pinote's `PATH` only: when Pinote is opened from the Dock and `pi` is
+not there, edit Start in Kitty and give its full path. Without a reachable `KITTY_LISTEN_ON`, it reuses
 same-user Kitty sockets named `mykitty-<pid>` in the private per-user `$TMPDIR`;
 configure `allow_remote_control socket-only` and `listen_on unix:mykitty`. New
 windows also listen in `$TMPDIR`; a shared one, such as `/tmp`, is refused.

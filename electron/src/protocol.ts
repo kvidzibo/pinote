@@ -26,8 +26,8 @@ export type Operations = {
   delete_tag: { params: { name: string; archive?: boolean }; result: Mutation };
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
-  // `command` runs a custom action's command in the tab instead of Pi. Only the main process sends it.
-  kitty: { params: Target & { directory: string; tabTitle?: string; prompt?: string; command?: string[]; handoff?: boolean }; result: Mutation };
+  // Runs an action's command in a Kitty tab. Only the main process sends it.
+  kitty: { params: Target & { directory: string; tabTitle?: string; prompt?: string; command: string[]; handoff: boolean }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: Target & { directory: string; command: string[]; handoff: boolean; prompt?: string }; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };

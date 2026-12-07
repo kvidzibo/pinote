@@ -15,13 +15,12 @@ const kitty = '/Applications/kitty.app/Contents/MacOS/kitty';
 assert.equal(process.platform, 'darwin', 'This test needs macOS');
 assert.ok(process.env.CI, 'This test starts Kitty instances; run it on a disposable session with CI=1');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-kitty-')));
-const home = join(root, 'home'), temp = join(root, 'tmp'), records = join(root, 'pi'), folder = join(root, 'work');
-for (const directory of [home, temp, records, folder]) mkdirSync(directory, { recursive: true, mode: 0o700 });
-// Pi stand-in found only in ~/.pi/agent/bin: it records what Kitty started it with and stays open.
-mkdirSync(join(home, '.pi/agent/bin'), { recursive: true });
-writeFileSync(join(home, '.pi/agent/bin/pi'), `#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" "$PATH" > '${records}/'$$\nexec /bin/sleep 600\n`, { mode: 0o700 });
-// Neither kitty nor pi is on PATH, as for an app opened from the Dock.
-const path = `${dirname(process.execPath)}:/usr/bin:/bin`;
+const home = join(root, 'home'), temp = join(root, 'tmp'), records = join(root, 'pi'), folder = join(root, 'work'), bin = join(root, 'bin');
+for (const directory of [home, temp, records, folder, bin]) mkdirSync(directory, { recursive: true, mode: 0o700 });
+// Pi stand-in on PATH: it records what Kitty started it with and stays open.
+writeFileSync(join(bin, 'pi'), `#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" "$PATH" > '${records}/'$$\nexec /bin/sleep 600\n`, { mode: 0o700 });
+// Kitty is not on PATH, as for an app opened from the Dock.
+const path = `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`;
 Object.assign(process.env, { HOME: home, TMPDIR: temp, PATH: path });
 for (const name of ['KITTY_LISTEN_ON', 'KITTY_WINDOW_ID', 'DISPLAY']) delete process.env[name];
 
@@ -48,10 +47,10 @@ function closeAll() {
 test.after(() => { closeAll(); rmSync(root, { recursive: true, force: true }); });
 
 test('opens a new Kitty window, then reuses it for the next task', async () => {
-  await start_in_kitty(folder, note(1), 'Pinote one', 'is task clear?');
+  await start_in_kitty(folder, note(1), 'Pinote one', 'is task clear?', ['pi'], true);
   assert.deepEqual(await record(1, 1), { cwd: folder, launch: { task_id: 1, updated_at: note(1).updated_at, prompt: 'is task clear?' }, path });
   assert.equal(sockets().length, 1);
-  await start_in_kitty(folder, note(2), 'Pinote two', 'next');
+  await start_in_kitty(folder, note(2), 'Pinote two', 'next', ['pi'], true);
   assert.deepEqual((await record(2, 2)).launch, { task_id: 2, updated_at: note(2).updated_at, prompt: 'next' });
   assert.equal(sockets().length, 1, 'The running Kitty is reused');
   assert.deepEqual(tabs(sockets()[0]), [['Pinote one', 'Pinote two']]);
@@ -68,7 +67,7 @@ test('reuses a Kitty opened by Launch Services and gives Pi the caller PATH', as
   for (let i = 0; i < 100 && sockets().length === 0; i++) await sleep(100);
   const opened = sockets();
   assert.equal(opened.length, 1, 'Kitty opened by Launch Services did not listen');
-  await start_in_kitty(folder, note(3), 'Pinote three', 'go');
+  await start_in_kitty(folder, note(3), 'Pinote three', 'go', ['pi'], true);
   const started = await record(1, 3);
   assert.equal(started.cwd, folder); assert.equal(started.path, path, 'Pi gets Pinote\'s PATH, not Kitty\'s');
   assert.deepEqual(sockets(), opened, 'The opened Kitty is reused');

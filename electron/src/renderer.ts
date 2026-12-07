@@ -1436,7 +1436,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
   if (closing) return;
   if (!active?.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) { report('Task changed while its actions were open. Reopen them to use the latest version.'); return; }
   switch (action) {
-    case 'kitty': { const edited = customAction(action); await (edited ? runCustomAction(task, edited) : startKitty(task)); break; }
+    case 'kitty': await runCustomAction(task, customAction(action) ?? KITTY_ACTION); break;
     case 'copy': await api.copy(task.text); break;
     case 'export': await exportNote(task); break;
     case 'preview': await preview(task, point, source); break;
@@ -1454,16 +1454,7 @@ async function exportNote(task: Task, text = task.text, tag = task.tag): Promise
   try { await api.exportNote({ id: task.id, text, tag, state: task.state, created_at: task.created_at, updated_at: task.updated_at }); }
   catch (error) { throw new Error(ipcMessage(error)); }
 }
-async function startKitty(task: Task): Promise<void> {
-  await launch(task, true, 'Kitty', async (launchTask, directory) => {
-    // call() owns uncertain-outcome recovery; never replay a launch automatically.
-    // Defaults are not sent, so an older backend can still launch.
-    const { kittyTabTitle: tabTitle, kittyStartPrompt: prompt } = state;
-    await call('kitty', { ...target(launchTask), directory, ...(tabTitle !== undefined && tabTitle !== DEFAULT_KITTY_TAB_TITLE ? { tabTitle } : {}),
-      ...(prompt !== undefined && prompt !== DEFAULT_KITTY_START_PROMPT ? { prompt } : {}) });
-  });
-}
-/** Runs a saved custom action for the task. A background command is not waited for: its button is busy until it ends,
+/** Runs a saved custom action for the task, or Start in Kitty as shipped. A background command is not waited for: its button is busy until it ends,
  * and a failure is reported then. Closing Pinote stops it. */
 async function runCustomAction(task: Task, action: CustomAction): Promise<void> {
   const key = `${customActionId(action)}:${task.id}`;
@@ -1477,18 +1468,16 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
       if ('summary' in result) report(`${action.name} failed on task ${task.id}: ${result.summary}${result.output ? `\n${result.output}` : ''}`);
       else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);
     }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
-  }, async () => { try { return await api.actionFolder(task.id); } catch (error) { throw new Error(ipcMessage(error)); } });
+  });
 }
 /** Resolves the task folder, asking for one when the tag has none, starts the task first when `start`, then runs `run`.
  * With `settle` the main process resolves the folder and keeps it: false cancels. */
-async function launch(task: Task, start: boolean, what: string, run: (task: Task, directory: string) => Promise<void>, settle?: () => Promise<boolean>): Promise<void> {
+async function launch(task: Task, start: boolean, what: string, run: (task: Task) => Promise<void>): Promise<void> {
   if (readonly || busyTasks.has(task.id)) return;
   busyTasks.add(task.id); renderTasks();
   try {
-    const folder = active?.tags.find(t => t.name === task.tag)?.folder;
-    const available = active?.tags.find(t => t.name === task.tag)?.available;
-    const directory = settle ? '' : folder && available !== false ? folder : await api.chooseFolder();
-    if (settle ? !await settle() : !directory) return;
+    // The main process settles the folder: the tag's, or one picked in its native dialog.
+    try { if (!await api.actionFolder(task.id)) return; } catch (error) { throw new Error(ipcMessage(error)); }
     let launchTask = task;
     if (start && !isProgress(task)) {
       const started = await call('transition', { ...target(task), action: 'start', state: task.state });
@@ -1503,7 +1492,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
       launchTask = current;
     }
     // Progress is already saved and visible, even if launching fails.
-    await run(launchTask, directory ?? '');
+    await run(launchTask);
   } finally { busyTasks.delete(task.id); renderTasks(); await refresh(); }
 }
 

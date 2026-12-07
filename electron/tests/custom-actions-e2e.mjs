@@ -102,15 +102,14 @@ try {
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
 
   // A page cannot run a command of its own, or change a saved one without the confirmation.
-  const direct = await page.evaluate(({id,revision,directory})=>window.pinote.kitty({id,revision,directory,command:['touch','direct'],handoff:false}),{id:task.id,revision:current().updated_at,directory:project});
-  assert.equal(direct.ok,false);
+  assert.equal(await page.evaluate(()=>typeof window.pinote.kitty),'undefined');
   // Nor name the folder a saved one runs in: without one settled by the main process nothing runs.
   await assert.rejects(page.evaluate(({action,id,revision})=>window.pinote.runAction(action,{id,revision}),{action:action.id,id:task.id,revision:current().updated_at}),/Invalid action/);
   await page.evaluate(async()=>{ const state = await window.pinote.loadState(); state.customActions[0].command=['touch','direct']; await window.pinote.saveState(state); });
   assert.equal((await saved()).customActions[0].command[0],'/bin/sh');
 
   // Kitty tab with the task started first and handed over, and an icon from a file.
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();
   await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
   const editing = page.getByRole('dialog',{name:'Edit Fail loudly',exact:true});
@@ -137,8 +136,24 @@ try {
   assert.ok(launch.some(arg=>arg.startsWith('--tab-title=')),'The tab is named as it opens');
   await until(async()=>current().state==='in_progress','The task is started first');
 
+  // Start in Kitty as shipped runs Pi with the task, under the saved tab name and start prompt, placeholders filled.
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
+  const kittyPane = page.locator('#settings-pane-kitty'), tabName = kittyPane.getByRole('textbox',{name:'Tab name',exact:true});
+  await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
+  await tabName.fill('#{id} {title}'); await kittyPane.getByRole('textbox',{name:'Start prompt',exact:true}).fill('Ticket {field:Ticket}');
+  await page.keyboard.press('Control+s');
+  await until(async()=>(await saved()).kittyStartPrompt==='Ticket {field:Ticket}','The Kitty settings are saved');
+  await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  await writeFile(kittyLog,'');
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
+  const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.equal(shipped.at(-1),':pi'); assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
+  assert.equal(JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1');
+  assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
+
   // Deleting an action removes its placements.
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();
   await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
   await editing.getByRole('button',{name:'Delete Fail loudly…',exact:true}).click();
@@ -176,7 +191,7 @@ try {
   const started = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(started.slice(started.indexOf('sh',started.indexOf('/bin/sh')+3)+1),['printf','%s',project,'--model','T-1','in_progress'].map(part=>`:${part}`));
   assert.equal(JSON.parse(started.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1 is in_progress, unset');
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   await pane.getByRole('button',{name:'Add actions / configure menu',exact:true}).click();
   await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();

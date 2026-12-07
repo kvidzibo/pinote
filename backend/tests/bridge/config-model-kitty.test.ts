@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, rmdirSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, renameSync, chmodSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, rmdirSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, chmodSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,7 +11,7 @@ import { GuiConfig, ConfigError } from '../../src/config.ts';
 import { ReminderModel, application_id } from '../../src/model.ts';
 import { Store } from '../../src/store.ts';
 import { discoverPaths, withDisplayLock, BusyError, type Paths } from '../../src/runtime.ts';
-import { start_in_kitty, custom_command, address, remote, UncertainLaunch } from '../../src/kitty.ts';
+import { start_in_kitty, custom_command, address, remote } from '../../src/kitty.ts';
 import { respond } from '../../src/bridge.ts';
 let root: string, paths: Paths, model: ReminderModel, env: NodeJS.ProcessEnv;
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -99,15 +99,15 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   const id = await model.add('task'), note = store(s => s.get(id));
   const title = 'current; $(touch bad)', prompt = 'say "hello"\n🌱';
   mkdirSync(join(root, 'project/sub'), { recursive: true }); symlinkSync('project/sub', join(root, 'link'));
-  await start_in_kitty(`${root}/link/..`, note, title, prompt);
+  await start_in_kitty(`${root}/link/..`, note, title, prompt, ['pi'], true);
   const calls = tools.calls(); assert.deepEqual(calls[0], ['@', '--to', 'unix:@explicit', 'ls']);
   assert.deepEqual(calls[1].slice(0, 5), ['@', '--to', 'unix:@explicit', 'launch', '--type=tab']);
   assert.ok(calls[1].includes(`--cwd=${root}/project`));
   const launch = JSON.parse(calls[1].find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.deepEqual(launch, { task_id: Number(id), updated_at: note.updated_at, prompt });
-  assert.deepEqual(calls[2].slice(3), ['set-tab-title', '--match=window_id:42', '--', title]); assert.deepEqual(calls[3].slice(3), ['focus-window', '--match=id:42']);
+  assert.ok(calls[1].includes(`--tab-title=${title}`)); assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
   process.env.TEST_KITTY_FAIL = 'yes'; await assert.rejects(() => address(join(tools.bin, 'kitty')), /remote control failed/);
-  assert.equal(tools.calls().slice(4).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
+  assert.equal(tools.calls().slice(3).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
 test('custom action commands expand to literal arguments, drop empty ones with their flag and run in the tab or come back', async () => {
@@ -167,7 +167,7 @@ test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD
   mkdirSync(target);
   try {
     mkdirSync(sibling); symlinkSync(target, alias);
-    const launch = (directory: string) => respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory } }, paths);
+    const launch = (directory: string) => respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory, command: ['pi'], handoff: true } }, paths);
     assert.deepEqual(await launch(alias), { protocol: 1, ok: false, error: { code: 'invalid', message: 'Choose an existing directory.' } });
     assert.equal(existsSync(tools.log), false);
     assert.equal((await launch(sibling)).ok, true);
@@ -177,18 +177,18 @@ test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD
 test('Kitty new-window argv and unavailable tool/directory validation', async () => {
   const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id));
   assert.equal(await address(join(tools.bin, 'kitty')), null);
-  await start_in_kitty(root, note, 'title', 'prompt'); await sleep(300);
+  await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true); await sleep(300);
   const calls = tools.calls(), launch = calls.find((a: string[]) => a[0] === '--session=none');
-  assert.ok(launch.includes('--listen-on=unix:@mykitty-{kitty_pid}')); assert.ok(launch.includes('--override=allow_remote_control=socket-only')); assert.ok(launch.includes('/usr/bin/env')); assert.equal(launch.at(-1), join(tools.bin, 'pi'));
-  await assert.rejects(() => start_in_kitty(join(root, 'absent'), note, 'title', 'prompt'));
-  process.env.TEST_KITTY_FAIL = 'set-tab-title'; // Pi may have run before Kitty exited.
-  await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt'), (error: Error) => error instanceof UncertainLaunch && /^Kitty exited \(0\)/.test(error.message));
-  process.env.PATH = '/nonexistent'; await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt'), /cannot find kitty and pi on PATH\. PATH: \/nonexistent$/);
-  process.env.PATH = '/x'.repeat(10000); await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt'), (error: Error) => error.message.length < 1200 && error.message.endsWith('…'));
+  assert.ok(launch.includes('--listen-on=unix:@mykitty-{kitty_pid}')); assert.ok(launch.includes('--override=allow_remote_control=socket-only')); assert.ok(launch.includes('/usr/bin/env')); assert.equal(launch.at(-1), ':pi');
+  await assert.rejects(() => start_in_kitty(join(root, 'absent'), note, 'title', 'prompt', ['pi'], true));
+  process.env.TEST_KITTY_FAIL = 'set-tab-title'; // A window that closed with status 0 ran its command.
+  await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true);
+  process.env.PATH = '/nonexistent'; await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), /cannot find kitty on PATH\. PATH: \/nonexistent$/);
+  process.env.PATH = '/x'.repeat(10000); await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), (error: Error) => error.message.length < 1200 && error.message.endsWith('…'));
 });
-test('Kitty on macOS finds pi in ~/.pi/agent/bin, passes PATH and reuses only private $TMPDIR sockets', async () => {
-  const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id)), agent = join(process.env.HOME!, '.pi/agent/bin');
-  mkdirSync(agent, { recursive: true }); mkdirSync(join(root, 'tmp'), { mode: 0o700 }); renameSync(join(tools.bin, 'pi'), join(agent, 'pi'));
+test('Kitty on macOS passes PATH and reuses only private $TMPDIR sockets', async () => {
+  const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id));
+  mkdirSync(join(root, 'tmp'), { mode: 0o700 });
   const temp = realpathSync(join(root, 'tmp')); // The host's temporary directory may be a symlink, as on macOS.
   symlinkSync(temp, join(root, 'tmp-link')); // Sockets use the resolved, checked directory.
   process.env.PATH = tools.bin; process.env.TMPDIR = join(root, 'tmp-link/'); process.env.DISPLAY = ':0'; process.env.TEST_KITTY_PREFIX = `unix:${temp}/`;
@@ -196,13 +196,13 @@ test('Kitty on macOS finds pi in ~/.pi/agent/bin, passes PATH and reuses only pr
   const server = createServer(); await new Promise<void>(done => server.listen(join(temp, 'mykitty-1'), done));
   setPlatform('darwin');
   try {
-    await start_in_kitty(root, note, 'title', 'prompt');
+    await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true);
     let calls = tools.calls(); assert.deepEqual(calls.slice(0, 2), [['@', '--to', 'unix:@stale', 'ls'], ['@', '--to', `unix:${temp}/mykitty-1`, 'ls']]); delete process.env.KITTY_LISTEN_ON; calls = calls.slice(1);
-    assert.deepEqual(calls[1].slice(2, 5), [`unix:${temp}/mykitty-1`, 'launch', '--type=tab']); assert.deepEqual(calls[1].slice(-2), [`--env=PATH=${tools.bin}`, join(agent, 'pi')]);
+    assert.deepEqual(calls[1].slice(2, 5), [`unix:${temp}/mykitty-1`, 'launch', '--type=tab']); assert.ok(calls[1].includes(`--env=PATH=${tools.bin}`)); assert.equal(calls[1].at(-1), ':pi');
     chmodSync(temp, 0o777); rmSync(tools.log); // A shared directory is neither searched nor used.
-    await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt'), /needs TMPDIR to be a private directory/); assert.equal(existsSync(tools.log), false);
+    await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), /needs TMPDIR to be a private directory/); assert.equal(existsSync(tools.log), false);
     chmodSync(temp, 0o700); await new Promise(done => server.close(done));
-    await start_in_kitty(root, note, 'title', 'prompt'); await sleep(300);
+    await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true); await sleep(300);
     calls = tools.calls(); assert.equal(calls.some((a: string[]) => a[3] === 'ls'), false);
     assert.ok(calls.find((a: string[]) => a[0] === '--session=none').includes(`--listen-on=unix:${temp}/mykitty-{kitty_pid}`));
     assert.match(calls.find((a: string[]) => a[0] === '@')[2], new RegExp(`^unix:${temp}/mykitty-\\d+$`)); // Fake processes log in any order.
@@ -210,38 +210,39 @@ test('Kitty on macOS finds pi in ~/.pi/agent/bin, passes PATH and reuses only pr
 });
 test('bridge Kitty headings, stale revisions and unknown partial launch outcomes', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const tabName = () => tools.calls().at(-2).find((x: string) => x.startsWith('--tab-title=')).slice('--tab-title='.length);
   for (const [text, tag, expected] of [['# kitty tab name\n- keep source', 'pinote', '[pinote] kitty tab name'], ['   ######\t' + 'x'.repeat(40), null, 'x'.repeat(30)], ['#hashtag', 'Tag', '[Tag] #hashtag'], ['####### literal', null, '####### literal'], ['C# issue #42', null, 'C# issue #42']] as const) {
     const id = await model.add(text, { tag }), note = store(s => s.get(id));
-    const params = { id: Number(id), revision: note.updated_at, directory: root };
+    const params = { id: Number(id), revision: note.updated_at, directory: root, command: ['pi'], handoff: true };
     const result = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(result.ok, true);
-    assert.equal(tools.calls().at(-2).at(-1), expected); assert.deepEqual(store(s => s.get(id)), note);
+    assert.equal(tabName(), expected); assert.deepEqual(store(s => s.get(id)), note);
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, revision: 'old' } }, paths)).error.code, 'conflict');
-    process.env.TEST_KITTY_FAIL = 'set-tab-title'; const failed = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(failed.error.code, 'unknown'); assert.match(failed.error.message, /uncertain \(Kitty remote control failed at unix:@explicit: Error: simulated failure\)\. Check the tab/); delete process.env.TEST_KITTY_FAIL;
+    process.env.TEST_KITTY_FAIL = 'launch'; const failed = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(failed.error.code, 'unknown'); assert.match(failed.error.message, /uncertain \(Kitty remote control failed at unix:@explicit: Error: simulated failure\)\. Check the tab/); delete process.env.TEST_KITTY_FAIL;
   }
   // A configured tab name: {title} is uncut, {title:N} keeps N characters, other braces stay literal.
   const long = await model.add('# ' + 'y'.repeat(40) + '\nbody', { tag: 'os' }), longNote = store(s => s.get(long));
   for (const [tabTitle, expected] of [['{tag}{title}', '[os] ' + 'y'.repeat(40)], ['#{id} {title:5} {other}', `#${long} yyyyy {other}`], ['  {tag}  ', '[os]'], ['{title}'.repeat(32), 'y'.repeat(1024)]]) {
-    const params = { id: Number(long), revision: longNote.updated_at, directory: root, tabTitle };
-    assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); assert.equal(tools.calls().at(-2).at(-1), expected);
+    const params = { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, tabTitle };
+    assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); assert.equal(tabName(), expected);
   }
   // Electron's start prompt reaches Pi's launch handoff; without one, the default is drafted.
   const handoff = () => JSON.parse(tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1).find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt;
   for (const prompt of ['Check scope\n🌱', '', '🌱'.repeat(4000)]) {
-    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, prompt } }, paths)).ok, true); assert.equal(handoff(), prompt);
+    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, prompt } }, paths)).ok, true); assert.equal(handoff(), prompt);
   }
-  assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root } }, paths)).ok, true); assert.equal(handoff(), 'is task clear?');
+  assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true } }, paths)).ok, true); assert.equal(handoff(), 'is task clear?');
   const launches = tools.calls().length;
   for (const prompt of ['\x1b[31m', '\u202e', '\u200e', '\u061c', '🌱'.repeat(4001), 42])
-    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, prompt } }, paths)).error.code, 'invalid');
+    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, prompt } }, paths)).error.code, 'invalid');
   for (const tabTitle of ['', '   ', 'a\tb', '‮{title}', 'x'.repeat(257), 42])
-    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, tabTitle } }, paths)).error.code, 'invalid');
+    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, tabTitle } }, paths)).error.code, 'invalid');
   assert.equal(tools.calls().length, launches);
   const id = await model.add('task'), note = store(s => s.get(id)); process.env.TEST_KITTY_FAIL = 'yes';
   // Nothing launches when the Kitty at the explicit address rejects the command.
-  assert.deepEqual((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root } }, paths)).error, { code: 'invalid', message: 'Kitty remote control failed at unix:@explicit: Error: simulated failure' });
+  assert.deepEqual((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root, command: ['pi'], handoff: true } }, paths)).error, { code: 'invalid', message: 'Kitty remote control failed at unix:@explicit: Error: simulated failure' });
   assert.equal(tools.calls().length, launches + 1); delete process.env.TEST_KITTY_FAIL; process.env.TEST_KITTY_PREFIX = 'unix:@mykitty-';
   // An unreachable explicit address, such as one inherited from a Kitty that has exited, falls back to a new window.
-  assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root } }, paths)).ok, true); await sleep(300);
+  assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root, command: ['pi'], handoff: true } }, paths)).ok, true); await sleep(300);
   const fallback = tools.calls().slice(launches + 1);
   assert.deepEqual(fallback[0], ['@', '--to', 'unix:@explicit', 'ls']); assert.ok(fallback.some((a: string[]) => a[0] === '--session=none')); assert.equal(fallback.some((a: string[]) => a.includes('launch')), false);
 });
@@ -250,7 +251,7 @@ test('interruption preserves signal status and prevents later Kitty launch steps
   const id = await model.add('task'), note = store(s => s.get(id));
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', resolve('src/bridge-entry.ts')], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
   let output = ''; child.stdout.on('data', data => { output += data; }); child.stderr.resume();
-  child.stdin.end(JSON.stringify({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root } }));
+  child.stdin.end(JSON.stringify({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root, command: ['pi'], handoff: true } }));
   const deadline = performance.now() + 5000;
   while (!existsSync(tools.log) && performance.now() < deadline) await sleep(10);
   assert.equal(existsSync(tools.log), true); child.kill('SIGTERM');
