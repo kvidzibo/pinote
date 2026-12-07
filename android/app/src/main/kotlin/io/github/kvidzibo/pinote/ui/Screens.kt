@@ -216,7 +216,7 @@ private fun Sheet(onClose: () -> Unit, closable: Boolean = true, content: @Compo
     containerColor = Raised, scrimColor = Color.Black.copy(alpha = 0.55f), properties = ModalBottomSheetProperties(closable, closable),
 ) {
     // Scrolls where it does not fit, as in landscape or with large text.
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp), content = content)
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = if (closable) 0.dp else 24.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp), content = content)
 }
 
 /** A sheet's heading: what it is about, by [mark], and a line under it. */
