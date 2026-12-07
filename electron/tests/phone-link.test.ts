@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { MAX_PHONE_PENDING, MAX_PHONE_REQUEST, PHONE_CLOCK_SKEW_MS, lanAddresses, newPhoneKey, pairingUri, seal, startPhoneLink, unseal, validPhoneConfig } from '../src/phone-link.ts';
 import type { PhoneRequest } from '../src/phone-link.ts';
 
@@ -95,4 +96,15 @@ test('phone link settings and pairing code', () => {
   const net = (address: string, internal = false, family = 'IPv4') => ({ address, internal, family }) as never;
   assert.deepEqual(lanAddresses({ lo: [net('127.0.0.1', true)], eth: [net('fe80::1', false, 'IPv6'), net('192.168.1.20')], vpn: [net('100.64.0.2')], docker0: [net('172.17.0.1')], 'br-0123456789ab': [net('172.18.0.1')], 'br-lan': [net('172.20.3.4')], wan: [net('8.8.8.8')] }), ['192.168.1.20', '172.20.3.4']);
   assert.deepEqual(lanAddresses({ lo: [net('127.0.0.1', true)], docker0: [net('172.17.0.1')], wlan: [net('169.254.7.9')] }), ['169.254.7.9']);
+});
+
+test('phone link opens the fixed frames the phone app is tested against', () => {
+  const vectors = JSON.parse(readFileSync(new URL('phone-vectors.json', import.meta.url), 'utf8'));
+  const key = Buffer.from(vectors.key, 'base64url'), nonce = Buffer.from(vectors.request.nonce, 'base64');
+  const request = Buffer.from(vectors.request.frame, 'base64'), reply = Buffer.from(vectors.reply.frame, 'base64');
+  assert.deepEqual(unseal(key, request), { payload: JSON.parse(vectors.request.payload), nonce });
+  assert.deepEqual(unseal(key, reply, nonce), { payload: JSON.parse(vectors.reply.payload), nonce: Buffer.from(vectors.reply.nonce, 'base64') });
+  assert.equal(unseal(key, reply), undefined);
+  assert.equal(unseal(key, reply, Buffer.from(vectors.reply.nonce, 'base64')), undefined);
+  assert.equal(unseal(key, request, nonce), undefined);
 });
