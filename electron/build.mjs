@@ -44,6 +44,6 @@ for (const path of [...bundled].sort()) {
   if (!files.length) files.push(`src/licenses/${name}.txt`);
   for (const text of await Promise.all(files.map(file => readFile(file, 'utf8')))) notices.push(`${path.replace(/^.*node_modules\//, 'node_modules/')} ${version}\n${text}`);
 }
-// The custom action icons are copies of Lucide's, recoloured.
+// The custom action icons other than Pinote's own `kitty.svg` are copies of Lucide's, recoloured.
 notices.push(`icons/lucide-*.svg (Lucide 0.460.0)\n${await readFile('src/licenses/lucide.txt', 'utf8')}`);
 await writeFile('dist/THIRD_PARTY_NOTICES.txt', notices.join('\n\n---\n\n'));

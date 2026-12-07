@@ -171,6 +171,7 @@ try {
   await picker.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   const kitty = page.getByRole('dialog',{name:'Edit Start in Kitty',exact:true});
   assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi');
+  assert.match(await kitty.getByRole('button',{name:'Choose icon…',exact:true}).locator('img').getAttribute('src'),/icons\/kitty\.svg$/);
   assert.equal(await kitty.getByRole('button',{name:/^Reset Start in Kitty/}).count(),0);
   // Saved as shipped, it stays the built-in: nothing is stored or confirmed.
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
