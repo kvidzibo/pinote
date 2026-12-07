@@ -277,10 +277,10 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         }
     }
 
-    /** Stops waiting for the computer. Once its answer is being taken, that ends first. */
+    /** Stops waiting for the computer. An answer being taken is taken first, and no further request is sent. */
     fun cancelSync() {
         val cancelled = attempt ?: return
-        if (!cancelled.state.compareAndSet(WAITING, CANCELLED)) return
+        if (!cancelled.state.compareAndSet(WAITING, CANCELLED)) { cancelled.state.compareAndSet(TAKING, CANCELLED); return }
         cancelled.stop?.invoke()
         attempt = null
         syncing = false
@@ -329,7 +329,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                     refused += reply.refused.size
                     if (!reply.more) return said(null)
                 }
-                attempt.state.set(WAITING)
+                if (!attempt.state.compareAndSet(TAKING, WAITING)) return said(Problem("Cancelled", listOf("Sync again for the rest.")))
             }
         } catch (_: Exception) {
             return said(Problem("This phone could not save the tasks"))

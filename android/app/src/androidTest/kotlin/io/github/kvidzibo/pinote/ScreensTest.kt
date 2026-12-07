@@ -220,7 +220,12 @@ class ScreensTest : AppTest() {
     }
 
     @Test fun aFailedSaveIsShownUntilOneSucceeds() {
-        pair("pinote://pair?v=2&h=127.0.0.1&p=1024&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+        val computer = FakeComputer()
+        computer.answer = { request ->
+            if (request["link"].toString() == "null") """{"ok":true,"reset":true,"link":"l1"}"""
+            else """{"ok":true,"seq":1,"ids":[],"tasks":[],"tags":[],"refused":[]}"""
+        }
+        pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
         type("Kept")
         Thread.sleep(1500)
         screen.onNodeWithText("Not saved").assertDoesNotExist()
@@ -243,8 +248,8 @@ class ScreensTest : AppTest() {
         other.beginTransaction()
         type(" still")
         await("Not saved")
-        // A pairing that cannot be saved leaves the one before.
-        pair("pinote://pair?v=2&h=127.0.0.2&p=2048&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=other", "This phone could not save the pairing. Scan the code again.")
+        // A pairing that cannot be saved leaves the one before, with its key.
+        pair("pinote://pair?v=2&h=127.0.0.2&p=2048&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=other", "This phone could not save the pairing. Scan the code again.")
         tap("Tasks")
         sync()
         await("The last change is not saved")
@@ -256,8 +261,12 @@ class ScreensTest : AppTest() {
         gone("Not saved")
         await("Kept later still")
         // The pairing before, with its key, is the one a sync uses.
-        sync()
-        await("Desk refused the connection")
+        try {
+            sync()
+            await("Synced with desk")
+        } finally {
+            computer.close()
+        }
     }
 
     @Test fun theSettingKeepsTheAppRunningInTheBackground() {

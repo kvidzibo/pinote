@@ -172,14 +172,14 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
             // Version 0.3 numbered its tasks by UUID, and knew no computer: the deleted ones are dropped.
             1 -> {
                 var migrated = Saved()
-                // Read before the step is committed: a database that cannot be read is left as it was.
+                // Read before the step is committed, also by the columns version 0.3 read: a database that cannot be read is left as it was.
                 transaction {
                     db.execSQL("ALTER TABLE tasks RENAME TO version1")
                     db.execSQL("DROP INDEX tasks_rev")
                     create()
                     db.execSQL(
                         "INSERT INTO tasks (id, text, tag, state, created, updated, rev) " +
-                            "SELECT row_number() OVER (ORDER BY rowid), text, tag, state, created, updated, rev FROM version1 WHERE deleted IS NULL ORDER BY rowid",
+                            "SELECT row_number() OVER (ORDER BY rowid), text, tag, state, created, updated, rev FROM version1 WHERE deleted IS NULL AND id IS NOT NULL ORDER BY rowid",
                     )
                     db.execSQL("DROP TABLE version1")
                     db.version = VERSION

@@ -33,10 +33,12 @@ execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',task],{env});
 // Gradle and adb use the caller's own home, where the SDK, the debug key and the adb key are.
 const android = (command, args) => execFileSync(command, args, { cwd: resolve('../android'), encoding: 'utf8', stdio: ['ignore','pipe','inherit'] });
 
-let app, passed = false, installed = false; const errors = [];
+let app, passed = false; const errors = [], installed = [];
 try {
-  android('./gradlew', ['-q','installDebug','installDebugAndroidTest']);
-  installed = true;
+  for (const [task, name] of [['installDebug','io.github.kvidzibo.pinote'],['installDebugAndroidTest','io.github.kvidzibo.pinote.test']]) {
+    android('./gradlew', ['-q',task]);
+    installed.unshift(name);
+  }
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
@@ -47,7 +49,7 @@ try {
   await app.evaluate(({dialog}) => { dialog.showMessageBox = async () => ({ response:1, checkboxChecked:false }); });
   await toggle.click();
   await pane.getByText(/:\d+$|^Port \d+$/).waitFor();
-  // The code as the window draws it, module by module: the app reads the pairing from it as from a scan.
+  // The code's modules as the window computes them: the app reads the pairing from a picture of them as from a scan.
   const { qr } = await page.evaluate(() => window.pinote.phoneLink());
   assert.ok(qr?.length, 'This computer has no address to put in a pairing code');
   // `adb shell` hands its arguments to a shell on the device: each value is quoted for it.
@@ -74,6 +76,6 @@ try {
 finally {
   const closed = await closeApp(app);
   // Only what this run installed: an app it could not replace is left as it was.
-  if (installed) for (const name of ['io.github.kvidzibo.pinote.test','io.github.kvidzibo.pinote']) try { android('adb', ['uninstall',name]); } catch {}
+  for (const name of installed) try { android('adb', ['uninstall',name]); } catch {}
   if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true}); else console.error(`Artifacts kept in ${root}`);
 }

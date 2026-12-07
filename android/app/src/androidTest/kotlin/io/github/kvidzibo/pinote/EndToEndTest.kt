@@ -25,7 +25,7 @@ class EndToEndTest : AppTest() {
         assumeNotNull(rows)
         val note = arguments.getString("note")!!
         val task = arguments.getString("task")!!
-        // The code the window draws, read by the scanner's decoder from a picture of it: 8 pixels a module, 4 modules of margin.
+        // The code's modules as the window computes them, read by the scanner's decoder from a picture of them: 8 pixels a module, 4 modules of margin.
         val size = (rows!!.size + 8) * 8
         val picture = ByteArray(size * size) { if (rows.getOrNull(it / size / 8 - 4)?.getOrNull(it % size / 8 - 4) == '1') 0 else -1 }
         // Only the address differs: an emulator reaches its host at this one.

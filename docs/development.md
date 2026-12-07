@@ -196,8 +196,8 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
   `app/build/outputs/connected_android_test_additional_output/`. Copy them to
   `/tmp` to look at them; do not commit them.
 - The end-to-end test runs the app in the emulator against the real Electron
-  window, which the emulator reaches at `10.0.2.2`. It pairs from the code the
-  window draws, without the camera, which only the test APK can do, and syncs
+  window, which the emulator reaches at `10.0.2.2`. It pairs from the code's
+  modules as the window computes them, without the camera, which only the test APK can do, and syncs
   twice: a task with a new tag goes to the computer, the computer's task comes
   back and is completed on the phone. The script then checks the computer's
   tasks and the window's report. From `electron/`, with the variables above

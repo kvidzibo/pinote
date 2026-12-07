@@ -60,7 +60,7 @@ being written.
 
 ## Tasks
 
-The list button opens the tasks written on this phone, each with its title (the
+The list button opens the tasks on this phone, also those a sync brought, each with its title (the
 first line) and tag, the one changed last on top. Tasks in progress come first.
 
 - Tap a task to edit it; changes are saved to that task.
