@@ -1,6 +1,7 @@
 package io.github.kvidzibo.pinote
 
 import android.Manifest
+import android.app.ActivityManager
 import android.database.DatabaseUtils
 import android.view.KeyEvent
 import android.database.sqlite.SQLiteDatabase
@@ -23,6 +24,7 @@ import java.io.File
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -256,5 +258,25 @@ class ScreensTest : AppTest() {
         // The pairing before, with its key, is the one a sync uses.
         sync()
         await("Desk refused the connection")
+    }
+
+    @Test fun theSettingKeepsTheAppRunningInTheBackground() {
+        val context = instrumentation.targetContext
+        @Suppress("DEPRECATION") // It still lists the app's own services.
+        fun running() = context.getSystemService(ActivityManager::class.java).getRunningServices(10)
+            .any { it.service.className == KeepRunning::class.java.name && it.foreground }
+        try {
+            tap("Tasks")
+            tap("More")
+            tap("Keep running in background")
+            screen.waitUntil("the service runs", 5_000) { running() }
+            assertTrue(KeepRunning.isOn(context))
+            tap("More")
+            tap("Stop running in background")
+            screen.waitUntil("the service has stopped", 5_000) { !running() }
+            assertFalse(KeepRunning.isOn(context))
+        } finally {
+            KeepRunning.set(context, false)
+        }
     }
 }

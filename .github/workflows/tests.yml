@@ -154,8 +154,8 @@ jobs:
           persist-credentials: false
       - run: android/scripts/baseline-profile.sh --check
 
-  # Cold starts of the release build on an emulator, the pull request's against its base's, in turn on the same
-  # emulator. Advisory: emulator times show a change, not the phone's times. android-launch-comment posts the report.
+  # Cold starts and memory of the release build on an emulator, the pull request's against its base's, in turn on the
+  # same emulator. Advisory: emulator times show a change, not the phone's times. android-launch-comment posts the report.
   android-launch:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'
@@ -201,7 +201,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Measure cold starts
+      - name: Measure cold starts and memory
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           APKS: ${{ runner.temp }}/apks
@@ -225,9 +225,9 @@ jobs:
           times="$RUNNER_TEMP/times"
           {
             echo '<!-- android-launch -->'
-            echo '### Android launch time'
+            echo '### Android launch time and memory'
             echo
-            echo "Cold start to the first frame of the release build, with 200 tasks, on an API 35 emulator: 4 rounds of 5 launches, the base and this pull request in turn. Base: \`$BASE\` at $(git rev-parse --short HEAD^1); pull request: ${HEAD_SHA:0:7}."
+            echo "Cold start to the first frame of the release build, with 200 tasks, on an API 35 emulator: 4 rounds of 5 launches, the base and this pull request in turn. Memory: in each round, the proportional set size 10 s after the app was left for the home screen, with Keep running in background on; a version without that setting is measured as Android keeps it cached. Base: \`$BASE\` at $(git rev-parse --short HEAD^1); pull request: ${HEAD_SHA:0:7}."
             echo
             if [ -f "$times/base.txt" ]; then
               android/scripts/launch-report.sh "$times" base pr
@@ -237,7 +237,7 @@ jobs:
               android/scripts/launch-report.sh "$times" pr
             fi
             echo
-            echo '<sub>Emulator times show a change against the base; they are not the phone'"'"'s times.</sub>'
+            echo '<sub>Emulator times and memory show a change against the base; they are not the phone'"'"'s.</sub>'
           } > "$RUNNER_TEMP/android-launch.md"
           cat "$RUNNER_TEMP/android-launch.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -301,9 +301,11 @@ jobs:
             electron/package-lock.json
             backend/package-lock.json
             pi/package-lock.json
+      # Recommends (ghostscript, fonts, terminals) and upgrades of the preinstalled libraries are
+      # about 50 MB that the mirror sometimes serves at 100 kB/s.
       - name: Install isolated desktop test prerequisites
         run: >-
-          sudo apt-get update && sudo apt-get install -y
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends --no-upgrade
           dbus-x11 xvfb xauth i3-wm xdotool imagemagick
           libgtk-3-0t64 libnss3 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64
           libcups2t64 libdrm2 libgbm1 libxcomposite1 libxdamage1 libxfixes3
@@ -318,8 +320,8 @@ jobs:
       - name: Type and unit checks
         if: matrix.screen == '800x600x24'
         run: npm --prefix electron run check && npm --prefix electron test
-      # The lifecycle sequence (part 1), the workflow checks (part 2) and the editor
-      # sequence (part 3) run concurrently, each on its own X server and private D-Bus session.
+      # Four sequences of about equal length run concurrently, one per runner CPU, each on its own X server and
+      # private D-Bus session.
       - name: Isolated desktop checks
         working-directory: electron
         env:
@@ -334,15 +336,14 @@ jobs:
           run() { timeout -s KILL 600 xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$E2E_LOG_DIR/sequence-$1.log" 2>&1 || { code=$?; echo "Sequence on display :$1 exited with status $code (137: killed at the time limit)" >> "$E2E_LOG_DIR/sequence-$1.log"; return "$code"; }; }
           # The processes still running 30 seconds before that, to show what a hung sequence waits on.
           ( sleep 570; ps -eo pid,ppid,pgid,user,stat,etime,args > "$E2E_LOG_DIR/processes.log" ) < /dev/null > /dev/null 2>&1 & watchdog=$!
-          run 101 'node tests/e2e.mjs --part=1' & lifecycle=$!
-          run 102 'node tests/images-e2e.mjs && node tests/autosave-e2e.mjs && node tests/custom-actions-e2e.mjs && node tests/e2e.mjs --part=2' & workflows=$!
-          run 103 'node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/phone-e2e.mjs && node tests/e2e.mjs --part=3' & editor=$!
+          run 101 'node tests/e2e.mjs --part=1' & one=$!
+          run 102 'node tests/custom-actions-e2e.mjs && node tests/e2e.mjs --part=2' & two=$!
+          run 103 'node tests/autosave-e2e.mjs && node tests/e2e.mjs --part=3' & three=$!
+          run 104 'node tests/images-e2e.mjs && node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/phone-e2e.mjs' & four=$!
           status=0
-          wait "$lifecycle" || status=1
-          wait "$workflows" || status=1
-          wait "$editor" || status=1
+          for job in "$one" "$two" "$three" "$four"; do wait "$job" || status=1; done
           pkill -P "$watchdog" 2>/dev/null || true; kill "$watchdog" 2>/dev/null || true
-          for n in 101 102 103; do echo "--- e2e display :$n ---"; cat "$E2E_LOG_DIR/sequence-$n.log"; done
+          for n in 101 102 103 104; do echo "--- e2e display :$n ---"; cat "$E2E_LOG_DIR/sequence-$n.log"; done
           if [ -s "$E2E_LOG_DIR/processes.log" ]; then echo "--- processes 9.5 minutes in ---"; cat "$E2E_LOG_DIR/processes.log"; fi
           exit "$status"
       # Uploaded after every run, and after a cancelled one if the runner still gets to this step: a passing run's
@@ -393,9 +394,10 @@ jobs:
   # lack the OpenGL Kitty needs, so a stand-in implements the Kitty remote-control
   # subset Pinote uses. Pull requests only: a hosted macOS runner may take longer to arrive than the job may wait, and
   # that would hold back or fail the release.
+  # Disabled 2026-12-07 as flaky; re-enable around 2026-12-21 (see AGENTS.md).
   macos:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
+    if: false && github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:

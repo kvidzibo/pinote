@@ -104,6 +104,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kvidzibo.pinote.KeepRunning
 import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.Style
 import io.github.kvidzibo.pinote.editor.bullet
@@ -451,6 +452,8 @@ private fun TasksScreen(model: Model) {
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var done by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var running by remember { mutableStateOf(KeepRunning.isOn(context)) }
     var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
     val shown = model.all.filter {
         (filter == null || (it.tag ?: "") == filter) && (done || it.state != TaskState.DONE) && (query.isNullOrBlank() || it.text.contains(query!!.trim(), ignoreCase = true))
@@ -492,6 +495,11 @@ private fun TasksScreen(model: Model) {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text(if (done) "Hide completed" else "Show completed") }, { done = !done; menu = false })
+                        DropdownMenuItem({ Text(if (running) "Stop running in background" else "Keep running in background") }, {
+                            running = !running
+                            KeepRunning.set(context, running)
+                            menu = false
+                        })
                         HorizontalDivider(color = Rule)
                         DropdownMenuItem({ Text(if (model.pairing == null) "Pair with computer" else "Pair again") }, { menu = false; model.save(); model.screen = Screen.SCAN })
                     }

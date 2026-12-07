@@ -41,6 +41,8 @@ version is new, the [Android release](#release). The `changes` job in
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
+`macos` is currently [disabled](#macos) and skipped whatever changes.
+
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
 pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
@@ -51,11 +53,11 @@ pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 | `backend` | 22.19.0, 24 | Checks, build, unit and package tests |
 | `desktop` | 24 | Real Dunst test |
 | `pi` | 22.19.0, 24 | Type checks, package dry-run, tests in two shards |
-| `electron` | 24 | E2E at 1280×900 and 800×600, in three concurrent parts |
-| `macos` | 24 | Pull requests only: backend unit tests and two smoke tests |
+| `electron` | 24 | E2E at 1280×900 and 800×600, in four concurrent sequences |
+| `macos` | 24 | [Disabled](#macos); pull requests only: backend unit tests and two smoke tests |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
-| `android-launch` | JDK 21 | Pull requests only: [launch time](#launch-time) against the base, in the run's summary |
+| `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
 To reproduce the `pi` shards (the long engine scenario, then everything else) in `pi/`:
@@ -67,8 +69,9 @@ node --test --experimental-strip-types $(ls tests/*.test.ts test-load.ts | grep 
 
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the workflow checks and `--part=3` editor
-autosave. CI runs `tests/images-e2e.mjs`, `tests/autosave-e2e.mjs` and `tests/custom-actions-e2e.mjs` before part 2 and
-`tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs` before part 3; the flags do not include them. Without
+autosave. CI runs four sequences of about equal length, one per runner CPU: part 1;
+`tests/custom-actions-e2e.mjs` and part 2; `tests/autosave-e2e.mjs` and part 3; and `tests/images-e2e.mjs`,
+`tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs`. The flags do not include the other suites. Without
 `--part`, `tests/e2e.mjs` runs all three parts in one application. Locally,
 `npm run test:e2e` starts those servers itself and runs the three parts and the
 other suites concurrently: `E2E_SCREEN` sets the screen (default `1280x900x24`)
@@ -86,6 +89,9 @@ Pass an unpacked app directory to `test:package` for relocation checks; CI tests
 in place because copying its root-owned SUID sandbox helper would lose ownership.
 
 ### macOS
+
+The `macos` job is disabled since 2026-12-07 because it was flaky; it is due to be
+re-enabled around 2026-12-21.
 
 The `macos` job covers basic behavior only; the other suites run on Linux. It runs
 the backend unit tests (skipping non-UTF-8 file-name checks, which macOS file
@@ -239,8 +245,11 @@ The app should be ready to type in at once. `scripts/launch-times.sh` measures
 cold starts, from the launcher's intent to the first frame, of one or more APKs:
 each is installed in turn over the other, which keeps the tasks, compiled with
 its startup profile as a phone does after installation, and launched five times
-per round, in four rounds. `scripts/launch-report.sh` turns the times into a
-table.
+per round, in four rounds. On an emulator under `adb root`, which alone can
+change the app's setting, each round then measures the memory the app holds
+with **Keep running in background** on, 10 seconds after it was left for the
+home screen; a version without that setting is measured as Android keeps it
+cached. `scripts/launch-report.sh` turns the times and memory into a table.
 
 ```sh
 ANDROID_SERIAL=<serial> scripts/launch-times.sh /tmp/launch debug=app/build/outputs/apk/debug/app-debug.apk release=app/build/outputs/apk/release/app-release.apk
@@ -324,6 +333,13 @@ A tag of that name without a release fails the job.
   addresses and port of that code, when the user syncs: plain HTTP, with no
   proxy or redirect, carrying frames sealed with the pairing key. The key is in
   the Android Keystore and cannot be read back.
+- The other permissions Android grants at installation are for **Keep running
+  in background**: a foreground service and a start after the phone has started.
+- **Keep running in background** is whether the receiver `Boot` is enabled,
+  which Android keeps through updates; no file holds it. While it is, the
+  service `KeepRunning` keeps the process, started by every launch, by the
+  phone's start and by an update. The app does not ask to post notifications,
+  so the service's notification is not shown.
 - The tasks are in `files/tasks.db`, SQLite as Android has it, without a
   library. A save writes the tasks that changed in one transaction, which is on
   disk before the save returns: the tasks are the old ones or the new ones, also

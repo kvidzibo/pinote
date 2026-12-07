@@ -50,8 +50,11 @@ export type FooterField = { name: string; label: string; link: boolean; format: 
   /** A choice field's options, and whether the desktop offers the field beside the new-task input. */
   options?: FieldOption[]; composer?: boolean;
   /** Kept from agents: no tool, and the value stays out of the context message. */
-  internal?: boolean };
-export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null };
+  internal?: boolean;
+  /** The desktop's icon beside the field name: one of its shipped icon names. */
+  icon?: string };
+/** `fieldIcons` shows a field's icon instead of its label, drawn by the Pinote Icons font. */
+export type FooterConfig = { titleWidth: number; fieldWidth: number; maxFields: number; fields: FooterField[] | null; bar?: string[] | null; fieldIcons?: boolean };
 export const defaultFooterConfig: FooterConfig = { titleWidth: 60, fieldWidth: 60, maxFields: 4, fields: null, bar: null };
 export const defaultFooterField = (name: string): FooterField => ({
   name, label: name, link: true, format: name === "PR" || name === "PRs" ? "#<number>" : "<value>",
@@ -63,7 +66,7 @@ export const defaultFieldInstructions = (name: string): string => name === "Work
     : "";
 /** Model is what the desktop's Start in Kitty passes to `pi --model`: provider, fuzzy model name and thinking level.
  * The provider is named because a bare name is ambiguous once two providers offer the model. */
-const modelPreset = (): FooterField => ({ ...defaultFooterField("Model"), enabled: false, instructions: "", type: "choice", composer: true, internal: true, options: [
+const modelPreset = (): FooterField => ({ ...defaultFooterField("Model"), enabled: false, instructions: "", type: "choice", composer: true, internal: true, icon: "sparkles", options: [
   { value: "claude-bridge/fable:medium", label: "Fab mid" }, { value: "claude-bridge/opus:high", label: "Opus high" },
   { value: "openai-codex/astra:medium", label: "Astra mid" }, { value: "openai-codex/sol:high", label: "Sol high" }] });
 export const defaultFieldPresets = (): FooterField[] => [...["Worktrees", "PRs"].map((name) => ({
@@ -104,6 +107,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       (!Number.isInteger(footer.maxFields) || Number(footer.maxFields) < 0 || Number(footer.maxFields) > 64)) {
     throw new Error("maxFields must be an integer from 0 to 64");
   }
+  if (footer.fieldIcons !== undefined && typeof footer.fieldIcons !== "boolean") throw new Error("fieldIcons must be a boolean");
   let fields: FooterField[] | null = null;
   if (footer.fields !== undefined && footer.fields !== null) {
     if (!Array.isArray(footer.fields) || footer.fields.length > 64) throw new Error("fields must be null or an array of at most 64 fields");
@@ -131,13 +135,15 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       const options = field.options === undefined ? undefined : parseOptions(field.options);
       if (field.composer !== undefined && typeof field.composer !== "boolean") throw new Error("composer must be a boolean");
       if (field.internal !== undefined && typeof field.internal !== "boolean") throw new Error("internal must be a boolean");
+      if (field.icon !== undefined && (typeof field.icon !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(field.icon) || field.icon.length > 64)) throw new Error("icon must be an icon name: lowercase letters, digits and hyphens, at most 64 characters");
       if (field.width !== undefined && !width(field.width)) throw new Error("field width must be an integer from 3 to 1000");
       return { name, label, ...(field.enabled === undefined ? {} : { enabled: field.enabled as boolean }),
         ...(field.instructions === undefined ? {} : { instructions: field.instructions as string }), link: field.link as boolean | undefined ?? true, format,
         ...(field.width === undefined ? {} : { width: field.width as number }),
         ...(field.type === undefined ? {} : { type: field.type as FieldType }),
         ...(options === undefined ? {} : { options }), ...(field.composer === undefined ? {} : { composer: field.composer as boolean }),
-        ...(field.internal === undefined ? {} : { internal: field.internal as boolean }) };
+        ...(field.internal === undefined ? {} : { internal: field.internal as boolean }),
+        ...(field.icon === undefined ? {} : { icon: field.icon as string }) };
     });
   }
   let bar: string[] | null = null;
@@ -158,6 +164,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
     titleWidth: footer.titleWidth as number | undefined ?? defaultFooterConfig.titleWidth,
     fieldWidth: footer.fieldWidth as number | undefined ?? defaultFooterConfig.fieldWidth,
     maxFields: footer.maxFields as number | undefined ?? defaultFooterConfig.maxFields, fields, bar,
+    ...(footer.fieldIcons === undefined ? {} : { fieldIcons: footer.fieldIcons as boolean }),
   };
 }
 
