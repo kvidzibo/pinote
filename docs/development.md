@@ -190,6 +190,10 @@ including its tasks.
 - The state is changed on the main thread only and holds every change at once.
   The file is written as a whole on one other thread, in the order asked; after
   a failed write, **Retry** or the next change writes the current state.
+- The text field reports the text after a change, not the key: one `#`, `-` or
+  line break put in at the caret follows the rules whether typed or pasted, and
+  Enter sent together with a correction that only lengthens the word is taken
+  for pasted text and left as it is.
 - The editing rules work on plain lines, without a Markdown parser: unlike the
   desktop editor they do not see a heading inside a quote, and take a `##` line
   inside an HTML block for one.

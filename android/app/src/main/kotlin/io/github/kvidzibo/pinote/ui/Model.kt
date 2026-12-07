@@ -22,6 +22,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 enum class Screen { EDITOR, TASKS }
 
@@ -120,8 +121,9 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     }
 
     /** The task that was in the editor when Android closed the app in the background, if it was kept. */
-    fun reopen(task: String) {
+    fun reopen(task: String, on: Screen) {
         if (task != id) all.find { it.id == task }?.let(::open)
+        screen = on
     }
 
     fun open(task: Task) {
@@ -143,7 +145,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         commit(saved?.delete(task))
     }
 
-    /** Saves now what the editor holds: the app is left, or another task takes the editor. With [lastTag], also the tag new tasks start with. */
+    /** Saves now what the editor holds: another task takes the editor, or the app is left. With [lastTag], also the tag new tasks start with. */
     fun save(lastTag: String? = saved?.lastTag) {
         main.removeCallbacks(saveLater)
         saveWaits = false
@@ -156,6 +158,12 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         }
         unsaved = false
         commit(next?.copy(lastTag = lastTag))
+    }
+
+    /** The app is left: saves, and waits for the file, since Android may close the app once this returns. */
+    fun leave() {
+        save()
+        try { files.submit {}.get(2, TimeUnit.SECONDS) } catch (_: Exception) {}
     }
 
     /** Writes the file again after a write that failed. */

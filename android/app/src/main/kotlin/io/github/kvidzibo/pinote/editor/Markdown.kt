@@ -47,7 +47,7 @@ private fun Edit.replace(from: Int, to: Int, insert: String): Edit {
 fun title(text: String): String = text.substringBefore('\n').replace(Regex("^ {0,3}#{1,6}[ \t]+"), "").trim()
 
 /** Nothing but markers and blanks, as the format bar and Enter leave them: not a task yet. */
-fun isEmptyTask(text: String): Boolean = text.all { it in "#-*`~[]()" || it.isWhitespace() }
+fun isEmptyTask(text: String): Boolean = text.all { it in "#-+*>`~[]()" || it.isWhitespace() }
 
 /**
  * Enter, by the rules of the desktop editor. A single plain line becomes `# Title` with a bullet below; a heading or
@@ -136,19 +136,23 @@ private fun levelAbove(text: String, from: Int): Int {
     return 2
 }
 
-/** Tab: a bullet goes one level deeper, a heading below the title gains a level. */
+/** Tab: a bullet goes one level deeper, a heading below the title gains a level. As Shift+Tab, it is for one line. */
 fun indent(edit: Edit): Edit {
     val from = lineStart(edit.text, edit.start)
+    if (lineStart(edit.text, edit.end) != from) return edit
     val line = edit.text.substring(from, lineEnd(edit.text, edit.start))
     BULLET.find(line)?.let { return edit.replace(from, from + it.groupValues[1].length, it.groupValues[1].replace("\t", "  ") + "  ") }
     val heading = HEADING.find(line) ?: return edit
     if (from == 0 || heading.groupValues[2].length == 6 || inFencedCode(edit.text, from)) return edit
-    return edit.replace(from + heading.groupValues[1].length, from + heading.groupValues[1].length, "#")
+    // After the marker, so that a caret before it stays there.
+    val at = from + heading.groupValues[1].length + heading.groupValues[2].length
+    return edit.replace(at, at, "#")
 }
 
 /** Shift+Tab: a bullet steps out one level, and at the top level loses its marker; a heading below the title loses a level, down to `##`. */
 fun outdent(edit: Edit): Edit {
     val from = lineStart(edit.text, edit.start)
+    if (lineStart(edit.text, edit.end) != from) return edit
     val line = edit.text.substring(from, lineEnd(edit.text, edit.start))
     BULLET.find(line)?.let {
         val indent = it.groupValues[1].replace("\t", "  ")

@@ -8,8 +8,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import io.github.kvidzibo.pinote.ui.App
+import io.github.kvidzibo.pinote.ui.Screen
 
 private const val TASK = "task"
+private const val SCREEN = "screen"
 
 class MainActivity : ComponentActivity() {
     private val model get() = (application as PinoteApp).model
@@ -20,7 +22,7 @@ class MainActivity : ComponentActivity() {
         val model = model
         // Every launch starts a new task; a rotation keeps the one being written, and so does a return to the app
         // after Android closed it in the background.
-        if (savedInstanceState == null) model.next() else savedInstanceState.getString(TASK)?.let(model::reopen)
+        if (savedInstanceState == null) model.next() else savedInstanceState.getString(TASK)?.let { model.reopen(it, Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name)) }
         setContent { App(model) }
     }
 
@@ -33,11 +35,12 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(TASK, model.id)
+        outState.putString(SCREEN, model.screen.name)
     }
 
     /** Leaving the screen saves at once what a pause in typing would save. */
     override fun onStop() {
         super.onStop()
-        model.save()
+        model.leave()
     }
 }

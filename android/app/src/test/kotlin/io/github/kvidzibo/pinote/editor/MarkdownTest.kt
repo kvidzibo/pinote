@@ -84,6 +84,8 @@ class MarkdownTest {
         check("# T\n## Part|", "# T\n## Part|", ::outdent)
         check("# T|", "# T|", ::indent)
         check("# T\n###### Part|", "# T\n###### Part|", ::indent)
+        check("# T\n|### Part", "# T\n|## Part", ::indent)
+        assertEquals(Edit("# T\n- a\n- b", 6, 10), indent(Edit("# T\n- a\n- b", 6, 10)))
     }
 
     @Test fun headingTakesTheLevelAboveAndTurnsBackIntoText() {
