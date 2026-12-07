@@ -1826,7 +1826,7 @@ async function edit(task: Task): Promise<void> {
       : conflict ? 'Task changed elsewhere. Local changes kept; copy your text, then close and use draft recovery to reconcile with the latest task.'
       : paused ? 'Local changes kept. Review them, then retry saving. Nothing is retried automatically.' : '';
     // A save that worked shows nothing, and with Autosave neither does one under way or about to start: only what
-    // stops it is shown. `data-pending` is for the tests.
+    // stops it is shown. `data-pending` marks those two hidden states for the tests.
     const writing = saving || !!requested, pending = !readonly && !conflict && (writing || !paused && unsaved()), quiet = autosave();
     status.textContent = readonly || conflict ? 'Saving paused' : writing ? (quiet ? '' : 'Saving…') : paused ? 'Not saved — retry' : unsaved() && !quiet ? 'Unsaved changes' : '';
     status.toggleAttribute('data-pending', pending);
