@@ -33,19 +33,24 @@ digest() {
 
 # Everything under android/ but the tests, the scripts and what the generation writes.
 state() {
-  printf 'inputs %s\n' "$(digest . ":!$profiles" ":!$stamp" ':!app/src/test' ':!app/src/androidTest' ':!scripts' ':!*.md')"
-  printf 'profiles %s\n' "$(digest "$profiles")"
+  local inputs generated
+  inputs=$(digest . ":!$profiles" ":!$stamp" ':!app/src/test' ':!app/src/androidTest' ':!scripts' ':!*.md') || return 1
+  generated=$(digest "$profiles") || return 1
+  printf 'inputs %s\nprofiles %s\n' "$inputs" "$generated"
 }
 
 case "${1:-}" in
   --check)
-    if [ "$(state)" != "$(cat "$stamp" 2>/dev/null)" ]; then
+    current=$(state) || exit 1
+    # Without the carriage returns of a checkout with Windows line endings.
+    if [ "$current" != "$(tr -d '\r' < "$stamp" 2>/dev/null)" ]; then
       echo "The startup profiles are out of date: run android/scripts/baseline-profile.sh and commit what it changes." >&2
       exit 1
     fi
     echo "The startup profiles are up to date." ;;
   "")
     ./gradlew :app:generateBaselineProfile
-    state > "$stamp" ;;
+    current=$(state) || exit 1
+    echo "$current" > "$stamp" ;;
   *) sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

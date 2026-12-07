@@ -34,7 +34,9 @@ class Generator {
         device.executeShellCommand("input text nested")
         check(device.wait(Until.hasObject(By.textContains("nested")), 5_000)) { "The text was not typed" }
         device.findObject(By.desc("Tasks")).click()
-        check(device.wait(Until.hasObject(By.textContains("Profile")), 5_000)) { "The task is not in the list" }
+        // Search is on the list only: the editor, which also holds the title, is gone by then.
+        check(device.wait(Until.hasObject(By.desc("Search")), 5_000)) { "The list did not open" }
+        check(device.hasObject(By.textContains("Profile"))) { "The task is not in the list" }
         device.pressBack()
     }
 
