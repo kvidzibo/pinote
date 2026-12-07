@@ -27,7 +27,8 @@ session and refuses to run outside `xvfb-run`.
 ### CI
 
 A pull request update runs only the jobs its changed files affect; a push to
-`main` runs the full suite before publishing. The `changes` job in
+`main` runs the full suite before publishing the npm package and, when its
+version is new, the [Android release](#release). The `changes` job in
 `.github/workflows/tests.yml` decides, from the whole pull request diff:
 
 | Changed path | Jobs |
@@ -135,8 +136,7 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 
 `android/` is [Pinote for Android](android.md), a task editor that keeps its
 tasks on the phone: Kotlin, Jetpack Compose with Material 3, one activity. It is
-versioned on its own, like `pi/`, and installed as a release build; it is not
-published.
+versioned on its own, like `pi/`, and [released](#release) as an APK on GitHub.
 
 | Directory under `android/app/src` | Holds |
 | --- | --- |
@@ -256,17 +256,37 @@ each build of 0.2.1:
    app/build/outputs/apk/release/app-release.apk`.
 
 The release build is shrunk and optimized by R8 and carries the libraries' and
-the app's startup profiles; it starts faster than a debug build. It is signed with the
-debug key, as the debug builds are, so either installs over the other.
+the app's startup profiles; it starts faster than a debug build. Built this way
+it is signed with the debug key, as the debug builds are, so either installs
+over the other.
 
 Updates install the same way and keep the tasks, as long as the APK is signed
 with the same key: the debug key in `~/.android/debug.keystore` of the computer
-that built it. A build signed elsewhere needs an uninstall first, which deletes
-the tasks on the phone. Publishing the app would need a key of its own, and so
-that uninstall once.
+that built it. A build signed with another key, such as a [released](#release)
+one, needs an uninstall first, which deletes the tasks on the phone.
 
 A debug build can be inspected over `adb` by a computer the phone has accepted,
 including its tasks; a release build cannot.
+
+### Release
+
+A push to `main` with a `versionName` that has no release yet makes the
+`android` job of `.github/workflows/publish.yml` build the release APK, sign it
+and attach it as `pinote-<version>.apk` to a new GitHub release tagged
+`android-v<version>`. To release, raise `versionName` and `versionCode` in
+`app/build.gradle.kts`: Android refuses an update with a lower `versionCode`.
+A tag of that name without a release fails the job.
+
+- The release key is `~/Android/pinote-release.jks`, alias `pinote`, with its
+  password in `~/Android/pinote-release.password`; neither is in the repository.
+  The job has them as the secrets `ANDROID_KEYSTORE` (the file in base64) and
+  `ANDROID_KEYSTORE_PASSWORD`. Keep a copy elsewhere: without the key no update
+  can install over a released app, and every phone has to uninstall it.
+- The job refuses an APK whose certificate is not the SHA-256 digest written in
+  it, so a replaced secret cannot publish one.
+- To build a released APK locally, for example to update the phone over `adb`:
+  `PINOTE_KEYSTORE=~/Android/pinote-release.jks PINOTE_KEYSTORE_PASSWORD=$(cat
+  ~/Android/pinote-release.password) ./gradlew assembleRelease`.
 
 ### Rules the app keeps
 
