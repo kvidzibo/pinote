@@ -40,7 +40,7 @@ class StoreTest {
         assertEquals(Saved(), TaskStore(dir).read())
         TaskStore(dir).write(two)
         // Also a text larger than what a cursor returns.
-        val long = two.put("c", "# Long\n" + "ž".repeat(3_000_000), null, 3500)
+        val long = two.put("c", "# Long\u0000\n" + "ž".repeat(3_000_000), null, 3500)
         TaskStore(dir).write(long)
         assertEquals(long, TaskStore(dir).read())
         TaskStore(dir) { 4500 }.write(two)
@@ -58,11 +58,15 @@ class StoreTest {
         json.writeText("""{"lastTag":"Work","tasks":[{"id":"a","text":"# One\n- \"two\"","tag":null,"state":"OPEN","created":1000,"updated":1000},{"id":"b","text":"# Two","tag":"Work","state":"IN_PROGRESS","created":2000,"updated":3000}]}""")
         assertEquals(two, TaskStore(dir).read())
         assertFalse(json.exists())
+        // A file that appears later, as from a version before, is not the database's to delete.
+        json.writeText("later")
         assertEquals(two, TaskStore(dir).read())
+        assertEquals("later", json.readText())
     }
 
     @Test fun aFileThatIsNotTasksIsRefusedAndKept() {
-        for (text in listOf("not json", "[]", "{}", """{"tasks":{"a":{"text":"old"}},"lastTag":null}""", """{"tasks":[{"id":"a"}],"lastTag":null}""", """{"tasks":[],"lastTag":7}""", """{"tasks":[]}""", """{"tasks":[],"lastTag":null}{"tasks":[]}""",
+        for (text in listOf("not json", "[]", "{}", """{"tasks":{"a":{"text":"old"}},"lastTag":null}""", """{"tasks":[{"id":"a"}],"lastTag":null}""", """{"tasks":[],"lastTag":7}""", """{"tasks":[]}""", """{"tasks":[],"lastTag":null}{"tasks":[]}""", "{\"tasks\":[],\"lastTag\":null}\u0000{}", """{"tasks":[],"lastTag":null} // more""", """{tasks:[],lastTag:null}""",
+            """{"tasks":[{"id":"a","text":"# One","tag":null,"state":"OPEN","created":"1","updated":1}],"lastTag":null}""",
             """{"tasks":[{"id":"a","text":"# One","tag":null,"state":"OPEN","created":1,"updated":1},{"id":"a","text":"# Two","tag":null,"state":"OPEN","created":1,"updated":1}],"lastTag":null}""")) {
             json.writeText(text)
             assertThrows(text, IOException::class.java) { TaskStore(dir) }

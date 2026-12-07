@@ -285,6 +285,8 @@ A tag of that name without a release fails the job.
 - Versions before 0.3 kept the tasks in `files/tasks.json`. The first start
   takes them into the database in the transaction that makes its tables, then
   deletes the file; one that cannot be read is kept and the app shows nothing.
+  A file that appears beside a database already made, as after going back to
+  such a version and forward again, is neither read nor deleted.
 - The state is changed on the main thread only and holds every change at once.
   The database is written on one other thread, in the order asked; after a
   failed write, **Retry** or the next change writes what it lacks.

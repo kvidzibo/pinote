@@ -2,15 +2,14 @@ package io.github.kvidzibo.pinote.store
 
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
+import android.util.JsonReader
+import android.util.JsonToken
 import java.io.File
 import java.io.IOException
-import org.json.JSONException
-import org.json.JSONObject
-import org.json.JSONTokener
 
 private const val VERSION = 1
-/** A row that a cursor holds whole: its window has 2 MB, and a character takes up to three bytes. */
-private const val WINDOW_CHARS = 500_000
+/** The bytes of a text that a cursor returns for certain: its window has 2 MB. */
+private const val WINDOW_TEXT = 1_000_000
 
 private inline fun <T> sqlite(work: () -> T): T = try { work() } catch (error: SQLException) { throw IOException(error) }
 
@@ -55,12 +54,15 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 readOldTasks(old)?.let { put(Saved(), it) }
                 db.version = VERSION
             }
-            VERSION -> {}
+            // A file found beside a database that has its tables was not taken over: it is left alone.
+            VERSION -> return tasks()
             else -> throw IOException("tasks.db is of a newer version")
         }
-        // Its tasks are in the database since the transaction that made the tables.
-        old.delete()
-        val tasks = db.rawQuery("SELECT id, CASE WHEN length(text) <= $WINDOW_CHARS THEN text END, tag, state, created, updated FROM tasks WHERE deleted IS NULL ORDER BY rowid", null).use { rows ->
+        return tasks().also { old.delete() }
+    }
+
+    private fun tasks(): Saved {
+        val tasks = db.rawQuery("SELECT id, CASE WHEN length(CAST(text AS BLOB)) <= $WINDOW_TEXT THEN text END, tag, state, created, updated FROM tasks WHERE deleted IS NULL ORDER BY rowid", null).use { rows ->
             buildList {
                 while (rows.moveToNext()) {
                     val state = TaskState.entries.firstOrNull { it.name == rows.getString(3) } ?: throw IOException("tasks.db is not readable")
@@ -99,28 +101,60 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
     }
 }
 
-/** The tasks of `tasks.json`, or nothing if there is no file. A file that is not that is refused, not read as empty. */
+/** The tasks of `tasks.json`, or nothing if there is no file. A file that is not that, and nothing else, is refused. */
 private fun readOldTasks(file: File): Saved? {
     if (!file.exists()) return null
     fun bad(): Nothing = throw IOException("${file.name} is not readable")
-    fun JSONObject.string(name: String) = opt(name) as? String ?: bad()
-    fun JSONObject.stringOrNull(name: String) = if (opt(name) == JSONObject.NULL) null else string(name)
-    fun JSONObject.long(name: String) = when (val value = opt(name)) { is Int -> value.toLong(); is Long -> value; else -> bad() }
+    // The reader takes a number for a string and a string for a number.
+    fun JsonReader.string() = if (peek() == JsonToken.STRING) nextString() else bad()
+    fun JsonReader.stringOrNull() = if (peek() == JsonToken.NULL) { nextNull(); null } else string()
+    fun JsonReader.long() = if (peek() == JsonToken.NUMBER) nextLong() else bad()
+    fun JsonReader.members(read: (String) -> Unit) {
+        beginObject()
+        while (hasNext()) read(nextName())
+        endObject()
+    }
     return try {
-        val whole = JSONTokener(file.readText())
-        val saved = whole.nextValue() as? JSONObject ?: bad()
-        if (whole.nextClean() != '\u0000') bad()
-        val tasks = saved.optJSONArray("tasks") ?: bad()
-        Saved(
-            List(tasks.length()) { index ->
-                val task = tasks.optJSONObject(index) ?: bad()
-                val state = TaskState.entries.firstOrNull { it.name == task.string("state") } ?: bad()
-                Task(task.string("id"), task.string("text"), task.stringOrNull("tag"), state, task.long("created"), task.long("updated"))
-            },
-            saved.stringOrNull("lastTag"),
-        // Two tasks under one ID would be one row.
-        ).also { if (it.tasks.distinctBy(Task::id).size != it.tasks.size) bad() }
-    } catch (_: JSONException) {
+        JsonReader(file.reader()).use { json ->
+            var tasks: List<Task>? = null
+            var lastTag: String? = null
+            var tagged = false
+            json.members { name ->
+                when (name) {
+                    "tasks" -> {
+                        json.beginArray()
+                        tasks = buildList {
+                            while (json.hasNext()) {
+                                var id: String? = null; var text: String? = null; var tag: String? = null; var tagRead = false
+                                var state: TaskState? = null; var created: Long? = null; var updated: Long? = null
+                                json.members {
+                                    when (it) {
+                                        "id" -> id = json.string()
+                                        "text" -> text = json.string()
+                                        "tag" -> { tag = json.stringOrNull(); tagRead = true }
+                                        "state" -> state = json.string().let { name -> TaskState.entries.firstOrNull { it.name == name } }
+                                        "created" -> created = json.long()
+                                        "updated" -> updated = json.long()
+                                        else -> json.skipValue()
+                                    }
+                                }
+                                if (!tagRead) bad()
+                                add(Task(id ?: bad(), text ?: bad(), tag, state ?: bad(), created ?: bad(), updated ?: bad()))
+                            }
+                        }
+                        json.endArray()
+                    }
+                    "lastTag" -> { lastTag = json.stringOrNull(); tagged = true }
+                    else -> json.skipValue()
+                }
+            }
+            if (json.peek() != JsonToken.END_DOCUMENT || !tagged) bad()
+            // Two tasks under one ID would be one row.
+            Saved(tasks ?: bad(), lastTag).also { if (it.tasks.distinctBy(Task::id).size != it.tasks.size) bad() }
+        }
+    } catch (_: IllegalStateException) {
+        bad()
+    } catch (_: NumberFormatException) {
         bad()
     }
 }
