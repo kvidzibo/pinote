@@ -1,4 +1,4 @@
-import { CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
 import type { MenuRequest, Operation, PhoneAdded, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
@@ -104,8 +104,15 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   return Object.keys(value).length === TASK_ACTION_STATES.length && TASK_ACTION_STATES.every(state =>
     Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export'), legacy, legacy ? [] : custom));
 }
+// A saved order may lack items added since; Settings is never missing or hidden.
+function validToolbar(value: unknown): boolean {
+  const list = (v: unknown, allowed: readonly string[]): v is string[] => Array.isArray(v) && v.length <= allowed.length &&
+    [...v].every((entry, index) => Object.hasOwn(v, index) && typeof entry === 'string' && allowed.includes(entry)) && new Set(v).size === v.length;
+  return exact(value, ['order', 'hidden', 'compact']) && list(value.order, TOOLBAR_ITEMS) && value.order.includes('settings') &&
+    list(value.hidden, TOOLBAR_ITEMS.filter(id => !TOOLBAR_REQUIRED.includes(id))) && list(value.compact, TOOLBAR_LABELLED);
+}
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   const creationFields = value.creationFields;
@@ -127,6 +134,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'scroll') && (!record(scroll) || Object.keys(scroll).length !== 2 ||
     !['ordinary','pinned'].every(k => typeof scroll[k] === 'number' && Number.isFinite(scroll[k]) && scroll[k] >= 0 && scroll[k] <= 100000000))) return false;
   if (Object.hasOwn(value, 'taskActions') && !validTaskActions(value.taskActions, ((value.customActions ?? []) as CustomAction[]).map(customActionId))) return false;
+  if (Object.hasOwn(value, 'toolbar') && !validToolbar(value.toolbar)) return false;
   if (!str(value.draft, 65536) || !str(value.warning, 4096)) return false;
   if (value.filters !== null && (!Array.isArray(value.filters) || value.filters.length > 10000 || !value.filters.every(v => str(v, 256)))) return false;
   if (!record(value.read) || !Object.entries(value.read).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) return false;

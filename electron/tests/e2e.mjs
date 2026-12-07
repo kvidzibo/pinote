@@ -1113,6 +1113,42 @@ try {
     call('transition',{id,revision:task().updated_at,state:'active',action:'rm'});
     await page.locator(`[data-id="${id}"]`).waitFor({state:'detached'});
   }
+  // task720: Settings → Editor chooses the toolbar's items, their order and which drop their text.
+  {
+    const names = () => page.locator('#toolbar > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className));
+    const pane = page.locator('#settings-pane-editor');
+    const store = async () => {
+      const save = pane.getByRole('button',{name:'Save new task editor settings',exact:true});
+      if (await save.isVisible()) await save.click();
+      await settingsSaved(page,'Editor'); await closeSettings(page);
+    };
+    const before = await names();
+    assert.ok(before.includes('Drag to move window') && !before.includes('Scheduled reminders'),`Default toolbar: ${before}`);
+    await openSettingsTab(page,'editor');
+    await pane.getByLabel('Template style',{exact:true}).selectOption('compact');
+    assert.ok(await pane.getByLabel('Template style',{exact:true}).evaluate(node => node === document.activeElement),'A changed style keeps the keyboard');
+    await pane.getByLabel('Show Scheduled reminders in the toolbar',{exact:true}).check();
+    await pane.getByLabel('Show Move window in the toolbar',{exact:true}).uncheck();
+    await pane.getByRole('button',{name:'Reorder Scheduled reminders',exact:true}).focus();
+    // From last but two to just before the flexible space: the left group.
+    for(let i=0;i<6;i++) await page.keyboard.press('ArrowUp');
+    const expected = before.filter(name => name !== 'Drag to move window'); expected.splice(expected.indexOf('toolbar-space'),0,'Scheduled reminders');
+    assert.deepEqual(await pane.locator('.toolbar-preview > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
+    await store();
+    assert.deepEqual(await names(),expected,'The toolbar follows the saved order and visibility');
+    const stored = JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'utf8')).toolbar;
+    assert.deepEqual([stored.hidden.includes('move'),stored.hidden.includes('scheduled'),stored.compact,stored.order.indexOf('scheduled')<stored.order.indexOf('space')],[true,false,['template'],true],'The layout is in the state file');
+    assert.equal(await page.locator('#toolbar .template-control.compact').count(),1,'Template is an icon only');
+    assert.equal(await page.locator('#toolbar .template-control span').first().isVisible(),false);
+    await page.getByRole('button',{name:'Scheduled reminders',exact:true}).click();
+    await page.getByRole('dialog',{name:'Scheduled reminders',exact:true}).waitFor(); await page.keyboard.press('Escape');
+    await page.getByRole('dialog',{name:'Scheduled reminders',exact:true}).waitFor({state:'detached'});
+    await openSettingsTab(page,'editor');
+    await pane.getByRole('button',{name:'Restore default toolbar',exact:true}).click();
+    await store();
+    assert.deepEqual(await names(),before,'Restoring the default brings the toolbar back');
+    assert.equal(await page.locator('#toolbar .compact').count(),0);
+  }
   if (part === '2') {
     // Part 1 checks these invariants later, in its own processes.
     assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);

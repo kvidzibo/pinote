@@ -553,14 +553,15 @@ async function boot() {
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
-      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, templates = next.templates;
+      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, templates = next.templates;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
       next.warning = state.warning; state = next;
-      // A base folder, the editor position and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
+      // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates }); } catch (error) {
         if (state === next && next.tagBaseFolder !== previousBase) { if (previousBase === undefined) delete next.tagBaseFolder; else next.tagBaseFolder = previousBase; }
         if (state === next) { if (previousTop === undefined) delete next.composerAtTop; else next.composerAtTop = previousTop; }
         if (state === next) { if (previousExport === undefined) delete next.exportFolder; else next.exportFolder = previousExport; }
+        if (state === next) { if (previousToolbar === undefined) delete next.toolbar; else next.toolbar = previousToolbar; }
         throw error;
       }
     },

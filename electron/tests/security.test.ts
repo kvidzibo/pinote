@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultTaskActions, initialState, normalizeTaskActions, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
+import { defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
@@ -323,4 +323,23 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));
   assert.equal(validParams('action_command', { id: 1, revision: 'r', directory: '/x', command: [], handoff: true }), false);
   assert.equal(mutating('action_command'), false);
+});
+
+test('toolbar settings keep Settings shown and take items added since they were saved', () => {
+  const accepts = (toolbar: unknown) => validState({ ...initialState(), toolbar });
+  const defaults = defaultToolbar();
+  assert.ok(accepts(defaults));
+  assert.deepEqual(normalizeToolbar(), defaults);
+  // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
+  const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
+  assert.ok(accepts(older));
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'fields', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts'], hidden: ['filter', 'scheduled', 'archive', 'drafts'], compact: ['tag'] });
+  assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
+  // An item hidden without a place in the order is hidden once.
+  assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));
+  for (const invalid of [
+    { ...defaults, order: defaults.order.filter(id => id !== 'settings') }, { ...defaults, hidden: ['settings'] }, { ...defaults, hidden: ['space'] },
+    { ...defaults, compact: ['menu'] }, { ...defaults, order: [...defaults.order, 'tag'] }, { ...defaults, order: ['settings', 'quit'] },
+    { order: defaults.order, hidden: [] }, { ...defaults, extra: true }, [], null,
+  ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
 });

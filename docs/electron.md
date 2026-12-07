@@ -142,6 +142,16 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   above the tasks, with in-progress tasks directly below them, and the window keeps
   its top edge when its height changes. **Autosave** (default on) applies to Settings and the task editor at
   once, including ones already open; turning it on saves their pending changes.
+- **Settings → Editor → Toolbar** arranges the toolbar under the new-task editor,
+  with a live preview. Drag an item or press **↑** / **↓** on its handle to
+  reorder it: top to bottom is left to right, and items after **Flexible space**
+  sit at the right edge. **Show** hides or shows an item; **Settings** always
+  stays. **Style** shows the new-task tag, **Template** and the filter with or
+  without their text. **Scheduled reminders**, **Archive** and **Recover edit
+  drafts** are hidden by default and stay in **Menu** when shown as buttons. A
+  hidden tag or field picker keeps its value for new tasks, and without **Move
+  window** the window moves only through the window manager. The reset button
+  beside the heading restores the default. The layout is saved on this device.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
