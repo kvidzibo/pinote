@@ -1347,7 +1347,7 @@ function configureTaskActions(modal: Pane): void {
             const previous = state.taskActions, next = actionSettings();
             for (const [state, shown] of rows) { placeInRow(draft[state].row, placed, shown); placeInRow(next[state].row, placed, shown); }
             state.taskActions = next;
-            void track(persist()).then(renderTasks, error => { state.taskActions = previous; renderTasks(); if (modal.panel.isConnected) mark(); report(message(error)); });
+            void track(persist()).then(renderTasks, error => { state.taskActions = previous; renderTasks(); if (modal.panel.isConnected) mark(); report(`The action is saved, but not the rows it is shown in: ${message(error)}`); });
           }
           draw(); closeEditor(placed);
         },
@@ -1392,7 +1392,7 @@ type ActionEditorHost = { changed: () => void; closed: () => void; duplicate: (c
 function customActionEditor(existing: CustomAction | undefined, copy: CustomAction | undefined, inRow: (state: TaskActionState) => boolean, host: ActionEditorHost): ActionEditor {
   const from = existing ?? copy, title = existing ? `Edit ${existing.name.replace(/…$/, '')}` : 'New custom action';
   const panel = el('section', undefined, 'action-editor'); panel.setAttribute('role', 'region'); panel.setAttribute('aria-label', title);
-  const header = el('header'); header.append(el('h2', title), button('close', `Close ${title}`, () => close()));
+  const closeButton = button('close', `Close ${title}`, () => close()), header = el('header'); header.append(el('h2', title), closeButton);
   const all = state.customActions ?? [], listed = all.some(other => other.id === existing?.id);
   const name = field('Name', from?.name ?? ''); name.input.maxLength = CUSTOM_ACTION_LIMITS.name; name.input.disabled = readonly;
   let icon = from?.icon ?? 'play', mode = from?.mode ?? 'kitty', tags = [...(from?.tags ?? [])], busy = false, stored = false;
@@ -1437,18 +1437,25 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const previewBox = el('div', undefined, 'action-preview'), previewText = el('div'), previewGroup = el('div', undefined, 'field-group');
   previewText.append(previewCommand, previewNote); previewBox.append(previewText, test); previewGroup.append(previewHeading, previewBox);
   let previewTimer: ReturnType<typeof setTimeout> | undefined, previews = 0;
+  // A test run is for a saved action as saved, and for the task whose preview is shown.
+  const offerTest = () => {
+    const task = sample(), unsaved = !savedAction() || dirty();
+    test.disabled = readonly || unsaved || !previewed || revision(task) !== previewed;
+    test.title = unsaved ? 'Test run: save the action first' : task ? `Test run: run the saved action for task #${task.id} now, without starting the task` : 'Test run: no task to run it for';
+    test.setAttribute('aria-label', test.title);
+  };
   const preview = (wait = 250) => {
     clearTimeout(previewTimer);
     const run = ++previews, task = sample(), lines = commandLines(command.value);
-    asked = revision(task); previewed = ''; test.disabled = true;
     const show = (text: string, note: string) => { if (run === previews) { previewCommand.textContent = text; previewNote.textContent = note; } };
+    // Another task's command is not left under this one's name.
+    if (revision(task) !== asked) show('', '');
+    asked = revision(task); previewed = ''; offerTest();
     previewHeading.textContent = task ? `Preview with task #${task.id}` : 'Preview';
-    test.title = !savedAction() || dirty() ? 'Test run: save the action first' : task ? `Test run: run the saved action for task #${task.id} now, without starting the task` : 'Test run: no task to run it for';
-    test.setAttribute('aria-label', test.title);
     if (!task) { show('', tags.length ? 'No open task has one of these tags.' : 'No open task to preview with.'); return; }
     if (!lines.length) { show('', 'No command yet.'); return; }
     previewTimer = setTimeout(() => void api.previewAction(lines, target(task)).then(
-      result => { if (run === previews) { previewed = asked; test.disabled = readonly || !savedAction() || dirty(); } show(shownCommand(result.command), `in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}`); },
+      result => { if (run === previews) { previewed = asked; offerTest(); } show(shownCommand(result.command), `in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}`); },
       error => show('', ipcMessage(error))), wait);
   };
   const modes = el('div', undefined, 'action-modes'); modes.setAttribute('role', 'radiogroup'); modes.setAttribute('aria-label', 'Run in');
@@ -1542,9 +1549,9 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const sync = () => {
     for (const row of rows) if (!row.touched) row.input.checked = row.placed();
     if (tagNames() !== offered) showTags();
-    if (revision(sample()) !== asked) preview(0);
+    if (revision(sample()) !== asked) preview(0); else offerTest();
   };
-  return { panel, dirty, close, sync, focus: () => name.input.focus() };
+  return { panel, dirty, close, sync, focus: () => (readonly ? closeButton : name.input).focus() };
 }
 function chooseActionIcon(current: string, choose: (icon: string) => void): void {
   const modal = layer('Icon'); modal.panel.classList.add('icon-picker');

@@ -341,7 +341,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.ok(actionForTag({}, null)); assert.ok(actionForTag({ tags: ['pinote'] }, 'pinote'));
   assert.equal(actionForTag({ tags: ['pinote'] }, 'work'), false); assert.equal(actionForTag({ tags: ['pinote'] }, null), false);
   assert.equal(shownCommand(['ls', 'a b', 'x\u202ey']), 'ls "a b" "x\\u202ey"');
-  assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} '), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}']);
+  assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} {title|no title} {a b}'), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}', '{title|no title}', '{a', 'b}']);
 });
 test('one state\'s row and menu apply to the others, which keep their own first button and actions', () => {
   const settings = normalizeTaskActions(undefined, [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }]);

@@ -54,7 +54,7 @@ textarea { resize: none; line-height: 1.5; }
 .action-tag { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; border: 1px solid #66758b; border-radius: 4px; background: #35445b; padding-left: 7px; overflow-wrap: anywhere; }
 .action-tag button { min-width: 22px; padding: 2px; }
 .action-editor textarea.action-prompt { min-height: 0; white-space: pre-wrap; }
-.action-editor .settings-hint, .icon-picker .settings-hint { color: #b6bfce; font-size: 11px; }
+.icon-picker .settings-hint { color: #b6bfce; font-size: 11px; }
 .action-icon-choice { display: flex; align-items: center; gap: 7px; }
 .action-icon-choice button { border-color: #66758b; background: #1c212a; }
 .action-modes { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
@@ -76,7 +76,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-setting.drop-after { border-bottom-color: #89b4fa; }
 .action-settings [role="tabpanel"] { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .action-layout { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
-.action-settings > .controls { flex-shrink: 0; }
 .action-state-line { display: flex; flex-shrink: 0; gap: 4px; }
 .action-state-line .action-state-tabs { flex: 1; min-width: 0; }
 .layout-preview::after { display: none; }
@@ -96,8 +95,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .toolbar-heading { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; border-top: 1px solid #4b5563; padding-top: 5px; }
 .toolbar-preview.layout-preview { flex-shrink: 0; }
 .toolbar-settings-list select { padding: 4px 6px; }
-.toolbar-settings-list .required-element { text-align: center; }
-.required-element { color: #b6bfce; font-size: 10px; text-align: right; }
+.required-element { color: #b6bfce; font-size: 10px; text-align: center; }
 .settings-heading { color: #b6bfce; font-size: 11px; padding: 5px 0; }
 .layout-preview { background: #1c212a; border-color: #4b5563; padding: 2px; }
 .action-settings .controls { align-items: center; }

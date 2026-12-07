@@ -66,7 +66,7 @@ export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-ic
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** A line written like a shell command, as its arguments: split at spaces, except inside a placeholder. */
-export const splitArguments = (line: string) => line.match(/(?:\{[^{}]*\}|\S)+/g) ?? [];
+export const splitArguments = (line: string) => line.match(/(?:\{(?:(?:id|tag|title|text|folder|state)\|[^{}]*|field:[^{}]+)\}|\S)+/g) ?? [];
 /** A command on one line, as the confirmation and the preview show it: an argument that is not plain is quoted, and
  * a character a task value brought that would reorder or hide the text is written as its escape. */
 export const shownCommand = (command: readonly string[]) => command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part
