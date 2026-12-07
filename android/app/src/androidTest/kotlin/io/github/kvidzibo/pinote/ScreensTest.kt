@@ -242,5 +242,10 @@ class ScreensTest : AppTest() {
         // The sync asked for the write again.
         gone("Not saved")
         await("Kept later still")
+        // The pairing before, with its key, is the one a sync uses.
+        tap("More")
+        tap("Sync with computer")
+        await("The connection to desk was refused.")
+        tap("OK")
     }
 }

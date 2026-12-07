@@ -15,6 +15,8 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import javax.crypto.SecretKey
 
@@ -48,7 +50,12 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
             return Outcome.NoKey
         }
         var refused = 0
+        // Cancelled before an exchange is under way, no further address is tried.
+        val stopped = AtomicBoolean()
+        val stopExchange = AtomicReference<() -> Unit> {}
+        abandon { stopped.set(true); stopExchange.get()() }
         for (host in hosts) {
+            if (stopped.get()) return Outcome.NoUsableAnswer
             // No proxy and no redirects: the request goes only to an address and port from the pairing code.
             val connection = URI("http", null, host, port, "/v1", null, null).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
             connection.connectTimeout = connectMs
@@ -88,10 +95,11 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
                     connection.disconnect()
                 }
             }
-            Thread(exchange).apply { isDaemon = true }.start()
             // Not from this thread: where a read is under way, disconnecting can wait for it.
             val stop = { exchange.cancel(false); thread(isDaemon = true) { connection.disconnect() } }
-            abandon { stop() }
+            stopExchange.set { stop() }
+            if (stopped.get()) { stop(); return Outcome.NoUsableAnswer }
+            Thread(exchange).apply { isDaemon = true }.start()
             return try {
                 exchange.get(replyMs.toLong(), TimeUnit.MILLISECONDS)
             } catch (_: TimeoutException) {

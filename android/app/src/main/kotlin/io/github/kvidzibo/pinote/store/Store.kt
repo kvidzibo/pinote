@@ -221,6 +221,8 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         // As a sync writes them: an answer's number, and a change that was written.
         setting("last")?.let { it.toLongOrNull()?.takeIf { last -> last in 0..MAX_ID } ?: bad() }
         setting("link")?.let { if (it.length !in 1..MAX_LINK) bad() }
+        // Numbers as the computer takes them: one it refuses would refuse every change sent with it.
+        if (long("SELECT count(*) FROM tasks WHERE id NOT BETWEEN 1 AND $MAX_ID OR pc NOT BETWEEN 1 AND $MAX_ID") > 0) bad()
         setting("synced")?.let { it.toLongOrNull()?.takeIf { synced -> synced in 0..long("SELECT COALESCE(MAX(rev), 0) FROM tasks") } ?: bad() }
         return Saved(tasks, setting("lastTag"), tags, pairing)
     }
