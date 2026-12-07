@@ -221,6 +221,16 @@ try {
   await until(async () => (await model())?.composer === true,'The choice field saves');
   assert.deepEqual(await model(),{ name:'Engine', label:'Engine', enabled:true, instructions:'', link:true, format:'<value>', type:'choice',
     options:[{ value:'opus:high', label:'Opus high' },{ value:'sonnet:medium', label:'Sonnet' },{ value:'haiku:off' }], composer:true });
+  // An icon goes before the name: only a shipped one, as Pi shares the definition. The Model preset has sparkles.
+  await dialog.getByRole('button',{name:'Choose icon…',exact:true}).click();
+  const icons = page.getByRole('dialog',{name:'Icon',exact:true});
+  assert.equal(await icons.getByRole('button',{name:'Use an SVG or PNG file…',exact:true}).count(),0,'No own image for a field');
+  await icons.getByRole('searchbox',{name:'Search icons',exact:true}).fill('brain circuit');
+  await icons.getByRole('button',{name:'brain circuit',exact:true}).click();
+  await until(async () => (await model())?.icon === 'brain-circuit','The icon saves');
+  const iconOf = locator => locator.locator('img.field-icon').getAttribute('src');
+  assert.match(await iconOf(list.getByRole('button',{name:/^Engine:/})),/icons\/lucide-brain-circuit\.svg$/);
+  assert.match(await iconOf(list.getByRole('button',{name:/^Model:/})),/icons\/lucide-sparkles\.svg$/);
   assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow with options');
   await page.screenshot({path:join(root,'fields-choice-760.png')});
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
@@ -232,6 +242,7 @@ try {
   await picker.getByRole('button',{name:'Opus high',exact:true}).click();
   const picked = page.getByRole('button',{name:'Engine for the new task: Opus high',exact:true});
   await picked.waitFor();
+  assert.match(await picked.locator('img').getAttribute('src'),/icons\/lucide-brain-circuit\.svg$/,'The picker shows the field icon');
   await page.locator('#draft').click(); await page.keyboard.type('Choice task'); await page.keyboard.press('Enter');
   const row = page.locator('.task-row',{hasText:'Choice task'});
   await row.waitFor();
@@ -248,6 +259,7 @@ try {
   await selectTaskAction(page, chosen, 'Edit text…');
   const choiceEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true}), select = choiceEditor.getByRole('combobox',{name:'Agent field Engine',exact:true});
   assert.equal(await select.inputValue(),'opus:high');
+  assert.match(await select.locator('xpath=..').locator('img.field-icon').getAttribute('src'),/icons\/lucide-brain-circuit\.svg$/);
   assert.deepEqual(await select.locator('option').allTextContents(),['Not set','Opus high','Sonnet','haiku:off']);
   await select.selectOption('haiku:off');
   await until(() => chosenNotes().Engine === 'haiku:off','A picked option saves');

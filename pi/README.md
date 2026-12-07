@@ -245,6 +245,9 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   is reported unavailable instead. The **Model** preset is one: a choice the
   desktop passes to `pi --model` when it
   [starts a task in Kitty](../docs/electron.md#model).
+- `"icon"` names one of the desktop's shipped icons (such as `"sparkles"`, the
+  **Model** preset's), shown before the field name there; Pi ignores it
+  (pi-note 0.67.0+; an earlier version drops it when it saves the settings).
 
 - Agents cannot remove fields or entries; edit them in the desktop app or CLI.
 - Text saved before a field became a list is split into lines on the next write.

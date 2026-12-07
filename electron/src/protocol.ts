@@ -67,10 +67,16 @@ export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start i
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;
-/** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the first three as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
-export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical'] as const;
+/** Shipped icons not from Lucide, as `icons/<name>.svg`. */
+const OWN_ICONS = ['kitty','kitty-logo','terminal-window','chip-sparkle','neural-net','bubble-sparkle','model-badge'];
+/** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the others as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
+export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical',
+  'brain','brain-circuit','brain-cog','bot-message-square','microchip','wand-sparkles','atom','network','orbit','workflow','layers','boxes','sliders-horizontal',
+  'chip-sparkle','neural-net','bubble-sparkle','model-badge'] as const;
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
-export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${/^(kitty|kitty-logo|terminal-window)$/.test(icon) ? '' : 'lucide-'}${icon}.svg`;
+export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${OWN_ICONS.includes(icon) ? '' : 'lucide-'}${icon}.svg`;
+/** A field's icon, where it names a shipped one. */
+export const fieldIconUrl = (field: { icon?: string }) => field.icon && (CUSTOM_ACTION_ICONS as readonly string[]).includes(field.icon) ? customIconUrl(field.icon) : undefined;
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** A line written like a shell command, as its arguments: split at spaces, except inside a placeholder. */
@@ -277,14 +283,16 @@ export type FieldDefinition = { name: string; label: string; type: FieldType; en
   /** A choice field's options, and whether it has a picker beside the new-task input. */
   options?: FieldOption[]; composer?: boolean;
   /** Kept from agents: no tool, and the value stays out of their context. */
-  internal?: boolean };
+  internal?: boolean;
+  /** A shipped icon shown beside the field name. */
+  icon?: string };
 export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
 /** Fields settings shared with Pi in pi-note.json. */
 export type FieldSettings = { raw: string | null; footer: FooterSettings };
 /** What Pi's parser accepts for a saved footer. */
 export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined'> & { bar?: string[]; fields?: Omit<FieldDefinition, 'saved'>[] };
-/** How a field is shown: its type, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
-export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'options'>;
+/** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
+export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'options' | 'icon'>;
 export type PreviewData = { task: Task; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
 export type PreviewRequest = { token: number; data: PreviewData; point: MenuPoint };
 export type PreviewApi = {

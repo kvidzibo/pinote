@@ -3,10 +3,10 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
-import { fillPreview } from './preview-content';
+import { fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyStartPrompt, validKittyTabTitle } from './protocol';
@@ -30,7 +30,7 @@ let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [];
 /** How a task's fields are shown. A choice carries only the option the task holds, for its label. */
-const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, options }) => ({ name, type, link, format,
+const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, options, icon }) => ({ name, type, link, format, ...(icon ? { icon } : {}),
   ...(type === 'choice' && Object.hasOwn(task.agent_notes, name) ? { options: (options ?? []).filter(option => option.value === fieldText(task.agent_notes[name])) } : {}) }));
 async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   // An unreadable settings file gives none, a readable one always lists the presets: the last definitions read stay.
@@ -389,7 +389,7 @@ function renderComposerFields(): void {
   composerFields.replaceChildren(...fields.map(field => {
     const value = creationValue(field), name = field.label || field.name;
     const title = `${name} for the new task: ${value === undefined ? 'Not set' : optionLabel(field.options, value)}`;
-    const control = button('list', title, () => choiceMenu(field));
+    const src = fieldIconUrl(field), control = button(src ? { src } : 'list', title, () => choiceMenu(field));
     control.className = `composer-field${value === undefined ? ' unset' : ''}`; control.dataset.field = field.name; control.setAttribute('aria-haspopup', 'dialog');
     control.append(el('span', value === undefined ? name : optionLabel(field.options, value)), el('span', '▾', 'tag-chevron'));
     control.addEventListener('contextmenu', e => { e.preventDefault(); pickCreationField(field); });
@@ -1622,7 +1622,8 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   };
   return { panel, dirty, close, sync, focus: () => (readonly ? closeButton : name.input).focus() };
 }
-function chooseActionIcon(current: string, choose: (icon: string) => void): void {
+/** Field icons are shared with Pi and have no app data: they offer only the shipped icons. */
+function chooseActionIcon(current: string, choose: (icon: string) => void, files = true): void {
   const modal = layer('Icon'); modal.panel.classList.add('icon-picker');
   const search = el('input'); search.type = 'search'; search.placeholder = `Search ${CUSTOM_ACTION_ICONS.length} icons…`; search.setAttribute('aria-label', 'Search icons');
   const grid = el('div', undefined, 'icon-grid'), none = el('p', 'No icon matches.', 'settings-hint'); none.hidden = true;
@@ -1642,7 +1643,7 @@ function chooseActionIcon(current: string, choose: (icon: string) => void): void
     status.textContent = '';
     try { const icon = await api.chooseActionIcon(); if (icon) take(icon); } catch (error) { status.textContent = ipcMessage(error); }
   }), el('span', 'Use an SVG or PNG file. It is copied into the app data folder.', 'settings-hint'));
-  modal.panel.append(search, grid, none, file, status); search.focus();
+  modal.panel.append(search, grid, none, ...files ? [file, status] : []); search.focus();
 }
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
@@ -1799,7 +1800,7 @@ async function edit(task: Task): Promise<void> {
   // A list is edited one entry per row. A unique list refuses an entry it already has.
   const listField = (name: string, unique: boolean) => {
     const items = fieldItems(draftFields.get(name) ?? savedFields.get(name), unique);
-    const row = el('div', undefined, 'field-row'), label = el('span', name), box = el('div', undefined, 'field-list'), hint = el('p', undefined, 'field-hint');
+    const row = el('div', undefined, 'field-row'), label = withFieldIcon(el('span', name), definitions.get(name)), box = el('div', undefined, 'field-list'), hint = el('p', undefined, 'field-hint');
     label.title = `${name} (${unique ? 'unique list' : 'list'})`; hint.setAttribute('role', 'status'); hint.hidden = true;
     row.setAttribute('role', 'group'); row.setAttribute('aria-label', `Agent field ${name}`);
     const say = (text: string) => { hint.textContent = text; hint.hidden = !text; };
@@ -1881,7 +1882,7 @@ async function edit(task: Task): Promise<void> {
       const offered = (value: string) => { const now = fieldDefinitions.find(field => field.name === name); return now?.type === 'choice' && !!now.options?.some(option => option.value === value); };
       const sync = () => { for (const option of select.options) if (option.value) option.disabled = !offered(option.value); };
       select.addEventListener('focus', sync); select.addEventListener('pointerdown', sync);
-      const row = el('label'), label = el('span', name); label.title = `${name} (choice)`; row.append(label, select); fieldList.append(row);
+      const row = el('label'), label = withFieldIcon(el('span', name), definitions.get(name)); label.title = `${name} (choice)`; row.append(label, select); fieldList.append(row);
       fieldValues.set(name, { read: () => {
         if (select.value && select.value !== saved() && !offered(select.value)) {
           // The saved value may itself be a removed option the dropdown does not list yet.
@@ -1897,7 +1898,7 @@ async function edit(task: Task): Promise<void> {
     const input = el('textarea'); input.rows = 1; input.spellcheck = false; input.placeholder = 'Not set';
     input.value = fieldText(draftFields.get(name) ?? savedFields.get(name) ?? ''); input.setAttribute('aria-label', `Agent field ${name}`);
     input.addEventListener('input', changed);
-    const row = el('label'), label = el('span', name); label.title = name; row.append(label, input); fieldList.append(row);
+    const row = el('label'), label = withFieldIcon(el('span', name), definitions.get(name)); label.title = name; row.append(label, input); fieldList.append(row);
     // Text is kept verbatim (Markdown indentation matters); only a blank value means removal.
     fieldValues.set(name, { read: () => input.value.trim() ? input.value : '', saved: () => fieldText(savedFields.get(name) ?? '') });
   }
@@ -2722,6 +2723,12 @@ function configureFields(modal: Pane): void {
         toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); }),
         el('p', 'Adds a picker next to Template. A new task gets the picked value, and the pick is remembered.', 'tag-hint'));
     }
+    // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
+    const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice'), iconGroup = el('div', undefined, 'field-group');
+    iconLine.append(button(iconSrc ? { src: iconSrc } : 'add', 'Choose icon…', () => chooseActionIcon(item.icon ?? '', chosen => { item.icon = chosen; touch(); draw(); }, false)),
+      el('span', iconSrc ? item.icon : item.icon ? `${item.icon} (not available)` : 'No icon', 'settings-hint'),
+      ...item.icon ? [button('close', 'Remove icon', () => { delete item.icon; touch(); draw(); })] : []);
+    iconGroup.append(el('span', 'Icon'), iconLine);
     const label = field('Label', item.label), format = field('Format', item.format);
     label.input.addEventListener('input', () => { item.label = label.input.value; touch(); });
     format.input.spellcheck = false; format.input.addEventListener('input', () => { item.format = format.input.value; touch(); });
@@ -2739,14 +2746,15 @@ function configureFields(modal: Pane): void {
     const visibleHint = el('p', undefined, 'tag-hint');
     barHint = () => { visibleHint.textContent = `Shows the value in Pi's bottom bar. Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
       : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
-    editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')], typeLabel,
+    editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')], typeLabel,
       el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list of options. A saved value changes shape the next time it is edited.', 'tag-hint'), ...choice,
       toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); draw(); }),
       el('p', 'Agents get no tool for the field and do not see its value in the task they are given.', 'tag-hint'),
       // A hidden field has no tool: there is nothing for agents to maintain.
       ...item.internal ? [] : [toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
         instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint')],
-      el('p', 'Display', 'tag-editor-label'), display,
+      el('p', 'Display', 'tag-editor-label'), iconGroup,
+      el('p', 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.', 'tag-hint'), display,
       el('p', 'Format placeholders: <value>, <url>, <number>. Used for Pi\'s footer and for list entries in previews.', 'tag-hint'),
       toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
       // Without a bar the fields agents maintain are shown: the first choice made here writes that bar down.
@@ -2809,7 +2817,7 @@ function configureFields(modal: Pane): void {
     for (const item of draft?.fields ?? []) {
       const chosen = !layoutSelected && selected === item.name;
       const b = button('preview', item.name, () => { selected = item.name; layoutSelected = false; draw(); });
-      b.replaceChildren(el('span', undefined, 'watcher-dot'), el('span', item.name), el('span', undefined, 'field-kind'));
+      b.replaceChildren(el('span', undefined, 'watcher-dot'), withFieldIcon(el('span', item.name), item), el('span', undefined, 'field-kind'));
       b.className = `tag-choice${chosen ? ' chosen' : ''}`; b.dataset.field = b.dataset.choice = item.name; b.setAttribute('aria-pressed', String(chosen));
       list.append(b); if (focused === item.name) b.focus();
     }

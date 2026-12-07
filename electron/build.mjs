@@ -47,7 +47,9 @@ for (const path of [...bundled].sort()) {
   if (!files.length) files.push(`src/licenses/${name}.txt`);
   for (const text of await Promise.all(files.map(file => readFile(file, 'utf8')))) notices.push(`${path.replace(/^.*node_modules\//, 'node_modules/')} ${version}\n${text}`);
 }
-// The custom action icons are copies of Lucide's, recoloured; `kitty.svg` is Lucide's cat with a prompt for a face.
-// `terminal-window.svg` is Pinote's own and `kitty-logo.svg` is Simple Icons' (CC0-1.0), which need no notice.
-notices.push(`icons/lucide-*.svg, icons/kitty.svg (Lucide 0.460.0)\n${await readFile('src/licenses/lucide.txt', 'utf8')}`);
+// The custom action icons are copies of Lucide's, recoloured; `kitty.svg` is Lucide's cat with a prompt for a face, and
+// `chip-sparkle.svg` and `bubble-sparkle.svg` are Lucide's cpu and message-square outlines with a sparkle.
+// `terminal-window.svg`, `neural-net.svg` and `model-badge.svg` are Pinote's own and `kitty-logo.svg` is Simple Icons' (CC0-1.0),
+// which need no notice.
+notices.push(`icons/lucide-*.svg, icons/kitty.svg, icons/chip-sparkle.svg, icons/bubble-sparkle.svg (Lucide 0.460.0)\n${await readFile('src/licenses/lucide.txt', 'utf8')}`);
 await writeFile('dist/THIRD_PARTY_NOTICES.txt', notices.join('\n\n---\n\n'));

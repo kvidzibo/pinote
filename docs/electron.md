@@ -160,7 +160,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   replacing. Nothing is added until you press **Enter**.
 - **Choice pickers**, beside Template, appear for each choice field with
   **Show in composer** on under **Settings → Fields**. A picker shows its
-  current option (an icon only in narrow windows); a new task gets the picked
+  current option after the field's icon (only the icon in narrow windows); a new task gets the picked
   value right after it is added. Right-click a picker, or pick **Not set**, to
   clear it. Definitions changed outside the window are read again when it
   regains focus.
@@ -169,9 +169,10 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   option's value is what `pi --model` takes, `provider/model:thinking`
   (`claude-bridge/fable:medium`); change the options under **Settings →
   Fields** to match your providers. [Start in Kitty](#start-in-kitty) passes
-  the task's value to Pi. The field is hidden from agents. A **Model** field
+  the task's value to Pi. The field is hidden from agents, and its icon is
+  **sparkles**. A **Model** field
   you defined before takes the preset's place as it is: turn on **Hide from
-  agents** and, for a choice, **Show in composer** yourself.
+  agents**, an icon and, for a choice, **Show in composer** yourself.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 32768
   characters). The menu's **New template…** and **Manage templates…** open it,
@@ -206,10 +207,13 @@ The cog beside it opens **Settings** in the window, with one tab per section:
 - **Settings → Fields** edits the field definitions shared with Pi
   (`pi-note.json`): name, [type](../pi/README.md#field-types), whether agents
   maintain it and their instructions, **Hide from agents** (no tool, and the
-  value is left out of the task agents are given), label, format, footer width, link,
+  value is left out of the task agents are given), **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
   A **Choice** field also has its options (label and value; tasks store the
-  value) and **Show in composer**; another type is saved without them.
+  value) and **Show in composer**; another type is saved without them. The
+  icon, one of the shipped icons below, shows before the field name in the
+  task editor, previews, the fields list and the choice picker; with none
+  only the name shows.
   **Pi footer layout** sets the title and field widths, the maximum number of
   fields and the bar order. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
@@ -318,7 +322,7 @@ you set.
   menu and cannot be deleted. Once edited it counts as one of the 32, and
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
-- **Name** is the tooltip and accessible name. **Icon** is one of 52 shipped
+- **Name** is the tooltip and accessible name. **Icon** is one of 69 shipped
   icons, found by search (most from [Lucide](https://lucide.dev)), or your own SVG (UTF-8) or PNG
   file of at most 256 KiB, which is copied into `electron/action-icons` beside
   the database. A PNG keeps its own colours.
