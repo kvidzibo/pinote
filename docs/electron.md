@@ -278,7 +278,7 @@ you set.
   adds one; the pencil beside a custom action edits or deletes it. Up to 32
   can be saved. A deleted action leaves every row and menu.
 - **Name** is the tooltip and accessible name. **Icon** is one of 48 shipped
-  [Lucide](https://lucide.dev) icons, found by search, or your own SVG or PNG
+  [Lucide](https://lucide.dev) icons, found by search, or your own SVG (UTF-8) or PNG
   file of at most 256 KiB, which is copied into `electron/action-icons` beside
   the database. A PNG keeps its own colours.
 - **Command** is an argument list, one argument per line, at most 64 and 2000

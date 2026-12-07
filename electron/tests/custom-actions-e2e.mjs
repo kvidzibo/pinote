@@ -73,7 +73,8 @@ try {
   assert.equal(await icons.locator('.icon-grid button:visible').count(),1);
   await icons.getByRole('button',{name:'flask conical',exact:true}).click();
   // One argument per line: the script, then what it gets as $1 and $2. Nothing is parsed by a shell on the way.
-  const script = 'echo "$1|$2" >> out.txt; echo boom >&2; exit 3';
+  // It leaves a process behind that holds its output open: the failure is still reported at once, and closing Pinote ends it.
+  const script = 'echo "$1|$2" >> out.txt; sleep 120 & echo $! > pid; echo boom >&2; exit 3';
   await editor.getByRole('textbox',{name:/^Command/}).fill(['/bin/sh','-c',script,'sh','{field:Ticket}','--missing','{field:Nope}','{title}; $(touch bad)'].join('\n'));
   assert.equal(await editor.getByRole('status').textContent(),'No field named “Nope”: empty unless a task has a value under that name.');
   await editor.getByRole('radio',{name:'Background',exact:true}).click();
@@ -158,6 +159,7 @@ try {
   throw error;
 } finally {
   const closed = await closeApp(app);
+  if (passed) await until(async()=>{ try { process.kill(Number(await readFile(join(project,'pid'),'utf8')),0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
   // A failure keeps its artifacts for inspection and CI upload.
   if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});
 }

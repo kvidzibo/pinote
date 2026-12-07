@@ -996,7 +996,7 @@ function renderTasks(): void {
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
-    const key = task && JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, state.taskActions, state.customActions, running(task)]);
+    const key = task && JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, actionsVersion(), running(task)]);
     if (!task || rowKeys.get(task.id) !== key || exiting.has(task.id)) {
       if (rowNodes.get(opened.task.id)?.contains(document.activeElement)) restoreActionFocus = opened.task.id;
       closeTaskActions(false);
@@ -1014,7 +1014,7 @@ function renderTasks(): void {
   for (const task of active.notes) {
     if (!visible(task)) continue;
     wanted.add(task.id);
-    const key = JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, state.taskActions, state.customActions, running(task)]);
+    const key = JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, actionsVersion(), running(task)]);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
@@ -1119,6 +1119,13 @@ type TaskAction = TaskActionId | 'reset';
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
 const actionSettings = () => normalizeTaskActions(state.taskActions, state.customActions);
+// Row keys carry a number for the action settings in use, not the settings: commands can be long.
+let actionsSeen = '', actionsCount = 0;
+function actionsVersion(): number {
+  const now = JSON.stringify([state.taskActions, state.customActions]);
+  if (now !== actionsSeen) { actionsSeen = now; actionsCount++; }
+  return actionsCount;
+}
 const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id);
 const actionChoices: Record<BuiltinTaskActionId, { icon: Icon; label: string }> = {
   kitty: { icon: 'kitty', label: 'Start in Kitty…' }, copy: { icon: 'copy', label: 'Copy note' }, export: { icon: 'export', label: 'Export to Markdown…' },
