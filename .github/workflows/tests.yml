@@ -133,6 +133,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
       - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease
 
   # The app's startup profiles are generated on a computer, not here: this fails when what they were generated from has
@@ -169,6 +170,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
       - name: Build the release APKs of the base and the pull request
         run: |
           set -euo pipefail
@@ -379,10 +381,11 @@ jobs:
   # Basic macOS checks on a disposable runner session: backend unit tests, the
   # Electron workflow and Start in Kitty. Platform-neutral Pi unit tests run only on Linux. Hosted runners
   # lack the OpenGL Kitty needs, so a stand-in implements the Kitty remote-control
-  # subset Pinote uses.
+  # subset Pinote uses. Pull requests only: a hosted macOS runner may take longer to arrive than the job may wait, and
+  # that would hold back or fail the release.
   macos:
     needs: changes
-    if: needs.changes.outputs.electron == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
