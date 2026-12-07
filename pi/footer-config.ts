@@ -40,7 +40,7 @@ export function parseAutostart(root: Record<string, unknown>): { autostart: Auto
   const autostart = Object.hasOwn(root, "autostart") ? root.autostart : "text-ends-with";
   if (!autostartModes.includes(autostart as AutostartMode)) throw new Error(`autostart in pi-note.json must be one of ${autostartModes.join(", ")}.`);
   const autostartSuffix = Object.hasOwn(root, "autostartSuffix") ? root.autostartSuffix : "?";
-  if (typeof autostartSuffix !== "string" || autostartSuffix.length > 100 || !/^\S(.*\S)?$/.test(autostartSuffix))
+  if (typeof autostartSuffix !== "string" || [...autostartSuffix].length > 100 || !/^\S(.*\S)?$/.test(autostartSuffix))
     throw new Error("autostartSuffix in pi-note.json must be one line of 1 to 100 characters, without spaces around it.");
   return { autostart: autostart as AutostartMode, autostartSuffix };
 }

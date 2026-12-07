@@ -108,7 +108,7 @@ Electron's **Start in Kitty…** opens a named tab with the task selected and
 prefills an empty editor with its **Start prompt**, or sends it at once as your
 first message when [`autostart`](#sending-the-start-prompt) says so. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
-prompt, never task text or tokens. Only a fresh session consumes it, and a missing
+prompt: never tokens, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, and a missing
 or stale revision fails closed. See
 [Start in Kitty](../docs/electron.md#start-in-kitty).
 

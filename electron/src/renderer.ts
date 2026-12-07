@@ -749,7 +749,7 @@ function configureKitty(modal: Pane): void {
   const completion = group<TaskCompletionAction>('kitty-completion', 'When a task is completed in Pi', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
   const autostart = group<AutostartMode>('kitty-autostart', 'Send the start prompt at once', [['always', 'Always'], ['title-ends-with', 'If the title ends with the ending'],
     ['text-ends-with', 'If the task ends with the ending'], ['title-or-text-ends-with', 'If the title or the task ends with the ending'], ['never', 'Never']]);
-  const ending = field('Ending'); ending.input.spellcheck = false; ending.input.maxLength = 100; ending.input.disabled = true;
+  const ending = field('Ending'); ending.input.spellcheck = false; ending.input.disabled = true;
   ending.input.addEventListener('input', () => { update(); modal.edited(); });
   autostart.box.append(ending.wrapper);
   launch.append(autostart.box, el('p', 'Sent as your first message to Pi instead of being placed in its editor. The title is the task\'s first line. Shared with Pi settings.', 'tag-hint'));
@@ -762,6 +762,7 @@ function configureKitty(modal: Pane): void {
   const issue = el('p', undefined, 'watcher-problem'); issue.setAttribute('role', 'status'); issue.hidden = true;
   modal.panel.append(launch, piGroup, issue, status);
   let settings: KittySettings | undefined, saving = false;
+  const validEnding = () => { const size = Array.from(ending.input.value.trim()).length; return size > 0 && size <= 100; };
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), mode = autostart.chosen();
     return onTaskComplete && mode && { oneTaskPerTab: toggle.checked, onTaskComplete, autostart: mode, autostartSuffix: ending.input.value.trim() };
@@ -774,7 +775,7 @@ function configureKitty(modal: Pane): void {
     name.input.disabled = prompt.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.input.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.'
-      : settings && !ending.input.value.trim() ? 'Not saved: the ending needs text.' : '';
+      : settings && !validEnding() ? 'Not saved: the ending needs 1 to 100 characters.' : '';
     issue.textContent = problem; issue.hidden = !problem;
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
@@ -803,7 +804,7 @@ function configureKitty(modal: Pane): void {
       }
       // Only changed values rewrite the file shared with Pi.
       const sent = draft();
-      if (settings && sent?.autostartSuffix && shared()) {
+      if (settings && sent && validEnding() && shared()) {
         // What was sent is saved, with the revision of that write: a change made elsewhere since then makes the next save
         // stale instead of being overwritten. A choice changed during the save stays and is saved next.
         const from = settings.raw, to = await api.saveKittySettings(sent, from);

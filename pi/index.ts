@@ -191,10 +191,10 @@ export default function pinote(pi: ExtensionAPI): void {
             let mode = 'never', suffix = '';
             try { ({ autostart: mode, autostartSuffix: suffix } = parseAutostart(readConfigDocument().value)); } catch { /* Draft. */ }
             if (prompt?.trim() && mode !== 'never') {
-              // Read last: a failed read drops the view, and only the draft and the card depend on it.
+              // The title is the first line, split as the backend splits it for the tab name. Read last: a failed read drops the view, and only the draft and the card depend on it.
               const task = mode === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
               const ends = (text: string) => text.trimEnd().endsWith(suffix), text = task?.text;
-              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split('\n', 1)[0]) || mode !== 'title-ends-with' && ends(text))) autostart = prompt;
+              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) autostart = prompt;
             }
           }
         }

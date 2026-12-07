@@ -45,7 +45,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
       },
       events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
-      sendMessage: (message: any, options?: { triggerTurn?: boolean }) => entries.push({ type: 'custom_message', ...message, ...(options?.triggerTurn ? { triggerTurn: true } : {}) }),
+      sendMessage: (message: any) => entries.push({ type: 'custom_message', ...message }),
       sendUserMessage: (content: string) => { sent.push(`${content} after ${entries.at(-1)?.customType}`); },
       getActiveTools: () => [], setActiveTools() {},
     };
