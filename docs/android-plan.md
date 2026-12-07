@@ -2,7 +2,9 @@
 
 [Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
 
-A plan, not a description of existing code: nothing under `android/` exists yet.
+A plan, partly built: `android/` holds the build, the link and the stores with
+their unit tests, and an empty activity ([Steps](#steps) 1 and 2). The screens
+and the scanner do not exist yet.
 The app is a client of the [phone link](phone-link.md), protocol 1, and changes
 nothing in that protocol or in the desktop application.
 
@@ -321,10 +323,10 @@ vector drawables kept in `android/app/src/main/res`, not an icon library.
 
 ```
 android/
-  gradlew, gradle/wrapper/, settings.gradle.kts, gradle/libs.versions.toml
+  gradlew, gradle/wrapper/, settings.gradle.kts, build.gradle.kts, gradle/libs.versions.toml
   app/src/main/      manifest, UI, res
   app/src/main/…/link/   frames, protocol, pairing URI, HTTP client: no Android imports except the Keystore key
-  app/src/main/…/store/  notes, pairing and cached lists
+  app/src/main/…/store/  notes, pairing and cached lists; Send all and refresh
   app/src/test/      JVM unit tests
   app/src/androidTest/   emulator tests
 ```
@@ -340,21 +342,23 @@ own like `pi/`. JSON through `kotlinx.serialization`, as Android's built-in
 | Needed | Found |
 | --- | --- |
 | JDK | Temurin 21 in `~/Android/jdk-21`. The system Java is an OpenJDK 25 runtime without a compiler and is not used |
-| Android SDK | `~/Android/Sdk`: platform `android-35`, build-tools 35.0.1, platform-tools, command-line tools, emulator |
+| Android SDK | `~/Android/Sdk`: platform `android-35`, build-tools 35.0.1 and 36.0.0, which the plugin installed for itself, platform-tools, command-line tools, emulator |
 | Emulator | Image `android-35` `google_apis` `x86_64`; `/dev/kvm` is writable; no virtual device yet |
-| Gradle | Not installed; no `~/.gradle` |
+| Gradle | Not installed: the wrapper downloads it. Downloads and caches are kept in `~/Android/gradle`, not `~/.gradle` |
 
 Neither JDK 21 nor the SDK tools are on `PATH`. Every command below runs with:
 
 ```sh
-export JAVA_HOME=~/Android/jdk-21 ANDROID_HOME=~/Android/Sdk
+export JAVA_HOME=~/Android/jdk-21 ANDROID_HOME=~/Android/Sdk GRADLE_USER_HOME=~/Android/gradle
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
 ```
 
 ### Toolchain
 
-- Android Gradle plugin 9.5.0, which needs Gradle 9.6.0 or later and JDK 17 or
-  later, and bundles Kotlin support. Gradle 9.9.3 is current.
+- Android Gradle plugin 9.5.3, which needs Gradle 9.6.0 or later and JDK 17 or
+  later, and bundles Kotlin support; the wrapper runs Gradle 9.9.3. The plugin's
+  own Kotlin is 2.2.10, too old to read `kotlinx.serialization` 1.13.0, so the
+  root build file pins the Kotlin plugin to 2.5.0.
 - Gradle and the compile tasks both run on JDK 21 from `JAVA_HOME`. No toolchain
   download is configured; CI installs JDK 21 with `actions/setup-java`.
 - All versions are pinned in `gradle/libs.versions.toml`; no dynamic versions.
@@ -447,8 +451,7 @@ Each step is one pull request.
 4. **On the phone**: install, scan, send and refresh over Wi-Fi; fix what that
    shows.
 
-## Open before the implementation starts
+## Still to set up
 
-- Gradle keeps downloads and caches in `~/.gradle`, which does not exist. The
-  alternative is `GRADLE_USER_HOME` under `~/Android`.
-- The emulator needs a virtual device, created under the existing `~/.android`.
+- The emulator needs a virtual device, created under the existing `~/.android`
+  with step 3.

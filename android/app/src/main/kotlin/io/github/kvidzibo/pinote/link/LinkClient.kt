@@ -1,0 +1,80 @@
+package io.github.kvidzibo.pinote.link
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.ConnectException
+import java.net.HttpURLConnection
+import java.net.Proxy
+import java.net.URI
+import javax.crypto.SecretKey
+
+sealed interface Outcome {
+    /** A valid reply, from [host]. */
+    data class Answered(val reply: Reply, val host: String) : Outcome
+    /** Every address refused the connection: nothing left the phone. */
+    data object Refused : Outcome
+    /** No address accepted a connection, and not all of them refused it: nothing left the phone. */
+    data object Unreachable : Outcome
+    /** A connection was made and no valid reply came: the computer may have handled the request. */
+    data object NoUsableAnswer : Outcome
+    /** The reply does not fit in memory; like [NoUsableAnswer] otherwise. */
+    data object TooLarge : Outcome
+}
+
+const val LIST_REPLY_MS = 30_000
+const val ADD_REPLY_MS = 150_000
+
+/** Sends one sealed request to the first address that accepts a connection, and to no other. */
+class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: Int = 64 * 1024 * 1024) {
+    fun send(hosts: List<String>, port: Int, key: SecretKey, text: String, replyMs: Int): Outcome {
+        val frame = sealRequest(key, text)
+        var refused = 0
+        for (host in hosts) {
+            // No proxy and no redirects: the request goes only to an address and port from the pairing code.
+            val connection = URI("http", null, host, port, "/v1", null, null).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            try {
+                connection.connectTimeout = connectMs
+                connection.readTimeout = replyMs
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                // A streamed body cannot be replayed, so a dropped connection is never followed by a silent second POST.
+                connection.setFixedLengthStreamingMode(frame.size)
+                connection.setRequestProperty("Content-Type", "application/octet-stream")
+                connection.setRequestProperty("Connection", "close")
+                try {
+                    connection.connect()
+                } catch (error: IOException) {
+                    if (error is ConnectException && error.message?.contains("refused", ignoreCase = true) == true) refused++
+                    continue
+                }
+                return try {
+                    connection.outputStream.use { it.write(frame) }
+                    val reply = if (connection.responseCode == 200) connection.inputStream.use(::read) else null
+                    reply?.let { openReply(key, it, frame.copyOf(NONCE_BYTES)) }?.let(::parseReply)?.let { Outcome.Answered(it, host) } ?: Outcome.NoUsableAnswer
+                } catch (_: IOException) {
+                    Outcome.NoUsableAnswer
+                } catch (_: OutOfMemoryError) {
+                    Outcome.TooLarge
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
+        return if (refused == hosts.size) Outcome.Refused else Outcome.Unreachable
+    }
+
+    /** The whole reply, or nothing if it is longer than the limit. */
+    private fun read(stream: InputStream): ByteArray? {
+        val bytes = ByteArrayOutputStream()
+        val chunk = ByteArray(64 * 1024)
+        while (true) {
+            val count = stream.read(chunk)
+            if (count < 0) return bytes.toByteArray()
+            if (bytes.size() + count > maxReplyBytes) return null
+            bytes.write(chunk, 0, count)
+        }
+    }
+}
