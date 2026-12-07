@@ -1,0 +1,9 @@
+// The Android plugin brings its own Kotlin support; this pins the Kotlin version it uses.
+buildscript {
+    dependencies {
+        classpath(libs.kotlin.gradle.plugin)
+    }
+}
+plugins {
+    alias(libs.plugins.android.application) apply false
+}
