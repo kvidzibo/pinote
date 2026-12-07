@@ -33,6 +33,17 @@ export function parseTaskCompletion(root: Record<string, unknown>): TaskCompleti
   if (!taskCompletionActions.includes(value as TaskCompletionAction)) throw new Error(`onTaskComplete in pi-note.json must be one of ${taskCompletionActions.join(", ")}.`);
   return value as TaskCompletionAction;
 }
+/** When a launch sends its start prompt at once instead of drafting it: always, never, or for a task whose title (first line), text or either ends with `autostartSuffix`. */
+export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "never"] as const;
+export type AutostartMode = typeof autostartModes[number];
+export function parseAutostart(root: Record<string, unknown>): { autostart: AutostartMode; autostartSuffix: string } {
+  const autostart = Object.hasOwn(root, "autostart") ? root.autostart : "text-ends-with";
+  if (!autostartModes.includes(autostart as AutostartMode)) throw new Error(`autostart in pi-note.json must be one of ${autostartModes.join(", ")}.`);
+  const autostartSuffix = Object.hasOwn(root, "autostartSuffix") ? root.autostartSuffix : "?";
+  if (typeof autostartSuffix !== "string" || autostartSuffix.length > 100 || !/^\S(.*\S)?$/.test(autostartSuffix))
+    throw new Error("autostartSuffix in pi-note.json must be one line of 1 to 100 characters, without spaces around it.");
+  return { autostart: autostart as AutostartMode, autostartSuffix };
+}
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
 export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
@@ -209,10 +220,11 @@ export function saveFooterConfig(config: FooterConfig, expectedRaw: string | nul
   return { config: checked, raw };
 }
 /** The desktop's Kitty settings shared with Pi: replaces only these keys. */
-export function saveKittySettings(enabled: unknown, completion: unknown, expectedRaw: string | null): string {
-  const kittyOneTaskPerTab = parseKittyOneTaskPerTab({ kittyOneTaskPerTab: enabled });
-  const onTaskComplete = parseTaskCompletion({ onTaskComplete: completion });
-  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete }));
+export function saveKittySettings(settings: Record<string, unknown>, expectedRaw: string | null): string {
+  const kittyOneTaskPerTab = parseKittyOneTaskPerTab({ kittyOneTaskPerTab: settings.oneTaskPerTab });
+  const onTaskComplete = parseTaskCompletion(settings);
+  const autostart = parseAutostart(settings);
+  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart }));
 }
 /** The desktop's Fields settings: replaces only the footer definitions and layout. */
 export function saveFooterSettings(footer: unknown, expectedRaw: string | null): string {

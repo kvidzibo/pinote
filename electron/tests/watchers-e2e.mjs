@@ -183,7 +183,10 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await kittyTab.click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load');
   assert.equal(await oneTask.isChecked(),false,'Off by default');
   assert.equal(await completion('Close Pi').isChecked(),true,'Completion closes Pi by default');
-  await oneTask.check(); await completion('Close Pi and its pane').check();
+  assert.equal(await completion('If the task ends with the ending').isChecked(),true,'A task ending with ? has its start prompt sent by default');
+  const ending = kitty.getByRole('textbox',{name:'Ending',exact:true});
+  assert.equal(await ending.inputValue(),'?');
+  await oneTask.check(); await completion('Close Pi and its pane').check(); await completion('If the title ends with the ending').check(); await ending.fill(' !! ');
   for (const width of [280,420]) {
     await resize(width);
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
@@ -192,10 +195,11 @@ try {
   await kitty.getByRole('button',{name:'Save Kitty settings',exact:true}).click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
-  assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane'},'Only the Kitty keys change');
+  assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',autostart:'title-ends-with',autostartSuffix:'!!'},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
   assert.equal(await completion('Close Pi and its pane').isChecked(),true,'The saved completion loads');
+  assert.deepEqual([await completion('If the title ends with the ending').isChecked(),await ending.inputValue()],[true,'!!'],'The saved autostart loads');
   // Both tabs write pi-note.json: a save in one leaves the other's unsaved draft saveable.
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
