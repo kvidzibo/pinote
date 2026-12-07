@@ -68,13 +68,14 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt'].filter(key => Object.hasOwn(p, key)), ...(Object.hasOwn(p, 'command') ? ['command', 'handoff'] : [])];
   if (op === 'action_command' && Object.hasOwn(p, 'prompt')) allowed = [...allowed, 'prompt'];
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
+  if (op === 'delete_tag' && Object.hasOwn(p, 'archive')) allowed = [...allowed, 'archive'];
   if (!exact(p, allowed)) invalid();
   for (const [key, v] of Object.entries(p)) {
     if (key === 'id') { if (!safe_id(v)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
-    else if (key === 'handoff') { if (typeof v !== 'boolean') invalid(); }
+    else if (key === 'handoff' || key === 'archive') { if (typeof v !== 'boolean') invalid(); }
     else if (v === null && ['tag', 'folder', 'folderIfNew'].includes(key)) continue;
     // A null field value removes that field; labels and values are validated below.
     else if (key === 'fields') { if (!isObject(v) || Object.keys(v).length > 64 || !Object.values(v).every(value => value === null || wellFormed(value) || Array.isArray(value) && value.length <= 256 && value.every(wellFormed))) invalid(); }
@@ -172,7 +173,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         return { changed: true, id, tag: saved, revision };
       }
       else if (op === 'rename_tag') changed = store.rename_tag(p.name, p.newName);
-      else if (op === 'delete_tag') changed = store.delete_tag(p.name);
+      else if (op === 'delete_tag') changed = store.delete_tag(p.name, p.archive === true);
       else if (op === 'tag_folder') changed = store.set_tag_folder(p.name, p.folder);
       else if (op === 'kitty') {
         const note = store.get(id!);

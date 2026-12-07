@@ -1673,6 +1673,19 @@ try {
     const after = call('snapshot',{view:'active'});
     assert.equal(after.tags.some(t=>t.name==='pinote-app'),false);
     assert.equal(after.notes.find(n=>n.id===tagged.id).tag,null,'Deleting a tag keeps its tasks');
+    // The confirmation's checkbox also archives the tag's open tasks.
+    const swept = call('add',{text:'Swept with its tag',tag:'sweep'});
+    await list.getByRole('button',{name:'sweep',exact:true}).click();
+    await manage.getByRole('button',{name:'Delete saved tag…',exact:true}).click();
+    const sweep = confirm.getByRole('checkbox',{name:'Also move its tasks to the archive',exact:true});
+    assert.equal(await sweep.isChecked(),false,'Archiving the tasks is opt-in');
+    await sweep.check();
+    await page.screenshot({path:join(root,'delete-tag-archive.png')});
+    await confirm.getByRole('button',{name:'Confirm',exact:true}).click();
+    await confirm.waitFor({state:'detached'});
+    await list.getByRole('button',{name:'sweep',exact:true}).waitFor({state:'detached'});
+    assert.equal(call('snapshot',{view:'active'}).notes.some(n=>n.id===swept.id),false);
+    assert.deepEqual((({state,tag})=>[state,tag])(call('snapshot',{view:'archive'}).notes.find(n=>n.id===swept.id)),['removed',null]);
     await list.getByRole('button',{name:'docs',exact:true}).click();
     await manage.getByRole('heading',{name:'docs',exact:true}).waitFor();
     call('delete_tag',{name:'docs'});

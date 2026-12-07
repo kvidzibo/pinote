@@ -24,7 +24,7 @@ export type Operations = {
   schedule: { params: Target & { when: string }; result: Mutation };
   create_tag: { params: { name: string; folder: string | null; folderIfNew?: string | null; id?: number; revision?: string }; result: Mutation };
   rename_tag: { params: { name: string; newName: string }; result: Mutation };
-  delete_tag: { params: { name: string }; result: Mutation };
+  delete_tag: { params: { name: string; archive?: boolean }; result: Mutation };
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
   // `command` runs a custom action's command in the tab instead of Pi. Only the main process sends it.

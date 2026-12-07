@@ -104,9 +104,14 @@ export class Store {
       this.retagAll(a,b); this.run('DELETE FROM tags WHERE name=?',a); return true;
     });
   }
-  delete_tag(name:string):boolean {
+  /** `archive` also removes the tag's open tasks: active, in progress and scheduled. */
+  delete_tag(name:string,archive=false):boolean {
     const tag=validate_tag(name); if(tag===null) throw new NoteError('Tag name cannot be empty.');
-    return this.transaction(()=>{if(!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new NoteError(missingTag); this.retagAll(tag,null); this.run('DELETE FROM tags WHERE name=?',tag); return true;});
+    return this.transaction(()=>{if(!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new NoteError(missingTag);
+      // Archived first, so each task's removal is recorded under the tag it had.
+      if(archive) for(const r of this.query("SELECT id,state FROM notes WHERE tag=? AND state IN ('active','in_progress','scheduled') ORDER BY id",tag)) { checkCancelled(); this.changeState(r.id,'rm',r.state,'removed'); }
+      this.retagAll(tag,null); this.run('DELETE FROM tags WHERE name=?',tag); return true;
+    });
   }
   private retagAll(old:string,value:string|null):void {
     for(const r of this.query('SELECT * FROM notes WHERE tag=?',old)) {
