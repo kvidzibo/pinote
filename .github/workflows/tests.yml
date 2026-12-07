@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   # Decides which jobs a pull request needs: see "CI" in AGENTS.md. Everything else (the run before publishing) runs
-  # all of them.
+  # all of them but the pull-request-only ones.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -133,6 +133,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          # The default paths miss the version catalog, which is not at the repository's root.
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
+            android/gradle/libs.versions.toml
       - run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease
 
   # The app's startup profiles are generated on a computer, not here: this fails when what they were generated from has
@@ -169,6 +175,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          # The default paths miss the version catalog, which is not at the repository's root.
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
+            android/gradle/libs.versions.toml
       - name: Build the release APKs of the base and the pull request
         run: |
           set -euo pipefail
@@ -379,10 +391,11 @@ jobs:
   # Basic macOS checks on a disposable runner session: backend unit tests, the
   # Electron workflow and Start in Kitty. Platform-neutral Pi unit tests run only on Linux. Hosted runners
   # lack the OpenGL Kitty needs, so a stand-in implements the Kitty remote-control
-  # subset Pinote uses.
+  # subset Pinote uses. Pull requests only: a hosted macOS runner may take longer to arrive than the job may wait, and
+  # that would hold back or fail the release.
   macos:
     needs: changes
-    if: needs.changes.outputs.electron == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
