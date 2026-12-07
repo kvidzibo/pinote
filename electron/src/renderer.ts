@@ -3170,7 +3170,11 @@ function showPhoneReport(next: PhoneReport): void {
   const row = (entry: { id: number; text: string }, note?: string, ...actions: HTMLElement[]) => {
     const line = el('div', undefined, 'phone-row'), open = el('button', undefined, 'phone-task'); open.type = 'button';
     open.append(el('span', `#${entry.id}`, 'phone-note'), el('span', compactTitle(entry.text)));
-    open.addEventListener('click', () => { const task = active?.notes.find(t => t.id === entry.id); if (task) void track(edit(task)); else report(`Task #${entry.id} is not in the open list.`); });
+    open.addEventListener('click', () => {
+      const task = active?.notes.find(t => t.id === entry.id);
+      // An editor opened before the report stays beneath it.
+      if (layers.some(l => l.kind === 'edit' && l.taskId === entry.id)) report(`Task #${entry.id} is open for editing behind this report.`);
+      else if (task) void track(edit(task)); else report(`Task #${entry.id} is not in the open list.`); });
     line.append(open); if (note) line.append(el('span', note, 'phone-note')); line.append(...actions);
     return line;
   };

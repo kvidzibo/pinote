@@ -53,7 +53,8 @@ side, for a client that speaks the [protocol](#protocol).
 
 ### The report
 
-The report lists, with each task's number and title:
+The report lists, with each task's number and title (a task that could not be
+taken has no number on the computer):
 
 - **Needs attention:** tags that came from the phone, with a button to choose
   their folder; texts edited on both sides; and tasks the computer could not
