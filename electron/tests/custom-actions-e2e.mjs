@@ -121,6 +121,9 @@ try {
   await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
   await editing.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
+  // The list under the editor already names the action: only the editor closing shows the save is done. An Escape
+  // before that asks about discarding the changes instead of closing the list.
+  await editing.waitFor({state:'detached'});
   await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
   assert.equal((await confirmations()).length,2);
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
@@ -143,6 +146,8 @@ try {
   await until(async()=>!(await saved()).customActions,'The action is deleted');
   assert.equal(JSON.stringify(await saved()).includes('custom:'),false);
   assert.equal((await confirmations()).length,2,'Deleting needs no confirmation of a command');
+  // As above: the list is drawn again once the editor has closed.
+  await editing.waitFor({state:'detached'});
   await picker.getByRole('button',{name:'New custom action…',exact:true}).waitFor();
   assert.equal(await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).count(),0);
   // Leaving the editor with changes asks first.
