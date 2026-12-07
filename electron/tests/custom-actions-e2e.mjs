@@ -70,7 +70,7 @@ try {
   await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Fail loudly');
   await editor.getByRole('button',{name:'Choose icon…',exact:true}).click();
   const icons = page.getByRole('dialog',{name:'Icon',exact:true});
-  assert.equal(await icons.locator('.icon-grid button').count(),52);
+  assert.equal(await icons.locator('.icon-grid button').count(),69);
   await shot('icon-picker');
   await icons.getByRole('searchbox',{name:'Search icons',exact:true}).fill('flask');
   assert.equal(await icons.locator('.icon-grid button:visible').count(),1);

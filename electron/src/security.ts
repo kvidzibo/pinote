@@ -68,8 +68,8 @@ export function validPreviewData(value: unknown): value is PreviewData {
   return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields'].includes(k)) &&
     validTask(value.task) && typeof value.markdown === 'boolean' && typeof value.unread === 'boolean' &&
     (value.fields === undefined || Array.isArray(value.fields) && value.fields.length <= 128 && [...value.fields].every(field => record(field) &&
-      Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'options'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
-      (field.options === undefined || fieldOptions(field.options)))) &&
+      Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'options', 'icon'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
+      (field.options === undefined || fieldOptions(field.options)) && (field.icon === undefined || str(field.icon, 64)))) &&
     Buffer.byteLength(JSON.stringify(value)) <= MAX_STATE_PAYLOAD_BYTES;
 }
 export function validPreviewRequest(value: unknown): value is PreviewRequest {

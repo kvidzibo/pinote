@@ -1,4 +1,4 @@
-import type { FieldDisplay, Task } from './protocol';
+import { fieldIconUrl, type FieldDisplay, type Task } from './protocol';
 import { fieldItems, fieldText, isListType, optionLabel } from '../../pi/field-values.ts';
 import { parsePR } from '../../pi/pr-url.js';
 import MarkdownIt from 'markdown-it';
@@ -10,6 +10,12 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, classN
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
+  return node;
+}
+/** A field's name with its icon before it, where it has one. */
+export function withFieldIcon<T extends HTMLElement>(node: T, field: { icon?: string } | undefined): T {
+  const src = field && fieldIconUrl(field);
+  if (src) { const image = el('img', undefined, 'field-icon'); image.src = src; image.alt = ''; image.setAttribute('aria-hidden', 'true'); node.prepend(image); }
   return node;
 }
 
@@ -83,9 +89,9 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
     const agent = el('section', undefined, 'agent'); agent.append(el('h3', 'Agent'));
     if (!Object.keys(task.agent_notes).length) agent.append(el('p', 'Agent fields were removed.'));
     for (const [key, value] of Object.entries(task.agent_notes)) {
-      agent.append(el('h4', key));
       // The definition's type decides, whatever shape is stored: a value changes shape only when next edited.
       const display = options.fields?.find(field => field.name === key), list = display ? isListType(display.type) : Array.isArray(value);
+      agent.append(withFieldIcon(el('h4', key), display));
       if (list) { agent.append(fieldChips(fieldItems(value), display, options)); continue; }
       // A choice shows its option's label; a value whose option was removed shows as saved.
       if (display?.type === 'choice') { agent.append(el('p', optionLabel(display.options, fieldText(value)))); continue; }

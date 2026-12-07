@@ -1,6 +1,6 @@
 {
   "name": "pi-note",
-  "version": "0.66.0",
+  "version": "0.67.0",
   "description": "Persistent pinote tasks, Markdown handoffs, and task status for Pi",
   "license": "MIT",
   "type": "module",
