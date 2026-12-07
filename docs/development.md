@@ -224,7 +224,8 @@ The app should be ready to type in at once. `scripts/launch-times.sh` measures
 cold starts, from the launcher's intent to the first frame, of one or more APKs:
 each is installed in turn over the other, which keeps the tasks, compiled with
 its startup profile as a phone does after installation, and launched five times
-per round, in four rounds. Each round then measures the memory the app holds
+per round, in four rounds. On an emulator under `adb root`, which alone can
+change the app's setting, each round then measures the memory the app holds
 with **Keep running in background** on, 10 seconds after it was left for the
 home screen; a version without that setting is measured as Android keeps it
 cached. `scripts/launch-report.sh` turns the times and memory into a table.

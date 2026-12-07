@@ -10,10 +10,10 @@
 # OUT/LABEL.txt, one per line, replacing earlier ones, and the APK's size in bytes to OUT/LABEL.size;
 # scripts/launch-report.sh summarizes them.
 #
-# After its launches each round measures the memory once, into OUT/LABEL.memory in bytes: the proportional set size of
-# the app with More → Keep running in background on, launched, then left for the home screen for 10 seconds. A version
-# without that setting is measured as Android keeps it cached. The launches are measured with the setting off; the
-# setting is as it was before when the script ends.
+# On an emulator under `adb root`, which alone can change the app's setting, each round also measures the memory once,
+# into OUT/LABEL.memory in bytes: the proportional set size of the app with More → Keep running in background on,
+# launched, then left for the home screen for 10 seconds. A version without that setting is measured as Android keeps
+# it cached. The launches are then measured with the setting off; elsewhere, with the setting as it is.
 #
 # Nothing is uninstalled, so the tasks on a phone stay. A phone installs neither an APK signed with another key than
 # the installed app nor, unless the app is a debug build, a lower version than the installed one: APKs compared on a
@@ -35,10 +35,8 @@ done
 [ $# -ge 2 ] && [ -n "${ANDROID_SERIAL:-}" ] || { sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 out=$1; shift
 mkdir -p "$out"
-if [ -n "$tasks" ]; then
-  [[ $ANDROID_SERIAL =~ ^emulator-[0-9]+$ ]] || { echo "--tasks replaces the app's tasks: it runs only on an emulator" >&2; exit 2; }
-  [ "$(adb shell id -u | tr -d '\r')" = 0 ] || { echo "--tasks needs adb root" >&2; exit 2; }
-fi
+root=$( [[ $ANDROID_SERIAL =~ ^emulator-[0-9]+$ ]] && [ "$(adb shell id -u | tr -d '\r')" = 0 ] && echo yes || true )
+[ -z "$tasks" ] || [ -n "$root" ] || { echo "--tasks replaces the app's tasks: it runs only on an emulator under adb root" >&2; exit 2; }
 for each in "$@"; do
   [ -f "${each#*=}" ] || { echo "No APK at ${each#*=}" >&2; exit 2; }
   stat -c %s "${each#*=}" > "$out/${each%%=*}.size"
@@ -80,20 +78,28 @@ install() {
   fi
 }
 
-# The setting is whether this receiver is enabled, see KeepRunning.kt.
-running=$package/.Boot
-# Before 0.4 there is no setting: Android refuses to enable what is not there.
-keep() { if [ "$1" = on ]; then shell pm enable "$running" > /dev/null 2>&1 || true; else shell pm default-state "$running" > /dev/null 2>&1 || true; fi; }
+# The setting is whether the receiver Boot is enabled, see KeepRunning.kt: `pm enable` turns it on, `pm default-state`
+# off. Fails if the version has no setting, which is before 0.4.
+keep() {
+  local said
+  said=$(shell pm "$1" "$package/.Boot" 2>&1) && return
+  [[ $said == *"does not exist"* ]] || { echo "pm $1 failed: $said" >&2; exit 1; }
+  return 1
+}
 
 memory() {
-  local pss
-  keep on
+  local pss setting
+  setting=
+  if keep enable; then setting=yes; fi
   launch > /dev/null
   shell input keyevent KEYCODE_HOME
   sleep 10
+  if [ -n "$setting" ] && [[ $(shell dumpsys activity services "$package/.KeepRunning") != *isForeground=true* ]]; then
+    echo "The setting is on, but the app is not kept running" >&2; exit 1
+  fi
   pss=$(shell dumpsys meminfo "$package" | sed -n 's/^ *TOTAL PSS: *\([0-9]*\).*/\1/p')
-  keep off
-  [ -n "$pss" ] || { echo "The app did not stay in memory" >&2; return 1; }
+  [ -z "$setting" ] || keep default-state
+  [ -n "$pss" ] || { echo "The app did not stay in memory" >&2; exit 1; }
   echo $((pss * 1024))
 }
 
@@ -121,19 +127,18 @@ seed() {
     chmod 600 files/tasks.json; chcon \$(stat -c %C .) files/tasks.json"
 }
 
-was=$( [[ $(shell dumpsys package "$package" 2>/dev/null | sed -n '/enabledComponents:/,/Components:/p') == *.Boot* ]] && echo on || echo off )
-keep off
 for ((round = 1; round <= rounds; round++)); do
   for each in "$@"; do
     label=${each%%=*}
     install "${each#*=}"
+    # The launches are measured with the setting off, as it is at first.
+    if [ -n "$root" ]; then keep default-state || :; fi
     if [ -n "$tasks" ]; then seed; fi
     # The first launch after an installation does work later ones do not; it is not counted.
     launch > /dev/null
     for ((i = 1; i <= launches; i++)); do launch >> "$out/$label.txt"; done
-    memory >> "$out/$label.memory"
-    echo "Round $round/$rounds, $label: $(tail -n "$launches" "$out/$label.txt" | paste -sd ' ') ms, $(($(tail -n 1 "$out/$label.memory") / 1048576)) MiB" >&2
+    if [ -n "$root" ]; then memory >> "$out/$label.memory"; fi
+    echo "Round $round/$rounds, $label: $(tail -n "$launches" "$out/$label.txt" | paste -sd ' ') ms${root:+, $(($(tail -n 1 "$out/$label.memory") / 1048576)) MiB}" >&2
   done
 done
 shell am force-stop "$package"
-keep "$was"

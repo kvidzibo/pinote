@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034 # The tables are read through the name row() is given.
 # Summarizes what scripts/launch-times.sh measured as a Markdown table: for each label the median, 90th percentile and
-# fastest cold start, the median memory kept in the background and the APK size, and with two labels the change from
-# the first to the second.
+# fastest cold start, the median memory kept in the background if every label has it, and the APK size, and with two
+# labels the change from the first to the second.
 #
 #   scripts/launch-report.sh [--noise PERCENT] OUT [BASE] NEW
 #
@@ -35,10 +35,12 @@ change() {
 }
 
 declare -A median p90 fastest memory size
+nomemory=
 for label in "${labels[@]}"; do
   read -r "median[$label]" "p90[$label]" "fastest[$label]" _ < <(stats "$out/$label.txt") ||
     { echo "No times in $out/$label.txt" >&2; exit 1; }
-  read -r "memory[$label]" _ < <(stats "$out/$label.memory") || { echo "No memory in $out/$label.memory" >&2; exit 1; }
+  # Measured on an emulator under adb root only.
+  read -r "memory[$label]" _ < <(stats "$out/$label.memory") || nomemory=yes
   size[$label]=$(cat "$out/$label.size")
 done
 
@@ -61,7 +63,7 @@ printf '|---|'; printf -- '---:|%.0s' "${labels[@]}"; [ ${#labels[@]} = 2 ] && p
 row 'Cold start, median' ms "$noise" median
 row 'Cold start, 90th percentile' ms "$noise" p90
 row 'Cold start, fastest' ms "$noise" fastest
-row 'Memory in the background, median' B "$noise" memory
+[ -n "$nomemory" ] || row 'Memory in the background, median' B "$noise" memory
 row 'APK size' B 1 size
 echo
 if [ ${#labels[@]} = 2 ]; then
@@ -71,7 +73,7 @@ fi
 echo "<details><summary>Each launch, in ms, and each memory measurement, in MiB</summary>"
 echo
 for label in "${labels[@]}"; do
-  echo "- $label: $(paste -sd ' ' "$out/$label.txt"); $(awk '{ printf "%s%.1f", (NR > 1 ? " " : ""), $1 / 1048576 }' "$out/$label.memory")"
+  echo "- $label: $(paste -sd ' ' "$out/$label.txt")$( [ -s "$out/$label.memory" ] && echo '; ')$(awk '{ printf "%s%.1f", (NR > 1 ? " " : ""), $1 / 1048576 }' "$out/$label.memory")"
 done
 echo
 echo "</details>"
