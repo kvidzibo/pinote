@@ -406,7 +406,9 @@ export class Store {
         if(seen.has(row.note_id)) continue;
         const has:Values={text:row.text,tag:row.tag,state:row.state}, mine:Values={text:row.note_text,tag:row.note_tag,state:phoneState(row.note_state)};
         // A task the phone lacks has no text to compare, and stays unknown to it while it is removed here.
-        const changed=(['text','tag','state'] as const).filter(what=>mine[what]!==has[what]&&(what==='state'||has.state!=='deleted'&&mine.state!=='deleted')), pending=changed.length?JSON.stringify(mine):null;
+        const changed=(['text','tag','state'] as const).filter(what=>mine[what]!==has[what]&&(what==='state'||has.state!=='deleted'&&mine.state!=='deleted'));
+        // A correction of what the phone sent, such as a trimmed text, differs from nothing here and still waits to be sent.
+        const now=JSON.stringify(mine), pending=changed.length||row.pending===now?now:null;
         if(pending===row.pending) continue;
         for(const what of changed) report.changes.push({id:row.note_id,text:title(mine.text),what,by:'computer',state:mine.state});
         save(row.note_id,has,changed.length?mine:null);

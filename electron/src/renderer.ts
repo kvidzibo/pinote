@@ -3091,7 +3091,7 @@ async function refresh(): Promise<void> {
     active = next;
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
-    if (missing.length) { const done = await call('completions', { ids: missing }); for (const id of done ?? []) animateDone(id); }
+    if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation.
     for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }

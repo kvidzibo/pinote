@@ -61,8 +61,9 @@ test('phone link answers a bounded number of requests at once', async () => {
   };
   try {
     // Abandoned requests still count: their work stays queued behind the desktop's.
-    const held = Array.from({ length: MAX_PHONE_PENDING }, () => call());
-    await until(() => waiting.length >= MAX_PHONE_PENDING);
+    // One after another: requests are taken in the order of their timestamps.
+    const held: ReturnType<typeof call>[] = [];
+    for (let i = 0; i < MAX_PHONE_PENDING; i++) { held.push(call()); await until(() => waiting.length > i); }
     assert.equal((await call()).ok, false);
     for (const release of waiting.splice(0)) release();
     assert.ok((await Promise.all(held)).every(reply => reply.ok));

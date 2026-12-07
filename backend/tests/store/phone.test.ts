@@ -107,9 +107,13 @@ test('the phone is told nothing of a task it never received, and a deletion conf
 
 test('a reply too large for one answer is sent in parts',t=>{
   const {store:s,sync}=fixture(t), text='x'.repeat(32768);
-  for(let i=0;i<1100;i++) s.add(text);
+  const notes=Array.from({length:1100},()=>s.add(text));
   // What waits is neither reported as sent nor lost: a task of the phone saved in another spelling is still corrected.
   const first=sync([task(1,null,' New ','open')]), rest=sync(), all=[...first.reply.tasks,...rest.reply.tasks];
   assert.deepEqual([first.reply.more,Buffer.byteLength(JSON.stringify(first.reply.tasks,(_,v)=>typeof v==='bigint'?Number(v):v))<=32*1024*1024,first.report.sent.length<1100,rest.reply.more,first.report.sent.length+rest.report.sent.length,rest.report.changes,all.length,all.filter(t=>t.text==='New').length,sync().reply.tasks],
     [true,true,true,undefined,1100,[],1101,1,[]]);
+  // So is one that waits behind changes made here.
+  for(const id of notes.slice(0,1030)) s.edit(id,'y'.repeat(32768),{expected_updated_at:s.get(id).updated_at});
+  const mapped=sync([task(2,null,' Later ','open')]), later=sync();
+  assert.deepEqual([mapped.reply.more,mapped.reply.tasks.some((t:any)=>t.text==='Later'),later.reply.tasks.filter((t:any)=>t.text==='Later').length],[true,false,1]);
 });
