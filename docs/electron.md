@@ -313,7 +313,7 @@ you set.
   command runs, as **Start in Kitty…** does.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
   environment variable, for commands that start Pi: Pi then selects the task
-  and drafts the Kitty start prompt.
+  and drafts the Kitty start prompt, or answers a task ending with `?`.
 
 Placeholders expand inside an argument, which always stays one argument,
 whatever the value holds:

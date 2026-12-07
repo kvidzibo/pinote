@@ -183,18 +183,19 @@ export default function pinote(pi: ExtensionAPI): void {
         const select = `select:${launch.task_id}`, control = view.controls.find((item) => item.id === select);
         if (!control) throw new Error('Launch task changed');
         await session.action(view, control); // The directory chooser's Start click granted consent.
-        // A GUI-started task ending in a question is answered at once, in place of the draft.
-        if (!unselected && ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
-          const task = await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
-          autostart = typeof task?.text === 'string' && /\?\s*$/.test(task.text);
+        if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
+          if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
+          else {
+            await kitty.claim(launch.task_id, session.signal);
+            // A GUI-started task ending in a question is answered at once, in place of the draft.
+            // Read last: a failed read drops the view, and only the draft and the card depend on it.
+            const task = await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
+            autostart = typeof task?.text === 'string' && /\?\s*$/.test(task.text);
+          }
         }
         if (!autostart && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
           if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
           else ctx.ui.setEditorText(prompt);
-        }
-        if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
-          if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
-          else await kitty.claim(launch.task_id, session.signal);
         }
       } catch (error) {
         if (!unselected) throw error;
@@ -225,8 +226,8 @@ export default function pinote(pi: ExtensionAPI): void {
     if (id !== undefined && session) await showStartupTask(pi, ctx, session, id);
     // After the context message and the card, which a timer appends. The task itself is the prompt.
     const owner = session;
-    if (run && id !== undefined) setImmediate(() => session === owner && session?.view?.state.selectedId === id && ctx.isIdle() && pi.sendMessage({ customType: 'pinote-autostart', display: false,
-      content: 'Started from Pinote: the selected task ends with a question. Answer it.' }, { triggerTurn: true }));
+    if (run && id !== undefined) setImmediate(() => session === owner && session?.view?.state.selectedId === id && pi.sendMessage({ customType: 'pinote-autostart', display: false,
+      content: 'Started from Pinote: the selected task ends with a question. Answer it.' }, { triggerTurn: true, deliverAs: 'followUp' })); // Queued behind a watcher's run.
   });
   pi.on('session_shutdown', async (event) => {
     const saved = session?.snapshot();
