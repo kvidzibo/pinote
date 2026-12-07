@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "pinote"
-include(":app")
+include(":app", ":baselineprofile")
