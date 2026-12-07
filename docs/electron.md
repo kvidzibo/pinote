@@ -215,7 +215,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   task editor, previews, these settings and the choice picker; with none
   only the name shows, and the picker keeps its list icon.
   **Pi footer layout** sets the title and field widths, the maximum number of
-  fields and the bar order. Task values are kept when a
+  fields, the bar order and **Icons instead of labels**, which shows a field's
+  icon in place of its label in Pi's footer
+  ([needs the Pinote Icons font](../pi/README.md#field-icons)). Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its disabled
   default. Saving is refused if the file changed meanwhile, also between two

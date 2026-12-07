@@ -1,6 +1,6 @@
 {
   "name": "pi-note",
-  "version": "0.67.0",
+  "version": "0.68.0",
   "description": "Persistent pinote tasks, Markdown handoffs, and task status for Pi",
   "license": "MIT",
   "type": "module",
@@ -45,6 +45,9 @@
     "task-title.ts",
     "proposal.ts",
     "icons",
+    "fonts/icons.json",
+    "fonts/PinoteIcons.ttf",
+    "fonts/LICENSE-Lucide.txt",
     "README.md",
     "LICENSE"
   ],

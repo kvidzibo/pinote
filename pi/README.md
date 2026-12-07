@@ -63,6 +63,29 @@ Regular mode shows status only. In fullscreen the footer is clickable:
 
 Compact titles hide leading Markdown heading markers; saved text is unchanged.
 
+#### Field icons
+
+**Field icons** in **Footer layout** (**Icons instead of labels** in the
+desktop's Pi footer settings) shows a field's [icon](#field-types) in place of its label; a
+field without an icon keeps its label. The icons are glyphs of the bundled
+**Pinote Icons** font at U+100100 onwards, so the terminal needs that font:
+without it they show as empty boxes. Install `fonts/PinoteIcons.ttf` from the
+installed package, or `pi/fonts/` in a checkout:
+
+```sh
+mkdir -p ~/.local/share/fonts
+ln -sfn /path/to/pi-note/fonts/PinoteIcons.ttf ~/.local/share/fonts/
+fc-cache -f ~/.local/share/fonts
+```
+
+Kitty finds the font by itself; this line in `kitty.conf` pins it:
+
+```conf
+symbol_map U+100100-U+1001FF Pinote Icons
+```
+
+Kitty draws each icon over the space after it, two cells wide.
+
 ### Settings
 
 **Prompts**, **Fields**, **Task offers**, **One task per Kitty tab** and
@@ -75,7 +98,8 @@ compatibility only; `/new` does not insert it.
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and
 **Max fields** caps the bar. Until an order is saved, enabled fields appear in
-definition order. This does not change agent instructions.
+definition order. **Field icons** shows [icons](#field-icons) instead of labels.
+This does not change agent instructions.
 
 ### Kitty
 
@@ -246,8 +270,11 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   desktop passes to `pi --model` when it
   [starts a task in Kitty](../docs/electron.md#model).
 - `"icon"` names one of the desktop's shipped icons (such as `"sparkles"`, the
-  **Model** preset's), shown before the field name there; Pi ignores it
-  (pi-note 0.67.0+; an earlier version drops it when it saves the settings).
+  **Model** preset's), shown before the field name there (pi-note 0.67.0+; an
+  earlier version drops it when it saves the settings). With
+  [Field icons](#field-icons) on, Pi's footer shows it instead of the label
+  (pi-note 0.68.0+ and desktop 0.57.0+; an earlier one turns the setting off
+  when it saves the settings).
 
 - Agents cannot remove fields or entries; edit them in the desktop app or CLI.
 - Text saved before a field became a list is split into lines on the next write.
@@ -369,6 +396,15 @@ npm --prefix pi ci --ignore-scripts && npm --prefix pi test
 
 Tests use the checkout's `backend/bin/note` and temporary storage. UI validation
 must use Xvfb, a private D-Bus session and temporary app data.
+
+`fonts/PinoteIcons.ttf` is built from the desktop's shipped icons. After adding
+one to `electron/icons/` and `CUSTOM_ACTION_ICONS`, rebuild it from the
+repository root and commit the font with `fonts/icons.json`, which keeps each
+icon's code point:
+
+```sh
+uv run --with picosvg --with fonttools pi/fonts/build.py
+```
 
 To release, run `npm version patch|minor|major --no-git-tag-version` inside `pi/`
 and commit the manifest and lockfile together. CI tests `main`, then publishes

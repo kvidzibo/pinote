@@ -286,7 +286,8 @@ export type FieldDefinition = { name: string; label: string; type: FieldType; en
   internal?: boolean;
   /** A shipped icon shown beside the field name. */
   icon?: string };
-export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
+/** `fieldIcons` shows a field's icon instead of its label in Pi's footer. */
+export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; fieldIcons?: boolean; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
 /** Fields settings shared with Pi in pi-note.json. */
 export type FieldSettings = { raw: string | null; footer: FooterSettings };
 /** What Pi's parser accepts for a saved footer. */

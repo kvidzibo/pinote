@@ -22,7 +22,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
       title = 'Pinote / Settings'; body = 'Shared settings · affects every Pi session. Task values are unchanged.';
       controls = [group('prompts', 'Prompts', 'Edit shared task prompts.'),
         group('fields', 'Fields', 'Enable fields and edit display settings and automatic agent instructions.'),
-        ...take('taskOfferPolicy', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, and which fields appear in the bottom bar.')];
+        ...take('taskOfferPolicy', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, field icons, and which fields appear in the bottom bar.')];
       break;
     case 'prompts':
       title = 'Pinote / Settings / Prompts'; body = 'Shared prompts · each change requires review and confirmation.';
@@ -33,7 +33,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
     case 'footer':
       title = 'Pinote / Settings / Footer layout';
       body = 'Widths are terminal columns. Numbered fields appear in the bottom bar in that order. Select a field to show or hide it. Empty values stay hidden, and Max fields still caps the bar.';
-      controls = [...take('titleWidth', 'fieldWidth', 'maxFields'), ...view.controls.filter((c) => c.id.startsWith('bar:'))];
+      controls = [...take('titleWidth', 'fieldWidth', 'maxFields', 'fieldIcons'), ...view.controls.filter((c) => c.id.startsWith('bar:'))];
       break;
     case 'fields':
       title = 'Pinote / Settings / Fields'; body = 'Enable fields for automatic agent updates. Bottom-bar display is set in Footer layout. Electron retains all saved values. Worktrees and PRs presets start disabled.';

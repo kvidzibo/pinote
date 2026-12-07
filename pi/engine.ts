@@ -23,6 +23,9 @@ const exec = promisify(execFile);
 const noteCommand = () => process.env.PINOTE_NOTE_COMMAND || 'note';
 export const database = () => { const dataHome = process.env.XDG_DATA_HOME; return join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db'); };
 const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'open-app', 'external-link'].map((name) => [name, readFileSync(new URL(`./icons/${name}.txt`, import.meta.url), 'utf8').trim()]));
+/** The Pinote Icons font draws the desktop's field icons from U+100100, in the order listed. */
+const glyphIcons: string[] = JSON.parse(readFileSync(new URL('./fonts/icons.json', import.meta.url), 'utf8'));
+const fieldGlyph = (icon?: string) => { const index = icon ? glyphIcons.indexOf(icon) : -1; return index < 0 ? undefined : String.fromCodePoint(0x100100 + index); };
 const TaskId = z.number().int().positive().safe();
 const NewProposal = z.object({ text: z.string().min(1).refine((value) => [...value].length <= 4000, 'Task text exceeds 4000 characters'), tag: z.string().trim().min(1).max(64).optional() }).strict();
 const TaskRead = z.object({ task_id: TaskId }).strict();
@@ -230,6 +233,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     controls.push({ id: 'taskOfferPolicy', label: 'Task offers', kind: 'select', value: config.policy, options: ['always', 'github-remote', 'never'].map((value) => ({ label: value, value })), confirm: 'Save this global task-offer policy?' });
     controls.push({ id: 'kittyOneTaskPerTab', label: 'One task per Kitty tab', kind: 'toggle', value: config.oneTaskPerTab, description: 'When another pane in the Kitty tab has a different task, selecting a task moves this pane to a new tab beside it. Off renames the shared tab.', confirm: 'Save this global Kitty tab setting?' });
     for (const [key, label, description] of [['titleWidth', 'Task title width', '3–1000 terminal cells.'], ['fieldWidth', 'Default field width', '3–1000 terminal cells; inherited by fields without a width override.'], ['maxFields', 'Maximum visible fields', '0–64 fields; 0 hides all task fields.']] as const) controls.push({ id: key, label, description, kind: 'number', value: config.config[key], confirm: 'Save this global footer setting?' });
+    controls.push({ id: 'fieldIcons', label: 'Field icons', kind: 'toggle', value: config.config.fieldIcons === true, description: 'Show the desktop icon of a field that has one instead of its label. Needs the Pinote Icons font; see pi-note\'s README.', confirm: 'Save this global footer setting?' });
     const catalog = fields(config.config, task?.agent_notes);
     const selected = footerBarNames(config.config, catalog);
     const rank = new Map(selected.map((name, index) => [name, index]));
@@ -309,6 +313,10 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   } else footer.push({ text: 'Pinote · no task', width: config.config.titleWidth });
   const slots = 128;
   let fieldCount = 0;
+  const fieldLabel = (field: { label: string; icon?: string }) => {
+    const glyph = config.config.fieldIcons ? fieldGlyph(field.icon) : undefined;
+    return glyph ? `${glyph} ` : field.label ? `${field.label}: ` : '';
+  };
   if (task) {
     // The footer shows a list in its text form, one item per line.
     const notes = fieldTexts(task.agent_notes);
@@ -326,7 +334,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
           const colors = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
           const color = status?.stale ? 'muted' : colors[result?.state as keyof typeof colors] ?? result?.display?.color ?? 'muted';
           const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
-          const prefix = index === 0 ? ` · ${field.label ? `${field.label}: ` : ''}` : ' ';
+          const prefix = index === 0 ? ` · ${fieldLabel(field)}` : ' ';
           const rendered = prefix + field.format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]);
           const plain = stripVTControlCharacters(rendered).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
           const text = truncateToWidth(plain.slice(0, 20_000), room);
@@ -351,7 +359,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
       const number = parsePR(raw)?.number ?? (/^\d+$/.test(text) ? text : undefined);
       if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) continue;
       const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
-      const rendered = ` · ${field.label ? `${field.label}: ` : ''}${field.format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
+      const rendered = ` · ${fieldLabel(field)}${field.format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
       const target = field.link && url && url.length <= 2048 ? url : undefined;
       const width = room;
       const status = data.fieldStatuses.find((item) => item.field === (legacyExtra ? 'PR' : field.name))
@@ -561,6 +569,7 @@ return {
     else if (action === 'newSessionPrompt') newSession = z.string().parse(value);
     else if (action === 'taskOfferPolicy') policy = z.enum(['always', 'github-remote', 'never']).parse(value);
     else if (action === 'kittyOneTaskPerTab') oneTaskPerTab = z.boolean().parse(value);
+    else if (action === 'fieldIcons') cfg.fieldIcons = z.boolean().parse(value);
     else if (['titleWidth', 'fieldWidth', 'maxFields'].includes(action)) cfg[action as 'titleWidth'] = z.number().int().parse(value);
     else if (action.startsWith('bar:')) {
       const name = action.slice(4);
