@@ -11,6 +11,7 @@ import java.net.Socket
 import java.net.URI
 import java.security.GeneralSecurityException
 import java.security.ProviderException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -37,7 +38,8 @@ const val SYNC_REPLY_MS = 120_000
 
 /** Sends one sealed request to the first address that accepts a connection, and to no other. */
 class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: Int = 64 * 1024 * 1024) {
-    fun send(hosts: List<String>, port: Int, key: SecretKey, text: String, replyMs: Int): Outcome {
+    /** [abandon] gets what ends the exchange early, once it is under way. */
+    fun send(hosts: List<String>, port: Int, key: SecretKey, text: String, replyMs: Int, abandon: (stop: () -> Unit) -> Unit = {}): Outcome {
         val frame = try {
             sealRequest(key, text)
         } catch (_: GeneralSecurityException) {
@@ -87,11 +89,15 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
                 }
             }
             Thread(exchange).apply { isDaemon = true }.start()
+            // Not from this thread: where a read is under way, disconnecting can wait for it.
+            val stop = { exchange.cancel(false); thread(isDaemon = true) { connection.disconnect() } }
+            abandon { stop() }
             return try {
                 exchange.get(replyMs.toLong(), TimeUnit.MILLISECONDS)
             } catch (_: TimeoutException) {
-                // Not from this thread: where a read is under way, disconnecting can wait for it.
-                thread(isDaemon = true) { connection.disconnect() }
+                stop()
+                Outcome.NoUsableAnswer
+            } catch (_: CancellationException) {
                 Outcome.NoUsableAnswer
             }
         }

@@ -155,12 +155,13 @@ class ScreensTest : AppTest() {
         try {
             pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
             // Waiting for an answer can be cancelled.
-            computer.transport = { _, _ -> Thread.sleep(3000) }
+            computer.transport = { _, _ -> Thread.sleep(30_000) }
             tap("More")
             await("Pair again")
             shot("menu")
             tap("Sync with computer")
             await("Syncing with desk…")
+            screen.waitUntil("the request arrived", 10_000) { computer.requests.isNotEmpty() }
             shot("syncing")
             tap("Cancel")
             gone("Syncing with desk…")
@@ -228,6 +229,8 @@ class ScreensTest : AppTest() {
         other.beginTransaction()
         type(" still")
         await("Not saved")
+        // A pairing that cannot be saved leaves the one before.
+        pair("pinote://pair?v=2&h=127.0.0.2&p=2048&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=other", "This phone could not save the pairing. Scan the code again.")
         tap("Tasks")
         tap("More")
         tap("Sync with computer")

@@ -3,6 +3,8 @@ package io.github.kvidzibo.pinote.store
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import io.github.kvidzibo.pinote.link.IPV4
+import io.github.kvidzibo.pinote.link.MAX_ID
+import io.github.kvidzibo.pinote.link.MAX_LINK
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_TASKS
 import io.github.kvidzibo.pinote.link.Reply
@@ -83,10 +85,10 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         val link = setting("link")
         val synced = setting("synced") ?: "0"
         // Counted before they are read, which more than a request can carry might not survive.
-        val fits = db.rawQuery("SELECT count(*) <= $MAX_REQUEST_TASKS AND coalesce(sum(length(CAST(text AS BLOB))), 0) <= $MAX_REQUEST_BYTES FROM tasks WHERE rev > ?", arrayOf(synced))
+        fun fits() = db.rawQuery("SELECT count(*) <= $MAX_REQUEST_TASKS AND coalesce(sum(length(CAST(text AS BLOB))), 0) <= $MAX_REQUEST_BYTES FROM tasks WHERE rev > ?", arrayOf(synced))
             .use { it.moveToFirst() && it.getInt(0) == 1 }
         // A computer that has not named a link starts over before it takes any task.
-        val tasks = if (link == null) emptyList() else if (!fits) null else db.rawQuery(
+        val tasks = if (link == null) emptyList() else if (!fits()) null else db.rawQuery(
             "SELECT id, pc, CASE WHEN length(CAST(text AS BLOB)) <= $WINDOW_TEXT THEN text END, tag, state, deleted FROM tasks " +
                 "WHERE rev > ? ORDER BY id",
             arrayOf(synced),
@@ -217,7 +219,8 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
             )
         }
         // As a sync writes them: an answer's number, and a change that was written.
-        setting("last")?.let { it.toLongOrNull()?.takeIf { last -> last >= 0 } ?: bad() }
+        setting("last")?.let { it.toLongOrNull()?.takeIf { last -> last in 0..MAX_ID } ?: bad() }
+        setting("link")?.let { if (it.length !in 1..MAX_LINK) bad() }
         setting("synced")?.let { it.toLongOrNull()?.takeIf { synced -> synced in 0..long("SELECT COALESCE(MAX(rev), 0) FROM tasks") } ?: bad() }
         return Saved(tasks, setting("lastTag"), tags, pairing)
     }

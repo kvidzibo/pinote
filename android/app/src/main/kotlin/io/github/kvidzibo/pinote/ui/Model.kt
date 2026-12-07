@@ -269,7 +269,9 @@ class Model(dir: File, private val pauseMs: Long = 650) {
 
     /** Stops waiting for the computer. Once its answer is being taken, that ends first. */
     fun cancelSync() {
-        if (attempt?.state?.compareAndSet(WAITING, CANCELLED) != true) return
+        val cancelled = attempt ?: return
+        if (!cancelled.state.compareAndSet(WAITING, CANCELLED)) return
+        cancelled.stop?.invoke()
         attempt = null
         syncing = false
     }
@@ -302,7 +304,10 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                     ?: return said("This phone has more changes than one sync can carry, $MAX_REQUEST_TASKS tasks or 4 MB.")
                 // A sync cancelled while waiting for the one before sends nothing.
                 if (attempt.state.get() == CANCELLED) return null
-                val reply = when (val outcome = client.send(pairing.hosts, pairing.port, key, request, SYNC_REPLY_MS)) {
+                val reply = when (val outcome = client.send(pairing.hosts, pairing.port, key, request, SYNC_REPLY_MS) { stop ->
+                    attempt.stop = stop
+                    if (attempt.state.get() == CANCELLED) stop()
+                }) {
                     is Outcome.Answered -> outcome.reply
                     else -> return said(outcome.text(name))
                 }
@@ -408,6 +413,8 @@ private const val CANCELLED = 2
 /** One sync: waiting for the computer it can be cancelled, taking its answer it cannot. */
 private class Attempt {
     val state = AtomicInteger(WAITING)
+    /** Ends the exchange under way, so that a cancelled sync holds no connection. */
+    @Volatile var stop: (() -> Unit)? = null
 }
 
 private fun String.capitalised() = replaceFirstChar(Char::uppercase)

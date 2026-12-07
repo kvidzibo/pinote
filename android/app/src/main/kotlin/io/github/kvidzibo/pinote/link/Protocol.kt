@@ -40,7 +40,8 @@ sealed interface Reply {
     data class Synced(val seq: Long, val ids: List<Pair<Long, Long>>, val tasks: List<Incoming>, val tags: List<String>, val refused: List<Long>, val more: Boolean) : Reply
 }
 
-private const val MAX_ID = 9007199254740991L
+const val MAX_LINK = 64
+const val MAX_ID = 9007199254740991L
 private fun JsonPrimitive?.id(): Long? = this?.long()?.takeIf { it in 1..MAX_ID }
 
 /** A reply, or nothing unless it is one of the three the protocol has, whole. */
@@ -52,7 +53,8 @@ fun parseReply(text: String): Reply? {
     } ?: return null
     return when (body["ok"].boolean()) {
         false -> Reply.Failed(body["error"].string() ?: "")
-        true -> if (body["reset"].boolean() == true) body["link"].string()?.let(Reply::Reset) else synced(body)
+        // A link the computer would not take back is no link.
+        true -> if (body["reset"].boolean() == true) body["link"].string()?.takeIf { it.length in 1..MAX_LINK }?.let(Reply::Reset) else synced(body)
         null -> null
     }
 }
