@@ -35,14 +35,15 @@ A pull request update runs only the jobs its changed files affect; a push to
 | `backend/**` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
-| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-launch` |
-| `android/**` | `android`, `android-launch` |
+| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-launch`, `android-launch-comment` |
+| `android/**` | `android`, `android-launch`, `android-launch-comment` |
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop` or `electron` fails or is cancelled, and passes when they
-pass or are skipped. `android`, `android-launch` and `macos` are advisory.
+pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
+`macos` are advisory.
 
 | Job | Node | Runs |
 | --- | --- | --- |
@@ -52,7 +53,8 @@ pass or are skipped. `android`, `android-launch` and `macos` are advisory.
 | `electron` | 24 | E2E at 1280×900 and 800×600, in three concurrent parts |
 | `macos` | 24 | Backend unit tests and two smoke tests |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
-| `android-launch` | JDK 21 | Pull requests only: [launch time](#launch-time) against the base, reported in a comment |
+| `android-launch` | JDK 21 | Pull requests only: [launch time](#launch-time) against the base, in the run's summary |
+| `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
 To reproduce the `pi` shards (the long engine scenario, then everything else) in `pi/`:
 

@@ -224,8 +224,8 @@ jobs:
   # write to the pull request never runs its code. A fork's pull request gets no such token: its report stays in the
   # run's summary.
   android-launch-comment:
-    needs: android-launch
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: [changes, android-launch]
+    if: needs.changes.outputs.android == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     concurrency:
       group: android-launch-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -241,8 +241,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # A rerun of an older push's run does not replace the report on the pull request's current head.
+          if [ "$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)" != "$HEAD_SHA" ]; then
+            echo "The pull request has moved on from $HEAD_SHA: its report is in the run's summary only"
+            exit 0
+          fi
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- android-launch -->"))) | .id' | head -n 1)
           if [ -n "$id" ]; then

@@ -54,6 +54,11 @@ launch() {
 install() {
   # -d: the base may have a lower version than the change, which an emulator, unlike a phone, allows.
   adb install -r -d "$1" > /dev/null || { echo "$1 did not install: see the version and key rules in $0" >&2; exit 1; }
+  # What is installed under the app's name is this APK, and not another package's.
+  local path
+  path=$(shell pm path "$package" | sed -n '1s/^package://p')
+  [ -n "$path" ] && [ "$(shell sha256sum "$path" | cut -d' ' -f1)" = "$(sha256sum "$1" | cut -d' ' -f1)" ] ||
+    { echo "$1 is not $package" >&2; exit 1; }
   # The startup profile is installed as the app's first run would (1: installed, 2: already there), then compiled as
   # the device does when idle. An APK without a profile, such as a debug build, is compiled without one.
   local result
