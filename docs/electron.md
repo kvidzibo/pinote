@@ -162,6 +162,14 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   value right after it is added. Right-click a picker, or pick **Not set**, to
   clear it. Definitions changed outside the window are read again when it
   regains focus.
+- <a id="model"></a>**Model** is a preset choice field with a picker from the
+  start: **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
+  option's value is what `pi --model` takes, `provider/model:thinking`
+  (`claude-bridge/fable:medium`); change the options under **Settings →
+  Fields** to match your providers. [Start in Kitty](#start-in-kitty) passes
+  the task's value to Pi. The field is hidden from agents. A **Model** field
+  you defined before takes the preset's place as it is: turn on **Hide from
+  agents** and, for a choice, **Show in composer** yourself.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 32768
   characters). The menu's **New template…** and **Manage templates…** open it,
@@ -195,7 +203,8 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   the task as an unread agent update.
 - **Settings → Fields** edits the field definitions shared with Pi
   (`pi-note.json`): name, [type](../pi/README.md#field-types), whether agents
-  maintain it and their instructions, label, format, footer width, link,
+  maintain it and their instructions, **Hide from agents** (no tool, and the
+  value is left out of the task agents are given), label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
   A **Choice** field also has its options (label and value; tasks store the
   value) and **Show in composer**; another type is saved without them.
@@ -301,9 +310,9 @@ you set.
   “… copy”, ticked for the same rows; it is saved and confirmed like any
   other. **Ctrl+S** in the editor saves the action.
 - **Start in Kitty…** is a shipped action of the same kind, edited with the
-  pencil beside it: the command `pi` in a Kitty tab, with the task started
-  first and handed over. Add arguments to pass task values to Pi, such as
-  `--model` and `{field:Model|sonnet}`. It keeps its place in every row and
+  pencil beside it: the command `pi --model {field:Model}` in a Kitty tab, with
+  the task started first and handed over. Change its arguments to pass other
+  task values to Pi, or a fallback such as `{field:Model|sonnet}`. It keeps its place in every row and
   menu and cannot be deleted. Once edited it counts as one of the 32, and
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
@@ -422,7 +431,9 @@ externally only on explicit activation.
 ### Start in Kitty
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
-Pinote and runs `pi`; this describes it as shipped. It uses the tag's default
+Pinote and runs `pi --model {field:Model}`: Pi starts with the task's
+[Model](#model), or with its own default when the task has none. This describes
+it as shipped. It uses the tag's default
 folder, or opens a directory chooser. Electron marks the task in progress
 before launching; on failure, progress is retained and the error names the
 cause. A `pi` that exits with a non-zero status keeps its tab open until you

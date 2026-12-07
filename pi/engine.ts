@@ -376,7 +376,9 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   });
   if (scoped) for (const control of editable) control.revision = actionRevision(data, control);
   const pr = features.fieldEvents ? prStatus(data) : undefined;
-  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state: boundedState(state), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers ? { triggerWorker: true } : {}) })) } : {}) };
+  // An alert on a field kept from agents is shown, not handed to the agent.
+  const internal = internalFields(data.config.config);
+  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state: boundedState(state), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers && !internal.has(notice.field) ? { triggerWorker: true } : {}) })) } : {}) };
   // JSON escaping and expanded footer formats can exceed the host budget even
   // with bounded row counts. Preserve navigation/filter controls ahead of rows.
   let shortened = false;
@@ -402,6 +404,12 @@ export function agentMessage(context: { task: AgentTask | null; checks?: AgentCh
   if (content.length > 64_000) throw new Error('Pinote agent context exceeds 64000 characters');
   return content;
 }
+/** Fields kept from agents: any definition marked internal, saved or preset. PR goes with PRs, which a saved PR is
+ * shown as. Unreadable settings throw, so nothing is sent rather than a hidden value. */
+function internalFields(config = readFooterDocument().config): Set<string> {
+  const names = [...(config.fields ?? []), ...fields(config)].filter((field) => field.internal).map((field) => field.name);
+  return new Set(names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name]));
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<{ task: AgentTask | null; checks?: AgentChecks }> {
   const task = await selected(state, signal);
@@ -410,7 +418,9 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     await note(['agent', 'tags'], signal);
     return { task: null };
   }
-  let data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state, fields: task.agent_notes };
+  const internal = internalFields();
+  let data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state,
+    fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !internal.has(name))) };
   if (!fitsContext({ task: data })) {
     // Keep the longest beginning of the text that fits, and say so beside it.
     const characters = [...task.text];
@@ -425,7 +435,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     agentMessage({ task: data }); // Fields too large on their own fail closed.
   }
   const statuses = (automation?.statuses(task) ?? [])
-    .filter((status) => !status.stale && status.result.state !== 'error')
+    .filter((status) => !status.stale && status.result.state !== 'error' && !internal.has(status.field))
     .flatMap((status) => {
       if (!status.result.items) return [status];
       const items = status.result.items.filter((item) => item.state !== 'error');
@@ -615,8 +625,10 @@ return {
       // A list type appends one entry, text and choice replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
       const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
-      const definition = fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field };
+      const config = readFooterDocument().config;
+      const definition = fields(config).find((field) => field.name === args.field) ?? { name: args.field };
       const type = fieldType(definition);
+      if (internalFields(config).has(args.field)) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
       if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
       const add = isListType(args.type), entry = args.value.trim();
       // The options as saved now, not as the tool listed them at session start; read again for each attempt.

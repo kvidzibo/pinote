@@ -53,9 +53,9 @@ export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean; prompt?: string; tags?: string[] };
 export type CustomActionId = `custom:${string}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
-/** Start in Kitty as shipped. A saved action with this identifier, which no other action can have, takes its place
+/** Start in Kitty as shipped: Pi with the task's Model, where it has one. A saved action with this identifier, which no other action can have, takes its place
  * wherever `kitty` is placed. */
-export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi'], mode: 'kitty', start: true, handoff: true };
+export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi', '--model', '{field:Model}'], mode: 'kitty', start: true, handoff: true };
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;
@@ -267,7 +267,9 @@ export type WindowSettings = { startup: WindowStartup; imageView: ImageView; cur
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   /** A choice field's options, and whether it has a picker beside the new-task input. */
-  options?: FieldOption[]; composer?: boolean };
+  options?: FieldOption[]; composer?: boolean;
+  /** Kept from agents: no tool, and the value stays out of their context. */
+  internal?: boolean };
 export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
 /** Fields settings shared with Pi in pi-note.json. */
 export type FieldSettings = { raw: string | null; footer: FooterSettings };

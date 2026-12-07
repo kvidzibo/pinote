@@ -237,6 +237,14 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   `"composer": true` adds the desktop's
   [new-task picker](../docs/electron.md#composer-and-editor). `note agent
   update` does not read definitions, so it stores any text.
+- `"internal": true` (**Hide from agents** in the desktop) keeps a field from
+  agents: it gets no tool and its value is left out of the context message.
+  `note agent get` still prints it. A watcher's alert on the field is shown
+  to you, not sent to the agent, and a tool registered before the field was
+  hidden refuses to write. While `pi-note.json` cannot be read, the context
+  is reported unavailable instead. The **Model** preset is one: a choice the
+  desktop passes to `pi --model` when it
+  [starts a task in Kitty](../docs/electron.md#model).
 
 - Agents cannot remove fields or entries; edit them in the desktop app or CLI.
 - Text saved before a field became a list is split into lines on the next write.

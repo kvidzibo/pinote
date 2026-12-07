@@ -307,7 +307,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.equal(edited.prStatus, 'unknown', 'A PR without a current status is unknown on the tab');
 
     // Valid large fields/results must not break otherwise-readable task context.
-    await update(Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, 'v'.repeat(900)])), ['PR', 'PRs', 'Next']);
+    await update({ ...Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, 'v'.repeat(900)])), Model: 'provider/kept-out:high' }, ['PR', 'PRs', 'Next']);
     await setMode({ state: 'passing', summary: 's'.repeat(1000), notification: { key: 'large', message: 'n'.repeat(1000) } });
     await automation.tick();
     for (let index = 0; index < 33; index++) await automation.tick();
@@ -315,6 +315,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.ok(largeContext.length <= 64_000);
     assert.match(largeContext, /"omitted":[1-9]/);
     assert.ok(largeContext.includes('v'.repeat(900)), 'complete field values remain in task context');
+    assert.doesNotMatch(largeContext, /kept-out|Model/, 'An internal field, as the Model preset is, stays out');
     // The budget applies to the delivered message, where each markup character takes six.
     await update(Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, '<&>'.repeat(100)])), ['PR', 'PRs', 'Next']);
     for (let index = 0; index < 34; index++) await automation.tick();

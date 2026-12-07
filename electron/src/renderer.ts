@@ -361,10 +361,11 @@ tagControl.addEventListener('contextmenu', e => { e.preventDefault(); creationTa
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
-// One picker per choice field that Settings → Fields shows in the composer. A new task gets the picked values.
+// One picker per choice field that Settings → Fields shows in the composer, the Model preset included while it is
+// unsaved. A new task gets the picked values.
 let creationFields: Record<string, string> = {};
 const composerFields = el('div', undefined, 'composer-fields');
-const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.saved && field.type === 'choice' && field.composer);
+const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.type === 'choice' && field.composer);
 /** The remembered pick, while the field still offers it. */
 const creationValue = (field: FieldDefinition): string | undefined => {
   const value = Object.hasOwn(creationFields, field.name) ? creationFields[field.name] : undefined;
@@ -2688,8 +2689,11 @@ function configureFields(modal: Pane): void {
       : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
     editor.append(el('h3', item.name), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')], typeLabel,
       el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list of options. A saved value changes shape the next time it is edited.', 'tag-hint'), ...choice,
-      toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
-      instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint'),
+      toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); draw(); }),
+      el('p', 'Agents get no tool for the field and do not see its value in the task they are given.', 'tag-hint'),
+      // A hidden field has no tool: there is nothing for agents to maintain.
+      ...item.internal ? [] : [toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
+        instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint')],
       el('p', 'Display', 'tag-editor-label'), display,
       el('p', 'Format placeholders: <value>, <url>, <number>. Used for Pi\'s footer and for list entries in previews.', 'tag-hint'),
       toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
