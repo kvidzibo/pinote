@@ -111,6 +111,12 @@ class SyncTest {
         // Sent to the pairing before: only that computer could know the ID.
         assertEquals(listOf("id-1 TO_CHECK", "id-2 TO_SEND"), states())
 
+        // Paired again during the last note: its answer counts, and no list is asked of the computer before.
+        computer.requests.clear()
+        computer.transport = { socket, reply -> pair(); computer.respond(socket, "200 OK", reply) }
+        assertEquals(Run(sent = 1), sync.sendAll { false })
+        assertEquals(listOf("add id-2"), ops())
+
         // A list requested under one pairing is not kept under the next.
         computer.transport = { socket, reply -> pair(); computer.respond(socket, "200 OK", reply) }
         computer.answer = { list }

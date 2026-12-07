@@ -19,7 +19,7 @@ private val KEY = Regex("[A-Za-z0-9_-]{43}")
 /** The pairing code in a scanned text. Host names are refused: the app never resolves names. */
 fun parsePairingCode(text: String): PairingCode {
     fun bad(why: BadPairingCode.Why): Nothing = throw BadPairingCode(why)
-    if (!text.startsWith(PREFIX)) bad(BadPairingCode.Why.NOT_A_CODE)
+    if (!text.startsWith(PREFIX) || '#' in text) bad(BadPairingCode.Why.NOT_A_CODE)
     val values = HashMap<String, String>()
     for (part in text.substring(PREFIX.length).split('&')) {
         val at = part.indexOf('=')

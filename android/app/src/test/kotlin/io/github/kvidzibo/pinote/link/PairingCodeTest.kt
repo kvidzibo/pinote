@@ -30,7 +30,7 @@ class PairingCodeTest {
     }
 
     @Test fun saysWhichCheckFailed() {
-        for (text in listOf("", "https://example.com/", "pinote://pair", "pinote://other?v=1", code().replace("v=1&", ""), code(v = "x"), code() + "&v=1", code(n = "%zz"), code() + "&x"))
+        for (text in listOf("", "https://example.com/", "pinote://pair", "pinote://other?v=1", code().replace("v=1&", ""), code(v = "x"), code() + "&v=1", code(n = "%zz"), code() + "&x", "pinote://pair?v=1&n=desk#x&h=10.0.0.5&p=1024&k=$key"))
             assertEquals(text, Why.NOT_A_CODE, refused(text))
         assertEquals(Why.VERSION, refused(code(v = "2")))
         for (h in listOf("", "desk.local", "192.168.1", "192.168.1.256", "192.168.01.2", "10.0.0.5%2C", "%3A%3A1", "10.0.0.5%3A80"))

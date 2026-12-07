@@ -29,6 +29,9 @@ class ListCache(dir: File) {
         }
     } catch (_: IOException) {
         null
+    } catch (_: OutOfMemoryError) {
+        // Saved when more memory was free: the lists are unavailable until the next refresh, and notes keep working.
+        null
     }
 
     @Synchronized internal fun save(cached: Cached) = file.replaceWith(buildJsonObject {

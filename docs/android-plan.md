@@ -402,13 +402,13 @@ emulator's virtual camera is not a substitute, so this is checked on the phone.
 
 ### Crypto against the desktop
 
-The desktop tests hold no fixed frames today: they seal with random nonces and
-open their own output, and `seal` cannot be given a nonce.
+Apart from the vectors, the desktop tests seal with random nonces and open their
+own output, and `seal` cannot be given a nonce.
 
-The plan adds one file, `electron/tests/phone-vectors.json`: a key, a request
-payload as exact text, its nonce and frame, and a reply payload with its frame,
-bound to the request's nonce. It is generated once with `node:crypto` using the
-parameters of `seal`. No production code changes.
+`electron/tests/phone-vectors.json` holds a key, a request payload as exact
+text, its nonce and frame, and a reply payload with its frame, bound to the
+request's nonce. It was generated once with `node:crypto` using the parameters
+of `seal`, without a change to production code.
 
 - The desktop unit tests open both frames with the real `unseal` and compare the
   payloads, and check that the reply does not open as a request or under another

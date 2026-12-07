@@ -12,6 +12,7 @@ import javax.crypto.SecretKey
 
 /** Why a request brought no result. */
 sealed interface Problem {
+    /** No pairing, or its key is gone. */
     data object NotPaired : Problem
     /** Every address refused the connection. */
     data object Refused : Problem
@@ -49,21 +50,21 @@ class Sync(
             if (stop() || pairings.current()?.first?.number != pairing.number) return run.copy(notSent = queue.size - index)
             // Nothing if the note was edited or resolved since the run began: not this run's note any more.
             val before = notes.beginSend(id, pairing.ref) ?: continue
-            // `unanswered` if anything is thrown, so the note is never left "Sending".
-            var ended = false
             try {
-                val outcome = client.send(hosts, pairing.port, key, addRequest(now(), before.id, before.text, before.tag), ADD_REPLY_MS)
-                ended = true
-                when (outcome) {
+                when (val outcome = client.send(hosts, pairing.port, key, addRequest(now(), before.id, before.text, before.tag), ADD_REPLY_MS)) {
                     is Outcome.Answered -> {
-                        pairings.worked(pairing.number, outcome.host)
-                        hosts = listOf(outcome.host) + (hosts - outcome.host)
                         run = when (val reply = outcome.reply) {
                             is Reply.Ok -> run.copy(sent = run.sent + 1).also { notes.sent(id) }
                             is Reply.Failed ->
                                 if (reply.uncertain) run.copy(toCheck = run.toCheck + 1).also { notes.uncertain(id, reply.error) }
                                 else run.copy(refused = run.refused + 1).also { notes.refused(before, reply.error) }
                         }
+                        hosts = listOf(outcome.host) + (hosts - outcome.host)
+                        pairings.worked(pairing.number, outcome.host)
+                    }
+                    Outcome.NoKey -> {
+                        notes.notConnected(before)
+                        return run.copy(notSent = queue.size - index, stoppedBy = Problem.NotPaired)
                     }
                     // The next note would fail the same way.
                     Outcome.Refused, Outcome.Unreachable -> {
@@ -76,10 +77,11 @@ class Sync(
                     }
                 }
             } finally {
-                if (!ended) notes.unanswered(id)
+                // Whatever was thrown, the note is not left "Sending": without an outcome it stays "sent, no reply".
+                if (notes.isSending(id)) notes.unanswered(id)
             }
         }
-        return if (stop()) run else run.copy(list = refresh(pairing, key, hosts))
+        return if (stop() || pairings.current()?.first?.number != pairing.number) run else run.copy(list = refresh(pairing, key, hosts))
     }
 
     /** Fetches the open tasks and the tags into the cache. A failure changes nothing that is kept. */
@@ -102,6 +104,7 @@ class Sync(
                     }
                 }
             }
+            Outcome.NoKey -> Problem.NotPaired
             Outcome.Refused -> Problem.Refused
             Outcome.Unreachable -> Problem.Unreachable
             Outcome.NoUsableAnswer -> Problem.NoUsableAnswer

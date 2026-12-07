@@ -5,8 +5,12 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.Socket
 import java.net.URI
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.crypto.SecretKey
 
 sealed interface Outcome {
@@ -20,6 +24,8 @@ sealed interface Outcome {
     data object NoUsableAnswer : Outcome
     /** The reply does not fit in memory; like [NoUsableAnswer] otherwise. */
     data object TooLarge : Outcome
+    /** The key could not seal the request, as when it was deleted meanwhile: nothing left the phone. */
+    data object NoKey : Outcome
 }
 
 const val LIST_REPLY_MS = 30_000
@@ -28,7 +34,13 @@ const val ADD_REPLY_MS = 150_000
 /** Sends one sealed request to the first address that accepts a connection, and to no other. */
 class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: Int = 64 * 1024 * 1024) {
     fun send(hosts: List<String>, port: Int, key: SecretKey, text: String, replyMs: Int): Outcome {
-        val frame = sealRequest(key, text)
+        val frame = try {
+            sealRequest(key, text)
+        } catch (_: GeneralSecurityException) {
+            return Outcome.NoKey
+        } catch (_: ProviderException) {
+            return Outcome.NoKey
+        }
         var refused = 0
         for (host in hosts) {
             // No proxy and no redirects: the request goes only to an address and port from the pairing code.
@@ -47,7 +59,7 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
                 try {
                     connection.connect()
                 } catch (error: IOException) {
-                    if (error is ConnectException && error.message?.contains("refused", ignoreCase = true) == true) refused++
+                    if (error is ConnectException && refuses(host, port)) refused++
                     continue
                 }
                 return try {
@@ -64,6 +76,17 @@ class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: I
             }
         }
         return if (refused == hosts.size) Outcome.Refused else Outcome.Unreachable
+    }
+
+    /**
+     * Whether the address refuses connections. Asked of a bare socket after a failed connection, because Android's
+     * `HttpURLConnection` reports a refusal and an unreachable network with the same exception and message.
+     */
+    private fun refuses(host: String, port: Int): Boolean = try {
+        Socket(Proxy.NO_PROXY).use { it.connect(InetSocketAddress(host, port), connectMs) }
+        false
+    } catch (error: IOException) {
+        error is ConnectException && error.message?.contains("refused", ignoreCase = true) == true
     }
 
     /** The whole reply, or nothing if it is longer than the limit. */

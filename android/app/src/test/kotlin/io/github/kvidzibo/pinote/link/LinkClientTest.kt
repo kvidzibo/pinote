@@ -35,6 +35,11 @@ class LinkClientTest {
         assertEquals(Outcome.Refused, send(listOf("127.0.0.1", "127.0.0.2"), free))
     }
 
+    @Test fun sendsNothingWithoutAUsableKey() {
+        assertEquals(Outcome.NoKey, client.send(listOf("127.0.0.1"), computer.port, secret(ByteArray(5)), listRequest(1), 5000))
+        assertEquals(0, computer.heads.size)
+    }
+
     @Test fun takesNoOtherAnswerForAReply() {
         val elsewhere = FakeComputer()
         val transports = listOf<(java.net.Socket, ByteArray) -> Unit>(

@@ -31,7 +31,7 @@ class ProtocolTest {
         assertEquals(Reply.Failed("Busy", false), parseReply("""{"ok":false,"error":"Busy"}"""))
         assertEquals(Reply.Failed("Maybe", true), parseReply("""{"ok":false,"error":"Maybe","uncertain":true}"""))
         assertEquals(Reply.Failed("", false), parseReply("""{"ok":false,"uncertain":"true"}"""))
-        for (bad in listOf("", "[]", "true", """{"ok":"true"}""", """{"ok":1}""", """{"ok":null}""", "{}", """{"ok":true"""))
+        for (bad in listOf("", "[]", "true", """{"ok":"true"}""", """{"ok":1}""", """{"ok":null}""", """{"ok":TRUE}""", """{"ok":False}""", "{}", """{"ok":true"""))
             assertNull(bad, parseReply(bad))
         val list = parseReply("""{"ok":true,"tasks":[{"id":7,"text":"a","state":"active","tag":null},{"id":8,"text":"b","state":"in_progress","tag":"Work"}],"tags":["Work"]}""") as Reply.Ok
         assertEquals(Lists(listOf(Task(7, "a", "active", null), Task(8, "b", "in_progress", "Work")), listOf("Work")), list.lists())
