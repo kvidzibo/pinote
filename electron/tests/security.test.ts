@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandFields, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, splitArguments, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, forgetRemovedTab, validState, validWindowStartup } from '../src/security.ts';
 
@@ -333,6 +333,29 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));
   assert.equal(validParams('action_command', { id: 1, revision: 'r', directory: '/x', command: [], handoff: true }), false);
   assert.equal(mutating('action_command'), false);
+  // Only the whole command is bounded: one argument may take all of it.
+  assert.ok(validCustomActions([{ ...action, command: ['x'.repeat(2000)] }]));
+  // Tags limit an action to tasks that have one of them; a saved list is never empty.
+  assert.ok(validCustomActions([{ ...action, tags: ['pinote', 'work'] }]));
+  for (const tags of [[], 'pinote', [''], [1], ['a', 'a'], Array.from({ length: 33 }, (_, i) => `t${i}`)]) assert.equal(validCustomActions([{ ...action, tags }]), false, JSON.stringify(tags));
+  assert.ok(actionForTag({}, null)); assert.ok(actionForTag({ tags: ['pinote'] }, 'pinote'));
+  assert.equal(actionForTag({ tags: ['pinote'] }, 'work'), false); assert.equal(actionForTag({ tags: ['pinote'] }, null), false);
+  assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} '), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}']);
+});
+test('one state\'s row and menu apply to the others, which keep their own first button and actions', () => {
+  const settings = normalizeTaskActions(undefined, [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }]);
+  settings.active = { order: ['custom:a1', ...settings.active.order.filter(id => id !== 'custom:a1')], hidden: ['copy'], row: ['task-text', 'start', 'custom:a1', 'task-tag'] };
+  settings.marked.hidden = ['unmark'];
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.in_progress, { ...settings.active, row: ['task-text', 'done', 'custom:a1', 'task-tag'] });
+  assert.deepEqual(settings.marked, { order: [...settings.active.order, 'unmark'], hidden: ['copy', 'unmark'], row: ['task-text', 'unmark', 'custom:a1', 'task-tag'] });
+  assert.ok(validState({ ...initialState(), customActions: [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }], taskActions: settings }));
+  // From Marked for deletion: its own action stays there, and a first button the source shows too is not doubled.
+  settings.marked.row = ['unmark', 'start', 'task-tag', 'task-text'];
+  applyTaskActions(settings, 'marked');
+  assert.deepEqual(settings.active.row, ['start', 'task-tag', 'task-text']);
+  assert.deepEqual(settings.in_progress.row, ['done', 'start', 'task-tag', 'task-text']);
+  assert.equal(settings.active.order.includes('unmark'), false);
 });
 
 test('toolbar settings keep Settings shown and take items added since they were saved', () => {

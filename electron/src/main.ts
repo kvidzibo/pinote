@@ -348,6 +348,15 @@ async function boot() {
     if (!closing) { closing = true; activeMenu?.closePopup(window); window?.webContents.send('close-requested'); }
   });
   let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
+  // The folder of an open task's tag, when it has one that is there.
+  const tagFolder = async (id: number) => {
+    const snapshot = await backend.call('snapshot', { view: 'active' });
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
+    if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
+    const tag = tags.find(saved => saved.name === note.tag);
+    return tag?.folder && tag.available !== false ? tag.folder : undefined;
+  };
   const callBackend = async (op: unknown, params: unknown) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
@@ -474,12 +483,7 @@ async function boot() {
     'action-folder': async (_event, id: unknown) => {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
       actionFolders.delete(id);
-      const snapshot = await backend.call('snapshot', { view: 'active' });
-      if (!snapshot.ok) throw new Error(snapshot.error.message);
-      const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
-      if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
-      const tag = tags.find(saved => saved.name === note.tag);
-      let directory = tag?.folder && tag.available !== false ? tag.folder : undefined;
+      let directory = await tagFolder(id);
       if (!directory) {
         const result = await dialog.showOpenDialog(window!, { title: 'Folder to run the action in', properties: ['openDirectory'] });
         directory = result.canceled ? undefined : result.filePaths[0];
@@ -501,6 +505,16 @@ async function boot() {
       if (!expanded.ok) return expanded;
       const result = expanded.result as Operations['action_command']['result'];
       return await runBackground(result.command, result.directory, result.launch) ?? { protocol:1,ok:true,result:{ changed: false, id: run.id } };
+    },
+    // The editor's preview of an unsaved command: expanded like a run, in the folder a run would use, and not run.
+    'expand-action': async (_event, command: unknown, target: unknown) => {
+      const id = (target as { id?: unknown } | null)?.id;
+      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
+      const directory = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
+      if (!validParams('action_command', params)) throw new Error('Invalid command');
+      const expanded = await backend.call('action_command', params);
+      if (!expanded.ok) throw new Error(expanded.error.message);
+      return { command: (expanded.result as Operations['action_command']['result']).command, directory: directory ?? null };
     },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {
