@@ -9,7 +9,9 @@ only part of Pinote that accepts network connections.
 
 ## Use
 
-The phone app is not released yet ([plan](android-plan.md)): until it is, leave the link off.
+The phone app is Pinote for Android 15. It is not published: build and install
+it as [Development](development.md#android-app) describes. Without it, leave the
+link off.
 
 1. Open **Settings → Phone** in the Electron window and turn on **Allow a paired
    phone to connect**. Pinote asks for confirmation before it opens the port.
@@ -22,6 +24,33 @@ The phone app is not released yet ([plan](android-plan.md)): until it is, leave 
    minutes again, to leave time for the scan.
 4. **New pairing code** replaces the key and the port. Phones paired before stop
    working until they scan the new code.
+
+### On the phone
+
+1. **Scan the pairing code** opens the camera, which is used for nothing else.
+   A code that cannot be used is explained and the camera keeps looking. A new
+   scan, from **Computer**, replaces the pairing; **Unpair** there forgets it.
+2. **Notes**: write a note, optionally pick a tag, and keep it with **+**. Notes
+   wait on the phone, also while the link is off, and can be edited until they
+   are sent. The tags offered are those of the last refresh.
+3. Switch the link on at the computer, then **Send all**. Notes go one at a
+   time, oldest first; **Stop**, or leaving the app, ends the run after the note
+   in progress. Nothing is sent in the background or retried by itself.
+4. A note the computer refuses stays, with the computer's message. When the
+   computer cannot be reached the message lists what to check, the usual cause
+   first.
+5. **Sent, no reply** marks a note whose request left without an answer. **Send
+   all** sends it again under the same ID, which adds nothing while the computer
+   remembers that ID (see `add` below for when it does not). To be sure, look
+   on the computer first and use the two actions of the next step.
+6. **To check on the computer** holds notes that may already be there: the
+   computer said so, or the phone was paired again before an answer came. They
+   are never sent by themselves. Look on the computer, then choose **It is
+   there**, which removes the note from the phone, or **It is not there**,
+   which makes it a new note to send.
+7. **Tasks** shows the open tasks as of the last refresh, read-only. It is
+   refreshed after a complete **Send all** and by the refresh button. A long
+   note or task is cut after six lines; tap it to read all of it.
 
 ## Limits
 
@@ -50,7 +79,8 @@ The phone app is not released yet ([plan](android-plan.md)): until it is, leave 
   pairing key. Without the key the port gives only an empty error or closes
   the connection, and reveals nothing.
 - The key is stored unencrypted in `electron/phone.json` beside `notes.db`,
-  readable only by your user, and on the phone.
+  readable only by your user. The phone keeps it in the Android Keystore, where
+  the app can use it but neither the app nor a backup can read it back.
 - A captured request cannot be read. It can be replayed only while its
   timestamp is within five minutes of the computer's clock, so for at most ten
   minutes. Replaying a note that was added, or whose outcome was reported as

@@ -36,6 +36,7 @@ pushes to `main`.
 | `pi` | 22.19.0, 24 | Type checks, package dry-run, tests in two shards |
 | `electron` | 24 | E2E at 1280×900 and 800×600, in three concurrent parts |
 | `macos` | 24 | Backend unit tests and two smoke tests |
+| `android` | JDK 21 | Unit tests, lint, and the app and emulator-test APKs built |
 
 To reproduce the `pi` shards (the long engine scenario, then everything else) in `pi/`:
 
@@ -110,6 +111,112 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
   **ephemeral runner**, including the packaged copy. This is not permission to use
   `--no-sandbox`, disable security sysctls, or modify a user's machine
   configuration as a test workaround.
+
+## Android app
+
+`android/` is the phone client of the [phone link](phone-link.md), protocol 1:
+Kotlin, Jetpack Compose with Material 3, one activity. It is versioned on its
+own, like `pi/`, and installed as a debug build; it is not published.
+
+| Directory under `android/app/src` | Holds |
+| --- | --- |
+| `main/…/link` | Frames, requests and replies, the pairing code, the HTTP client, the Keystore key |
+| `main/…/store` | Waiting notes, the pairing, the cached lists; **Send all** and refresh |
+| `main/…/ui` | The screens, the scanner, the messages |
+| `test` | JVM unit tests |
+| `sharedTest` | A stand-in for the computer, used by both kinds of test |
+| `androidTest` | Emulator tests |
+
+### Toolchain
+
+Nothing is on `PATH`. Every command below runs in `android/` with:
+
+```sh
+export JAVA_HOME=~/Android/jdk-21 ANDROID_HOME=~/Android/Sdk GRADLE_USER_HOME=~/Android/gradle
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+```
+
+- `./gradlew` is the only entry point; the wrapper downloads Gradle and the
+  build its libraries and missing SDK packages. It needs JDK 21, which also
+  compiles the app; no toolchain is downloaded.
+- All versions are pinned in `gradle/libs.versions.toml`. The root build file
+  pins Kotlin, because the Android plugin's own is too old for
+  `kotlinx.serialization`.
+- `minSdk` and `targetSdk` are 35, Android 15: the one phone the app is for.
+  From `targetSdk` 37 Android asks for a runtime permission before local
+  network access, which the app does not handle yet. `compileSdk` is newer only
+  because the libraries require it.
+
+### Tests
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest   # as CI
+avdmanager create avd -n pinote -k "system-images;android-35;google_apis;x86_64" -d pixel_8   # once
+emulator -avd pinote -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect &
+adb -s emulator-5554 wait-for-device
+ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
+```
+
+- The emulator tests drive the screens against the stand-in computer and use
+  the real Keystore. They replace the pairing key, and Gradle removes the app
+  afterwards, so the task refuses to run unless `ANDROID_SERIAL` names one
+  emulator and no `--serial` is passed: a connected phone would lose its
+  pairing and its waiting notes.
+- Screenshots of each screen land in
+  `app/build/outputs/connected_android_test_additional_output/`. Copy them to
+  `/tmp` to look at them; do not commit them.
+- The end-to-end test runs the app in the emulator against the real Electron
+  window, which the emulator reaches at `10.0.2.2`. It pairs without the
+  camera, which only the test APK can do, from the code the window draws,
+  refreshes the tasks and sends a note; the
+  script then checks the task in the window. From `electron/`, with the
+  variables above and the emulator running:
+
+  ```sh
+  npm run build
+  ANDROID_SERIAL=emulator-5554 xvfb-run -a dbus-run-session -- node tests/android-e2e.mjs
+  ```
+
+- `electron/tests/phone-vectors.json` holds fixed frames that the desktop tests
+  and the Android unit tests both check, so the two implementations of the
+  encryption cannot drift apart unnoticed.
+- Not covered by anything automatic: the camera reading a code from a real
+  screen. The emulator's camera shows a fixed scene. Check it on the phone.
+
+### Install on the phone
+
+1. On the phone, enable developer options and USB debugging, connect it by USB
+   and accept the computer.
+2. `./gradlew assembleDebug`, then `adb -s <serial> install -r
+   app/build/outputs/apk/debug/app-debug.apk`.
+
+Updates install the same way and keep the pairing and the notes, as long as the
+APK is signed with the same key: the debug key in `~/.android/debug.keystore` of
+the computer that built it. A build signed elsewhere needs an uninstall first,
+which deletes the notes waiting on the phone.
+
+A debug build can be inspected over `adb` by a computer the phone has accepted,
+including the waiting notes; the pairing key still cannot be read out.
+
+### Rules the app keeps
+
+- It connects only to the addresses and port of the pairing code: no name is
+  resolved, no redirect followed, no proxy used. Cleartext HTTP is allowed for
+  the whole app because Android can allow it only per host name; every body is
+  an encrypted frame. Permissions are `INTERNET` and `CAMERA`.
+- No other application can start a pairing: the app handles no `pinote://`
+  links, as a link from elsewhere could pair the phone with another computer.
+- The scanner is CameraX with ZXing `core`, neither of which needs Google Play
+  services.
+- A note's ID never stands for two texts. A note that may have reached the
+  computer is frozen; editing one that was refused gives it a new ID.
+- "Sent, no reply" is saved before a request leaves, and a request is written
+  once: the body is streamed at a fixed length, which `HttpURLConnection`
+  cannot silently send again.
+- Nothing is backed up: a restored copy would hold notes and addresses without
+  the key.
+- Action buttons are icons with a content description and a tooltip, drawn as
+  vector drawables in `app/src/main/res`.
 
 ## Architecture and integration
 

@@ -2,6 +2,7 @@
 buildscript {
     dependencies {
         classpath(libs.kotlin.gradle.plugin)
+        classpath(libs.compose.compiler.gradle.plugin)
     }
 }
 plugins {
