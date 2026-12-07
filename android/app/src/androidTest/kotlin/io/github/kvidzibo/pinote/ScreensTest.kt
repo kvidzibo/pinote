@@ -1,5 +1,7 @@
 package io.github.kvidzibo.pinote
 
+import android.database.DatabaseUtils
+import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -40,7 +42,11 @@ class ScreensTest : AppTest() {
         screen.onNodeWithContentDescription("Next task").assertIsEnabled()
         shot("editor-writing")
         // Saved by typing alone, before anything closes.
-        screen.waitUntil("the task is in the file", 5_000) { File(dir, "tasks.json").let { it.exists() && "100 mm duct" in it.readText() } }
+        screen.waitUntil("the task is in the database", 5_000) {
+            SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READONLY).use {
+                DatabaseUtils.longForQuery(it, "SELECT COUNT(*) FROM tasks WHERE text LIKE '%100 mm duct%'", null) > 0
+            }
+        }
         launch()
         written("# ")
         tap("Tasks")
@@ -135,11 +141,14 @@ class ScreensTest : AppTest() {
         type("Kept")
         Thread.sleep(1500)
         screen.onNodeWithText("Not saved").assertDoesNotExist()
-        check(dir.deleteRecursively())
+        // Another writer holds the database.
+        val other = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE)
+        other.beginTransaction()
         type(" later")
         await("Not saved")
         shot("not-saved")
-        check(dir.mkdirs())
+        other.endTransaction()
+        other.close()
         tap("Retry")
         gone("Not saved")
         launch()

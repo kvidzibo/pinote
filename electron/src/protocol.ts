@@ -55,14 +55,14 @@ export type CustomActionId = `custom:${string}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
 /** Start in Kitty as shipped. A saved action with this identifier, which no other action can have, takes its place
  * wherever `kitty` is placed. */
-export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'square-terminal', command: ['pi'], mode: 'kitty', start: true, handoff: true };
+export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi'], mode: 'kitty', start: true, handoff: true };
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;
-/** Shipped Lucide icons, `icons/lucide-<name>.svg`. An icon may instead name a file copied into the app data. */
-export const CUSTOM_ACTION_ICONS = ['play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical'] as const;
+/** Shipped icons: Lucide's as `icons/lucide-<name>.svg`, the first three as `icons/<name>.svg`. An icon may instead name a file copied into the app data. */
+export const CUSTOM_ACTION_ICONS = ['kitty','kitty-logo','terminal-window','cat','play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical'] as const;
 export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
-export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/lucide-${icon}.svg`;
+export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/${/^(kitty|kitty-logo|terminal-window)$/.test(icon) ? '' : 'lucide-'}${icon}.svg`;
 /** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
 export const commandLines = (text: string) => text.split('\n').filter(Boolean);
 /** A line written like a shell command, as its arguments: split at spaces, except inside a placeholder. */
