@@ -2,9 +2,9 @@
 <resources>
     <string name="app_name">Pinote</string>
     <color name="launcher_background">#FF1F5FBF</color>
-    <!-- No action bar: the screens draw edge to edge. -->
-    <style name="App" parent="android:Theme.DeviceDefault.DayNight">
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:windowActionBar">false</item>
+    <color name="ground">#FF1B1F27</color>
+    <!-- Dark only, like the desktop window, and no action bar: the screens draw edge to edge. -->
+    <style name="App" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
     </style>
 </resources>

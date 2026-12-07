@@ -331,9 +331,6 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .data-grid h3 { grid-column: 1 / -1; margin: 2px 0; font-size: 12px; }
 .data-grid hr { grid-column: 1 / -1; width: 100%; margin: 6px 0; border: 0; border-top: 1px solid #4b5563; }
 .data-grid button { justify-self: center; }
-.phone-code { width: 220px; background: #fff; border-radius: 4px; margin: 6px 0; }
-.phone-code svg { display: block; width: 100%; }
-.phone-address { display: flex; align-items: center; gap: 8px; }
 .data-label, .data-size { color: #b6bfce; white-space: nowrap; }
 .data-value { grid-column: 2 / -1; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
 .data-value span { white-space: nowrap; }

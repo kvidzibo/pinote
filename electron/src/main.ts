@@ -2,14 +2,11 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, prot
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { homedir, hostname, networkInterfaces } from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import qrcode from 'qrcode-generator';
 import { Backend } from './backend.ts';
-import { MAX_PHONE_SEEN, idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
-import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
 import { backendCommand } from './backend-command.ts';
@@ -17,8 +14,8 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
-import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, PhoneAdded, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validPhoneAdded, validState, validWindowStartup } from './security.ts';
+import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
+import { MAX_STATE_FILE_BYTES, MIN_WINDOW, forgetRemovedTab, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -43,19 +40,6 @@ const stopWatchers = () => watchersStop ??= Promise.race([
   new Promise<void>(done => setTimeout(done, 5000)),
 ]).then(() => { watchersStopped = true; });
 let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let tasks = Promise.resolve();
-// Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
-// The pairing is kept, but the port is open only while `phoneOn`: never at startup, and no longer after PHONE_IDLE_MS
-// without a request from the phone.
-let phoneOn = false; let phoneStops = 0; const PHONE_IDLE_MS = 10 * 60 * 1000;
-// Switches off a link that is on but could not listen, so it does not stay on without the idle limit.
-let phoneUnheard: ReturnType<typeof idleTimer> | undefined;
-let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof startPhoneLink>> | undefined;
-let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
-// Notes from the phone, one at a time, each waiting for the window's answer under its token.
-let phoneAdds = Promise.resolve(); let phoneToken = 0; const phoneWaiting = new Map<number, { claimed: boolean; claim(): void; answer(added: PhoneAdded): void; expire(): void }>();
-const unconfirmed = 'This note may already be on the computer. Check there before sending it again.';
-// Each wait for the window, before and after it claims a note, outlasts the backend's own limits.
-const PHONE_ADD_TIMEOUT_MS = 45000;
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
 let manualSize = false; let changingSize = false; let geometryReady = false; let collapsed = false; let fullSize = { width: 420, height: 360 };
@@ -213,6 +197,7 @@ async function boot() {
     const raw = await readFile(join(dataDir, 'state.json'), 'utf8');
     if (Buffer.byteLength(raw) > MAX_STATE_FILE_BYTES) throw new Error('Oversized state');
     const value: unknown = JSON.parse(raw);
+    forgetRemovedTab(value);
     if (!validState(value)) throw new Error('Invalid state');
     state = durableState = value;
   } catch (error) {
@@ -223,14 +208,8 @@ async function boot() {
     const directory = join(dataDir, 'action-icons'), used = new Set((state.customActions ?? []).map(action => action.icon));
     for (const name of await readdir(directory).catch(() => [])) if (customIconFile(name) && !used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
   }
-  try {
-    const value: unknown = JSON.parse(await readFile(join(dataDir, 'phone.json'), 'utf8'));
-    if (!validPhoneConfig(value)) throw new Error('Invalid phone link settings');
-    phone = value;
-  } catch (error) {
-    // Turning the link on writes a new pairing code.
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { phoneProblem = 'The saved phone link settings could not be read, so the link is off.'; log('Cannot read phone link settings.'); }
-  }
+  // The removed phone link kept its pairing key here.
+  await rm(join(dataDir, 'phone.json'), { force: true }).catch(() => {});
   await app.whenReady();
   const watcherHost = () => import(pathToFileURL(join(bundles, 'service/watcher-host.mjs')).href);
   let watcherSaving = false;
@@ -331,10 +310,6 @@ async function boot() {
     state.warning = warning; uncertain = true; closing = true;
     void (async () => {
       await tasks;
-      // The lost window answers no note: a claimed one may have been saved, and is remembered as such before quitting.
-      const server = phoneServer; phoneServer = undefined; await server?.close();
-      for (const waiting of [...phoneWaiting.values()]) waiting.expire();
-      await phoneAdds; await phoneWrites.catch(() => {});
       if (!readonly) for (;;) {
         try { await persist(); break; }
         catch {
@@ -372,73 +347,6 @@ async function boot() {
     event.preventDefault();
     if (!closing) { closing = true; activeMenu?.closePopup(window); window?.webContents.send('close-requested'); }
   });
-  const savePhone = () => phoneWrites = phoneWrites.catch(() => {}).then(() => atomic(join(dataDir, 'phone.json'), phone));
-  const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
-    if (exiting) return { ok: false, error: 'Pinote is closing.' };
-    if (request.op === 'list') {
-      // After the saves in progress, so a phone checking on an unconfirmed note sees whether it was saved.
-      await tasks;
-      const response = await backend.call('snapshot', { view: 'active' });
-      if (!response.ok) return { ok: false, error: response.error.message };
-      const { notes, tags } = response.result as Snapshot;
-      return { ok: true, tasks: notes.map(({ id, text, state, tag }) => ({ id, text, state, tag })), tags: tags.map(tag => tag.name) };
-    }
-    const { id, text, tag } = request;
-    if (!validParams('add', { text, tag })) return { ok: false, error: 'Invalid note.' };
-    // One note at a time. The window adds it exactly as it adds a typed task, so its read-only, recovery and closing
-    // rules apply; a note the phone sends again is not added twice.
-    const key = phone?.key;
-    const work = phoneAdds.then(async (): Promise<PhoneReply> => {
-      // The link may have been switched off or paired again while this note waited its turn.
-      if (!phoneOn || !phone || phone.key !== key) return { ok: false, error: 'The phone link was switched off or paired again.' };
-      const known = phone.seen.find(entry => entry[0] === id);
-      if (known) return known[1] ? { ok: true, task: known[1], duplicate: true } : { ok: false, uncertain: true, error: unconfirmed };
-      if (closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
-      const token = ++phoneToken;
-      // The window claims the note just before submitting it. A window silent before that has submitted nothing and can
-      // no longer claim it; one silent after it leaves the outcome unknown.
-      const added = await new Promise<PhoneAdded>(resolve => {
-        const waiting = { claimed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined,
-          expire: () => { clearTimeout(waiting.timer); phoneWaiting.delete(token); resolve(waiting.claimed ? { error: unconfirmed, uncertain: true } : { error: 'Pinote on the computer did not respond. Try again.', uncertain: false }); },
-          wait: () => { clearTimeout(waiting.timer); waiting.timer = setTimeout(waiting.expire, PHONE_ADD_TIMEOUT_MS); },
-          claim: () => { waiting.claimed = true; waiting.wait(); },
-          answer: (answer: PhoneAdded) => { clearTimeout(waiting.timer); resolve(answer); } };
-        phoneWaiting.set(token, waiting); waiting.wait();
-        window!.webContents.send('phone-add', token, text, tag);
-      });
-      if ('error' in added && !added.uncertain) return { ok: false, error: added.error };
-      // An unconfirmed note is remembered too, as task 0: sent again, it is refused instead of added twice.
-      const task = 'id' in added ? added.id : 0;
-      if (phone) { phone = { ...phone, seen: [...phone.seen, [id, task] as [string, number]].slice(-MAX_PHONE_SEEN) }; await savePhone().catch(() => log('Cannot save phone link state.')); }
-      return task ? { ok: true, task, duplicate: false } : { ok: false, uncertain: true, error: unconfirmed };
-    });
-    phoneAdds = work.then(() => {}, () => {});
-    return work;
-  };
-  const listenPhone = async () => {
-    if (!phoneOn || !phone || phoneServer) return;
-    const port = phone.port;
-    phoneUnheard?.stop();
-    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
-    catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
-  };
-  // By the switch, or after the idle time: the pairing stays.
-  const stopPhone = async () => {
-    phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
-    const server = phoneServer; phoneServer = undefined;
-    if (server) { await server.close(); log('Phone link stopped'); }
-  };
-  const phoneStatus = (): PhoneStatus => {
-    const hosts = lanAddresses(networkInterfaces()), problem = phoneProblem || (phoneOn && !hosts.length ? 'This computer has no local network address.' : '');
-    if (!phoneOn || !phone) return { enabled: false, listening: false, hosts, ...(problem ? { problem } : {}) };
-    let qr: string[] | undefined;
-    if (phoneServer && hosts.length) {
-      const code = qrcode(0, 'M'); code.addData(pairingUri(phone, hosts, hostname())); code.make();
-      const size = code.getModuleCount();
-      qr = Array.from({ length: size }, (_, row) => Array.from({ length: size }, (_, column) => code.isDark(row, column) ? '1' : '0').join(''));
-    }
-    return { enabled: true, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
-  };
   let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
   const callBackend = async (op: unknown, params: unknown) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
@@ -472,56 +380,6 @@ async function boot() {
       return work;
   };
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
-    'phone-link': () => phoneStatus(),
-    'phone-added': (_event, token: unknown, added: unknown) => {
-      const waiting = phoneWaiting.get(token as number);
-      if (!waiting || !validPhoneAdded(added)) throw new Error('Invalid phone note result');
-      phoneWaiting.delete(token as number); waiting.answer(added);
-    },
-    'phone-claim': (_event, token: unknown) => {
-      const waiting = phoneWaiting.get(token as number);
-      if (!waiting || waiting.claimed) return false;
-      waiting.claim(); return true;
-    },
-    // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
-    // new port: phones paired before stop working.
-    'set-phone-link': async (_event, enabled: unknown, renew: unknown) => {
-      // Switching the link off stays possible in recovery: it writes nothing.
-      if ((readonly || state.warning) && enabled !== false) throw new Error('Resolve the saved-state warning before changing the phone link.');
-      if (exiting || phoneSaving || typeof enabled !== 'boolean' || typeof renew !== 'boolean') throw new Error('Invalid phone link settings');
-      // A new pairing code is for a link that is on: asked of one that switched itself off, it changes nothing.
-      if (!phoneOn && (!enabled || renew)) return phoneStatus();
-      phoneSaving = true;
-      try {
-        if (enabled && !phoneOn) {
-          const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Allow a paired phone to connect?',
-            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Only a phone that scanned the pairing code can add tasks or read the open task list.',
-            buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
-          if (result.response !== 1) return phoneStatus();
-        }
-        if (!enabled) { await stopPhone(); await phoneAdds; return phoneStatus(); }
-        const stops = phoneStops, original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
-        // A new code moves to another port; one that turns out to be in use is replaced, a few times.
-        for (;;) {
-          const previous = phone;
-          let port = original?.port ?? 0;
-          if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
-          phone = { port, key, seen: previous?.seen ?? [] };
-          // An existing pairing is switched on without writing anything.
-          if (fresh) try { await savePhone(); }
-          catch { phone = previous && { ...previous, seen: phone.seen }; throw new Error('Cannot save phone link settings.'); }
-          // The idle time may have ended meanwhile: the link then stays off until it is switched on and confirmed again.
-          if (stops !== phoneStops) return phoneStatus();
-          phoneOn = true;
-          if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }
-          phoneProblem = '';
-          // A note already with the window finishes before the change is reported; those behind it are refused.
-          await phoneAdds;
-          await listenPhone();
-          if (phoneServer || !fresh || tried.size > 5) return phoneStatus();
-        }
-      } finally { phoneSaving = false; }
-    },
     'open-preview': (_event, request: unknown) => closing ? false : preview.open(request),
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash, window!),
     'update-preview': (_event, token: unknown, data: unknown) => preview.update(token, data),
@@ -745,9 +603,7 @@ async function boot() {
     'cancel-close': () => { if (!exiting) closing = false; },
     'finish-close': async () => {
       if (!closing) throw new Error('Close was not requested.');
-      // No note arrives once its turn could no longer be awaited; after a close that fails, the link stays off.
-      await stopPhone();
-      await phoneAdds; await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {});
+      await tasks; await stateWrites; await saveGeometry();
       exiting = true; window?.destroy(); app.quit();
     },
   };

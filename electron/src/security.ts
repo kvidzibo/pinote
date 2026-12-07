@@ -1,7 +1,7 @@
 import { CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
-import type { MenuRequest, Operation, PhoneAdded, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
+import type { MenuRequest, Operation, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
 
 export const MAX_STATE_PAYLOAD_BYTES = 1024 * 1024;
 // JSON escaping can use six bytes per warning code unit; reserve it separately from drafts.
@@ -45,10 +45,6 @@ export function validParams(op: unknown, value: unknown): op is Operation {
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
   const spec = specs[op as Operation];
   return Object.keys(value).every(k => Object.hasOwn(spec, k)) && Object.entries(spec).every(([k, check]) => check(value[k]));
-}
-/** The window's answer to a note from the phone: the new task, or why there is none and whether it may exist anyway. */
-export function validPhoneAdded(value: unknown): value is PhoneAdded {
-  return exact(value, ['id']) ? id(value.id) : exact(value, ['error', 'uncertain']) && str(value.error, 500) && typeof value.uncertain === 'boolean';
 }
 export function validMenuRequest(value: unknown): value is MenuRequest {
   if (!record(value) || !['x', 'y'].every(k => typeof value[k] === 'number' && Number.isSafeInteger(value[k]) && value[k] >= 0 && value[k] <= 100000)) return false;
@@ -110,6 +106,10 @@ function validToolbar(value: unknown): boolean {
     [...v].every((entry, index) => Object.hasOwn(v, index) && typeof entry === 'string' && allowed.includes(entry)) && new Set(v).size === v.length;
   return exact(value, ['order', 'hidden', 'compact']) && list(value.order, TOOLBAR_ITEMS) && value.order.includes('settings') &&
     list(value.hidden, TOOLBAR_ITEMS.filter(id => !TOOLBAR_REQUIRED.includes(id))) && list(value.compact, TOOLBAR_LABELLED);
+}
+/** Settings had a Phone tab: a saved state that last showed it stays readable and opens Settings on its first tab. */
+export function forgetRemovedTab(value: unknown): void {
+  if (record(value) && value.settingsTab === 'phone') delete value.settingsTab;
 }
 export function validState(value: unknown): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar'].includes(k))) return false;
