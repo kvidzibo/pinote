@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
-import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { homedir, hostname, networkInterfaces } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -15,9 +16,9 @@ import { backendCommand } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, initialState, tagFolderPath } from './protocol.ts';
-import type { DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, PhoneAdded, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validMenuRequest, validParams, validPhoneAdded, validState, validWindowStartup } from './security.ts';
+import { DATA_FILES, IMAGE_VIEWS, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, tagFolderPath } from './protocol.ts';
+import type { ActionFailure, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, PhoneAdded, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
+import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validPhoneAdded, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -96,6 +97,33 @@ function persist(proposal?: { templates: Template[] | undefined }) {
     if (proposal.templates === undefined) delete state.templates; else state.templates = proposal.templates;
   });
   return stateWrites;
+}
+// A background custom action: no shell, no input. Resolves to nothing for exit status 0, otherwise to what went wrong
+// with the end of the error output (of the standard output when there is none). Only the end of the output is kept.
+// The commands end with Pinote: left running, their next write would fail on the closed pipes at some later time.
+// Each leads its own process group, so the processes it started are asked to end with it.
+const backgroundActions = new Set<number>();
+app.on('quit', () => { for (const pid of backgroundActions) try { process.kill(-pid, 'SIGTERM'); } catch { /* Already gone. */ } });
+function runBackground(command: string[], cwd: string, launch?: string): Promise<ActionFailure | null> {
+  return new Promise(resolve => {
+    const tails = [Buffer.alloc(0), Buffer.alloc(0)]; let done = false;
+    const finish = (summary?: string) => {
+      if (done) return; done = true;
+      const text = (tails[1].length ? tails[1] : tails[0]).toString('utf8').replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/\r\n?/g, '\n').replace(/[^\n\t\P{C}]|\ufffd/gu, '');
+      resolve(summary ? { summary, output: text.trim().split('\n').slice(-12).join('\n').slice(-2000) } : null);
+    };
+    const env = { ...process.env }; delete env.PINOTE_LAUNCH_TASK; if (launch !== undefined) env.PINOTE_LAUNCH_TASK = launch;
+    try {
+      const child = spawn(command[0], command.slice(1), { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      const pid = child.pid; if (pid) backgroundActions.add(pid);
+      const ended = (code: number | null, signal: NodeJS.Signals | null) => finish(code === 0 ? undefined : signal ? `terminated by ${signal}` : `exit status ${code}`);
+      [child.stdout!, child.stderr!].forEach((stream, index) => stream.on('data', (chunk: Buffer) => { tails[index] = Buffer.concat([tails[index], chunk]).subarray(-8192); }));
+      child.on('error', error => { if (pid) backgroundActions.delete(pid); finish(`could not start ${command[0]} (${(error as NodeJS.ErrnoException).code ?? 'error'})`); });
+      // A process the command left behind can hold the pipes open: the result waits for the output only briefly.
+      child.on('exit', (code, signal) => { setTimeout(ended, 200, code, signal); });
+      child.on('close', (code, signal) => { if (pid) backgroundActions.delete(pid); ended(code, signal); });
+    } catch { finish(`could not start ${command[0]}`); }
+  });
 }
 function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
   if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame || event.senderFrame?.origin !== origin) throw new Error('Untrusted IPC sender');
@@ -190,6 +218,11 @@ async function boot() {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.'; }
   }
+  // Icon files no saved action uses were picked for an action that was never saved, or deleted with theirs.
+  if (!readonly) {
+    const directory = join(dataDir, 'action-icons'), used = new Set((state.customActions ?? []).map(action => action.icon));
+    for (const name of await readdir(directory).catch(() => [])) if (customIconFile(name) && !used.has(name)) await rm(join(directory, name), { force: true }).catch(() => {});
+  }
   try {
     const value: unknown = JSON.parse(await readFile(join(dataDir, 'phone.json'), 'utf8'));
     if (!validPhoneConfig(value)) throw new Error('Invalid phone link settings');
@@ -246,8 +279,13 @@ async function boot() {
   protocol.handle('pinote-app', async request => {
     const url = new URL(request.url);
     const path = decodeURIComponent(url.pathname).replace(/^\//,'');
-    const image = /^images\/([0-9a-f]{64})$/.exec(path);
-    if (request.method !== 'GET' || url.protocol !== 'pinote-app:' || url.hostname !== 'ui' || url.port !== '' || url.username || url.password || url.search || !image && !assets.has(path)) return new Response('Not found', { status: 404 });
+    const image = /^images\/([0-9a-f]{64})$/.exec(path), actionIcon = /^action-icons\/([0-9a-f]{64}\.(?:svg|png))$/.exec(path);
+    if (request.method !== 'GET' || url.protocol !== 'pinote-app:' || url.hostname !== 'ui' || url.port !== '' || url.username || url.password || url.search || !image && !actionIcon && !assets.has(path)) return new Response('Not found', { status: 404 });
+    // A custom action's own icon file, shown only as an image: nothing in it runs or loads.
+    if (actionIcon) {
+      const bytes = await readFile(join(dataDir, 'action-icons', actionIcon[1])).catch(() => null);
+      return bytes ? new Response(new Uint8Array(bytes), { headers: { 'Content-Type': actionIcon[1].endsWith('.png') ? 'image/png' : 'image/svg+xml', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' } }) : new Response('Not found', { status: 404 });
+    }
     if (image) {
       const found = await loadImage(image[1]).catch(() => null);
       return found ? new Response(new Uint8Array(found.bytes), { headers: { 'Content-Type': found.mime, 'Content-Security-Policy': "default-src 'none'", 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' } }) : new Response('Not found', { status: 404 });
@@ -401,6 +439,38 @@ async function boot() {
     }
     return { enabled: true, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
+  let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
+  const callBackend = async (op: unknown, params: unknown) => {
+      if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
+      // The backend may create only the new tag's own folder inside the saved base folder.
+      if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
+        const { name, folderIfNew } = params as { name: string; folderIfNew: string };
+        if (state.tagBaseFolder === undefined || folderIfNew !== tagFolderPath(state.tagBaseFolder, name)) return { protocol:1,ok:false,error:{code:'invalid',message:'The new tag folder no longer matches the base folder. Choose the tag again.'} };
+      }
+      // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
+      const journaled = mutating(op) && op !== 'image_prune';
+      const work = tasks.then(async () => {
+        if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
+        // Drafts last written to disk keep their images too, sampled after any write in flight.
+        if (op === 'image_prune') {
+          await stateWrites.catch(() => {});
+          const saved = [durableState.draft, ...Object.values(durableState.edits).map(edit => edit.text), ...(durableState.templates ?? []).map(t => t.text)].flatMap(imageHashes);
+          params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
+        }
+        if (journaled) { uncertain = true; await persist(); }
+        const response = await backend.call(op,params);
+        if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
+        if (journaled) {
+          uncertain = !response.ok && response.error.code === 'unknown';
+          if (uncertain) state.warning = warning;
+          await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
+        }
+        return journaled && response.ok && state.warning ? { ...response, warning: state.warning } : response;
+      });
+      tasks = work.then(() => {}, () => {});
+      return work;
+  };
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
     'phone-link': () => phoneStatus(),
     'phone-added': (_event, token: unknown, added: unknown) => {
@@ -477,6 +547,11 @@ async function boot() {
     // A new base folder must come from the folder picker: the backend creates tag folders inside it.
     'save-state': async (_event, value: unknown) => {
       if (state.tagBaseFolder !== undefined) approvedFolders.add(state.tagBaseFolder);
+      // Custom actions change only through save-custom-actions: the saved list replaces whatever the page sent.
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const { customActions: _sent, ...rest } = value as Record<string, unknown>;
+        value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
+      }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
       const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, templates = next.templates;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
@@ -489,36 +564,84 @@ async function boot() {
         throw error;
       }
     },
-    backend: async (_event, op: unknown, params: unknown) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
-      if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
-      // The backend may create only the new tag's own folder inside the saved base folder.
-      if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {
-        const { name, folderIfNew } = params as { name: string; folderIfNew: string };
-        if (state.tagBaseFolder === undefined || folderIfNew !== tagFolderPath(state.tagBaseFolder, name)) return { protocol:1,ok:false,error:{code:'invalid',message:'The new tag folder no longer matches the base folder. Choose the tag again.'} };
+    // A page runs commands only as saved custom actions, through run-action.
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' && !!params && typeof params === 'object' && ('command' in params || 'handoff' in params)
+      ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
+    // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
+    'save-custom-actions': async (_event, value: unknown) => {
+      if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing actions.');
+      if (exiting || actionSaving || !validCustomActions(value)) throw new Error('Invalid custom actions');
+      actionSaving = true;
+      try {
+        const saved = new Map((state.customActions ?? []).map(action => [action.id, action]));
+        const runs = (action: CustomAction) => JSON.stringify([action.command, action.mode, action.handoff]);
+        const changed = value.filter(action => !saved.has(action.id) || runs(saved.get(action.id)!) !== runs(action));
+        if (changed.length) {
+          // Every argument in full: the saved limits keep a command short enough to read here.
+          const shown = (action: CustomAction) => `${action.name} (${action.mode === 'kitty' ? 'Kitty tab' : 'background'}${action.handoff ? ', gets the task in PINOTE_LAUNCH_TASK' : ''}):\n${action.command.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part)).join(' ')}`;
+          const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Save custom actions?',
+            detail: `Custom actions are trusted commands, not sandboxed. Each runs with your permissions and credentials in the task folder when you use it:\n\n${changed.map(shown).join('\n\n')}`,
+            buttons: ['Cancel', 'Save'], defaultId: 0, cancelId: 0 });
+          if (result.response !== 1) return false;
+        }
+        const previous = { customActions: state.customActions, taskActions: state.taskActions }, next = structuredClone(value);
+        if (next.length) state.customActions = next; else delete state.customActions;
+        // Placements of deleted actions go with them, or the saved state would name unknown actions.
+        if (state.taskActions) state.taskActions = normalizeTaskActions(state.taskActions, next);
+        try { await persist(); } catch (error) {
+          if (previous.customActions) state.customActions = previous.customActions; else delete state.customActions;
+          if (previous.taskActions) state.taskActions = previous.taskActions;
+          throw error;
+        }
+        return true;
+      } finally { actionSaving = false; }
+    },
+    'choose-action-icon': async () => {
+      if (readonly || closing) return null;
+      const result = await dialog.showOpenDialog(window!, { title: 'Choose an action icon', properties: ['openFile'], filters: [{ name: 'SVG or PNG image', extensions: ['svg', 'png'] }] });
+      const path = result.canceled ? undefined : result.filePaths[0];
+      if (!path) return null;
+      const problem = 'Choose an SVG or PNG image of at most 256 KiB.';
+      const file = await stat(path).catch(() => null);
+      if (!file?.isFile() || file.size > 256 * 1024) throw new Error(problem);
+      const bytes = await readFile(path), png = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      if (!png && !/<(?:[\w.-]+:)?svg[\s>]/i.test(bytes.toString('utf8'))) throw new Error(problem);
+      const name = `${createHash('sha256').update(bytes).digest('hex')}.${png ? 'png' : 'svg'}`, directory = join(dataDir, 'action-icons');
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(join(directory, name), bytes, { mode: 0o600 });
+      return name;
+    },
+    // The folder a command runs in is never the page's to name: the tag's, or one picked in the native dialog here.
+    'action-folder': async (_event, id: unknown) => {
+      if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
+      actionFolders.delete(id);
+      const snapshot = await backend.call('snapshot', { view: 'active' });
+      if (!snapshot.ok) throw new Error(snapshot.error.message);
+      const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
+      if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
+      const tag = tags.find(saved => saved.name === note.tag);
+      let directory = tag?.folder && tag.available !== false ? tag.folder : undefined;
+      if (!directory) {
+        const result = await dialog.showOpenDialog(window!, { title: 'Folder to run the action in', properties: ['openDirectory'] });
+        directory = result.canceled ? undefined : result.filePaths[0];
       }
-      // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
-      const journaled = mutating(op) && op !== 'image_prune';
-      const work = tasks.then(async () => {
-        if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
-        // Drafts last written to disk keep their images too, sampled after any write in flight.
-        if (op === 'image_prune') {
-          await stateWrites.catch(() => {});
-          const saved = [durableState.draft, ...Object.values(durableState.edits).map(edit => edit.text), ...(durableState.templates ?? []).map(t => t.text)].flatMap(imageHashes);
-          params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
-        }
-        if (journaled) { uncertain = true; await persist(); }
-        const response = await backend.call(op,params);
-        if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
-        if (journaled) {
-          uncertain = !response.ok && response.error.code === 'unknown';
-          if (uncertain) state.warning = warning;
-          await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
-        }
-        return journaled && response.ok && state.warning ? { ...response, warning: state.warning } : response;
-      });
-      tasks = work.then(() => {}, () => {});
-      return work;
+      if (!directory) return false;
+      actionFolders.set(id, { directory, settled: Date.now() }); return true;
+    },
+    'run-action': async (_event, id: unknown, target: unknown) => {
+      const action = (state.customActions ?? []).find(saved => saved.id === id);
+      if (!action || closing || !validParams('edit', { ...target as object, text: '' }) || Object.keys(target as object).length !== 2) throw new Error('Invalid action');
+      // A folder is settled for the run that follows it, not for one much later.
+      const task = (target as { id: number }).id, settled = actionFolders.get(task), directory = settled?.directory;
+      actionFolders.delete(task);
+      if (!directory || Date.now() - settled!.settled > 60000) throw new Error('Invalid action');
+      const { kittyStartPrompt: prompt, kittyTabTitle: tabTitle } = state, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
+      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
+      if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
+      const expanded = await backend.call('action_command', run);
+      if (!expanded.ok) return expanded;
+      const result = expanded.result as Operations['action_command']['result'];
+      return await runBackground(result.command, result.directory, result.launch) ?? { protocol:1,ok:true,result:{ changed: false, id: run.id } };
     },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {

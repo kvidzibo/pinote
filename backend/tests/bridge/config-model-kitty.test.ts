@@ -4,14 +4,14 @@ import { mkdtempSync, rmSync, rmdirSync, existsSync, mkdirSync, writeFileSync, r
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GuiConfig, ConfigError } from '../../src/config.ts';
 import { ReminderModel, application_id } from '../../src/model.ts';
 import { Store } from '../../src/store.ts';
 import { discoverPaths, withDisplayLock, BusyError, type Paths } from '../../src/runtime.ts';
-import { start_in_kitty, address, remote, UncertainLaunch } from '../../src/kitty.ts';
+import { start_in_kitty, custom_command, address, remote, UncertainLaunch } from '../../src/kitty.ts';
 import { respond } from '../../src/bridge.ts';
 let root: string, paths: Paths, model: ReminderModel, env: NodeJS.ProcessEnv;
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -109,6 +109,41 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   process.env.TEST_KITTY_FAIL = 'yes'; await assert.rejects(() => address(join(tools.bin, 'kitty')), /remote control failed/);
   assert.equal(tools.calls().slice(4).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
+});
+test('custom action commands expand to literal arguments, drop empty ones with their flag and run in the tab or come back', async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const id = await model.add('# Fix; $(touch bad)\nbody', { tag: 'work' });
+  const note = store(s => s.update_agent(id, { PR: 'a b', Labels: ['x', 'y'] }, [], { expected_updated_at: s.get(id).updated_at }));
+  const command = ['run', '--pr', '{field:PR}', '--labels={field:Labels}', '--branch', '{field:Branch}', '-v', '--', '{tag}/{id}', '{title}', '--x={field:Branch}', '{unknown}'];
+  const params = { id: Number(id), revision: note.updated_at, directory: root, command, handoff: false };
+  const expanded = ['run', '--pr', 'a b', '--labels=x,y', '-v', '--', `work/${id}`, 'Fix; $(touch bad)', '{unknown}'];
+  const background = await respond({ protocol: 1, operation: 'action_command', params }, paths);
+  assert.deepEqual(background, { protocol: 1, ok: true, result: { changed: false, id: Number(id), command: expanded, directory: root } });
+  assert.equal(existsSync(tools.log), false);
+  const handed = await respond({ protocol: 1, operation: 'action_command', params: { ...params, handoff: true, prompt: 'go' } }, paths);
+  assert.deepEqual(JSON.parse(handed.result.launch), { task_id: Number(id), updated_at: note.updated_at, prompt: 'go' });
+  assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true);
+  const launch = tools.calls()[1];
+  assert.equal(launch.some((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')), false);
+  // The tab is named as it opens: a command that has already ended leaves nothing to rename, and that is no failure.
+  assert.ok(launch.some((x: string) => x.startsWith('--tab-title=')));
+  process.env.TEST_KITTY_FAIL = 'focus-window'; assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); delete process.env.TEST_KITTY_FAIL;
+  const shell = launch.indexOf('/bin/sh');
+  assert.deepEqual(launch.slice(shell), custom_command(expanded, false));
+  // The tab's own command: literal arguments, the named program rather than a shell builtin or an option of env,
+  // no task without the handoff, and a failure held until Enter.
+  const tab = (command: string[], handoff = false) => { const [program, ...args] = custom_command(command, handoff); return spawnSync(program, args, { input: '\n', encoding: 'utf8', env: { PATH: process.env.PATH, PINOTE_LAUNCH_TASK: 'stale' } }); };
+  assert.deepEqual([tab(['printf', '%s|', '@selection', ':a', 'b c; $(id)']).stdout, tab(['printf', '%s|', '@selection', ':a', 'b c; $(id)']).status], ['@selection|:a|b c; $(id)|', 0]);
+  assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK']).stdout.split('\n')[0], ''); assert.equal(tab(['printenv', 'PINOTE_LAUNCH_TASK'], true).stdout, 'stale\n');
+  const failed = tab(['test', '1', '=', '2']); assert.equal(failed.status, 1); assert.match(failed.stdout, /\[exit status 1\] Press Enter to close\. $/);
+  assert.equal(tab(['--version']).status, 127);
+  for (const program of ['-', 'a=b', './a=b']) assert.throws(() => custom_command([program, 'printf', 'x'], false), /cannot run a program named/);
+  // Nothing starts when the program itself is empty for the task, or the request is malformed.
+  const before = tools.calls().length;
+  assert.match((await respond({ protocol: 1, operation: 'kitty', params: { ...params, command: ['{field:Branch}', 'x'] } }, paths)).error.message, /no program/);
+  for (const bad of [{ command: [] }, { command: [''] }, { command: ['a\0'] }, { command: Array(65).fill('a') }, { handoff: 'yes' }])
+    assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, ...bad } }, paths)).error.code, 'invalid');
+  assert.equal(tools.calls().length, before);
 });
 // macOS file systems reject non-UTF-8 names.
 test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD sibling', { skip: process.platform === 'darwin' }, async () => {

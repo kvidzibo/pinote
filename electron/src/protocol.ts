@@ -27,7 +27,10 @@ export type Operations = {
   delete_tag: { params: { name: string }; result: Mutation };
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
-  kitty: { params: Target & { directory: string; tabTitle?: string; prompt?: string }; result: Mutation };
+  // `command` runs a custom action's command in the tab instead of Pi. Only the main process sends it.
+  kitty: { params: Target & { directory: string; tabTitle?: string; prompt?: string; command?: string[]; handoff?: boolean }; result: Mutation };
+  // Expands a background custom action's command for the main process to run; not exposed to renderers.
+  action_command: { params: Target & { directory: string; command: string[]; handoff: boolean; prompt?: string }; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
   // Read by the main process for pinote-app://ui/images/<hash>; not exposed to renderers.
   image: { params: { hash: string }; result: { found: true; mime: string; data: string } | { found: false } };
@@ -46,17 +49,55 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
 export const TASK_ACTION_IDS = ['kitty','copy','export','start','done','archive','edit','schedule','tag','preview'] as const;
-export type TaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
+export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
+/** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
+ * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK. */
+export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean };
+export type CustomActionId = `custom:${string}`;
+export const customActionId = (action: Pick<CustomAction, 'id'>): CustomActionId => `custom:${action.id}`;
+export type TaskActionId = BuiltinTaskActionId | CustomActionId;
+/** `command` bounds all arguments together, so the confirmation shows every one in full. */
+export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, argument: 4096, command: 2000 } as const;
+/** Shipped Lucide icons, `icons/lucide-<name>.svg`. An icon may instead name a file copied into the app data. */
+export const CUSTOM_ACTION_ICONS = ['play','terminal','square-terminal','code','bug','hammer','wrench','rocket','git-branch','git-pull-request','git-commit-horizontal','git-merge','folder-open','file-text','file-code','link','external-link','globe','search','eye','send','mail','message-square','bell','clock','calendar','timer','flag','star','bookmark','pin','zap','sparkles','bot','cpu','database','server','cloud-upload','download','upload','refresh-cw','package','clipboard-list','list-checks','shield-check','key-round','lightbulb','flask-conical'] as const;
+export const customIconFile = (icon: string) => /^[0-9a-f]{64}\.(svg|png)$/.test(icon);
+export const customIconUrl = (icon: string) => customIconFile(icon) ? `action-icons/${icon}` : `icons/lucide-${icon}.svg`;
+/** The command a text area holds: one argument per line, kept as written; empty lines are skipped. */
+export const commandLines = (text: string) => text.split('\n').filter(Boolean);
+/** Field names a command reads with {field:Name}. */
+export const commandFields = (command: readonly string[]) => [...new Set(command.flatMap(part => Array.from(part.matchAll(/\{field:([^{}]+)\}/g), match => match[1])))];
+/** Why a custom action list cannot be saved, or nothing. */
+export function customActionProblem(actions: readonly CustomAction[]): string | undefined {
+  const { count, name: nameLimit, arguments: argumentLimit, argument, command: commandLimit } = CUSTOM_ACTION_LIMITS;
+  if (actions.length > count) return `At most ${count} custom actions can be saved.`;
+  const ids = new Set<string>();
+  for (const { id, name, icon, command, mode, start, handoff } of actions) {
+    if (typeof id !== 'string' || !/^[a-z0-9]{1,16}$/.test(id) || ids.has(id)) return 'A custom action has an invalid identifier.';
+    ids.add(id);
+    if (typeof name !== 'string' || !name.trim()) return 'A custom action needs a name.';
+    // Shown in the confirmation of the command: nothing may reorder or hide what is displayed there.
+    if (name !== name.trim() || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) || Array.from(name).length > nameLimit) return `An action name takes at most ${nameLimit} characters on one line.`;
+    if (typeof icon !== 'string' || !(CUSTOM_ACTION_ICONS as readonly string[]).includes(icon) && !customIconFile(icon)) return `Action “${name}” needs an icon.`;
+    if (!Array.isArray(command) || !command.length) return `Action “${name}” needs a command.`;
+    if (command.length > argumentLimit) return `A command takes at most ${argumentLimit} arguments.`;
+    if (!command.every(part => typeof part === 'string' && part && part.length <= argument && !/[^\P{Cc}\t]|[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(part))) return `Each argument of “${name}” is one non-empty line of at most ${argument} characters, without control or invisible formatting characters.`;
+    if (command.join('').length > commandLimit) return `The command of “${name}” takes at most ${commandLimit} characters.`;
+    if (!['kitty', 'background'].includes(mode) || typeof start !== 'boolean' || typeof handoff !== 'boolean') return `Action “${name}” has invalid options.`;
+  }
+  return undefined;
+}
+/** A background custom action that could not start or did not exit with status 0; `output` is the end of its error output. */
+export type ActionFailure = { summary: string; output: string };
 export type TaskRowElementId = TaskActionId | 'task-tag' | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[] };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<TaskActionId, 'preview' | 'export'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
-export const taskActionIds = (state: TaskActionState): TaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
+export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', 'preview', 'actions'];
 export const defaultTaskActions = (): TaskActionSettings => ({
   active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow('start') },
@@ -68,10 +109,15 @@ const withExport = (order: TaskActionId[]): TaskActionId[] => {
   const at = order.indexOf('copy') + 1;
   return order.includes('export') ? order : [...order.slice(0, at), 'export', ...order.slice(at)];
 };
-export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings): TaskActionSettings {
-  if (!value) return defaultTaskActions();
-  const all = (settings: TaskActionSettings): TaskActionSettings => ({ active: { ...settings.active, order: withExport(settings.active.order) },
-    in_progress: { ...settings.in_progress, order: withExport(settings.in_progress.order) }, marked: { ...settings.marked, order: withExport(settings.marked.order) } });
+// Custom actions follow the saved ones in each menu until placed; those since deleted are left out.
+export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings, custom: readonly CustomAction[] = []): TaskActionSettings {
+  const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
+  const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
+    const order = withExport(known(preferences.order));
+    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row: known(preferences.row) };
+  };
+  const all = (settings: TaskActionSettings): TaskActionSettings => ({ active: current(settings.active), in_progress: current(settings.in_progress), marked: current(settings.marked) });
+  if (!value) return all(defaultTaskActions());
   if ('order' in value) return all({
     active: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary) },
     in_progress: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary === 'start' ? 'done' : value.primary) },
@@ -96,6 +142,8 @@ export type UIState = {
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
+  /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
+  customActions?: CustomAction[];
 };
 /** Prefills the new-task input; kept in list (creation) order. */
 export type Template = { name: string; text: string };
@@ -118,7 +166,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   return undefined;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
@@ -206,6 +254,16 @@ export type PinoteApi = BackendApi & {
   setPhoneLink(enabled: boolean, renew: boolean): Promise<PhoneStatus>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
   chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;
+  /** Replaces the custom actions. A new or changed command is confirmed in a native dialog first; false when declined. */
+  saveCustomActions(actions: CustomAction[]): Promise<boolean>;
+  /** Asks for an SVG or PNG file and copies it into the app data; resolves to its icon name, or null when cancelled. */
+  chooseActionIcon(): Promise<string | null>;
+  /** Settles where a custom action will run for a task: its tag's folder, or one asked for in a native dialog when the
+   * tag has none. False when that was cancelled. */
+  actionFolder(task: number): Promise<boolean>;
+  /** Runs a saved custom action for a task in the folder `actionFolder` settled. A Kitty launch answers like `kitty`;
+   * a background run resolves when the command ends. */
+  runAction(action: string, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
   exportNote(note: ExportNote): Promise<string | null>;
   openLink(url: string): Promise<void>;

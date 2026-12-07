@@ -1,5 +1,5 @@
-import { SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
-import type { Template } from './protocol.ts';
+import { CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
 import type { MenuRequest, Operation, PhoneAdded, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
 
@@ -24,6 +24,7 @@ const imageMime = (v: unknown) => ['image/png', 'image/jpeg', 'image/gif', 'imag
 const fieldValue = (v: unknown) => str(v) || Array.isArray(v) && v.length <= 256 && [...v].every(item => str(item));
 // The store holds 32 KiB of fields per task; the total is bounded as well as each part.
 const agentFields = (v: unknown, removable = false) => record(v) && Object.keys(v).length <= 64 && JSON.stringify(v).length <= 131072 && Object.entries(v).every(([k, value]) => str(k, 256) && (removable && value === null || fieldValue(value)));
+const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= CUSTOM_ACTION_LIMITS.arguments && [...v].every(part => str(part, CUSTOM_ACTION_LIMITS.argument) && part !== '');
 const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable }, edit: { id, revision: str, text: taskText },
@@ -33,6 +34,9 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   rename_tag: { name: str, newName: str }, delete_tag: { name: str }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
   kitty: { id, revision: str, directory: str, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
+    prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
+    command: v => v === undefined || command(v), handoff: v => v === undefined || typeof v === 'boolean' },
+  action_command: { id, revision: str, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
   image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {},
@@ -74,28 +78,35 @@ export function validPreviewRequest(value: unknown): value is PreviewRequest {
     id(value.token) && validPreviewData(value.data) && record(value.point) && Object.keys(value.point).every(k => ['x','y'].includes(k)) &&
     validMenuRequest({ ...value.point, kind: 'app' });
 }
-export const mutating = (op: string) => !['handshake','snapshot','completions','image','stats'].includes(op);
-function validTaskActionPreferences(value: unknown, ids: readonly string[], legacy: boolean): boolean {
+export const mutating = (op: string) => !['handshake','snapshot','completions','image','stats','action_command'].includes(op);
+export function validCustomActions(value: unknown): value is CustomAction[] {
+  return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
+    exact(action, ['id','name','icon','command','mode','start','handoff'])) && customActionProblem(value as CustomAction[]) === undefined;
+}
+// `custom` actions may be placed like the built-in ones, but a saved order need not list them.
+function validTaskActionPreferences(value: unknown, builtin: readonly string[], legacy: boolean, custom: readonly string[] = []): boolean {
+  const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
   const uniqueList = (v: unknown, allowed: readonly string[]): v is string[] => Array.isArray(v) && v.length <= allowed.length &&
     [...v].every((entry, index) => Object.hasOwn(v, index) && typeof entry === 'string' && allowed.includes(entry)) && new Set(v).size === v.length;
   if (!record(value) || Object.keys(value).length !== 3 || !['order','hidden',legacy ? 'primary' : 'row'].every(k => Object.hasOwn(value, k))) return false;
   // An order saved before Export existed lacks only it.
   const order = value.order;
-  if (!uniqueList(order, ids) || !ids.every(id => id === 'export' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
+  if (!uniqueList(order, ids) || !builtin.every(id => id === 'export' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   return legacy ? action(value.primary) : uniqueList(value.row, [...ids, 'task-tag', 'task-text', 'actions']) &&
     value.row.includes('task-tag') && value.row.includes('task-text');
 }
-function validTaskActions(value: unknown): boolean {
+function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
   if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
   return Object.keys(value).length === TASK_ACTION_STATES.length && TASK_ACTION_STATES.every(state =>
-    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export'), legacy));
+    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export'), legacy, legacy ? [] : custom));
 }
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions'].includes(k))) return false;
+  if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   const creationFields = value.creationFields;
   if (Object.hasOwn(value, 'creationFields') && (!record(creationFields) || Object.keys(creationFields).length > 64 ||
@@ -115,7 +126,7 @@ export function validState(value: unknown): value is UIState {
   const scroll = value.scroll;
   if (Object.hasOwn(value, 'scroll') && (!record(scroll) || Object.keys(scroll).length !== 2 ||
     !['ordinary','pinned'].every(k => typeof scroll[k] === 'number' && Number.isFinite(scroll[k]) && scroll[k] >= 0 && scroll[k] <= 100000000))) return false;
-  if (Object.hasOwn(value, 'taskActions') && !validTaskActions(value.taskActions)) return false;
+  if (Object.hasOwn(value, 'taskActions') && !validTaskActions(value.taskActions, ((value.customActions ?? []) as CustomAction[]).map(customActionId))) return false;
   if (!str(value.draft, 65536) || !str(value.warning, 4096)) return false;
   if (value.filters !== null && (!Array.isArray(value.filters) || value.filters.length > 10000 || !value.filters.every(v => str(v, 256)))) return false;
   if (!record(value.read) || !Object.entries(value.read).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) return false;
@@ -150,6 +161,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
       exact(log, ['path','bytes']) && absolute(log.path) && (log.bytes === null || count(log.bytes)) &&
       exact(tasks, ['active','in_progress','scheduled','done','removed']) && Object.values(tasks).every(count) && exact(images, ['count','bytes']) && count(images.count) && count(images.bytes);
   }
+  if (operation === 'action_command' && !(Array.isArray(result.command) && result.command.length > 0 && result.command.length <= CUSTOM_ACTION_LIMITS.arguments && result.command.every(part => str(part, 131072)) && absolute(result.directory) && (result.launch === undefined || str(result.launch, 65536)))) return false;
   if (operation === 'snapshot') {
     return Array.isArray(result.notes) && result.notes.every(validTask) && Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
   }
