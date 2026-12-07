@@ -2,8 +2,12 @@ package io.github.kvidzibo.pinote.store
 
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
+import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
+import io.github.kvidzibo.pinote.link.MAX_REQUEST_TASKS
 import io.github.kvidzibo.pinote.link.Reply
 import io.github.kvidzibo.pinote.link.SyncTask
+import io.github.kvidzibo.pinote.link.long
+import io.github.kvidzibo.pinote.link.string
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
@@ -13,8 +17,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 private const val VERSION = 2
@@ -23,8 +25,8 @@ private const val WINDOW_TEXT = 1_000_000
 
 private inline fun <T> sqlite(work: () -> T): T = try { work() } catch (error: SQLException) { throw IOException(error) }
 
-/** The phone's changes since the computer last answered, and what names that answer. */
-class Outbox(val link: String?, val last: Long, val tasks: List<SyncTask>)
+/** The phone's changes since the computer last answered, `null` when more than a request can carry, and what names that answer. */
+class Outbox(val link: String?, val last: Long, val tasks: List<SyncTask>?)
 
 /**
  * The database that holds what is [Saved]. A row also carries what a sync needs: `pc`, the computer's number for the
@@ -72,14 +74,21 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         written = saved
     }
 
-    /** The changes the computer does not have yet. A task deleted before it reached the computer is none of its business. */
+    /**
+     * The changes the computer does not have yet. A deletion goes also without the computer's number: a request whose
+     * answer was lost may have brought it the task.
+     */
     fun outbox(): Outbox = sqlite {
-        val tasks = db.rawQuery(
+        val synced = setting("synced") ?: "0"
+        // Counted before they are read, which more than a request can carry might not survive.
+        val fits = db.rawQuery("SELECT count(*) <= $MAX_REQUEST_TASKS AND coalesce(sum(length(CAST(text AS BLOB))), 0) <= $MAX_REQUEST_BYTES FROM tasks WHERE rev > ?", arrayOf(synced))
+            .use { it.moveToFirst() && it.getInt(0) == 1 }
+        val tasks = if (!fits) null else db.rawQuery(
             "SELECT id, pc, CASE WHEN length(CAST(text AS BLOB)) <= $WINDOW_TEXT THEN text END, tag, state, deleted FROM tasks " +
-                "WHERE rev > ? AND (pc IS NOT NULL OR deleted IS NULL) ORDER BY id",
-            arrayOf(setting("synced") ?: "0"),
+                "WHERE rev > ? ORDER BY id",
+            arrayOf(synced),
         ).use { rows ->
-            buildList {
+            buildList<SyncTask> {
                 while (rows.moveToNext()) {
                     val id = rows.getLong(0)
                     val pc = if (rows.isNull(1)) null else rows.getLong(1)
@@ -127,10 +136,11 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         return written
     }
 
-    /** The computer does not know this phone: it gets every task again, under [link]. */
+    /** The computer does not know this phone: it gets every task again, under [link], and no deletion. */
     fun reset(link: String) = sqlite {
         transaction {
             db.execSQL("UPDATE tasks SET pc = NULL")
+            db.execSQL("UPDATE tasks SET rev = 0 WHERE deleted IS NOT NULL")
             setSetting("link", link)
             setSetting("last", "0")
             setSetting("synced", "0")
@@ -148,6 +158,8 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
             }
             // Version 0.3 numbered its tasks by UUID, and knew no computer: the deleted ones are dropped.
             1 -> {
+                var migrated = Saved()
+                // Read before the step is committed: a database that cannot be read is left as it was.
                 transaction {
                     db.execSQL("ALTER TABLE tasks RENAME TO version1")
                     db.execSQL("DROP INDEX tasks_rev")
@@ -158,8 +170,9 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                     )
                     db.execSQL("DROP TABLE version1")
                     db.version = VERSION
+                    migrated = tasks()
                 }
-                return tasks()
+                return migrated
             }
             // A file found beside a database that has its tables was not taken over: it is left alone.
             VERSION -> return tasks()
@@ -187,20 +200,16 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 }
             }
         }
-        val tags = setting("tags")?.let { saved -> (json(saved) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { it.isString }?.content } } ?: emptyList()
+        fun bad(): Nothing = throw IOException("tasks.db is not readable")
+        val tags = setting("tags")?.let { saved -> (json(saved) as? JsonArray ?: bad()).map { it.string() ?: bad() } } ?: emptyList()
         val pairing = setting("pairing")?.let { saved ->
-            (json(saved) as? JsonObject)?.let {
-                try {
-                    Pairing((it["hosts"] as JsonArray).map { host -> host.jsonPrimitive.content }, it["port"]!!.jsonPrimitive.int, it["name"]!!.jsonPrimitive.content)
-                } catch (_: RuntimeException) {
-                    null
-                }
-            }
+            val it = json(saved) as? JsonObject ?: bad()
+            Pairing((it["hosts"] as? JsonArray ?: bad()).map { host -> host.string() ?: bad() }, it["port"].long()?.toInt() ?: bad(), it["name"].string() ?: bad())
         }
         return Saved(tasks, setting("lastTag"), tags, pairing)
     }
 
-    private fun json(text: String) = try { Json.parseToJsonElement(text) } catch (_: SerializationException) { null }
+    private fun json(text: String) = try { Json.parseToJsonElement(text) } catch (_: SerializationException) { throw IOException("tasks.db is not readable") }
 
     private fun put(from: Saved, to: Saved) {
         val before = from.tasks.associateBy { it.id }

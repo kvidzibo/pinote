@@ -1,6 +1,5 @@
 package io.github.kvidzibo.pinote
 
-import io.github.kvidzibo.pinote.link.KeyVault
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
@@ -17,13 +16,6 @@ import kotlinx.serialization.json.JsonObject
 
 val KEY = ByteArray(32) { it.toByte() }
 fun secret(bytes: ByteArray = KEY): SecretKey = SecretKeySpec(bytes, "AES")
-
-class MemoryVault : KeyVault {
-    private var key: SecretKey? = null
-    override fun put(bytes: ByteArray) { key = secret(bytes.copyOf()); bytes.fill(0) }
-    override fun get() = key
-    override fun delete() { key = null }
-}
 
 /** The computer's side of the link on a loopback port: opens each request and seals what [answer] returns. */
 class FakeComputer(host: String = "127.0.0.1", private val key: ByteArray = KEY, var answer: (JsonObject) -> String = { """{"ok":true,"reset":true,"link":"l"}""" }) : Closeable {

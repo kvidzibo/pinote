@@ -95,8 +95,8 @@ state changed on both sides keeps the computer's; a text edited on both sides
 keeps the computer's, and the phone's becomes a new task titled `[phone] …` on
 both. The tag lists offer the computer's tags too.
 
-A sync that fails changes nothing on either side: it says why, and the phone
-keeps its changes for the next one.
+A sync that fails says why, and the phone keeps its changes for the next one.
+What the computer took before the failure is not taken twice.
 
 ## Limits
 

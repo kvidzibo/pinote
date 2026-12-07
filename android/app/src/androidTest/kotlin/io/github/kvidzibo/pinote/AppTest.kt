@@ -43,10 +43,13 @@ abstract class AppTest {
         activity = ActivityScenario.launch(MainActivity::class.java)
     }
 
+    protected fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
     /** Pairs as a scan does, without the camera. */
     protected fun pair(uri: String) {
         var answer: String? = "no answer"
         instrumentation.runOnMainSync { app.model.pair(uri) { answer = it } }
+        screen.waitUntil("paired", 10_000) { answer != "no answer" }
         assertNull(answer)
     }
 

@@ -249,11 +249,11 @@ private fun NotSaved(model: Model) {
 }
 
 @Composable
-private fun ConfirmDelete(onDelete: () -> Unit, onClose: () -> Unit) = AlertDialog(
+private fun ConfirmDelete(paired: Boolean, onDelete: () -> Unit, onClose: () -> Unit) = AlertDialog(
     onClose,
     confirmButton = { TextButton({ onDelete(); onClose() }) { Text("Delete", color = Danger) } },
     dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    text = { Text("Delete this task? It cannot be brought back.") },
+    text = { Text(if (paired) "Delete this task? Once synced, the computer keeps it in its archive." else "Delete this task? It cannot be brought back.") },
 )
 
 private enum class Over { TAGS, NEW_TAG, MENU, DELETE }
@@ -342,7 +342,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
                 text = { OutlinedTextField(name, { name = it.take(64) }, label = { Text("New tag") }, singleLine = true) },
             )
         }
-        Over.DELETE -> ConfirmDelete({ model.delete(model.id) }) { over = null }
+        Over.DELETE -> ConfirmDelete(model.pairing != null, { model.delete(model.id) }) { over = null }
         else -> {}
     }
 }
@@ -413,7 +413,7 @@ private fun TasksScreen(model: Model) {
             Named("New task") { FloatingActionButton(model::next, shape = CircleShape, containerColor = Accent, contentColor = OnAccent) { Icon(painterResource(R.drawable.ic_add), "New task") } }
         }
     }
-    deleting?.let { id -> ConfirmDelete({ model.delete(id) }) { deleting = null } }
+    deleting?.let { id -> ConfirmDelete(model.pairing != null, { model.delete(id) }) { deleting = null } }
 }
 
 @Composable

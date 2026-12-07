@@ -338,7 +338,8 @@ A tag of that name without a release fails the job.
   rows. Each row also has `pc`, the computer's number once the phone has learnt
   it, and `rev`, the number of the change that wrote it last, counted over all
   tasks. A sync sends the rows whose `rev` is above `synced` in the settings,
-  which an answer moves past everything it wrote.
+  which an answer moves past everything it wrote; a computer that starts over
+  gets every task again but no deleted one.
 - A sync reads and saves on the database thread and waits for the computer on
   one more. Nothing is changed or saved until it ends, so an answer is taken as
   the answer to exactly the changes sent. **Cancel** drops an answer not yet

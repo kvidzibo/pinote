@@ -39,6 +39,8 @@ class EndToEndTest : AppTest() {
         tap("Tasks")
         sync()
         await("1 sent, 1 received.")
+        // The app's own media directory, where the script finds the picture, exists once asked for.
+        app.externalMediaDirs
         shot("sync-report")
         tap("OK")
         await(task)

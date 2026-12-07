@@ -1,18 +1,14 @@
 package io.github.kvidzibo.pinote.store
 
+import io.github.kvidzibo.pinote.link.long
+import io.github.kvidzibo.pinote.link.string
 import java.io.File
 import java.io.IOException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.longOrNull
-
-private fun JsonElement?.string(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
-private fun JsonElement?.long(): Long? = (this as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
 
 /**
  * The tasks of `tasks.json`, which versions before 0.3 kept them in, or nothing if there is no file. It is read as

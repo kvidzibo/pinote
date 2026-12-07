@@ -18,6 +18,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -140,6 +142,7 @@ class ScreensTest : AppTest() {
     }
 
     @Test fun aPairedPhoneSyncsFromTheMenuAndSaysWhyNot() {
+        type("Mine")
         tap("Tasks")
         tap("More")
         assertTrue(screen.onAllNodes(hasText("Sync with computer")).fetchSemanticsNodes().isEmpty())
@@ -164,13 +167,22 @@ class ScreensTest : AppTest() {
             computer.transport = { socket, reply -> computer.respond(socket, "200 OK", reply) }
             computer.answer = { request ->
                 if (request["link"].toString() == "null") """{"ok":true,"reset":true,"link":"l1"}"""
-                else """{"ok":true,"seq":1,"ids":[],"tasks":[{"pc":5,"text":"# From the desk","tag":"Desk","state":"open"}],"tags":["Desk"],"refused":[]}"""
+                else {
+                    val mine = (request["tasks"] as JsonArray).single().jsonObject["id"]
+                    """{"ok":true,"seq":1,"ids":[[$mine,9]],"tasks":[{"pc":5,"text":"# From the desk","tag":"Desk","state":"open"},""" +
+                        """{"pc":9,"text":"# Mine, edited on the desk","tag":"Desk","state":"open"}],"tags":["Desk"],"refused":[]}"""
+                }
             }
             tap("More")
             tap("Sync with computer")
-            await("Synced with desk: 1 received.")
+            await("Synced with desk: 1 sent, 2 received.")
             tap("OK")
             await("From the desk")
+            // The task left in the editor shows what the computer made of it.
+            back()
+            written("# Mine, edited on the desk")
+            screen.onNode(hasContentDescription("Tag") and hasText("Desk")).assertExists()
+            tap("Tasks")
         } finally {
             computer.close()
         }

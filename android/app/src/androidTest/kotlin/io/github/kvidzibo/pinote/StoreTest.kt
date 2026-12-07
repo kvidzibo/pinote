@@ -90,6 +90,9 @@ class StoreTest {
         assertThrows(IOException::class.java) { TaskStore(dir) }
         database { it.version = 2 }
         assertEquals(two, TaskStore(dir).read())
+        // So is one whose sync settings cannot be read.
+        database { it.execSQL("INSERT INTO settings VALUES ('tags', '[\"Work\",1]')") }
+        assertThrows(IOException::class.java) { TaskStore(dir) }
     }
 
     @Test fun aWriteThatFailedIsMadeUpForByTheNext() {
@@ -116,24 +119,32 @@ class StoreTest {
             it.version = 1
         }
         json.writeText("later")
+        // A task that version cannot read either leaves the database as it was.
+        database { it.execSQL("INSERT INTO tasks VALUES ('x', '# Bad', NULL, 'LATER', 1, 1, NULL, 4)") }
+        assertThrows(IOException::class.java) { TaskStore(dir) }
+        assertEquals(1L, database { DatabaseUtils.longForQuery(it, "PRAGMA user_version", null) })
+        database { it.execSQL("DELETE FROM tasks WHERE id = 'x'") }
         val store = TaskStore(dir)
         // The deleted one is dropped: no computer has heard of it.
         assertEquals(Saved(listOf(Task(1, "# One", null, TaskState.OPEN, 1, 1), Task(2, "# Two", "Work", TaskState.DONE, 3, 4)), "Work"), store.read())
         assertEquals(3, store.newId())
         assertEquals("later", json.readText())
-        assertEquals(listOf(1L, 2L), store.outbox().tasks.map { it.id })
+        assertEquals(listOf(1L, 2L), store.outbox().tasks?.map { it.id })
     }
 
     @Test fun aSyncSendsTheChangesAndTakesTheAnswerWhole() {
         val store = TaskStore(dir) { 9000 }
-        // Deleted before the computer had it: there is nothing to tell.
+        // Deleted after a request whose answer may have been lost: the computer is told by the phone's number.
         store.write(two.put(3, "# Three", null, 2500))
         store.write(two)
         val first = store.outbox()
         assertEquals(listOf(null, 0L), listOf(first.link, first.last))
-        assertEquals(listOf(SyncTask(1, null, "# One\n- \"two\"", null, TaskState.OPEN), SyncTask(2, null, "# Two", "Work", TaskState.IN_PROGRESS)), first.tasks)
+        val both = listOf(SyncTask(1, null, "# One\n- \"two\"", null, TaskState.OPEN), SyncTask(2, null, "# Two", "Work", TaskState.IN_PROGRESS))
+        assertEquals(both + SyncTask(3, null, "", null, null), first.tasks)
+        // A computer that does not know the phone hears of no deletion.
         store.reset("l1")
         assertEquals("l1", store.outbox().link)
+        assertEquals(both, store.outbox().tasks)
         val taken = store.take(Reply.Synced(1, listOf(1L to 31L, 2L to 32L), listOf(Incoming(32, "# Two!", "Work", TaskState.DONE), Incoming(40, "# From the computer", "Home", TaskState.OPEN)), listOf("Home", "Work"), emptyList(), false))
         // A task new to the phone gets a number no task had.
         assertEquals(

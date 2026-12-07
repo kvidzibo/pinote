@@ -51,7 +51,7 @@ try {
   assert.ok(qr?.length, 'This computer has no address to put in a pairing code');
   // `adb shell` hands its arguments to a shell on the device: each value is quoted for it.
   const quoted = value => `'${value.replaceAll("'", "'\\''")}'`;
-  const output = android('adb', ['shell','am','instrument','-w','-e','class','io.github.kvidzibo.pinote.EndToEndTest','-e','additionalTestOutputDir','/sdcard/Download',
+  const output = android('adb', ['shell','am','instrument','-w','-e','class','io.github.kvidzibo.pinote.EndToEndTest','-e','additionalTestOutputDir','/sdcard/Android/media/io.github.kvidzibo.pinote',
     '-e','qr',quoted(qr.join(',')),'-e','note',quoted(note),'-e','task',quoted(task),'io.github.kvidzibo.pinote.test/androidx.test.runner.AndroidJUnitRunner']);
   assert.match(output, /^OK \(1 test\)$/m, output);
 
@@ -63,7 +63,7 @@ try {
   const report = page.getByRole('dialog',{name:'Phone sync'});
   await report.getByText(note).first().waitFor(); await report.getByText('Phone tag').first().waitFor();
   await page.screenshot({ path: join(root,'android-e2e.png') });
-  execFileSync('adb', ['pull','/sdcard/Download/sync-report.png',join(root,'android-sync-report.png')], { stdio:'ignore' });
+  execFileSync('adb', ['pull','/sdcard/Android/media/io.github.kvidzibo.pinote/sync-report.png',join(root,'android-sync-report.png')], { stdio:'ignore' });
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Android E2E passed');

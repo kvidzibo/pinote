@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
@@ -15,7 +16,6 @@ import io.github.kvidzibo.pinote.editor.lineStart
 import io.github.kvidzibo.pinote.editor.newline
 import io.github.kvidzibo.pinote.editor.typed
 import io.github.kvidzibo.pinote.link.BadPairingCode
-import io.github.kvidzibo.pinote.link.KeyVault
 import io.github.kvidzibo.pinote.link.KeystoreVault
 import io.github.kvidzibo.pinote.link.LinkClient
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
@@ -48,7 +48,8 @@ private fun blank() = TextFieldValue(START, TextRange(START.length))
  * What the screens show and do. The state is read and changed on the main thread only, and holds every change at
  * once; the database is written on one other thread, in the order asked, so that it catches up with the state.
  */
-class Model(dir: File, private val vault: KeyVault = KeystoreVault, private val client: LinkClient = LinkClient(), private val pauseMs: Long = 650) {
+class Model(dir: File, private val pauseMs: Long = 650) {
+    private val client = LinkClient()
     private val main = Handler(Looper.getMainLooper())
     private val files = Executors.newSingleThreadExecutor()
     /** Runs one sync at a time, apart from the writes, which a sync waits for only to read and save. */
@@ -68,7 +69,7 @@ class Model(dir: File, private val vault: KeyVault = KeystoreVault, private val 
     var screen by mutableStateOf(Screen.EDITOR)
     var all by mutableStateOf(saved?.tasks ?: emptyList()); private set
     /** The task in the editor. It is in [all] while it has text. */
-    var id by mutableStateOf(newId()); private set
+    var id by mutableLongStateOf(newId()); private set
     var editor by mutableStateOf(blank()); private set
     var tag by mutableStateOf(saved?.lastTag); private set
     var canUndo by mutableStateOf(false); private set
@@ -184,7 +185,8 @@ class Model(dir: File, private val vault: KeyVault = KeystoreVault, private val 
         val at = System.currentTimeMillis()
         val next = when {
             !unsaved -> saved
-            isEmptyTask(text) -> { erased = saved?.tasks?.find { it.id == id } ?: erased; saved?.delete(id) }
+            // Only what was erased here: the computer may have sent a task with nothing but a marker.
+            isEmptyTask(text) && saved?.tasks?.find { it.id == id }?.text != text -> { erased = saved?.tasks?.find { it.id == id } ?: erased; saved?.delete(id) }
             else -> saved?.put(id, text, tag, at, erased?.state ?: TaskState.OPEN, erased?.created ?: at)
         }
         unsaved = false
@@ -209,14 +211,15 @@ class Model(dir: File, private val vault: KeyVault = KeystoreVault, private val 
         }
         if (syncing) return done("A sync is under way. Scan again when it has ended.")
         try {
-            vault.put(code.key)
+            KeystoreVault.put(code.key)
         } catch (_: GeneralSecurityException) {
             return done(NO_KEY)
         } catch (_: ProviderException) {
             return done(NO_KEY)
         }
         commit(saved?.copy(pairing = Pairing(code.hosts, code.port, code.name)))
-        done(null)
+        // Done once written: the write reports its outcome before this.
+        files.execute { main.post { done(if (saveFailed) "This phone could not save the pairing. Scan the code again." else null) } }
     }
 
     /**
@@ -228,13 +231,19 @@ class Model(dir: File, private val vault: KeyVault = KeystoreVault, private val 
         val tasks = store ?: return
         if (syncing) return
         save()
+        // What the database lacks would be replaced by the computer's answer.
+        if (saveFailed) {
+            syncNote = "Not synced: the last change is not saved. Tap Retry, then sync again."
+            return
+        }
+        val expected = saved
         syncing = true
         syncNote = null
         val started = Attempt()
         attempt = started
         linker.execute {
             val note = try {
-                rounds(tasks, computer, started)
+                rounds(tasks, computer, started, expected)
             } catch (_: Exception) {
                 // The store could not read or save: what it holds is as before the answer, which the computer sends again.
                 "Not synced: this phone could not save the tasks. Sync again."
@@ -256,45 +265,64 @@ class Model(dir: File, private val vault: KeyVault = KeystoreVault, private val 
     }
 
     /** One request after the other until the computer has nothing more to send, or a request fails. */
-    private fun rounds(store: TaskStore, pairing: Pairing, attempt: Attempt): String? {
+    private fun rounds(store: TaskStore, pairing: Pairing, attempt: Attempt, expected: Saved?): String? {
         val name = pairing.name.ifEmpty { "the computer" }
-        val key = vault.get() ?: return NOT_PAIRED
+        val key = KeystoreVault.get() ?: return NOT_PAIRED
         var sent = 0
         var received = 0
         var removed = 0
         var refused = 0
-        repeat(MAX_ROUNDS) {
-            val outbox = files.submit(Callable { store.outbox() }).get()
-            sentAt = maxOf(System.currentTimeMillis(), sentAt + 1)
-            val request = syncRequest(sentAt, outbox.link, outbox.last, outbox.tasks)
-            if (outbox.tasks.size > MAX_REQUEST_TASKS || request.toByteArray().size + 28 > MAX_REQUEST_BYTES)
-                return "Not synced: this phone has more changes than one sync can carry, $MAX_REQUEST_TASKS tasks or 4 MB."
+        var answered = false
+        // What answers were taken stays taken when a later request fails.
+        fun said(problem: String?): String {
+            val counts = listOf(sent to "sent", received to "received", removed to "removed", refused to "not taken by the computer")
+                .filter { it.first > 0 }.joinToString(", ") { "${it.first} ${it.second}" }.ifEmpty { "nothing to change" }
+            return when {
+                problem == null -> "Synced with $name: $counts."
+                answered -> "Synced in part with $name: $counts. $problem"
+                else -> "Not synced. $problem"
+            }
+        }
+        repeat(MAX_ROUNDS) { round ->
+            val outbox = files.submit(Callable { if (round == 0 && store.read() != expected) null else store.outbox() }).get()
+                ?: return "Not synced: the last change is not saved. Tap Retry, then sync again."
+            val request = outbox.tasks?.let { syncRequest(timestamp(), outbox.link, outbox.last, it) }?.takeIf { it.toByteArray().size + 28 <= MAX_REQUEST_BYTES }
+                ?: return said("This phone has more changes than one sync can carry, $MAX_REQUEST_TASKS tasks or 4 MB.")
+            // A sync cancelled while waiting for the one before sends nothing.
+            if (attempt.state.get() == CANCELLED) return null
             val reply = when (val outcome = client.send(pairing.hosts, pairing.port, key, request, SYNC_REPLY_MS)) {
                 is Outcome.Answered -> outcome.reply
-                else -> return "Not synced. " + outcome.text(name)
+                else -> return said(outcome.text(name))
             }
-            if (reply is Reply.Failed) return "Not synced. " + reply.error.ifEmpty { "${name.capitalised()} refused without saying why." }
+            if (reply is Reply.Failed) return said(reply.error.ifEmpty { "${name.capitalised()} refused without saying why." })
             if (!attempt.state.compareAndSet(WAITING, TAKING)) return null
             when (reply) {
                 is Reply.Reset -> files.submit { store.reset(reply.link) }.get()
                 is Reply.Synced -> {
                     val taken = files.submit(Callable { store.take(reply) }).get()
                     main.post { took(taken) }
-                    sent += outbox.tasks.size
+                    answered = true
+                    sent += outbox.tasks!!.size
                     received += reply.tasks.count { it.state != null }
                     removed += reply.tasks.count { it.state == null }
                     refused += reply.refused.size
-                    if (!reply.more) {
-                        val counts = listOf(sent to "sent", received to "received", removed to "removed", refused to "not taken by the computer")
-                            .filter { it.first > 0 }.joinToString(", ") { "${it.first} ${it.second}" }
-                        return "Synced with $name: ${counts.ifEmpty { "nothing to change" }}."
-                    }
+                    if (!reply.more) return said(null)
                 }
                 is Reply.Failed -> {}
             }
             attempt.state.set(WAITING)
         }
-        return "Synced in part. Sync again for the rest."
+        return said("Sync again for the rest.")
+    }
+
+    /**
+     * The phone's clock, or just after the last request within the same second: the computer takes only requests later
+     * than the one before. A clock set back further is not covered up, so that correcting it helps.
+     */
+    private fun timestamp(): Long {
+        val now = System.currentTimeMillis()
+        sentAt = if (now <= sentAt && sentAt - now < 1000) sentAt + 1 else now
+        return sentAt
     }
 
     /** What a sync saved: the task in the editor shows what it holds now, or the editor is cleared when it is gone. */
