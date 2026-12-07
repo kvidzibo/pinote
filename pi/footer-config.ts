@@ -52,11 +52,12 @@ export const defaultFieldInstructions = (name: string): string => name === "Work
     : "";
 /** Model is what the desktop's Start in Kitty passes to `pi --model`: provider, fuzzy model name and thinking level.
  * The provider is named because a bare name is ambiguous once two providers offer the model. */
+const modelPreset = (): FooterField => ({ ...defaultFooterField("Model"), enabled: false, instructions: "", type: "choice", composer: true, internal: true, options: [
+  { value: "claude-bridge/fable:medium", label: "Fab mid" }, { value: "claude-bridge/opus:high", label: "Opus high" },
+  { value: "openai-codex/astra:medium", label: "Astra mid" }, { value: "openai-codex/sol:high", label: "Sol high" }] });
 export const defaultFieldPresets = (): FooterField[] => [...["Worktrees", "PRs"].map((name) => ({
   ...defaultFooterField(name), enabled: false, instructions: defaultFieldInstructions(name),
-})), { ...defaultFooterField("Model"), enabled: false, instructions: "", type: "choice", composer: true, internal: true, options: [
-  { value: "claude-bridge/fable:medium", label: "Fab mid" }, { value: "claude-bridge/opus:high", label: "Opus high" },
-  { value: "openai-codex/astra:medium", label: "Astra mid" }, { value: "openai-codex/sol:high", label: "Sol high" }] }];
+})), modelPreset()];
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const width = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 3 && Number(value) <= 1000;
@@ -246,7 +247,8 @@ export function effectiveFooterFields(config: FooterConfig, notes: Record<string
     const name = raw.normalize("NFC").trim();
     if (!name || seen.has(name)) return [];
     seen.add(name);
-    return [defaultFooterField(name)];
+    // A Bar that names Model shows the preset, so saving these fields keeps its options, picker and privacy.
+    return [name === "Model" ? { ...modelPreset(), enabled: true } : defaultFooterField(name)];
   });
 }
 

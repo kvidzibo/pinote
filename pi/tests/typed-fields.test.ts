@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
-import { parseFooterConfig } from '../footer-config.ts';
+import { defaultFooterConfig, effectiveFooterFields, parseFooterConfig } from '../footer-config.ts';
 import { fieldItems, fieldText, fieldType, optionLabel } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
 import { fieldSettings, saveFieldSettings } from '../watcher-host.ts';
@@ -37,6 +37,8 @@ test('a field type is validated, kept, and defaults by name', () => {
   const tool = (options: string[]) => ({ ...choice(options), instructions: 'Pick one.' });
   assert.deepEqual(fieldTools([tool(['a']), { ...tool([]), name: 'Empty' }]).tools.map(({ name, type }) => [name, type]), [['pinote_set_model', 'choice']]);
   assert.deepEqual(fieldTools([{ ...tool(['a']), internal: true }]).tools, [], 'An internal field gets no tool');
+  const legacy = effectiveFooterFields(defaultFooterConfig, { Bar: 'Model\nOther' }).find((field) => field.name === 'Model')!;
+  assert.deepEqual([legacy.internal, legacy.composer, legacy.options?.length], [true, true, 4], 'A Bar naming Model keeps the preset when its fields are saved');
   assert.deepEqual(fieldItems(' a \r\n\nb\na '), ['a', 'b', 'a']);
   assert.deepEqual(fieldItems(['a\nb', ' a '], true), ['a', 'b']);
   assert.equal(fieldText(['a', 'b']), 'a\nb');

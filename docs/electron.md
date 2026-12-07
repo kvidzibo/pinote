@@ -167,7 +167,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   option's value is what `pi --model` takes, `provider/model:thinking`
   (`claude-bridge/fable:medium`); change the options under **Settings →
   Fields** to match your providers. [Start in Kitty](#start-in-kitty) passes
-  the task's value to Pi. The field is hidden from agents.
+  the task's value to Pi. The field is hidden from agents. A **Model** field
+  you defined before takes the preset's place as it is: turn on **Hide from
+  agents** and, for a choice, **Show in composer** yourself.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 32768
   characters). The menu's **New template…** and **Manage templates…** open it,
@@ -308,9 +310,9 @@ you set.
   “… copy”, ticked for the same rows; it is saved and confirmed like any
   other. **Ctrl+S** in the editor saves the action.
 - **Start in Kitty…** is a shipped action of the same kind, edited with the
-  pencil beside it: the command `pi` in a Kitty tab, with the task started
-  first and handed over. Add arguments to pass task values to Pi, such as
-  `--model` and `{field:Model|sonnet}`. It keeps its place in every row and
+  pencil beside it: the command `pi --model {field:Model}` in a Kitty tab, with
+  the task started first and handed over. Change its arguments to pass other
+  task values to Pi, or a fallback such as `{field:Model|sonnet}`. It keeps its place in every row and
   menu and cannot be deleted. Once edited it counts as one of the 32, and
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
