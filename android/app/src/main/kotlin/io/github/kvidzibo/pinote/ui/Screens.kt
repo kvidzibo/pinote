@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +50,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -143,6 +146,14 @@ private fun Message(text: String?) {
     }
 }
 
+/** A list that shows its top when a new message arrives there: a list keeps its place when an item is put before it. */
+@Composable
+private fun rememberTopWhenSaid(message: String?): LazyListState {
+    val list = rememberLazyListState()
+    LaunchedEffect(message) { if (message != null) list.scrollToItem(0) }
+    return list
+}
+
 /** A text cut after six lines, in full after a tap: a note to check must be readable to the end. */
 @Composable
 private fun LongText(text: String) {
@@ -196,7 +207,7 @@ private fun NotesScreen(model: Model) {
             TagChooser(draft.tag, tags, Modifier.weight(1f)) { model.type(draft.copy(tag = it)) }
             IconAction(R.drawable.ic_add, "Keep the note", enabled = draft.text.isNotBlank() && !model.keeping, filled = true) { model.keep { problem = it } }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), rememberTopWhenSaid(model.notesMessage), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             model.notesMessage?.let { item("message") { Message(it) } }
             if (toCheck.isNotEmpty()) item("check") { Heading("To check on the computer") }
             items(toCheck, { it.note.id }) { NoteCard(it, model, { editing = it.note.id }, { notThere = it.note.id }) }
@@ -289,7 +300,7 @@ private fun TasksScreen(model: Model) {
             else IconAction(R.drawable.ic_refresh, "Refresh", enabled = !model.busy, onClick = model::refresh)
         }
         // The message scrolls with the tasks, so that in a short window it never hides them.
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), rememberTopWhenSaid(model.tasksMessage), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             model.tasksMessage?.let { item("message") { Message(it) } }
             when {
                 cached == null -> item("none") { Text("Switch the link on in Settings → Phone on the computer, then refresh.") }
