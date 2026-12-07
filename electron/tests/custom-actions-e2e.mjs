@@ -121,6 +121,9 @@ try {
   await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
   await editing.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
+  // The list under the editor already names the action: only the editor closing shows the save is done. An Escape
+  // before that asks about discarding the changes instead of closing the list.
+  await editing.waitFor({state:'detached'});
   await picker.getByRole('button',{name:'Edit Fail loudly…',exact:true}).waitFor();
   assert.equal((await confirmations()).length,2);
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
