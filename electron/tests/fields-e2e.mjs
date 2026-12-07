@@ -228,6 +228,7 @@ try {
   await icons.getByRole('searchbox',{name:'Search icons',exact:true}).fill('brain circuit');
   await icons.getByRole('button',{name:'brain circuit',exact:true}).click();
   await until(async () => (await model())?.icon === 'brain-circuit','The icon saves');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),'Choose icon…','Focus returns to the icon button');
   const iconOf = locator => locator.locator('img.field-icon').getAttribute('src');
   assert.match(await iconOf(list.getByRole('button',{name:/^Engine:/})),/icons\/lucide-brain-circuit\.svg$/);
   assert.match(await iconOf(list.getByRole('button',{name:/^Model:/})),/icons\/lucide-sparkles\.svg$/);

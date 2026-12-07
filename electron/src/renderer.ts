@@ -399,6 +399,7 @@ function renderComposerFields(): void {
 }
 function choiceMenu(field: FieldDefinition): void {
   const name = field.label || field.name, menu = layer(name, 'choice'), current = creationValue(field);
+  withFieldIcon(menu.panel.querySelector('h2')!, field);
   const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', `${name} options`);
   const add = (text: string, value?: string) => {
     // An option removed elsewhere while this menu is open is not remembered.
@@ -1637,13 +1638,17 @@ function chooseActionIcon(current: string, choose: (icon: string) => void, files
     for (const [icon, b] of choices) b.hidden = !words.every(word => icon.includes(word));
     none.hidden = choices.some(([, b]) => !b.hidden);
   });
-  const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
-  const file = el('div', undefined, 'controls action-create');
-  file.append(button('folder', 'Use an SVG or PNG file…', async () => {
-    status.textContent = '';
-    try { const icon = await api.chooseActionIcon(); if (icon) take(icon); } catch (error) { status.textContent = ipcMessage(error); }
-  }), el('span', 'Use an SVG or PNG file. It is copied into the app data folder.', 'settings-hint'));
-  modal.panel.append(search, grid, none, ...files ? [file, status] : []); search.focus();
+  modal.panel.append(search, grid, none);
+  if (files) {
+    const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
+    const file = el('div', undefined, 'controls action-create');
+    file.append(button('folder', 'Use an SVG or PNG file…', async () => {
+      status.textContent = '';
+      try { const icon = await api.chooseActionIcon(); if (icon) take(icon); } catch (error) { status.textContent = ipcMessage(error); }
+    }), el('span', 'Use an SVG or PNG file. It is copied into the app data folder.', 'settings-hint'));
+    modal.panel.append(file, status);
+  }
+  search.focus();
 }
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
@@ -2725,9 +2730,11 @@ function configureFields(modal: Pane): void {
     }
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
     const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice'), iconGroup = el('div', undefined, 'field-group');
-    iconLine.append(button(iconSrc ? { src: iconSrc } : 'add', 'Choose icon…', () => chooseActionIcon(item.icon ?? '', chosen => { item.icon = chosen; touch(); draw(); }, false)),
+    // Redrawn for the new icon, focus returns to the icon button.
+    const setIcon = (icon?: string) => { if (icon) item.icon = icon; else delete item.icon; touch(); draw(); editor.querySelector<HTMLButtonElement>('.action-icon-choice button')?.focus(); };
+    iconLine.append(button(iconSrc ? { src: iconSrc } : 'add', 'Choose icon…', () => chooseActionIcon(item.icon ?? '', setIcon, false)),
       el('span', iconSrc ? item.icon : item.icon ? `${item.icon} (not available)` : 'No icon', 'settings-hint'),
-      ...item.icon ? [button('close', 'Remove icon', () => { delete item.icon; touch(); draw(); })] : []);
+      ...item.icon ? [button('close', 'Remove icon', () => setIcon())] : []);
     iconGroup.append(el('span', 'Icon'), iconLine);
     const label = field('Label', item.label), format = field('Format', item.format);
     label.input.addEventListener('input', () => { item.label = label.input.value; touch(); });
@@ -2786,7 +2793,7 @@ function configureFields(modal: Pane): void {
     const bar = target.bar; if (!bar) return;
     const rows = el('div', undefined, 'field-bar'); rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Bar order');
     bar.forEach((name, index) => {
-      const row = el('div', undefined, 'watcher-row'), label = el('span', `${index + 1}. ${name}`, 'field-bar-name');
+      const row = el('div', undefined, 'watcher-row'), label = withFieldIcon(el('span', `${index + 1}. ${name}`, 'field-bar-name'), target.fields.find(item => item.name === name));
       row.append(label, button('up', `Move ${name} up`, () => move(bar, index, -1), index === 0), button('down', `Move ${name} down`, () => move(bar, index, 1), index === bar.length - 1),
         button('close', `Hide ${name} from the bar`, () => { bar.splice(index, 1); draw(); }));
       rows.append(row);
