@@ -140,6 +140,10 @@ jobs:
   android-launch:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.android == 'true'
+    # A new push cancels the measurement and the comment of the one before, so that no older report replaces a newer.
+    concurrency:
+      group: android-launch-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -159,9 +163,13 @@ jobs:
           (cd android && ./gradlew assembleRelease)
           cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/apks/pr.apk"
           git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
-          # A base without a signed release build, or one that does not build, is left out of the report.
-          if (cd "$RUNNER_TEMP/base/android" && ./gradlew assembleRelease) && [ -f "$RUNNER_TEMP/base/android/app/build/outputs/apk/release/app-release.apk" ]; then
+          # A base without a signed release build, or one that does not build, is left out of the report, which says why.
+          if ! (cd "$RUNNER_TEMP/base/android" && ./gradlew assembleRelease); then
+            echo 'The base'"'"'s release build failed' > "$RUNNER_TEMP/apks/no-base"
+          elif [ -f "$RUNNER_TEMP/base/android/app/build/outputs/apk/release/app-release.apk" ]; then
             cp "$RUNNER_TEMP/base/android/app/build/outputs/apk/release/app-release.apk" "$RUNNER_TEMP/apks/base.apk"
+          else
+            echo 'The base has no signed release build' > "$RUNNER_TEMP/apks/no-base"
           fi
       - name: Enable KVM
         run: |
@@ -199,7 +207,7 @@ jobs:
             if [ -f "$times/base.txt" ]; then
               android/scripts/launch-report.sh "$times" base pr
             else
-              echo '> The base has no signed release build: this pull request is measured alone.'
+              echo "> $(cat "$RUNNER_TEMP/apks/no-base"): this pull request is measured alone."
               echo
               android/scripts/launch-report.sh "$times" pr
             fi
@@ -218,6 +226,9 @@ jobs:
   android-launch-comment:
     needs: android-launch
     if: github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: android-launch-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

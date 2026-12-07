@@ -164,7 +164,7 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
 ### Tests
 
 ```sh
-./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest   # as CI
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease   # as CI
 avdmanager create avd -n pinote -k "system-images;android-35;google_apis;x86_64" -d pixel_8   # once
 emulator -avd pinote -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect &
 adb -s emulator-5554 wait-for-device
@@ -188,7 +188,8 @@ The app should be ready to type in at once. `scripts/launch-times.sh` measures
 cold starts, from the launcher's intent to the first frame, of one or more APKs:
 each is installed in turn over the other, which keeps the tasks, compiled with
 its startup profile as a phone does after installation, and launched five times
-per round. `scripts/launch-report.sh` turns the times into a table.
+per round, in four rounds. `scripts/launch-report.sh` turns the times into a
+table.
 
 ```sh
 ANDROID_SERIAL=<serial> scripts/launch-times.sh /tmp/launch debug=app/build/outputs/apk/debug/app-debug.apk release=app/build/outputs/apk/release/app-release.apk
@@ -197,13 +198,26 @@ scripts/launch-report.sh /tmp/launch debug release
 
 - On a pull request that changes `android/`, the `android-launch` job measures
   the release builds of the base and of the pull request in turn on one
-  emulator, with 200 generated tasks (`--tasks`, which needs `adb root`), and
-  posts the table as a comment, updated on each push. A change under 5% in time
-  or 1% in size is marked as noise: two runs of the same APK differ by up to
-  about 3%.
+  emulator, with 200 generated tasks (`--tasks`, emulators under `adb root`
+  only), and posts the table as a comment, updated on each push; a newer push
+  cancels the run before it. A pull request from a fork gets no comment: its
+  table is in the run's summary. A change under 5% in time or 1% in size is
+  marked as noise: two runs of the same APK differ by up to about 3%.
 - Emulator times show whether a change made the start slower; the phone's own
-  times differ. Measure on the phone with its screen on and unlocked; the
-  script does not uninstall, so the tasks stay.
+  times differ. Measure on the phone with its screen on and unlocked. The
+  script does not uninstall, so the tasks stay; for the same reason the APKs
+  compared on a phone need the same version code, since a phone does not go
+  back to a lower version of a release build.
+
+On the phone, Android 15 on a MediaTek MT6835 with one task, 20 cold starts of
+each build of 0.2.1:
+
+| | debug | release |
+|---|---:|---:|
+| Cold start, median | 934 ms | 336 ms |
+| Cold start, 90th percentile | 1009 ms | 396 ms |
+| Cold start, fastest | 853 ms | 307 ms |
+| APK size | 31.94 MiB | 2.17 MiB |
 
 ### Install on the phone
 

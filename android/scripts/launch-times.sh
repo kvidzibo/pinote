@@ -5,12 +5,14 @@
 #
 # Each round installs every APK in turn over the one before, which keeps the app's data, compiles it with its startup
 # profile as a phone does after installation, and launches it N times cold from the launcher's intent. Rounds take the
-# APKs in turn so that a device getting slower or faster affects them alike. The times, in ms, are appended to
-# OUT/LABEL.txt, one per line, and the APK's size in bytes is written to OUT/LABEL.size; scripts/launch-report.sh
-# summarizes them.
+# APKs in turn so that a device getting slower or faster affects them alike. The times, in ms, are written to
+# OUT/LABEL.txt, one per line, replacing earlier ones, and the APK's size in bytes to OUT/LABEL.size;
+# scripts/launch-report.sh summarizes them.
 #
-# Nothing is uninstalled, so the tasks on a phone stay; an APK signed with another key than the installed app fails
-# to install. --tasks replaces the app's tasks with N generated ones and needs `adb root`: emulators only.
+# Nothing is uninstalled, so the tasks on a phone stay. A phone installs neither an APK signed with another key than
+# the installed app nor, unless the app is a debug build, a lower version than the installed one: APKs compared on a
+# phone need the same version code. --tasks replaces the app's tasks with N generated ones; it runs only on an
+# emulator under `adb root`.
 set -euo pipefail
 
 package=io.github.kvidzibo.pinote
@@ -26,9 +28,14 @@ done
 [ $# -ge 2 ] && [ -n "${ANDROID_SERIAL:-}" ] || { sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 out=$1; shift
 mkdir -p "$out"
+if [ -n "$tasks" ]; then
+  [[ $ANDROID_SERIAL =~ ^emulator-[0-9]+$ ]] || { echo "--tasks replaces the app's tasks: it runs only on an emulator" >&2; exit 2; }
+  [ "$(adb shell id -u | tr -d '\r')" = 0 ] || { echo "--tasks needs adb root" >&2; exit 2; }
+fi
 for each in "$@"; do
   [ -f "${each#*=}" ] || { echo "No APK at ${each#*=}" >&2; exit 2; }
   stat -c %s "${each#*=}" > "$out/${each%%=*}.size"
+  : > "$out/${each%%=*}.txt"
 done
 
 shell() { adb shell "$@" | tr -d '\r'; }
@@ -45,17 +52,22 @@ launch() {
 }
 
 install() {
-  # -d: the base may have a lower version than the change.
-  adb install -r -d "$1" > /dev/null
-  # The startup profile is installed as the app's first run would, then compiled as the device does when idle. An
-  # APK without one, such as a debug build, is compiled without it.
-  shell am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE --include-stopped-packages \
-    -n "$package/androidx.profileinstaller.ProfileInstallReceiver" > /dev/null
+  # -d: the base may have a lower version than the change, which an emulator, unlike a phone, allows.
+  adb install -r -d "$1" > /dev/null || { echo "$1 did not install: see the version and key rules in $0" >&2; exit 1; }
+  # The startup profile is installed as the app's first run would (1: installed, 2: already there), then compiled as
+  # the device does when idle. An APK without a profile, such as a debug build, is compiled without one.
+  local result
+  result=$(shell am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE --include-stopped-packages \
+    -n "$package/androidx.profileinstaller.ProfileInstallReceiver" | sed -n 's/.*result=\([0-9]*\).*/\1/p')
   shell cmd package compile -f -m speed-profile "$package" > /dev/null
+  if unzip -l "$1" assets/dexopt/baseline.prof > /dev/null; then
+    if ! { [ "$result" = 1 ] || [ "$result" = 2 ]; } || [[ $(shell dumpsys package "$package") != *status=speed-profile* ]]; then
+      echo "The startup profile of $1 was not installed and compiled (result ${result:-none})" >&2; exit 1
+    fi
+  fi
 }
 
 seed() {
-  [ "$(shell id -u)" = 0 ] || { echo "--tasks needs adb root" >&2; exit 2; }
   local file now i
   file=$(mktemp)
   now=$(date +%s)000

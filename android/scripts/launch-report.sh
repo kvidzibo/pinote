@@ -15,7 +15,7 @@ out=$1; shift
 labels=("$@")
 
 # Median, 90th percentile (nearest rank), fastest and count of a file of times.
-stats() { sort -n "$1" | awk '{ a[NR] = $1 } END { if (!NR) exit 1; printf "%d %d %d %d\n", NR % 2 ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2, a[int((NR * 9 + 9) / 10)], a[1], NR }'; }
+stats() { sort -n "$1" | awk '{ a[NR] = $1 } END { if (!NR) exit 1; printf "%.1f %d %d %d\n", NR % 2 ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2, a[int((NR * 9 + 9) / 10)], a[1], NR }'; }
 mib() { awk -v b="$1" 'BEGIN { printf "%.2f MiB", b / 1048576 }'; }
 
 # The change from $1 to $2 with its unit $3, marked against the noise $4 in percent.
@@ -24,7 +24,10 @@ change() {
     if (new == old) { printf "⚪ no change"; exit }
     pct = (new - old) * 100 / old; diff = new - old
     mark = pct >= noise ? "🔴" : pct <= -noise ? "🟢" : "⚪"
-    if (unit == "B") { diff = sprintf("%.1f KiB", (diff < 0 ? -diff : diff) / 1024) } else { diff = sprintf("%d %s", diff < 0 ? -diff : diff, unit) }
+    abs = diff < 0 ? -diff : diff
+    if (unit != "B") diff = sprintf("%.0f %s", abs, unit)
+    else if (abs >= 1048576) diff = sprintf("%.2f MiB", abs / 1048576)
+    else diff = sprintf("%.1f KiB", abs / 1024)
     sign = new < old ? "−" : "+"
     printf "%s %s%.1f%% (%s%s)", mark, sign, pct < 0 ? -pct : pct, sign, diff
   }'
@@ -42,7 +45,7 @@ row() {
   local -n values=$1
   printf '| %s |' "$name"
   for label in "${labels[@]}"; do
-    if [ "$unit" = B ]; then printf ' %s |' "$(mib "${values[$label]}")"; else printf ' %s ms |' "${values[$label]}"; fi
+    if [ "$unit" = B ]; then printf ' %s |' "$(mib "${values[$label]}")"; else printf ' %.0f ms |' "${values[$label]}"; fi
   done
   if [ ${#labels[@]} = 2 ]; then
     printf ' %s |' "$(change "${values[${labels[0]}]}" "${values[${labels[1]}]}" "$unit" "$([ "$unit" = B ] && echo 1 || echo "$noise")")"
