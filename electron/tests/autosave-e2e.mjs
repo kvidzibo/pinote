@@ -113,15 +113,15 @@ try {
   await fieldList.getByRole('button',{name:'Worktrees: unique list, disabled, preset',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
   // The selected field's move buttons follow a row that returns below it.
-  await fieldList.getByRole('button',{name:/^PRs:/}).click();
+  await fieldList.getByRole('button',{name:/^Model:/}).click();
   await fields.getByRole('checkbox',{name:'Agents maintain this field',exact:true}).check();
-  await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The changed preset autosaves');
-  await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
-  await fieldList.getByRole('button',{name:/^PRs: .*preset$/}).waitFor({timeout:5000});
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'Model'), 'The changed preset autosaves');
+  await fields.getByRole('button',{name:'Remove field Model',exact:true}).click();
+  await fieldList.getByRole('button',{name:/^Model: .*preset$/}).waitFor({timeout:5000});
   assert.deepEqual(await fields.evaluate(pane => {
     const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
     return [rows.slice(-2), chosen, pane.querySelector(`button[aria-label="Move ${chosen} down"]`).disabled];
-  }), [['Worktrees','PRs'], 'Worktrees', false], 'A field above the returned preset can move down');
+  }), [['PRs','Model'], 'PRs', false], 'A field above the returned preset can move down');
   // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   await fieldList.getByRole('button',{name:/^Notes:/}).click();
   await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');

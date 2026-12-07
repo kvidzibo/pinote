@@ -64,7 +64,7 @@ try {
   // Definitions with their effective types; unsaved presets follow the saved ones.
   await list.getByRole('button',{name:/^Notes: text, enabled$/}).waitFor();
   assert.deepEqual(await list.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
-    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, disabled, preset','Pi footer layout']);
+    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, disabled, preset','Model: choice, disabled, preset','Pi footer layout']);
   assert.equal(await save.isDisabled(),true,'Nothing to save before a change');
   await capture('fields-760');
   await list.getByRole('button',{name:/^Links:/}).click();
@@ -204,7 +204,7 @@ try {
 
   // A choice field: options with labels, a picker beside the new-task input, a dropdown in the task editor.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();
-  await dialog.getByRole('textbox',{name:'New field name',exact:true}).fill('Model'); await dialog.getByRole('textbox',{name:'New field name',exact:true}).press('Enter');
+  await dialog.getByRole('textbox',{name:'New field name',exact:true}).fill('Engine'); await dialog.getByRole('textbox',{name:'New field name',exact:true}).press('Enter');
   await type.selectOption('choice');
   const options = dialog.getByRole('group',{name:'Options',exact:true});
   const addOption = async (label, value) => {
@@ -213,30 +213,30 @@ try {
     await options.getByRole('button',{name:'Add option',exact:true}).click();
   };
   await addOption('Opus high','opus:high'); await addOption('haiku:off',''); await addOption('Sonnet','opus:high');
-  await status.getByText('Not saved: Model: option values must differ.',{exact:true}).waitFor();
+  await status.getByText('Not saved: Engine: option values must differ.',{exact:true}).waitFor();
   await options.getByRole('textbox',{name:'Option 3 value',exact:true}).fill('sonnet:medium');
   await options.getByRole('button',{name:'Move option 3 up',exact:true}).click();
   await dialog.getByRole('checkbox',{name:'Show in composer',exact:true}).check();
-  const model = async () => (await saved()).footer.fields.find(field => field.name === 'Model');
+  const model = async () => (await saved()).footer.fields.find(field => field.name === 'Engine');
   await until(async () => (await model())?.composer === true,'The choice field saves');
-  assert.deepEqual(await model(),{ name:'Model', label:'Model', enabled:true, instructions:'', link:true, format:'<value>', type:'choice',
+  assert.deepEqual(await model(),{ name:'Engine', label:'Engine', enabled:true, instructions:'', link:true, format:'<value>', type:'choice',
     options:[{ value:'opus:high', label:'Opus high' },{ value:'sonnet:medium', label:'Sonnet' },{ value:'haiku:off' }], composer:true });
   assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow with options');
   await page.screenshot({path:join(root,'fields-choice-760.png')});
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
   // The picker sets the value on each new task and remembers it.
-  await page.getByRole('button',{name:'Model for the new task: Not set',exact:true}).click();
-  const picker = page.getByRole('dialog',{name:'Model',exact:true});
-  assert.deepEqual(await picker.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Close Model','Not set','Opus high','Sonnet','haiku:off']);
+  await page.getByRole('button',{name:'Engine for the new task: Not set',exact:true}).click();
+  const picker = page.getByRole('dialog',{name:'Engine',exact:true});
+  assert.deepEqual(await picker.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Close Engine','Not set','Opus high','Sonnet','haiku:off']);
   await page.screenshot({path:join(root,'composer-choice-menu.png')});
   await picker.getByRole('button',{name:'Opus high',exact:true}).click();
-  const picked = page.getByRole('button',{name:'Model for the new task: Opus high',exact:true});
+  const picked = page.getByRole('button',{name:'Engine for the new task: Opus high',exact:true});
   await picked.waitFor();
   await page.locator('#draft').click(); await page.keyboard.type('Choice task'); await page.keyboard.press('Enter');
   const row = page.locator('.task-row',{hasText:'Choice task'});
   await row.waitFor();
   const chosen = Number(await row.getAttribute('data-id')), chosenNotes = () => note('agent','get',String(chosen)).agent_notes;
-  await until(() => chosenNotes().Model === 'opus:high','A new task gets the picked value');
+  await until(() => chosenNotes().Engine === 'opus:high','A new task gets the picked value');
   await picked.waitFor();
   await page.screenshot({path:join(root,'composer-choice.png')});
   await resize(420);
@@ -246,33 +246,33 @@ try {
   assert.equal(await row.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).count(),0,'Your own pick is not an unread agent update');
   // The task editor offers the options; a value whose option was removed is kept until changed.
   await selectTaskAction(page, chosen, 'Edit text…');
-  const choiceEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true}), select = choiceEditor.getByRole('combobox',{name:'Agent field Model',exact:true});
+  const choiceEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true}), select = choiceEditor.getByRole('combobox',{name:'Agent field Engine',exact:true});
   assert.equal(await select.inputValue(),'opus:high');
   assert.deepEqual(await select.locator('option').allTextContents(),['Not set','Opus high','Sonnet','haiku:off']);
   await select.selectOption('haiku:off');
-  await until(() => chosenNotes().Model === 'haiku:off','A picked option saves');
+  await until(() => chosenNotes().Engine === 'haiku:off','A picked option saves');
   await page.screenshot({path:join(root,'editor-choice.png')});
   await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
   task = note('agent','get',String(chosen));
-  note('agent','update',String(chosen),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Model:'gone' }));
+  note('agent','update',String(chosen),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Engine:'gone' }));
   await row.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).waitFor();
   await selectTaskAction(page, chosen, 'Edit text…');
   assert.equal(await select.inputValue(),'gone');
   assert.deepEqual(await select.locator('option:disabled').allTextContents(),['gone (removed option)']);
   await select.selectOption('');
-  await until(() => !Object.hasOwn(chosenNotes(),'Model'),'Not set removes the value');
+  await until(() => !Object.hasOwn(chosenNotes(),'Engine'),'Not set removes the value');
   // Definitions changed outside the window are read when it regains focus: the picker forgets a removed option,
   // and the open editor no longer offers it.
-  const changed = await saved(); changed.footer.fields.find(field => field.name === 'Model').options.shift();
+  const changed = await saved(); changed.footer.fields.find(field => field.name === 'Engine').options.shift();
   await writeFile(settingsFile,JSON.stringify(changed));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.getByRole('button',{name:'Model for the new task: Not set',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Engine for the new task: Not set',exact:true}).waitFor();
   // Picked by keyboard without a new focus, the removed option is refused; the open editor then shows it disabled.
   await select.evaluate(node => { node.value = 'opus:high'; node.dispatchEvent(new Event('change',{bubbles:true})); });
   assert.equal(await select.inputValue(),'','A removed option returns to the saved value');
   assert.deepEqual(await select.locator('option:disabled').allTextContents(),['Opus high','gone (removed option)']);
   await page.waitForTimeout(900);
-  assert.equal(Object.hasOwn(chosenNotes(),'Model'),false,'A removed option is not written');
+  assert.equal(Object.hasOwn(chosenNotes(),'Engine'),false,'A removed option is not written');
   await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;

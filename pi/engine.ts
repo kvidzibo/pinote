@@ -11,7 +11,7 @@ import { parsePullRequests, pullRequestValues } from './pull-requests.js';
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultFieldPresets, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
 import { proposalText } from './proposal.ts';
 import type { FieldAutomation, FieldResult, FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
@@ -402,6 +402,12 @@ export function agentMessage(context: { task: AgentTask | null; checks?: AgentCh
   if (content.length > 64_000) throw new Error('Pinote agent context exceeds 64000 characters');
   return content;
 }
+/** Fields kept from agents. Unreadable settings keep the presets' own. */
+function internalFields(): Set<string> {
+  let catalog = defaultFieldPresets();
+  try { catalog = fields(readFooterDocument().config); } catch { /* Reported where settings are read for display. */ }
+  return new Set(catalog.filter((field) => field.internal).map((field) => field.name));
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<{ task: AgentTask | null; checks?: AgentChecks }> {
   const task = await selected(state, signal);
@@ -410,7 +416,9 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     await note(['agent', 'tags'], signal);
     return { task: null };
   }
-  let data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state, fields: task.agent_notes };
+  const internal = internalFields();
+  let data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state,
+    fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !internal.has(name))) };
   if (!fitsContext({ task: data })) {
     // Keep the longest beginning of the text that fits, and say so beside it.
     const characters = [...task.text];
@@ -425,7 +433,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     agentMessage({ task: data }); // Fields too large on their own fail closed.
   }
   const statuses = (automation?.statuses(task) ?? [])
-    .filter((status) => !status.stale && status.result.state !== 'error')
+    .filter((status) => !status.stale && status.result.state !== 'error' && !internal.has(status.field))
     .flatMap((status) => {
       if (!status.result.items) return [status];
       const items = status.result.items.filter((item) => item.state !== 'error');

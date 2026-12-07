@@ -132,6 +132,10 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.ok(merged.footer!.some((item) => item.url === pr), 'link stays clickable');
     assert.deepEqual(merged.fieldNotifications, []);
     assert.match(await agentContext(), /merged/);
+    // An internal field, as the Model preset is, stays out of the agent's context.
+    await update({ Model: 'provider/kept-out:high' });
+    assert.doesNotMatch(await agentContext(), /kept-out|Model/);
+    await update({}, ['Model']);
     const unchanged = await note('agent', 'get', String(task.id));
     assert.equal(unchanged.updated_at, task.updated_at);
     assert.equal(unchanged.agent_notes.PR, pr);

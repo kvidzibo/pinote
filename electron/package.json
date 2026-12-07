@@ -1,6 +1,6 @@
 {
   "name": "pinote-electron",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "private": true,
   "type": "module",
   "description": "Isolated desktop frontend with Pinote's bundled Node backend",

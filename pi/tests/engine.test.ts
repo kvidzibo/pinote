@@ -252,7 +252,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     view = await read(); state = view.state;
     view = (await act(view, 'screen:settings')).view;
     const derived = view.controls.filter((c) => c.id.startsWith('field:'));
-    assert.equal(derived.length, 65, '64 legacy fields already include PRs; the Worktrees preset remains discoverable');
+    assert.equal(derived.length, 66, '64 legacy fields already include PRs; the Worktrees and Model presets remain discoverable');
     assert.ok(derived.every((c) => [...c.id.slice(6)].length <= 64));
     view = (await act(view, 'field:F0')).view;
     view = await read(); state = view.state;
