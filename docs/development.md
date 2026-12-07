@@ -35,14 +35,15 @@ A pull request update runs only the jobs its changed files affect; a push to
 | `backend/**` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
-| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android` |
-| `android/**` | `android` |
+| `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-launch`, `android-launch-comment` |
+| `android/**` | `android`, `android-launch`, `android-launch-comment` |
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop` or `electron` fails or is cancelled, and passes when they
-pass or are skipped. `android` and `macos` are advisory.
+pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
+`macos` are advisory.
 
 | Job | Node | Runs |
 | --- | --- | --- |
@@ -51,7 +52,9 @@ pass or are skipped. `android` and `macos` are advisory.
 | `pi` | 22.19.0, 24 | Type checks, package dry-run, tests in two shards |
 | `electron` | 24 | E2E at 1280×900 and 800×600, in three concurrent parts |
 | `macos` | 24 | Backend unit tests and two smoke tests |
-| `android` | JDK 21 | Unit tests, lint, and the app and emulator-test APKs built |
+| `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
+| `android-launch` | JDK 21 | Pull requests only: [launch time](#launch-time) against the base, in the run's summary |
+| `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
 To reproduce the `pi` shards (the long engine scenario, then everything else) in `pi/`:
 
@@ -131,7 +134,7 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 
 `android/` is [Pinote for Android](android.md), a task editor that keeps its
 tasks on the phone: Kotlin, Jetpack Compose with Material 3, one activity. It is
-versioned on its own, like `pi/`, and installed as a debug build; it is not
+versioned on its own, like `pi/`, and installed as a release build; it is not
 published.
 
 | Directory under `android/app/src` | Holds |
@@ -163,7 +166,7 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
 ### Tests
 
 ```sh
-./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest   # as CI
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease   # as CI
 avdmanager create avd -n pinote -k "system-images;android-35;google_apis;x86_64" -d pixel_8   # once
 emulator -avd pinote -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect &
 adb -s emulator-5554 wait-for-device
@@ -181,20 +184,62 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
   suggestions and corrections reach the editor differently from the tests'
   input. Check Enter after a corrected word on the phone.
 
+### Launch time
+
+The app should be ready to type in at once. `scripts/launch-times.sh` measures
+cold starts, from the launcher's intent to the first frame, of one or more APKs:
+each is installed in turn over the other, which keeps the tasks, compiled with
+its startup profile as a phone does after installation, and launched five times
+per round, in four rounds. `scripts/launch-report.sh` turns the times into a
+table.
+
+```sh
+ANDROID_SERIAL=<serial> scripts/launch-times.sh /tmp/launch debug=app/build/outputs/apk/debug/app-debug.apk release=app/build/outputs/apk/release/app-release.apk
+scripts/launch-report.sh /tmp/launch debug release
+```
+
+- On a pull request that changes `android/`, the `android-launch` job measures
+  the release builds of the base and of the pull request in turn on one
+  emulator, with 200 generated tasks (`--tasks`, emulators under `adb root`
+  only), and posts the table as a comment, updated on each push; a newer push
+  cancels the run before it. A pull request from a fork gets no comment: its
+  table is in the run's summary. A change under 5% in time or 1% in size is
+  marked as noise: two runs of the same APK differ by up to about 3%.
+- Emulator times show whether a change made the start slower; the phone's own
+  times differ. Measure on the phone with its screen on and unlocked. The
+  script does not uninstall, so the tasks stay; for the same reason the APKs
+  compared on a phone need the same version code, since a phone does not go
+  back to a lower version of a release build.
+
+On the phone, Android 15 on a MediaTek MT6835 with one task, 20 cold starts of
+each build of 0.2.1:
+
+| | debug | release |
+|---|---:|---:|
+| Cold start, median | 934 ms | 336 ms |
+| Cold start, 90th percentile | 1009 ms | 396 ms |
+| Cold start, fastest | 853 ms | 307 ms |
+| APK size | 31.94 MiB | 2.17 MiB |
+
 ### Install on the phone
 
 1. On the phone, enable developer options and USB debugging, connect it by USB
    and accept the computer.
-2. `./gradlew assembleDebug`, then `adb -s <serial> install -r
-   app/build/outputs/apk/debug/app-debug.apk`.
+2. `./gradlew assembleRelease`, then `adb -s <serial> install -r
+   app/build/outputs/apk/release/app-release.apk`.
+
+The release build is shrunk and optimized by R8 and carries the libraries'
+startup profiles; it starts faster than a debug build. It is signed with the
+debug key, as the debug builds are, so either installs over the other.
 
 Updates install the same way and keep the tasks, as long as the APK is signed
 with the same key: the debug key in `~/.android/debug.keystore` of the computer
 that built it. A build signed elsewhere needs an uninstall first, which deletes
-the tasks on the phone.
+the tasks on the phone. Publishing the app would need a key of its own, and so
+that uninstall once.
 
 A debug build can be inspected over `adb` by a computer the phone has accepted,
-including its tasks.
+including its tasks; a release build cannot.
 
 ### Rules the app keeps
 

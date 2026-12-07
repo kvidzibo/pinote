@@ -14,6 +14,11 @@ concurrency:
 jobs:
   test:
     uses: ./.github/workflows/tests.yml
+    # android-launch-comment asks for pull-requests: write, which a called workflow may not exceed. It runs only on
+    # pull requests, never here.
+    permissions:
+      contents: read
+      pull-requests: write
 
   publish:
     needs: test
