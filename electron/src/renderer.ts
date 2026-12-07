@@ -460,7 +460,7 @@ function renderToolbar(): void {
   filterControl.classList.toggle('filter-active', state.filters !== null);
   collapseControl.title = collapsed ? 'Expand checklist' : 'Collapse checklist'; collapseControl.setAttribute('aria-label', collapseControl.title);
   collapseControl.querySelector('img')!.src = `icons/${icons[collapsed ? 'expand' : 'collapse']}-symbolic.svg`;
-  fitWindow();
+  refreshToolbarPreview?.(); fitWindow();
 }
 function menuPoint(element: HTMLElement): MenuPoint {
   const rect = element.getBoundingClientRect();
