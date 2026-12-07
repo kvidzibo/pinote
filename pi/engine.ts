@@ -625,9 +625,10 @@ return {
       // A list type appends one entry, text and choice replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
       const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
-      const definition = fields(readFooterDocument().config).find((field) => field.name === args.field) ?? { name: args.field };
+      const config = readFooterDocument().config;
+      const definition = fields(config).find((field) => field.name === args.field) ?? { name: args.field };
       const type = fieldType(definition);
-      if (internalFields().has(args.field)) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
+      if (internalFields(config).has(args.field)) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
       if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
       const add = isListType(args.type), entry = args.value.trim();
       // The options as saved now, not as the tool listed them at session start; read again for each attempt.
