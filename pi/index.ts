@@ -19,7 +19,7 @@ const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map
 export default function pinote(pi: ExtensionAPI): void {
   let session: PinoteSession | undefined, ui: PinoteUI | undefined;
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
-  let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
+  let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined, autostart = false;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
   // The image tool is offered only for the task whose text, as last read for the model, references an image.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
@@ -111,7 +111,7 @@ export default function pinote(pi: ExtensionAPI): void {
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
-    ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined;
+    ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = false;
     ready = false; shownSelection = undefined; imageTask = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
@@ -183,7 +183,12 @@ export default function pinote(pi: ExtensionAPI): void {
         const select = `select:${launch.task_id}`, control = view.controls.find((item) => item.id === select);
         if (!control) throw new Error('Launch task changed');
         await session.action(view, control); // The directory chooser's Start click granted consent.
-        if (prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
+        // A GUI-started task ending in a question is answered at once, in place of the draft.
+        if (!unselected && ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
+          const task = await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
+          autostart = typeof task?.text === 'string' && /\?\s*$/.test(task.text);
+        }
+        if (!autostart && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
           if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
           else ctx.ui.setEditorText(prompt);
         }
@@ -215,9 +220,13 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('session_tree', (_event, ctx) => start(ctx));
   // Follows session_start, so the card lands below other extensions' startup output.
   pi.on('resources_discover', async (_event, ctx) => {
-    const id = startupTask;
-    startupTask = undefined;
+    const id = startupTask, run = autostart;
+    startupTask = undefined; autostart = false;
     if (id !== undefined && session) await showStartupTask(pi, ctx, session, id);
+    // After the context message and the card, which a timer appends. The task itself is the prompt.
+    const owner = session;
+    if (run && id !== undefined) setImmediate(() => session === owner && session?.view?.state.selectedId === id && ctx.isIdle() && pi.sendMessage({ customType: 'pinote-autostart', display: false,
+      content: 'Started from Pinote: the selected task ends with a question. Answer it.' }, { triggerTurn: true }));
   });
   pi.on('session_shutdown', async (event) => {
     const saved = session?.snapshot();

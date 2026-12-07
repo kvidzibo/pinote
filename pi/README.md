@@ -105,7 +105,9 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
   `closed`, in that order. Unset without a PR.
 
 Electron's **Start in Kitty…** opens a named tab with the task selected and
-prefills an empty editor with its **Start prompt**, never submitting it. The
+prefills an empty editor with its **Start prompt**, never submitting it. A task
+whose text ends with `?` starts the agent on the task instead, without the
+draft. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
 draft, never task text or tokens. Only a fresh session consumes it, and a missing
 or stale revision fails closed. See

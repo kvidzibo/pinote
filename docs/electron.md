@@ -386,8 +386,10 @@ Requirements:
   reachable, it opens a new window without restoring saved tabs.
 
 The launch passes the task ID, revision and an optional editor draft. Pi does not
-select the task if the revision no longer matches. Launching never submits a
-prompt or completes the task. A tab keeps its task: starting Pi again in it, or
+select the task if the revision no longer matches. Launching never submits the
+draft or completes the task. A task whose text ends with `?` (ignoring trailing
+whitespace) is instead answered at once: Pi starts a run on the task and the
+draft is left out. A tab keeps its task: starting Pi again in it, or
 `/new`, selects the task unless another Pi pane in the tab already holds it.
 
 **Settings → Kitty** sets:
@@ -395,7 +397,7 @@ prompt or completes the task. A tab keeps its task: starting Pi again in it, or
 | Setting | Behavior |
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. |
-| Start prompt | Default `is task clear?`. Placed in Pi's empty editor as a draft, never submitted; empty disables it. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
+| Start prompt | Default `is task clear?`. Placed in Pi's empty editor as a draft, never submitted; empty disables it. Not used for a task ending with `?`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 

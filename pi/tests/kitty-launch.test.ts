@@ -45,7 +45,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
       },
       events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
-      sendMessage: (message: any) => entries.push({ type: 'custom_message', ...message }),
+      sendMessage: (message: any, options?: { triggerTurn?: boolean }) => entries.push({ type: 'custom_message', ...message, ...(options?.triggerTurn ? { triggerTurn: true } : {}) }),
       getActiveTools: () => [], setActiveTools() {},
     };
     pinote(pi);
@@ -166,6 +166,14 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
       assert.equal(invalid.selection().selectedId, null);
       assert.deepEqual(invalid.editor.writes, []);
     }
+    // A task ending in a question starts the agent after the context and the card, in place of the draft.
+    const question = cli('agent', 'add', '--text=# How hard would it be\n- to start at once?\n');
+    const asked = await open({ task_id: question.id, updated_at: question.updated_at, prompt: 'is task clear?' });
+    assert.deepEqual(asked.editor.writes, []);
+    assert.deepEqual(asked.entries.filter((entry) => entry.triggerTurn).map((entry) => entry.customType), ['pinote-autostart']);
+    assert.deepEqual(asked.entries.slice(-2).map((entry) => entry.customType), ['pinote-startup-task', 'pinote-autostart']);
+    assert.ok(asked.entries.some((entry) => entry.customType === 'pinote-context' && JSON.parse(entry.content).task.id === question.id));
+    assert.ok(!launched.entries.some((entry) => entry.triggerTurn), 'Other tasks only get the draft');
     const other = cli('agent', 'add', '--text=Do not replace the resumed selection');
     const resumed = await open({ task_id: other.id, updated_at: other.updated_at }, [...launched.entries], 'resume');
     assert.equal(resumed.selection().selectedId, task.id);
