@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -109,6 +112,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kvidzibo.pinote.KeepRunning
+import io.github.kvidzibo.pinote.PinoteApp
 import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.Style
 import io.github.kvidzibo.pinote.editor.bullet
@@ -569,6 +573,7 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
     val active = task.state == TaskState.IN_PROGRESS
     val fresh = task.id in model.fresh
     val sent = model.computers.filter { task.id in it.sent }.joinToString { it.title() }
+    val due = (LocalContext.current.applicationContext as PinoteApp).reminders.scheduled(task.id)
     val checked = task.id in model.selected
     fun toggle() { model.selected = if (checked) model.selected - task.id else model.selected + task.id }
     Box {
@@ -576,9 +581,9 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
             .semantics { if (fresh) stateDescription = "Received from computer" }
             .combinedClickable(onLongClickLabel = "Actions", onLongClick = { if (model.selected.isEmpty()) menu = true else toggle() }) {
                 if (model.selected.isEmpty()) model.open(task) else toggle()
-            }.height(if (sent.isEmpty()) 64.dp else 84.dp)) {
-            Box(Modifier.width(3.dp).height(64.dp).background(if (active) Accent else Color.Transparent))
-            Column(Modifier.weight(1f).padding(start = 13.dp, end = 16.dp).align(Alignment.CenterVertically), Arrangement.spacedBy(2.dp)) {
+            }.height(IntrinsicSize.Min)) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(if (active) Accent else Color.Transparent))
+            Column(Modifier.weight(1f).heightIn(min = 64.dp).padding(start = 13.dp, end = 16.dp, top = 9.dp, bottom = 9.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                 Text(
                     title(task.text).ifEmpty { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     color = if (task.state == TaskState.DONE) Dim else Ink,
@@ -587,6 +592,10 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
                     Icon(painterResource(R.drawable.ic_tag), null, Modifier.size(14.dp), Muted)
                     Text(task.tag ?: "Untagged", Modifier.weight(1f).padding(start = 6.dp), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(time(task.updated), color = Dim, fontSize = 12.sp)
+                }
+                if (due != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_reminder), "Reminder", Modifier.size(14.dp), Accent)
+                    Text(reminderTime(due), Modifier.padding(start = 6.dp), color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 if (sent.isNotEmpty()) Text("Sent to $sent", color = Accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

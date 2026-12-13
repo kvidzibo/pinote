@@ -26,6 +26,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+internal fun reminderTime(due: Long): String = Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
+    .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
+
 @Composable
 internal fun ReminderItems(model: Model, id: Long, close: () -> Unit) {
     val reminders = (LocalContext.current.applicationContext as PinoteApp).reminders
@@ -36,7 +39,7 @@ internal fun ReminderItems(model: Model, id: Long, close: () -> Unit) {
         if (model.all.any { it.id == id }) model.pickingReminder = id
     })
     if (due != null) {
-        val time = Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
+        val time = reminderTime(due)
         DropdownMenuItem({ Text("Cancel reminder\n$time") }, { close(); reminders.cancel(id) })
     }
 }

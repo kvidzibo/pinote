@@ -64,6 +64,15 @@ class ScreensTest : AppTest() {
         val notices = app.getSystemService(NotificationManager::class.java)
         fun reminder() = notices.activeNotifications.find { it.tag == id.toString() }?.notification
         screen.waitUntil("reminder posted", 20_000) { reminder() != null }
+        val dismissed = System.currentTimeMillis()
+        reminder()!!.deleteIntent.send()
+        screen.waitUntil("dismissed", 5_000) { app.reminders.scheduled(id) != null && reminder() == null }
+        val next = app.reminders.scheduled(id)!!
+        assertTrue(next in (dismissed + 3_600_000)..(System.currentTimeMillis() + 3_600_000))
+        tap("Tasks")
+        await(io.github.kvidzibo.pinote.ui.reminderTime(next))
+        screen.runOnIdle { app.reminders.schedule(id, due.toInstant().toEpochMilli()) }
+        screen.waitUntil("reminder reposted", 20_000) { reminder() != null }
         reminder()!!.actions.single { it.title.toString() == "Tomorrow" }.actionIntent.send()
         screen.waitUntil("snoozed", 5_000) {
             val tomorrow = ZonedDateTime.now().plusDays(1).with(due.toLocalTime())
