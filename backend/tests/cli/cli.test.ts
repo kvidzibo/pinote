@@ -7,6 +7,7 @@ import { spawnSync, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { arguments_, positive_id, event_cursor, event_limit } from '../../src/cli.ts';
+import { Backups } from '../../src/backups.ts';
 import { Store } from '../../src/store.ts';
 const entry = resolve(import.meta.dirname, '../../src/cli-entry.ts');
 function fixture(t: {after(fn:()=>void):void}) {
@@ -21,6 +22,37 @@ function fixture(t: {after(fn:()=>void):void}) {
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
   return {root,bin,database,capture,cli,ok,env};
 }
+test('backup skips unchanged days and prunes only reviewed automatic copies', async t => {
+  const f = fixture(t);
+  f.ok('--no-notify', 'add', 'Keep me');
+  const backups = new Backups(f.database), defaults = await backups.settings();
+  assert.equal(defaults.cleanup || defaults.automatic, false);
+  const settings = { ...defaults, folder: join(f.root, 'copies'), daily: 1, weekly: 1, automatic: true };
+  await backups.save(settings);
+  const desktop = join(f.root, 'data/pinote/electron'); mkdirSync(desktop);
+  const draft = join(desktop, 'state.json'); writeFileSync(draft, '{}');
+  const manual = f.ok('backup').trim();
+  const db = new DatabaseSync(join(manual, 'notes.db'), { readOnly: true });
+  try { assert.equal(db.prepare('SELECT text FROM notes').get()!.text, 'Keep me'); } finally { db.close(); }
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const first = (await backups.create(settings, true))!;
+  assert.equal(readFileSync(join(first, 'state.json'), 'utf8'), '{}');
+  t.mock.timers.tick(86400000);
+  assert.equal(await backups.create(settings, true), undefined);
+  for (const n of [1, 2]) {
+    writeFileSync(draft, JSON.stringify({ draft: String(n) }));
+    assert.ok(await backups.create(settings, true));
+    assert.equal(await backups.create(settings, true), undefined);
+    t.mock.timers.tick(86400000 * 7);
+  }
+  const preview = JSON.parse(f.ok('backup', 'cleanup'));
+  assert.equal(preview.remove.length, 1);
+  assert.equal(join(settings.folder, preview.remove[0].name), first);
+  assert.ok(existsSync(first));
+  f.ok('backup', 'cleanup', '--yes');
+  assert.ok(!existsSync(first) && existsSync(manual));
+  assert.equal(JSON.parse(f.ok('backup', 'stats')).count, 3);
+});
 test('agent update accepts a list and reports it as an array, as Markdown and in text form to watchers',t=>{
   const f=fixture(t); let task=JSON.parse(f.ok('agent','add','--text','listed'));
   task=JSON.parse(f.ok('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":["one","two"]}'));

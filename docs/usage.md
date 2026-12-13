@@ -229,9 +229,37 @@ notes and times (even with `--all`), agent fields, project selections, and histo
   secrets in notes.
 - Uninstalling the tool does not delete data.
 
-**Backup:** close Electron, stop running `note` commands, then copy `notes.db`
-plus the `electron/` directory beside it. Never copy a live database mid-write.
-Restore while pinote is stopped.
+### Desktop backups
+
+```bash
+note backup                   # manual copy; prints the snapshot directory
+note backup list              # JSON, newest first (times in Unix milliseconds)
+note backup stats             # folder, policy, count, bytes and time range
+note backup cleanup           # preview only (also accepts --dry-run)
+note backup cleanup --yes     # apply the current policy, even if automatic cleanup is off
+```
+
+Backups default to `backups/` beside the canonical database. **Settings → Data**
+in Electron saves the folder and policy to `backups.json` beside that database.
+Changing folders does not move old backups. Only this database's Pinote snapshots
+in the selected folder count; updater copies and unrelated files are left alone.
+
+- **Auto backup** (off by default) checks when enabled, at Electron startup and
+  every 15 minutes while running. It saves at most once per UTC day, skipping
+  unchanged data. No background service runs while Electron is closed.
+- **Cleanup** (off by default) runs only after a successful new backup. By
+  default it keeps the newest automatic copy from each of seven distinct UTC
+  days, then one per earlier week (Monday start) for four weeks. Manual copies
+  never expire. With cleanup off, the folder can grow indefinitely.
+
+Snapshots are **not encrypted**. Each contains an online SQLite copy of
+`notes.db` (including stored images), plus Electron's saved `state.json` and
+`window.json` when present. They do not include unsaved edits, phone pairing
+keys, custom icon files or Pi configuration. To restore, stop Electron and all
+`note` commands, set aside the current database and any `-wal`, `-shm` and
+`-journal` sidecars, then copy the snapshot database into place. To restore
+drafts and window settings, also copy the saved JSON files into the adjacent
+`electron/` directory. Never replace a live database.
 
 Keep personal data out of Git. The checkout ignores `exports/`, `backups/`,
 databases, draft caches, logs, local `MEMORY.md`/`REMINDER.md`, environment files

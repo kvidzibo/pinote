@@ -308,6 +308,14 @@ export type PreviewApi = {
   viewImage(hash: string): Promise<boolean>;
   onUpdate(callback: (data: PreviewData) => void): void;
 };
+export type BackupPolicy = Omit<import('../../backend/src/backups.ts').BackupSettings, 'folder'>;
+export type BackupAction = 'stats' | 'choose' | 'reset' | 'open' | 'save' | 'create' | 'review' | 'cleanup';
+export type BackupInfo = {
+  settings: BackupPolicy & { folder: string | null }; folder: string; error?: string;
+  entries: import('../../backend/src/backups.ts').Snapshot[];
+  remove?: string[];
+};
+
 export type PinoteApi = BackendApi & {
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;
@@ -327,6 +335,7 @@ export type PinoteApi = BackendApi & {
   cancelPhoneSend(): Promise<void>;
   /** Turns the phone link on or off; `renew` replaces the pairing code. Resolves to the resulting status. */
   setPhoneLink(enabled: boolean, renew: boolean): Promise<PhoneStatus>;
+  backups(action: BackupAction, policy?: BackupPolicy): Promise<BackupInfo>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
   chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;
   /** Replaces the custom actions. A new or changed command is confirmed in a native dialog first; false when declined. */

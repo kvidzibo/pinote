@@ -110,7 +110,15 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   for with **Ctrl+S** or a Save button, so tabs sharing `pi-note.json` never
   refuse each other's save as stale.
 - **Data** sets the **Export** folder (see [Export](#export)), saved when chosen
-  or cleared. The rest is read-only: where `notes.db`, `pi-note.json` and the
+  or cleared. **Backups** shares its folder and policy with [note backup](usage.md#desktop-backups).
+  Click the path to open the folder, or use the icons to choose or reset it.
+  **Back up now** creates a protected manual copy. The refresh icon updates the
+  count, size and oldest/latest times. Auto backup and cleanup are independent
+  and both default to off. Changes save immediately. **Clean up…** previews
+  the saved retention policy. You can edit the daily and weekly counts even
+  when automatic cleanup is off. In that mode, only confirming a manual
+  cleanup removes copies.
+  The rest is read-only: where `notes.db`, `pi-note.json` and the
   backend's `app.log` are and their sizes, task counts by state, stored images
   and history events. Icons copy the database path or show a file in its folder;
   reopen Settings to refresh.

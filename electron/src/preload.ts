@@ -25,6 +25,7 @@ const api: PinoteApi = {
   sendToPhone: tasks => ipcRenderer.invoke('send-to-phone', tasks),
   cancelPhoneSend: () => ipcRenderer.invoke('cancel-phone-send'),
   setPhoneLink: (enabled, renew) => ipcRenderer.invoke('set-phone-link', enabled, renew),
+  backups: (action, policy) => ipcRenderer.invoke('backups', action, policy),
   dataStats: () => ipcRenderer.invoke('data-stats'),
   showDataFile: which => ipcRenderer.invoke('show-data-file', which),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
