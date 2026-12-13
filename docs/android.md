@@ -67,7 +67,8 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
 
 - Tap a task to edit it; changes are saved to that task.
 - Press and hold a task for **Start** or **Stop**, **Complete** or **Reopen**,
-  and **Delete**.
+  and **Delete**. For unfinished tasks, the menu also lets you set, change
+  or cancel a [reminder](#reminders).
 - The filter button shows how many tasks are listed and limits them to one tag
   or to untagged ones. **Search** finds text anywhere in a task.
 - **More → Show completed** lists completed tasks too.
@@ -76,7 +77,9 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
   app is updated it starts again in the background, which makes the next
   launch faster too. It is off at first; **Stop running in background** turns
   it off. While on, Android lists Pinote among its active apps, where **Stop**
-  ends it for now but leaves the setting on. It holds about 25 MB of memory and
+  ends it for now but leaves the setting on. If you allow notifications for
+  reminders, Android also shows **Pinote is ready** while the background
+  service runs. It holds about 25 MB of memory and
   uses next to no battery while you are not using it.
 - **+** starts a new task.
 
