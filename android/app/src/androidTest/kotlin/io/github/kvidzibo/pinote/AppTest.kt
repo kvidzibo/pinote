@@ -39,7 +39,7 @@ abstract class AppTest {
     /** Starts the app as after its process has ended: only what was saved is there. */
     protected fun launch() {
         if (::activity.isInitialized) activity.close()
-        app.model = Model(dir)
+        app.model = Model(dir, app.getSharedPreferences(dir.name, android.content.Context.MODE_PRIVATE))
         activity = ActivityScenario.launch(MainActivity::class.java)
     }
 

@@ -79,6 +79,24 @@ class ScreensTest : AppTest() {
         written("# New\n\n- one\n- \n- two")
     }
 
+    @Test fun enterOnAnEmptyLineStartsTheNextTaskOnlyWhenEnabled() {
+        type("First")
+        repeat(3) { type("\n") }
+        written("# First\n\n")
+        tap("Tasks")
+        tap("More")
+        tap("Enter on empty line saves")
+        launch()
+        type("Second")
+        repeat(2) { type("\n") }
+        written("# Second\n")
+        type("\n")
+        written("# ")
+        tap("Tasks")
+        tap("Second")
+        written("# Second\n")
+    }
+
     @Test fun plusSavesAndClearsAndTheTagIsRemembered() {
         tap("Tag")
         tap("New tag…")
