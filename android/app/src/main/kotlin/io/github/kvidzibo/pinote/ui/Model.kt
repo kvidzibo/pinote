@@ -1,5 +1,6 @@
 package io.github.kvidzibo.pinote.ui
 
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -9,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.core.content.edit
 import io.github.kvidzibo.pinote.editor.Edit
 import io.github.kvidzibo.pinote.editor.backspace
 import io.github.kvidzibo.pinote.editor.isEmptyTask
@@ -48,7 +50,7 @@ private fun blank() = TextFieldValue(START, TextRange(START.length))
  * What the screens show and do. The state is read and changed on the main thread only, and holds every change at
  * once; the database is written on one other thread, in the order asked, so that it catches up with the state.
  */
-class Model(dir: File, private val pauseMs: Long = 650) {
+class Model(dir: File, private val options: SharedPreferences, private val pauseMs: Long = 650) {
     private val client = LinkClient()
     private val main = Handler(Looper.getMainLooper())
     private val files = Executors.newSingleThreadExecutor()
@@ -70,6 +72,10 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     var id by mutableLongStateOf(newId()); private set
     var editor by mutableStateOf(blank()); private set
     var tag by mutableStateOf(saved?.lastTag); private set
+    // A task from the computer may hold nothing but a marker.
+    val written get() = !isEmptyTask(editor.text) || all.any { it.id == id }
+    var saveOnEmptyLine by mutableStateOf(options.getBoolean("saveOnEmptyLine", false)); private set
+
     var canUndo by mutableStateOf(false); private set
     /** The database does not hold the state: shown until a write succeeds. */
     var saveFailed by mutableStateOf(false); private set
@@ -94,6 +100,11 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         }
     }
 
+    fun toggleSaveOnEmptyLine() {
+        saveOnEmptyLine = !saveOnEmptyLine
+        options.edit { putBoolean("saveOnEmptyLine", saveOnEmptyLine) }
+    }
+
     fun foreground(on: Boolean) {
         visible = on
         main.removeCallbacks(poll)
@@ -114,7 +125,11 @@ class Model(dir: File, private val pauseMs: Long = 650) {
             new.endsWith(old.substring(was.end))) new.substring(was.start, caret) else null
         val ruled = when {
             !next.selection.collapsed -> null
-            inserted == "\n" -> newline(was)
+            inserted == "\n" -> {
+                if (saveOnEmptyLine && was.start == was.end && lineStart(old, was.start) == was.start &&
+                    (was.start == old.length || old[was.start] == '\n') && written) return next()
+                newline(was)
+            }
             // Pasted text stays as it is.
             inserted != null -> if (inserted.length == 1 && was.start == was.end) typed(was, inserted[0]) else null
             was.start != was.end -> null
