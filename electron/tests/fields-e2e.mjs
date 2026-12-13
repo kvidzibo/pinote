@@ -339,6 +339,32 @@ try {
   await page.waitForTimeout(900);
   assert.equal(Object.hasOwn(chosenNotes(),'Engine'),false,'A removed option is not written');
   await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
+  // A saved selection toolbar survives reload and only acts on the confirmed selection.
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('tab',{name:'Actions',exact:true}).click();
+  await page.getByRole('tab',{name:'Multi-select'}).click();
+  const actions = page.locator('#settings-pane-actions');
+  await actions.getByRole('checkbox',{name:'Show Complete in selection toolbar'}).check();
+  await actions.getByRole('checkbox',{name:'Show Archive in selection toolbar'}).check();
+  await actions.getByRole('checkbox',{name:'Show Send to Phone in selection toolbar'}).uncheck();
+  await actions.getByRole('button',{name:'Reorder Complete',exact:true}).press('ArrowUp');
+  await settingsSaved(page,'Actions');
+  await resize(420);
+  await page.screenshot({path:join(root,'multi-select-settings.png')});
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await row.locator('.task-title').click({modifiers:['Control']});
+  await page.locator('.bulk-task',{hasText:other.text}).click();
+  assert.deepEqual(await page.locator('.bulk-bar button').evaluateAll(nodes=>nodes.map(b=>b.title)),
+    ['Complete selected tasks','Edit selected tasks','Archive selected tasks','Cancel selection']);
+  await page.screenshot({path:join(root,'multi-select.png')});
+  await page.getByRole('button',{name:'Archive selected tasks'}).click();
+  await page.getByRole('dialog',{name:'Archive 2 selected tasks?'}).getByText('Cancel',{exact:true}).click();
+  await page.getByRole('button',{name:'Complete selected tasks'}).click();
+  await page.getByRole('dialog',{name:'Complete 2 selected tasks?'}).getByText('Complete',{exact:true}).click();
+  await row.waitFor({state:'detached'});
+  assert.equal(otherTask().state,'done');
+  assert.equal(note('agent','get',String(chosen)).state,'done');
+  assert.equal(note('agent','get',String(firstId)).state,'active');
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
 } catch (error) {
