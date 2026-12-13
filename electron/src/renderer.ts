@@ -1166,12 +1166,15 @@ function bulkEdit(): void {
       input.placeholder = mixed ? 'Mixed values' : type === 'text' ? 'Not set' : 'One entry per line';
       if (!mixed) input.value = values[0];
     }
-    let edited = false;
-    input.addEventListener('input', () => { edited = toggle.checked = true; update(); });
-    toggle.addEventListener('change', () => { if (toggle.checked) input.focus(); update(); });
+    const changed = () => {
+      if (mixed && input instanceof HTMLTextAreaElement) input.placeholder = toggle.checked ? 'Clear on apply' : 'Mixed values';
+      update();
+    };
+    input.addEventListener('input', () => { toggle.checked = true; changed(); });
+    toggle.addEventListener('change', () => { if (toggle.checked) input.focus(); changed(); });
     list.append(label, input);
     return () => {
-      if (!toggle.checked || !edited) return undefined;
+      if (!toggle.checked || (input instanceof HTMLSelectElement && input.selectedOptions[0]?.disabled)) return undefined;
       if (type === 'list' || type === 'unique-list') return fieldItems(input.value, type === 'unique-list');
       return input.value.trim() ? input.value : '';
     };

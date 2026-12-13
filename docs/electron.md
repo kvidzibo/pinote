@@ -200,7 +200,8 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   Click rows to toggle, **Shift+click** for a range, or use the top checkbox
   for all tasks in the filtered list (including in-progress tasks). **Edit**
   opens a bulk editor. Changing a value checks its row; uncheck it to leave
-  that field alone. Choices such as **Model** use dropdowns. **Add field**
+  that field alone. Checking an empty mixed text or list field clears it on
+  Apply. Choices such as **Model** use dropdowns. **Add field**
   adds a text field by name, not a shared definition. Lists replace all entries,
   one per line. **Apply** is explicit even with Autosave. Writes stop at the
   first failure; already saved changes, including a tag saved before fields,

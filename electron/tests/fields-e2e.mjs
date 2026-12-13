@@ -293,8 +293,25 @@ try {
   assert.equal(chosenNotes().Engine,'opus:high');
   assert.deepEqual(otherTask().agent_notes,{Engine:'opus:high',Priority:'High'});
   assert.deepEqual(notes(),untouched);
+  // A stale second task stops the batch without undoing the first or touching the third.
+  const firstId = task.id;
+  await row.locator('.task-title').click({modifiers:['Control']});
+  await page.getByRole('checkbox',{name:'Select all visible tasks'}).click();
+  await page.getByRole('button',{name:'Edit selected tasks'}).click();
+  const batch = page.getByRole('dialog',{name:'Edit 3 tasks'});
+  await batch.getByRole('checkbox',{name:'Change Priority'}).check();
+  await batch.getByPlaceholder('Clear on apply').waitFor();
+  assert.equal(await batch.getByRole('button',{name:'Apply to 3 tasks'}).isEnabled(),true);
+  await batch.getByRole('textbox',{name:'Agent field Notes',exact:true}).fill('Batch update');
   task = note('agent','get',String(chosen));
   note('agent','update',String(chosen),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Engine:'gone' }));
+  await batch.getByRole('button',{name:'Apply to 3 tasks'}).click();
+  await batch.waitFor({state:'detached'});
+  assert.match(await page.locator('#notice').innerText(),new RegExp('Stopped at task ' + chosen));
+  assert.equal(note('agent','get',String(firstId)).agent_notes.Notes,'Batch update');
+  assert.equal(chosenNotes().Engine,'gone');
+  assert.deepEqual(otherTask().agent_notes,{Engine:'opus:high',Priority:'High'});
+  await page.getByRole('button',{name:'Dismiss notice'}).click();
   await row.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).waitFor();
   await selectTaskAction(page, chosen, 'Edit text…');
   assert.equal(await select.inputValue(),'gone');
