@@ -35,8 +35,8 @@ sealed interface Outcome {
     data object NoKey : Outcome
 }
 
-/** A sync waits behind what the window is saving, and may carry many tasks. */
-const val SYNC_REPLY_MS = 120_000
+/** A send waits behind what the window is saving, and may carry many tasks. */
+const val SEND_REPLY_MS = 120_000
 
 /** Sends one sealed request to the first address that accepts a connection, and to no other. */
 class LinkClient(private val connectMs: Int = 3000, private val maxReplyBytes: Int = 64 * 1024 * 1024) {

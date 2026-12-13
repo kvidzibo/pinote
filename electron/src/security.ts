@@ -40,9 +40,10 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
   image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {},
-  // The backend's own limits; a text it would not save is refused there per task, not here for the whole sync.
-  phone_sync: { link: v => v === null || str(v, 64), last: count, tasks: v => Array.isArray(v) && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'pc', 'text', 'tag', 'state']) &&
-    id(task.id) && (task.pc === null || id(task.pc)) && typeof task.text === 'string' && (task.tag === null || typeof task.tag === 'string') && ['open', 'in_progress', 'done', 'deleted'].includes(String(task.state))) },
+  phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
+    tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&
+      id(task.id) && typeof task.text === 'string' && (task.tag === null || typeof task.tag === 'string') &&
+      typeof task.state === 'string' && ['open', 'in_progress', 'done'].includes(task.state)) },
 };
 export function validParams(op: unknown, value: unknown): op is Operation {
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
@@ -151,14 +152,6 @@ function validTask(value: unknown): boolean {
     ![...value.pi_sessions].every(session => str(session,256) && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(session as string))) return false;
   return typeof value.agent_event_id === 'number' && Number.isSafeInteger(value.agent_event_id) && value.agent_event_id >= 0 && record(value.agent_notes) && Object.entries(value.agent_notes).every(([k,v]) => str(k,256) && fieldValue(v));
 }
-const oneOf = (...values: string[]) => (v: unknown) => values.includes(String(v));
-// A task named in a sync report, with the members particular to its list.
-const reported = (v: unknown, more: Record<string, (v: unknown) => boolean> = {}) => exact(v, ['id', 'text', ...Object.keys(more)]) && id(v.id) && taskText(v.text) && Object.entries(more).every(([k, check]) => check(v[k]));
-const PHONE_REPORT: Record<string, (v: unknown) => boolean> = {
-  tags: v => str(v, 256), conflicts: v => reported(v, { copy: id, copyText: taskText }), added: v => reported(v), sent: v => reported(v),
-  changes: v => reported(v, { what: oneOf('text', 'tag', 'state'), by: oneOf('phone', 'computer'), state: oneOf('open', 'in_progress', 'done', 'deleted') }),
-  removed: v => reported(v, { revision: v => str(v, 128) && !!v }), refused: v => exact(v, ['text', 'error']) && str(v.text, 400) && str(v.error, 500),
-};
 export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!record(value) || value.protocol !== 1 || typeof value.ok !== 'boolean') return false;
   if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
@@ -168,9 +161,9 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'image') return result.found === false ? Object.keys(result).length === 1 : result.found === true && imageMime(result.mime) && base64(result.data);
   if (operation === 'image_add') return typeof result.changed === 'boolean' && imageHash(result.hash) && imageMime(result.mime) && [result.width, result.height].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n > 0);
   if (operation === 'image_prune') return typeof result.changed === 'boolean' && Array.isArray(result.removed) && result.removed.every(imageHash);
-  // The reply is the phone's to read; the report is shown here.
-  if (operation === 'phone_sync') return exact(result, ['reply', 'report']) && record(result.reply) && (result.report === null ||
-    exact(result.report, Object.keys(PHONE_REPORT)) && Object.entries(PHONE_REPORT).every(([k, check]) => { const list = (result.report as Record<string, unknown>)[k]; return Array.isArray(list) && [...list].every(check); }));
+  if (operation === 'phone_transfer') return exact(result, ['report']) && (result.report === null ||
+    exact(result.report, ['tags', 'added']) && Array.isArray(result.report.tags) && result.report.tags.every(tag => str(tag, 256)) &&
+    Array.isArray(result.report.added) && result.report.added.every(entry => exact(entry, ['id', 'text']) && id(entry.id) && taskText(entry.text)));
   if (operation === 'handshake') return result.protocol === 1 && str(result.version,128) && absolute(result.database);
   if (operation === 'stats') {
     const { database, log, tasks, images } = result;

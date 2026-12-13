@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -38,8 +37,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Checkbox
+import io.github.kvidzibo.pinote.store.Pairing
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -201,8 +200,16 @@ fun App(model: Model) {
                     else -> EditorScreen(model)
                 }
             }
-            if (model.syncing) Syncing(model)
-            model.syncNote?.let { SyncReport(it, model) }
+            model.sending?.let { pc ->
+                Sheet({}, closable = false) {
+                    SheetHeading({ CircularProgressIndicator() }, "Sending to ${pc.title()}", null)
+                    OutlinedButton(model::cancelSend, Modifier.fillMaxWidth()) { Text("Cancel") }
+                }
+            }
+            model.message?.let { message ->
+                AlertDialog({ model.message = null }, text = { Text(message) },
+                    confirmButton = { TextButton({ model.message = null }) { Text("Done") } })
+            }
         }
     }
 }
@@ -238,58 +245,35 @@ private fun Mark(@DrawableRes icon: Int, color: Color) = Box(Modifier.size(40.dp
 }
 
 @Composable
-private fun Syncing(model: Model) = Sheet(model::cancelSync, closable = false) {
-    val n = model.unsent
-    SheetHeading(
-        { CircularProgressIndicator(Modifier.size(32.dp), color = Accent, strokeWidth = 4.dp, trackColor = Rule) },
-        "Syncing with ${model.pairing?.title() ?: "the computer"}",
-        if (n > 0) "Sending $n ${if (n == 1) "change" else "changes"}…" else "Getting the computer's changes…",
-    )
-    Text("Tasks cannot be changed until it ends.", color = Dim, style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(model::cancelSync, Modifier.fillMaxWidth().height(48.dp)) { Text("Cancel", fontWeight = FontWeight.Bold) }
-}
-
-/** What a sync did, in counts, or why it stopped, with what can be done next. */
-@Composable
-private fun SyncReport(note: SyncNote, model: Model) = Sheet({ model.syncNote = null }) {
-    val problem = note.problem
-    val counts = listOf(
-        Triple(R.drawable.ic_sent, "Sent", note.sent), Triple(R.drawable.ic_received, "Received", note.received),
-        Triple(R.drawable.ic_delete, "Removed", note.removed), Triple(R.drawable.ic_warning, "Not taken by the computer", note.refused),
-    ).filter { it.third > 0 }
-    SheetHeading(
-        { if (problem == null) Mark(R.drawable.ic_check, Marker) else Mark(R.drawable.ic_warning, Danger) },
-        when {
-            problem == null -> "Synced with ${note.name}"
-            note.answered -> "Synced in part with ${note.name}"
-            else -> problem.title
-        },
-        when {
-            problem == null -> if (counts.isEmpty()) "Nothing to change." else null
-            note.answered -> problem.title
-            // The computer may have taken a request whose answer was lost: it recognises the tasks when they come again.
-            else -> "The phone keeps its changes for the next sync."
-        },
-    )
-    for ((icon, label, count) in counts) Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Panel).semantics(mergeDescendants = true) {}.padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(icon), null, Modifier.size(20.dp), if (icon == R.drawable.ic_warning) Danger else Accent)
-        Text(label, Modifier.weight(1f).padding(start = 12.dp))
-        Text(count.toString(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+private fun Computers(model: Model, close: () -> Unit) {
+    var resend by remember { mutableStateOf<Pairing?>(null) }
+    var forget by remember { mutableStateOf<Pairing?>(null) }
+    Sheet(close) {
+        val send = model.selected.isNotEmpty()
+        SheetHeading({ Mark(R.drawable.ic_sent, Marker) }, if (send) "Send to PC" else "Paired computers",
+            if (send) "Selected: ${model.selected.size}. Send independent copies." else "Open Pinote to receive tasks from these computers.")
+        for (pc in model.computers) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val label = pc.title() + " · " + pc.hosts.first()
+                if (!send) Text(label, Modifier.weight(1f))
+                else TextButton({
+                    if (model.selected.any { it in pc.sent }) resend = pc
+                    else { close(); model.send(pc) }
+                }, Modifier.weight(1f)) { Text(label) }
+                IconAction(R.drawable.ic_delete, "Forget ${pc.title()}") { forget = pc }
+            }
+        }
+        OutlinedButton({ close(); model.save(); model.screen = Screen.SCAN }, Modifier.fillMaxWidth()) { Text("Pair with computer") }
     }
-    for (tip in problem?.tips.orEmpty()) Row {
-        Text("•", Modifier.width(18.dp), Muted)
-        Text(tip, color = Muted, style = MaterialTheme.typography.bodyMedium)
+    resend?.let { pc ->
+        AlertDialog({ resend = null }, text = { Text("Already sent ${model.selected.count { it in pc.sent }} of these tasks to ${pc.title()}. Send another copy?") },
+            dismissButton = { TextButton({ resend = null }) { Text("Cancel") } },
+            confirmButton = { TextButton({ close(); model.send(pc) }) { Text("Send again") } })
     }
-    if (problem == null && counts.isNotEmpty()) Text("Details are on the computer.", color = Dim, style = MaterialTheme.typography.bodySmall)
-    val wide = Modifier.height(48.dp)
-    if (problem == null) Button({ model.syncNote = null }, wide.fillMaxWidth()) { Text("Done", fontWeight = FontWeight.Bold) }
-    else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (problem.pair) OutlinedButton({ model.syncNote = null; model.save(); model.screen = Screen.SCAN }, wide.weight(1f)) { Text("Pair again", fontWeight = FontWeight.Bold) }
-        else OutlinedButton({ model.syncNote = null }, wide.weight(1f)) { Text("Close", fontWeight = FontWeight.Bold) }
-        Button({ model.syncNote = null; model.sync() }, wide.weight(1f)) { Text("Try again", fontWeight = FontWeight.Bold) }
+    forget?.let { pc ->
+        AlertDialog({ forget = null }, text = { Text("Forget ${pc.title()} and its sent history? Tasks stay on this phone.") },
+            dismissButton = { TextButton({ forget = null }) { Text("Cancel") } },
+            confirmButton = { TextButton({ model.forget(pc); forget = null }) { Text("Forget") } })
     }
 }
 
@@ -343,11 +327,11 @@ private fun NotSaved(model: Model) {
 }
 
 @Composable
-private fun ConfirmDelete(paired: Boolean, onDelete: () -> Unit, onClose: () -> Unit) = AlertDialog(
+private fun ConfirmDelete(count: Int, onDelete: () -> Unit, onClose: () -> Unit) = AlertDialog(
     onClose,
     confirmButton = { TextButton({ onDelete(); onClose() }) { Text("Delete", color = Danger) } },
     dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    text = { Text(if (paired) "Delete this task? A computer that has it keeps it in its archive." else "Delete this task? It cannot be brought back.") },
+    text = { Text(if (count == 1) "Delete this task? It cannot be brought back." else "Delete $count selected tasks from this phone? Copies on computers stay unchanged.") },
 )
 
 private enum class Over { TAGS, NEW_TAG, MENU, DELETE }
@@ -437,14 +421,19 @@ private fun ColumnScope.EditorScreen(model: Model) {
                 text = { OutlinedTextField(name, { name = it.take(64) }, label = { Text("New tag") }, singleLine = true) },
             )
         }
-        Over.DELETE -> ConfirmDelete(model.pairing != null, { model.delete(model.id) }) { over = null }
+        Over.DELETE -> ConfirmDelete(1, { model.delete(model.id) }) { over = null }
         else -> {}
     }
 }
 
 @Composable
 private fun TasksScreen(model: Model) {
-    BackHandler { model.screen = Screen.EDITOR }
+    val selecting = model.selected.isNotEmpty()
+    BackHandler { if (selecting) model.selected = emptySet() else model.screen = Screen.EDITOR }
+    var computers by remember { mutableStateOf(false) }
+    var deleteSelected by remember { mutableStateOf(false) }
+    if (computers) Computers(model) { computers = false }
+    if (deleteSelected) ConfirmDelete(model.selected.size, { model.delete(model.selected) }) { deleteSelected = false }
     // No filter is every tag; an empty one is the tasks without a tag.
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var filtering by remember { mutableStateOf(false) }
@@ -460,7 +449,12 @@ private fun TasksScreen(model: Model) {
     }.sortedByDescending { it.updated }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Bar {
+            if (selecting) Bar {
+                IconAction(R.drawable.ic_close, "Cancel selection") { model.selected = emptySet() }
+                Text("${model.selected.size} selected", Modifier.weight(1f))
+                IconAction(R.drawable.ic_sent, "Send to PC") { computers = true }
+                IconAction(R.drawable.ic_delete, "Delete selected") { deleteSelected = true }
+            } else Bar {
                 val search = query
                 if (search == null) Text("Tasks", Modifier.weight(1f).padding(start = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 else {
@@ -482,14 +476,6 @@ private fun TasksScreen(model: Model) {
                             DropdownMenuItem({ Text(label, color = if (value == filter) Accent else Ink) }, { filter = value; filtering = false })
                     }
                 }
-                model.pairing?.let { computer ->
-                    val n = model.unsent
-                    BadgedBox({
-                        if (n > 0) Badge(Modifier.offset((-8).dp, 8.dp).clearAndSetSemantics {}, containerColor = Accent, contentColor = OnAccent) { Text(if (n > 99) "99+" else "$n") }
-                    }) {
-                        IconAction(R.drawable.ic_sync, "Sync with ${computer.title()}" + if (n > 0) ": $n ${if (n == 1) "change" else "changes"} not sent" else "", onClick = model::sync)
-                    }
-                }
                 IconAction(if (search == null) R.drawable.ic_search else R.drawable.ic_close, if (search == null) "Search" else "Close search") { query = if (search == null) "" else null }
                 Box {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
@@ -501,7 +487,8 @@ private fun TasksScreen(model: Model) {
                             menu = false
                         })
                         HorizontalDivider(color = Rule)
-                        DropdownMenuItem({ Text(if (model.pairing == null) "Pair with computer" else "Pair again") }, { menu = false; model.save(); model.screen = Screen.SCAN })
+                        DropdownMenuItem({ Text("Pair with computer") }, { menu = false; model.save(); model.screen = Screen.SCAN })
+                        if (model.computers.isNotEmpty()) DropdownMenuItem({ Text("Paired computers") }, { menu = false; computers = true })
                     }
                 }
             }
@@ -518,11 +505,11 @@ private fun TasksScreen(model: Model) {
                 item("end") { Spacer(Modifier.height(96.dp)) }
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+        if (!selecting) Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
             Named("New task") { FloatingActionButton(model::next, shape = CircleShape, containerColor = Accent, contentColor = OnAccent) { Icon(painterResource(R.drawable.ic_add), "New task") } }
         }
     }
-    deleting?.let { id -> ConfirmDelete(model.pairing != null, { model.delete(id) }) { deleting = null } }
+    deleting?.let { id -> ConfirmDelete(1, { model.delete(id) }) { deleting = null } }
 }
 
 @Composable
@@ -530,9 +517,15 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val active = task.state == TaskState.IN_PROGRESS
     val fresh = task.id in model.fresh
+    val sent = model.computers.filter { task.id in it.sent }.joinToString { it.title() }
+    val checked = task.id in model.selected
+    fun toggle() { model.selected = if (checked) model.selected - task.id else model.selected + task.id }
     Box {
         Row(Modifier.fillMaxWidth().background(if (fresh) Accent.copy(alpha = 0.12f) else if (active) Panel else Color.Transparent)
-            .semantics { if (fresh) stateDescription = "Changed by the last sync" }.combinedClickable(onLongClickLabel = "Actions", onLongClick = { menu = true }) { model.open(task) }.height(64.dp)) {
+            .semantics { if (fresh) stateDescription = "Received from computer" }
+            .combinedClickable(onLongClickLabel = "Actions", onLongClick = { if (model.selected.isEmpty()) menu = true else toggle() }) {
+                if (model.selected.isEmpty()) model.open(task) else toggle()
+            }.height(if (sent.isEmpty()) 64.dp else 84.dp)) {
             Box(Modifier.width(3.dp).height(64.dp).background(if (active) Accent else Color.Transparent))
             Column(Modifier.weight(1f).padding(start = 13.dp, end = 16.dp).align(Alignment.CenterVertically), Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -544,7 +537,9 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
                     Text(task.tag ?: "Untagged", Modifier.weight(1f).padding(start = 6.dp), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(time(task.updated), color = Dim, fontSize = 12.sp)
                 }
+                if (sent.isNotEmpty()) Text("Sent to $sent", color = Accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Checkbox(checked, { toggle() }, Modifier.align(Alignment.CenterVertically).semantics { contentDescription = "Select ${title(task.text)}" })
         }
         DropdownMenu(menu, { menu = false }) {
             @Composable fun item(label: String, color: Color = Ink, act: () -> Unit) = DropdownMenuItem({ Text(label, color = color) }, { menu = false; act() })

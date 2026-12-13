@@ -1,4 +1,4 @@
-// Phone link in the running desktop: the opt-in confirmation, pairing, and a phone syncing its tasks, with the report that follows.
+// Phone link in the running desktop: the opt-in confirmation, pairing, and a phone transferring selected tasks, with the report that follows.
 // The phone below implements docs/phone-link.md on its own, as a phone client must.
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -25,7 +25,7 @@ await mkdir(dataDir,{recursive:true,mode:0o700});
 await writeFile(join(dataDir,'window.json'),JSON.stringify({width:520,height:640}));
 const saved = async () => JSON.parse(await readFile(phoneFile,'utf8'));
 // Tasks saved beforehand: the first shows when the window has loaded its tasks.
-for (const text of ['On the computer', 'Edited on both sides', 'Removed on the phone']) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',text],{env});
+for (const text of ['On the computer', 'Collect the parcel', 'Keep on this PC']) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',text],{env});
 
 // One sealed request: nonce | ciphertext | tag, the reply bound to the request's nonce. Resolves to the reply, or the HTTP status.
 const phone = async ({ key, port }, payload) => {
@@ -91,46 +91,28 @@ try {
   assert.equal(await pane.locator('.phone-code path').count(), status.hosts.length ? 1 : 0);
   if (status.hosts.length) await page.screenshot({ path: join(root,'phone-link.png') });
 
-  // A phone that names no link is told to start over under a new one.
-  const started = await phone(pairing,{op:'sync',link:null,last:0,tasks:[]});
-  assert.deepEqual(Object.keys(started).sort(), ['link','ok','reset']);
-  let last = 0;
-  const sync = async (tasks = [], at = pairing) => { const reply = await phone(at,{op:'sync',link:started.link,last,tasks}); if (reply?.ok) last = reply.seq; return reply; };
-  // Open tasks go to the phone; its own arrive with their tag, one that cannot be saved is refused alone, and the window reports it all.
-  const mine = { id:1, pc:null, text:'# From the phone\n- sent over Wi-Fi ☘', tag:'Garden', state:'open' };
-  const first = await sync([mine, { id:2, pc:null, text:'   ', tag:null, state:'open' }]);
-  assert.deepEqual(first.tasks.map(task => [task.pc, task.text, task.state]), [[1,'On the computer','open'],[2,'Edited on both sides','open'],[3,'Removed on the phone','open']]);
-  assert.deepEqual([first.ids, first.refused, first.tags], [[[1,4]], [2], ['Garden']]);
-  const report = page.getByRole('dialog',{name:'Phone sync',exact:true});
+  const poll = (at = pairing) => phone(at,{op:'transfer',tasks:[]});
+  assert.deepEqual(await poll(), {ok:true});
+  assert.equal((await phone(pairing,{op:'sync',tasks:[]})).ok,false);
+  const mine = { id:1, text:'# From the phone\n- sent over Wi-Fi ☘', tag:'Garden', state:'open' };
+  const send = {op:'transfer',batch:'5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11',tasks:[mine]};
+  assert.equal((await phone(pairing,{...send,tasks:[mine,{...mine,id:2,text:'   '}]})).ok,false);
+  assert.deepEqual(await phone(pairing,send), {ok:true});
+  const report = page.getByRole('dialog',{name:'Received from phone',exact:true});
   await report.getByText('new tag from the phone, no folder').waitFor();
-  assert.deepEqual(await report.locator('h3').allTextContents(), ['Needs attention · 2','Added from phone · 1','Sent to phone · 3']);
-  await report.getByText('3 open tasks').click(); await report.getByText('Removed on the phone').waitFor();
+  assert.deepEqual(await report.locator('h3').allTextContents(), ['Needs attention · 1','Added from phone · 1']);
   await page.screenshot({ path: join(root,'phone-report.png') });
   // The new tag gets its folder from the report.
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[folder] }); }, env.HOME);
   await report.getByRole('button',{name:'Choose a folder for Garden',exact:true}).click();
   await report.getByText('new tag from the phone, no folder').waitFor({ state:'detached' });
   assert.deepEqual((await page.evaluate(() => window.pinote.snapshot({ view:'active' }))).result.tags.map(tag => [tag.name, tag.folder]), [['Garden', env.HOME]]);
-  // The same request again, as after a lost reply, adds nothing; a further sync adds to the open report.
-  const repeated = await phone(pairing,{op:'sync',link:started.link,last:0,tasks:[mine]}); last = repeated.seq;
-  assert.deepEqual([repeated.ids, repeated.tasks.length], [[[1,4]], 3]);
+  assert.deepEqual(await phone(pairing,send), {ok:true});
   const open = await page.evaluate(() => window.pinote.snapshot({ view:'active' }));
-  assert.deepEqual(open.result.notes.map(note => note.text), ['On the computer','Edited on both sides','Removed on the phone',mine.text]);
-  await page.evaluate(note => window.pinote.edit({ id:note.id, revision:note.updated_at, text:'Edited on the computer' }), open.result.notes[1]);
-  const second = await sync([{ id:1, pc:4, text:mine.text, tag:'Garden', state:'done' }, { id:11, pc:2, text:'Edited on the phone', tag:null, state:'open' }, { id:12, pc:3, text:'', tag:null, state:'deleted' }]);
-  assert.deepEqual(second.tasks, [{ pc:2, text:'Edited on the computer', tag:null, state:'open' }, { pc:5, text:'[phone] Edited on the phone', tag:null, state:'open' }]);
-  await report.getByText('Text edited on both sides: both are kept.').waitFor();
-  await report.getByText('[phone] Edited on the phone').waitFor(); await report.getByText('done on phone').waitFor();
-  await page.screenshot({ path: join(root,'phone-report-conflict.png') });
-  // A task removed on the phone is restored from the report, and returns to the phone with the next sync.
-  await report.getByRole('button',{name:'Restore task #3',exact:true}).click();
-  await report.getByText('Removed on phone').waitFor({ state:'detached' });
-  assert.deepEqual((await sync()).tasks, [{ pc:3, text:'Removed on the phone', tag:null, state:'open' }]);
-  assert.deepEqual((await sync()).tasks, []);
-  await page.getByRole('button',{name:'Close Phone sync',exact:true}).click();
-  assert.equal(await phone({ ...pairing, key:randomBytes(32).toString('base64url') },{op:'sync'}), 404);
-
-  // A new pairing code retires the old key and port; what was synced stays linked.
+  assert.deepEqual(open.result.notes.map(note => note.text), ['On the computer','Collect the parcel','Keep on this PC',mine.text]);
+  await page.getByRole('button',{name:'Close Received from phone',exact:true}).click();
+  assert.equal(await phone({ ...pairing, key:randomBytes(32).toString('base64url') },{op:'transfer'}), 404);
+  // A new pairing code retires the old key and port.
   const old = pairing;
   await pane.getByRole('button',{name:'New pairing code',exact:true}).click();
   // The saved port is final only once the change has been reported: a port in use is replaced first.
@@ -140,30 +122,46 @@ try {
     if (pairing.key !== old.key && status.listening && status.port === pairing.port && await renew.isEnabled()) break;
     assert.ok(i < 100, 'The pairing code was not replaced'); await new Promise(r=>setTimeout(r,100));
   }
-  assert.deepEqual((await sync()).tasks, []);
-  assert.notEqual(pairing.port, old.port); await assert.rejects(sync([], old));
-  assert.equal(await sync([], { ...old, port:pairing.port }), 404);
+  assert.deepEqual(await poll(), {ok:true});
+  assert.notEqual(pairing.port, old.port); await assert.rejects(poll(old));
+  assert.equal(await poll({ ...old, port:pairing.port }), 404);
 
   // The application starts with the port closed. Switched on again, it serves the same pairing.
   assert.ok(await closeApp(app)); page = await launch();
-  await assert.rejects(sync());
+  await assert.rejects(poll());
   const again = await switchOn(page);
   // The pairing is as saved, with the time of the last request taken under it.
   const kept = await saved();
   assert.deepEqual([kept.key, kept.port, kept.latest > 0], [pairing.key, pairing.port, true]);
   // Off and on again in the same session is confirmed again.
   await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
-  await assert.rejects(sync());
+  await assert.rejects(poll());
   await switchOn(page, again);
   // Ten minutes without a request, here by a clock moved on as when a suspended computer wakes: the port closes and Settings shows it.
   await app.evaluate(() => { globalThis.__realNow = Date.now; Date.now = () => globalThis.__realNow() + 11 * 60 * 1000; });
   await again.toggle.and(page.locator(':not(:checked)')).waitFor();
-  await assert.rejects(sync());
+  await assert.rejects(poll());
   await app.evaluate(() => { Date.now = globalThis.__realNow; });
-  await switchOn(page, again);
-  // Nothing changed: the window only says so.
-  assert.deepEqual((await sync()).tasks, []);
-  await page.getByText('Phone sync: nothing to change.').waitFor();
+  // Sending with the link off asks for the same native confirmation.
+  await answer(app, 1);
+  await page.keyboard.press('Escape');
+  await page.locator('.task-row',{hasText:'On the computer'}).locator('.task-title').click({modifiers:['Control']});
+  await page.locator('.bulk-task',{hasText:'Collect the parcel'}).click();
+  await page.screenshot({path:join(root,'phone-selection.png')});
+  await page.getByRole('button',{name:'Send to Phone'}).click();
+  await page.getByText('Open Pinote on your phone to connect.').waitFor();
+  await page.screenshot({path:join(root,'phone-waiting.png')});
+  const queued = await poll();
+  assert.deepEqual(queued.delivery.tasks.map(t => t.text),['On the computer','Collect the parcel']);
+  assert.deepEqual(await poll(),queued);
+  assert.deepEqual(await phone(pairing,{op:'transfer',tasks:[],ack:queued.delivery.batch}),{ok:true});
+  await page.getByText('Sent 2 tasks to phone.').waitFor();
+  assert.deepEqual(await poll(),{ok:true});
+  await page.getByRole('button',{name:'Send to Phone'}).click();
+  await page.getByText('Open Pinote on your phone to connect.').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByText('Delivery not confirmed.',{exact:false}).waitFor();
+  assert.deepEqual(await poll(),{ok:true});
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Phone link E2E passed');

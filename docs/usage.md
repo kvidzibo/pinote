@@ -212,7 +212,7 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 | --- | --- |
 | Notes, history, agent fields, selections, pasted images | `$XDG_DATA_HOME/pinote/notes.db` (default `~/.local/share/pinote/notes.db`) |
 | Electron drafts and UI state; window geometry | `electron/state.json` and `electron/window.json` beside `notes.db` ([details](electron.md#shared-tasks-separate-ui-state-and-recovery)) |
-| Phone link pairing key and port | `electron/phone.json` beside `notes.db` ([details](phone-link.md)); what was last agreed with the phone is in `notes.db` |
+| Phone link pairing key and port | `electron/phone.json` beside `notes.db` ([details](phone-link.md)); receipts for imports from the phone are in `notes.db` |
 | Logs, warnings, unexpected failures | stdout and `$XDG_STATE_HOME/pinote/app.log` (default `~/.local/state/pinote/app.log`) |
 
 - Logs rotate at 1 MB, keeping three backups. Note text is not routinely logged.

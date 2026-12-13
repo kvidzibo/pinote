@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class EndToEndTest : AppTest() {
-    @Test fun pairsAndSyncsBothWays() {
+    @Test fun pairsAndTransfersBothWays() {
         val arguments = InstrumentationRegistry.getArguments()
         val rows = arguments.getString("qr")?.split(',')
         assumeNotNull(rows)
@@ -37,22 +37,18 @@ class EndToEndTest : AppTest() {
         tap("Use")
         screen.onNode(hasContentDescription("Task") and hasSetTextAction()).performTextInput(note)
         tap("Tasks")
-        sync()
-        await("Synced with")
-        counted("Sent", 1)
-        counted("Received", 1)
-        // The app's own media directory, where the script finds the picture, exists once asked for.
-        app.externalMediaDirs
-        shot("sync-report")
-        tap("Done")
         await(task)
-        // Completed here, it is completed there.
+        tap("Select $note")
+        sendTo("10.0.2.2")
+        await("Sent 1 to")
+        tap("Done")
+        await("1 selected")
+        app.externalMediaDirs
+        shot("transfer-report")
+        tap("Cancel selection")
+        // Completing an independent copy must not change the original.
         screen.onNodeWithText(task).performTouchInput { longClick() }
         tap("Complete")
         gone(task)
-        sync()
-        await("Synced with")
-        counted("Sent", 1)
-        tap("Done")
     }
 }

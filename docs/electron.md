@@ -501,13 +501,14 @@ Pi tabs get Pinote's `PATH`, because Kitty opened from the Dock lacks `node`.
 
 ## Phone link
 
-**Settings → Phone** lets a paired phone on the local network sync its tasks with
-this computer while it is switched on. It is off whenever Pinote starts and asks
-for confirmation before listening. After a sync that changed something the window
-shows a **Phone sync** report: tags that came from the phone and still need a
-folder, texts edited on both sides, and what was added, sent, changed and removed.
-See [Phone link](phone-link.md) for pairing, the sync rules, limits, security and
-the protocol.
+Pair in **Settings → Phone**. To send, **Ctrl/Cmd+click** a task title or use
+**Menu → Select tasks…**, check the tasks and choose **Phone**. Allow the
+connection if asked, then open Pinote on the phone. Keep the dialog open
+until delivery is confirmed. The link starts off each time you launch Electron.
+
+**Received from phone** lists new copies and lets you assign folders to new
+tags. Later changes stay local. See [Phone link](phone-link.md) for pairing,
+limits, security and the protocol.
 
 ## Configuration
 

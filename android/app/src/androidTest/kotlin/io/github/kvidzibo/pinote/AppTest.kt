@@ -64,11 +64,10 @@ abstract class AppTest {
         screen.onNode(named).performClick()
     }
 
-    /** Taps the sync button, whose name says too how many changes it sends. */
-    protected fun sync(name: String = "Sync with") = tap(name, hasContentDescription(name, substring = true))
-
-    /** A count of the sync report. */
-    protected fun counted(label: String, count: Int) = screen.waitUntil("$label $count is shown", 10_000) { shown(hasText(label) and hasText(count.toString())) }
+    protected fun sendTo(name: String) {
+        tap("Send to PC")
+        tap(name, hasText(name, substring = true))
+    }
 
     /** The whole screen, system bars included, into the directory the build copies to `build/outputs`. */
     protected fun shot(name: String) {

@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { NetworkInterfaceInfo } from 'node:os';
 
 export const PHONE_PROTOCOL = 2;
-/** Sealed request bytes: the phone's changed tasks, within what the backend takes in one request. */
+/** Sealed request bytes: the phone's selected tasks, within what the backend takes in one request. */
 export const MAX_PHONE_REQUEST = 4 * 1024 * 1024;
 /** How far a request's clock may differ, which also bounds how long a captured request can be replayed. */
 export const PHONE_CLOCK_SKEW_MS = 5 * 60 * 1000;
@@ -17,7 +17,6 @@ const NONCE = 12, TAG = 16;
 
 /** `latest` is the timestamp of the last request taken under this key. */
 export type PhoneConfig = { port: number; key: string; latest?: number };
-/** The members of a `sync` request other than `v`, `ts` and `op`: main checks them as the backend's `phone_sync` parameters. */
 export type PhoneRequest = Record<string, unknown>;
 export type PhoneReply = { ok: true; [key: string]: unknown } | { ok: false; error: string };
 /** What Settings shows; `qr` is the pairing code as rows of `0` and `1` modules. */
@@ -53,7 +52,7 @@ export function unseal(key: Buffer, frame: Buffer, requestNonce?: Buffer): { pay
 export function parsePhoneRequest(payload: unknown, now: number): PhoneRequest | string {
   if (!record(payload) || payload.v !== PHONE_PROTOCOL) return 'Unsupported phone link version; update Pinote on the phone or the computer.';
   if (typeof payload.ts !== 'number' || !Number.isFinite(payload.ts) || Math.abs(now - payload.ts) > PHONE_CLOCK_SKEW_MS) return 'The phone and computer clocks differ by more than five minutes.';
-  if (payload.op !== 'sync') return 'Invalid phone link request.';
+  if (payload.op !== 'transfer') return 'Update Pinote on both devices to use task transfers.';
   const { v: _v, ts: _ts, op: _op, ...params } = payload;
   return params;
 }
@@ -112,7 +111,7 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
       let reply: PhoneReply;
       if (typeof parsed === 'string') reply = { ok: false, error: parsed };
       else if (pending >= MAX_PHONE_PENDING) reply = { ok: false, error: 'Pinote is busy; try again shortly.' };
-      else if (ts <= latest) reply = { ok: false, error: 'This request is older than one already answered. Sync again.' };
+      else if (ts <= latest) reply = { ok: false, error: 'This request is older than one already answered. Try again.' };
       // Counted until answered, even if the phone has gone: the work stays queued.
       else { latest = ts; idle?.again(); pending++; reply = await (options.onTaken?.(ts) ?? Promise.resolve()).then(() => options.handle(parsed)).catch((): PhoneReply => ({ ok: false, error: 'Pinote could not complete the request.' })).finally(() => { pending--; }); }
       const sealed = seal(key, reply, opened.nonce);

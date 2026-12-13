@@ -45,9 +45,15 @@ class MainActivity : ComponentActivity() {
         outState.putInt(TO, model.editor.selection.end)
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.foreground(true)
+    }
+
     /** Leaving the screen saves at once what a pause in typing would save. */
     override fun onStop() {
         super.onStop()
+        model.foreground(false)
         model.leave()
     }
 }

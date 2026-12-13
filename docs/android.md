@@ -2,9 +2,8 @@
 
 [Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
 
-A task editor for the phone. Tasks are written and kept on the phone, and sync
-with Pinote on the computer when you ask, over the local network. It is for
-Android 15.
+A task editor for the phone. Keep tasks on Android 15 and send selected
+copies to or from computers on the local network.
 
 ## Install and update
 
@@ -60,7 +59,7 @@ being written.
 
 ## Tasks
 
-The list button opens the tasks on this phone, also those a sync brought, each with its title (the
+The list button opens the tasks on this phone, including received copies, each with its title (the
 first line) and tag, the one changed last on top. Tasks in progress come first.
 
 - Tap a task to edit it; changes are saved to that task.
@@ -78,39 +77,26 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
   uses next to no battery while you are not using it.
 - **+** starts a new task.
 
-## Sync with the computer
+## Send and receive
 
-The phone syncs with the Electron window through its
-[phone link](phone-link.md), on the same Wi-Fi.
+1. In Electron, open **Settings → Phone**, allow connections and confirm. On
+   Android, open **Tasks → More → Pair with computer** and scan the QR code.
+   Repeat once per computer. **More → Paired computers** lets you forget a
+   computer and its sent history without deleting tasks.
+2. Check one or more tasks, tap **Send to PC** (up arrow) and choose a
+   computer by name, port and address. After success, the rows show where
+   they went and stay checked. Send to another PC, or tap **Delete selected**
+   and confirm to delete only the phone copies. Sending to the same PC again
+   asks before making duplicates.
+3. To receive, keep Pinote open. It checks the paired computers for tasks
+   explicitly sent from Electron. Received rows are highlighted. **Keep
+   running in background** does not enable background transfers.
 
-1. **Pair once:** on the computer open **Settings → Phone** and switch on
-   **Allow a paired phone to connect**. On the phone open **Tasks → More → Pair
-   with computer** and point the camera at the code. The camera is used only
-   for this scan. **Pair again** replaces the pairing, for example after **New
-   pairing code** on the computer.
-2. **Sync:** with the link switched on, tap the **sync** button in the Tasks
-   bar; its badge counts the tasks the next sync sends. Nothing can be changed
-   until the sync ends; **Cancel** stops waiting, and the next sync makes up for
-   it. Then the phone shows how many tasks it sent, received and removed, and
-   how many the computer did not take, such as one with a character it
-   refuses. The computer's window shows the details. The tasks the sync added
-   or changed are tinted in the list until the next sync or until Android
-   closes the app.
-
-What a sync does is in [Phone link](phone-link.md#what-a-sync-does). In short:
-the phone sends every task written on it, and receives the computer's open
-tasks; after that, edits, tags, states and deletions pass both ways. A tag or
-state changed on both sides keeps the computer's; a text edited on both sides
-keeps the computer's, and the phone's becomes a new task titled `[phone] …` on
-both. The tag lists offer the computer's tags too.
-
-A sync that fails says why, with what to check, **Try again** and, where a new
-code may help, **Pair again**. The phone keeps its changes for the next one.
-What the computer took before the failure is not taken twice.
+See [Phone link](phone-link.md) for connection and retry details.
 
 ## Limits
 
-- Tasks reach the computer only when you sync, with the link switched on in the
+- Tasks reach the computer only when you send them, with the link switched on in the
   open Electron window.
 - A scheduled task on the computer is open on the phone; reminders stay on the
   computer.

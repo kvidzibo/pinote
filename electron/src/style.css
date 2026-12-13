@@ -387,7 +387,6 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .phone-note { color: #b6bfce; white-space: nowrap; }
 .phone-card .phone-note { color: #e9d9b8; white-space: normal; }
 .phone-tag { background: #35445b; border-radius: 4px; padding: 3px 7px; overflow-wrap: anywhere; }
-.phone-section summary { cursor: pointer; padding: 4px; }
 .data-label, .data-size { color: #b6bfce; white-space: nowrap; }
 .data-value { grid-column: 2 / -1; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
 .data-value span { white-space: nowrap; }

@@ -1,4 +1,4 @@
-// The Android app in a running emulator against the real Pinote window: it pairs and syncs both ways.
+// The Android app in a running emulator against the real Pinote window: it pairs and transfers copies both ways.
 // Local only, from `electron/` after `npm run build`, with JAVA_HOME and ANDROID_HOME set and ANDROID_SERIAL naming the
 // booted emulator (see docs/development.md):
 //   xvfb-run -a dbus-run-session -- node tests/android-e2e.mjs
@@ -52,23 +52,27 @@ try {
   // The code's modules as the window computes them: the app reads the pairing from a picture of them as from a scan.
   const { qr } = await page.evaluate(() => window.pinote.phoneLink());
   assert.ok(qr?.length, 'This computer has no address to put in a pairing code');
+  await page.keyboard.press('Escape');
+  await page.locator('.task-row',{hasText:task}).locator('.task-title').click({modifiers:['Control']});
+  await page.getByRole('button',{name:'Send to Phone'}).click();
+  await page.getByText('Open Pinote on your phone to connect.').waitFor();
   // `adb shell` hands its arguments to a shell on the device: each value is quoted for it.
   const quoted = value => `'${value.replaceAll("'", "'\\''")}'`;
   const output = android('adb', ['shell','am','instrument','-w','-e','class','io.github.kvidzibo.pinote.EndToEndTest','-e','additionalTestOutputDir','/sdcard/Android/media/io.github.kvidzibo.pinote',
     '-e','qr',quoted(qr.join(',')),'-e','note',quoted(note),'-e','task',quoted(task),'io.github.kvidzibo.pinote.test/androidx.test.runner.AndroidJUnitRunner']);
   assert.match(output, /^OK \(1 test\)$/m, output);
 
-  // The computer's side: the phone's task was added once, under the tag it brought, and the computer's task is done.
+  // The computer's side: the phone's task was added once, under the tag it brought, and completion stayed on the phone.
   const all = notes(), mine = all.filter(entry => entry.text === `# ${note}`);
   assert.deepEqual(mine.map(entry => [entry.tag, entry.state]), [['Phone tag','active']]);
-  assert.equal(all.find(entry => entry.text === task).state, 'done');
-  // The window reports both syncs, and offers a folder for the new tag.
-  const report = page.getByRole('dialog',{name:'Phone sync'});
+  assert.equal(all.find(entry => entry.text === task).state, 'active');
+  // The window reports the delivery and offers a folder for the new tag.
+  const report = page.getByRole('dialog',{name:'Received from phone'});
   await report.getByText(note).first().waitFor();
   await report.getByRole('button',{name:'Choose a folder for Phone tag',exact:true}).waitFor();
-  await report.locator('.phone-row',{hasText:task}).getByText('done on phone').waitFor();
+  await page.getByText('Sent 1 task to phone.').waitFor();
   await page.screenshot({ path: join(root,'android-e2e.png') });
-  execFileSync('adb', ['pull','/sdcard/Android/media/io.github.kvidzibo.pinote/sync-report.png',join(root,'android-sync-report.png')], { stdio:'ignore' });
+  execFileSync('adb', ['pull','/sdcard/Android/media/io.github.kvidzibo.pinote/transfer-report.png',join(root,'android-transfer-report.png')], { stdio:'ignore' });
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Android E2E passed');
