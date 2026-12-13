@@ -146,6 +146,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         for (id in before.keys - to.tasks.mapTo(HashSet()) { it.id }) db.execSQL(
             "UPDATE tasks SET text = '', tag = NULL, deleted = ?, rev = (SELECT MAX(rev) + 1 FROM tasks) WHERE id = ?", arrayOf<Any?>(now(), id),
         )
+        if (from.tags != to.tags) setSetting("tags", JsonArray(to.tags.map(::JsonPrimitive)).toString())
         if (from.lastTag != to.lastTag) setSetting("lastTag", to.lastTag)
         if (from.computers != to.computers) {
             setSetting("computers", JsonArray(to.computers.map { pc ->

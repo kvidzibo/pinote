@@ -151,6 +151,7 @@ versioned on its own, like `pi/`, and [released](#release) as an APK on GitHub.
 
 | Directory under `android/app/src` | Holds |
 | --- | --- |
+| `main/…/backup` | Optional Drive authorization, snapshot history and scheduled backup job |
 | `main/…/editor` | The editing rules and the styling of Markdown source, ported from `electron/src/markdown-editor.ts` |
 | `main/…/link` | The [phone link](phone-link.md#protocol) client: pairing code, sealed frames, requests and replies |
 | `main/…/store` | The tasks, the tag used last, the computer's tags and the pairing, in an SQLite database |
@@ -333,14 +334,38 @@ A tag of that name without a release fails the job.
   `PINOTE_KEYSTORE=~/Android/pinote-release.jks PINOTE_KEYSTORE_PASSWORD=$(cat
   ~/Android/pinote-release.password) ./gradlew assembleRelease`.
 
+### Google Drive setup
+
+The Android OAuth client is matched by package and signing certificate.
+No API key, client secret, backend or Firebase configuration goes in the APK.
+
+1. In one [Google Cloud project](https://console.cloud.google.com/), enable
+   **Google Drive API**. In Google Auth Platform set branding and audience,
+   adding your Google account as a test user while in testing. Under Data
+   Access add only `https://www.googleapis.com/auth/drive.appdata`.
+2. [Create an Android client](https://console.cloud.google.com/auth/clients)
+   for `io.github.kvidzibo.pinote` with the SHA-1 of the APK signer.
+   For a published APK this is
+   `2F:F3:51:DE:74:DC:07:87:38:9D:4C:6A:9F:A4:26:A5:F8:65:EC:AA`.
+   Use `./gradlew :app:signingReport` for a local build. Each trusted
+   signing key needs its own client. Use a separate test project and account
+   for debug builds so they cannot access real backups.
+3. On a disposable device with Google Play services, [back up](android.md#google-drive-backups)
+   a sample task, edit it, restore the first copy and then the safety copy.
+   Check both after restarting. With daily backups on, run
+   `adb shell cmd jobscheduler run -f io.github.kvidzibo.pinote 773` on the
+   test device and check that unchanged data creates no new version.
+
 ### Rules the app keeps
 
-- It asks for the camera only to scan a pairing code, and connects only to the
+- The phone link asks for the camera only to scan a pairing code, and connects only to the
   addresses and port of that code, on send and while the app is visible: plain HTTP, with no
   proxy or redirect, carrying frames sealed with the pairing key. The key is in
   the Android Keystore and cannot be read back.
-- The other permissions Android grants at installation are for **Keep running
-  in background**: a foreground service and a start after the phone has started.
+- Optional backups use Google Play services for authorization and HTTPS to
+  Drive's app data folder. The persisted daily job requires network state
+  and boot permission. **Keep running in background** uses boot permission
+  too, and a foreground service.
 - **Keep running in background** is whether the receiver `Boot` is enabled,
   which Android keeps through updates; no file holds it. While it is, the
   service `KeepRunning` keeps the process, started by every launch, by the
