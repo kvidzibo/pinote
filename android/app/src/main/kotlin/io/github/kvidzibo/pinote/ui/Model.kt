@@ -76,6 +76,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     val written get() = !isEmptyTask(editor.text) || all.any { it.id == id }
     var saveOnEmptyLine by mutableStateOf(options.getBoolean("saveOnEmptyLine", false)); private set
 
+    private var newTask = true
+    var taskAdded by mutableStateOf(false); private set
     var canUndo by mutableStateOf(false); private set
     /** The database does not hold the state: shown until a write succeeds. */
     var saveFailed by mutableStateOf(false); private set
@@ -127,7 +129,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             !next.selection.collapsed -> null
             inserted == "\n" -> {
                 if (saveOnEmptyLine && was.start == was.end && lineStart(old, was.start) == was.start &&
-                    (was.start == old.length || old[was.start] == '\n') && written) return next()
+                    (was.start == old.length || old[was.start] == '\n') && written) return finishTask()
                 newline(was)
             }
             // Pasted text stays as it is.
@@ -169,8 +171,25 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     /** Saves what is in the editor and clears it for a new task with the same tag. */
     fun next() {
         save()
-        start(newId(), blank())
+        start()
         screen = Screen.EDITOR
+    }
+
+    /** Only the editor's + and empty-line shortcut confirm a new task. */
+    fun finishTask() {
+        val added = newTask
+        val previous = id
+        next()
+        if (!added || all.none { it.id == previous }) return
+        val nextId = id
+        // Queue behind the write (possibly an autosave) and its result on the main thread.
+        files.execute {
+            main.post {
+                if (id != nextId || screen != Screen.EDITOR || saveFailed) return@post
+                taskAdded = true
+                main.postDelayed({ if (id == nextId) taskAdded = false }, 2000)
+            }
+        }
     }
 
     /** The task that was in the editor when Android closed the app in the background, if it was kept. */
@@ -184,7 +203,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     fun open(task: Task) {
         save()
-        start(task.id, TextFieldValue(task.text, TextRange(task.text.length)))
+        start(task)
         tag = task.tag
         screen = Screen.EDITOR
     }
@@ -193,13 +212,13 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     fun setState(task: Long, state: TaskState) {
         save()
         commit(saved?.setState(task, state, System.currentTimeMillis()))
-        if (task == id && state == TaskState.DONE) start(newId(), blank())
+        if (task == id && state == TaskState.DONE) start()
     }
 
     fun delete(task: Long) = delete(setOf(task))
 
     fun delete(ids: Set<Long>) {
-        if (id in ids) { unsaved = false; start(newId(), blank()) } else save()
+        if (id in ids) { unsaved = false; start() } else save()
         commit(saved?.copy(tasks = all.filterNot { it.id in ids }, computers = computers.map { it.copy(sent = it.sent - ids) }))
         selected -= ids
     }
@@ -376,9 +395,11 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     private fun newId() = store?.newId() ?: 0L
 
-    private fun start(task: Long, text: TextFieldValue) {
-        id = task
-        editor = text
+    private fun start(task: Task? = null) {
+        newTask = task == null
+        taskAdded = false
+        id = task?.id ?: newId()
+        editor = if (task == null) blank() else TextFieldValue(task.text, TextRange(task.text.length))
         erased = null
         undone.clear()
         canUndo = false
