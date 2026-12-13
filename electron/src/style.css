@@ -27,6 +27,19 @@ textarea { resize: none; line-height: 1.5; }
 .task-row.progress::after { background: rgb(102 117 139 / 28%); }
 .task-row:hover:not(.completed) { background-image: linear-gradient(rgb(255 255 255 / 4%), rgb(255 255 255 / 4%)); }
 .task-row.selected { border-color: #94a3b8; }
+.bulk-bar { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid #677b98; border-radius: 4px; background: #333e50; }
+.bulk-bar span { flex: 1; }
+.bulk-bar input, .bulk-task input { accent-color: #89b4fa; width: 16px; height: 16px; }
+.bulk-task, .bulk-task .task-title { user-select: none; cursor: pointer; }
+.bulk-task { min-height: 31px; }
+.task-row:has(.bulk-task input:checked) { background: #303f56; border-color: #566b8a; }
+.bulk-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 10px; padding: 4px; }
+.bulk-fields label { overflow-wrap: anywhere; }
+.bulk-fields :is(textarea,select) { width: 100%; }
+.bulk-fields label:has(:checked) + * { border-color: #89b4fa; }
+.bulk-add { display: flex; gap: 4px; }
+@media (max-height: 260px) { .bulk-body { flex-shrink: 0; overflow: visible; } }
+.bulk-apply { margin-left: auto; background: #36455d; border-color: #677b98; }
 .task-content, .task-actions { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .task-actions { background: #343c49; overflow-x: auto; scrollbar-width: none; }
 .task-actions::-webkit-scrollbar { display: none; }

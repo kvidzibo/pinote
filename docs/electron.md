@@ -196,6 +196,15 @@ The cog beside it opens **Settings** in the window, with one tab per section:
 - The header **tag button** chooses, creates or clears a tag; with Autosave the
   change saves immediately. **Undo** (**Ctrl+Z**) reverts text edits in the open
   editor, not tag changes.
+- **Menu → Select tasks…** or **Ctrl/Cmd+click** a task title to select tasks.
+  Click rows to toggle, **Shift+click** for a range, or use the top checkbox
+  for all tasks in the filtered list (including in-progress tasks). **Edit**
+  opens a bulk editor. Changing a value checks its row; uncheck it to leave
+  that field alone. Choices such as **Model** use dropdowns. **Add field**
+  adds a text field by name, not a shared definition. Lists replace all entries,
+  one per line. **Apply** is explicit even with Autosave. Writes stop at the
+  first failure; already saved changes, including a tag saved before fields,
+  are kept. **Escape** cancels the editor, then exits selection.
 - **Agent fields**, below the text, lists the task's saved handoff fields plus
   those configured under **Settings → Fields**. A text field is one Markdown value;
   a list is one entry per row, added with **Enter** or **+** (pasting several
