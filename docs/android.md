@@ -32,10 +32,11 @@ being written.
 
 - **Saving** needs nothing from you. The first text after the `#` adds the task;
   what is typed after it is saved within a second, and at once when the app is
-  left. Nothing is shown while that works. **Not saved**, with **Retry**, appears
+  left. Autosaves are silent. **Not saved**, with **Retry**, appears
   only when a save failed and stays until one succeeds; the tasks stay in the
   app meanwhile, so keep it open. A task written or erased down to nothing but markers is not kept.
 - **+** saves what is in the editor and clears it for the next task.
+  **Task added** appears briefly above the formatting bar when a new task is saved this way.
   Turn on **Tasks → More → Enter on empty line saves** to do the same by
   pressing **Enter** on an empty line. From a title, press **Enter** three
   times: start a bullet, leave the list, then save. This is off by default.
