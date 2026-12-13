@@ -636,12 +636,13 @@ async function boot() {
     },
     'kitty-settings': async () => (await watcherHost()).kittySettings(),
     'save-kitty-settings': async (_event, settings: unknown, raw: unknown) => {
-      const { oneTaskPerTab, onTaskComplete, autostart, autostartSuffix } = (settings ?? {}) as Record<string, unknown>;
+      const { oneTaskPerTab, onTaskComplete, autostart, autostartSuffix, autostartPrompt } = (settings ?? {}) as Record<string, unknown>;
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Kitty settings.');
       if (exiting || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
         !AUTOSTART_MODES.includes(autostart as AutostartMode) || typeof autostartSuffix !== 'string' || autostartSuffix.length > 200 ||
+        typeof autostartPrompt !== 'string' || autostartPrompt.length > 8000 ||
         !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Kitty settings');
-      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, autostart, autostartSuffix }, raw);
+      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, autostart, autostartSuffix, autostartPrompt }, raw);
     },
     'window-settings': () => {
       const current = window!.getBounds();

@@ -33,16 +33,19 @@ export function parseTaskCompletion(root: Record<string, unknown>): TaskCompleti
   if (!taskCompletionActions.includes(value as TaskCompletionAction)) throw new Error(`onTaskComplete in pi-note.json must be one of ${taskCompletionActions.join(", ")}.`);
   return value as TaskCompletionAction;
 }
-/** When a launch sends its start prompt at once instead of drafting it: always, never, or for a task whose title (first line), text or either ends with `autostartSuffix`. */
+/** When a launch sends the autostart prompt instead of inserting a draft: always, never, or for a task whose title (first line), text or either ends with `autostartSuffix`. */
 export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "never"] as const;
 export type AutostartMode = typeof autostartModes[number];
-export function parseAutostart(root: Record<string, unknown>): { autostart: AutostartMode; autostartSuffix: string } {
+export function parseAutostart(root: Record<string, unknown>) {
   const autostart = Object.hasOwn(root, "autostart") ? root.autostart : "text-ends-with";
   if (!autostartModes.includes(autostart as AutostartMode)) throw new Error(`autostart in pi-note.json must be one of ${autostartModes.join(", ")}.`);
   const autostartSuffix = Object.hasOwn(root, "autostartSuffix") ? root.autostartSuffix : "?";
   if (typeof autostartSuffix !== "string" || [...autostartSuffix].length > 100 || !/^\S(.*\S)?$/.test(autostartSuffix))
     throw new Error("autostartSuffix in pi-note.json must be one line of 1 to 100 characters, without spaces around it.");
-  return { autostart: autostart as AutostartMode, autostartSuffix };
+  const autostartPrompt = Object.hasOwn(root, "autostartPrompt") ? root.autostartPrompt : "?";
+  if (typeof autostartPrompt !== "string" || [...autostartPrompt].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(autostartPrompt))
+    throw new Error("autostartPrompt in pi-note.json takes at most 4000 characters without control characters (except tabs/newlines).");
+  return { autostart: autostart as AutostartMode, autostartSuffix, autostartPrompt };
 }
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 

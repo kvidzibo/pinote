@@ -167,20 +167,23 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
       assert.equal(invalid.selection().selectedId, null);
       assert.deepEqual(invalid.editor.writes, []);
     }
-    // By default a task ending with "?" has its start prompt sent after the context and the card, instead of drafted.
+    // A task ending with "?" starts with the separate autostart prompt after the context and the card.
     const question = cli('agent', 'add', '--text=# How hard would it be\n- to start at once?\n');
     const asked = await open({ task_id: question.id, updated_at: question.updated_at, prompt: 'is task clear?' });
     assert.deepEqual(asked.editor.writes, []);
-    assert.deepEqual(asked.sent, ['is task clear? after pinote-startup-task']);
+    assert.deepEqual(asked.sent, ['? after pinote-startup-task']);
     assert.ok(asked.entries.some((entry) => entry.customType === 'pinote-context' && JSON.parse(entry.content).task.id === question.id));
     assert.deepEqual(launched.sent, [], 'Other tasks only get the draft');
     const ask = { task_id: question.id, updated_at: cli('agent', 'get', String(question.id)).updated_at, prompt: 'is task clear?' };
-    const unprompted = await open({ ...ask, prompt: '' });
+    const unprompted = await open({ ...ask, prompt: undefined });
     assert.equal(unprompted.selection().selectedId, question.id);
-    assert.deepEqual(unprompted.sent, [], 'Nothing to send without a start prompt');
+    assert.deepEqual(unprompted.sent, [], 'A selection-only handoff never starts a run');
     // The autostart setting: never, always, or a title or text ending; an invalid one drafts. `current` is titled "Kitty launch target".
     const configure = (value: object) => writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify(value));
-    for (const [config, questionSent, otherSent] of [[{ autostart: 'never' }, false, false], [{ autostart: 'always' }, true, true],
+    configure({ autostartPrompt: 'Check scope\nthen wait' });
+    assert.deepEqual((await open({ ...ask, prompt: '' })).sent, ['Check scope\nthen wait after pinote-startup-task'], 'An empty draft does not disable autostart');
+    for (const [config, questionSent, otherSent] of [[{ autostartPrompt: '' }, false, false], [{ autostartPrompt: '\x1b' }, false, false],
+      [{ autostart: 'never' }, false, false], [{ autostart: 'always' }, true, true],
       [{ autostartSuffix: 'at once?' }, true, false], [{ autostartSuffix: '!' }, false, false], [{ autostart: 'sometimes' }, false, false],
       [{ autostart: 'title-ends-with' }, false, false], [{ autostart: 'title-ends-with', autostartSuffix: 'would it be' }, true, false],
       [{ autostart: 'text-ends-with', autostartSuffix: 'would it be' }, false, false],
