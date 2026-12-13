@@ -108,8 +108,8 @@ function track<T>(promise: Promise<T>): Promise<T> {
 function fitWindow(): void {
   if (!active || collapsed) return;
   const count = active.notes.filter(visible).length;
-  const height = Math.min(count, Math.max(2, active.config.maxVisibleNotes)) * 34 + $('composer').offsetHeight + (notice.hidden ? 0 : notice.offsetHeight + 5) + 20;
-  void api.fit(height, layers.some(l => l.kind === 'settings' || l.kind === 'edit') ? 560 : undefined).catch(e => console.error(message(e)));
+  const height = Math.min(count, Math.max(2, active.config.maxVisibleNotes)) * 34 + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + (notice.hidden ? 0 : notice.offsetHeight + 5) + 20;
+  void api.fit(height, layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560 : undefined).catch(e => console.error(message(e)));
 }
 function report(message: string): void {
   notice.replaceChildren(el('span', message));
@@ -327,7 +327,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     layers.splice(index, 1); overlay.remove();
     if (prior?.isConnected) prior.focus(); else composer.focus();
     renderSelected();
-    if (kind === 'settings' || kind === 'edit') fitWindow();
+    if (kind === 'settings' || kind === 'edit' || kind === 'bulk') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -421,11 +421,12 @@ function choiceMenu(field: FieldDefinition): void {
 }
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span'); filterControl.append(filterCount);
-const collapseControl = button('collapse', 'Collapse checklist', async () => {
+async function toggleChecklist(): Promise<void> {
   const next = !collapsed; await api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next;
   if (!next) restoreScroll();
   saveSoon(); renderToolbar();
-});
+}
+const collapseControl = button('collapse', 'Collapse checklist', toggleChecklist);
 const moveControl = button('move', 'Drag to move window', () => undefined); moveControl.className = 'move-handle';
 const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('aria-haspopup', 'menu');
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
@@ -480,6 +481,9 @@ async function openMenu(event: MouseEvent): Promise<void> {
   const action = await chooseMenu({ kind: 'app', ...menuPoint(source) }, source);
   if (closing) return;
   switch (action) {
+    case 'select':
+      if (collapsed) await toggleChecklist();
+      selectionMode(true); break;
     case 'scheduled': auxiliary('scheduled'); break;
     case 'archive': auxiliary('archive'); break;
     case 'drafts': recoverDrafts(); break;
@@ -1005,6 +1009,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
   if (!sample) title.addEventListener('keydown', e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openTaskActions(task, title); } });
   if (!sample) title.addEventListener('mouseup', event => {
     if (event.button !== 0 || nativeMenuOpen) return;
+    if (event.ctrlKey || event.metaKey) { selectionMode(true, task.id); return; }
     const selection = window.getSelection()?.toString();
     if (selection) void api.copy(selection).catch(e => report(message(e)));
     composer.focus();
@@ -1077,10 +1082,185 @@ function fitTaskRows(): void {
   }
 }
 window.addEventListener('resize', fitTaskRows);
+// Selection follows the displayed order (pinned tasks can be above the list,
+// and hovering can temporarily freeze the order across refreshes).
+const selectedTasks = new Set<number>();
+let anchor: number | undefined;
+const bulkBar = el('div', undefined, 'bulk-bar'), selectVisible = el('input'), countSelected = el('span');
+const editSelected = button('edit', 'Edit selected tasks', bulkEdit);
+editSelected.append('Edit');
+selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks'; selectVisible.setAttribute('aria-label', selectVisible.title);
+countSelected.setAttribute('role', 'status');
+bulkBar.append(selectVisible, countSelected, editSelected, button('close', 'Cancel selection', () => selectionMode(false)));
+bulkBar.hidden = true; checklist.before(bulkBar);
+function selectionMode(on: boolean, id?: number): void {
+  closeTaskActions(false);
+  selectedTasks.clear(); anchor = id;
+  if (id !== undefined) selectedTasks.add(id);
+  bulkBar.hidden = !on; $('composer').hidden = on;
+  rowKeys.clear(); renderTasks();
+  if (on) selectVisible.focus(); else composer.focus();
+}
+function syncSelection(): void {
+  const boxes = checklist.querySelectorAll<HTMLInputElement>('.bulk-task input');
+  for (const box of boxes) box.checked = selectedTasks.has(Number(box.value));
+  const n = selectedTasks.size;
+  selectVisible.checked = n > 0 && n === boxes.length;
+  selectVisible.indeterminate = n > 0 && n < boxes.length;
+  countSelected.textContent = n + ' selected';
+  editSelected.disabled = !n || readonly;
+}
+selectVisible.addEventListener('change', () => {
+  anchor = undefined; selectedTasks.clear();
+  if (selectVisible.checked) for (const box of checklist.querySelectorAll<HTMLInputElement>('.bulk-task input')) selectedTasks.add(Number(box.value));
+  syncSelection();
+});
+function selectableTask(task: Task): HTMLElement {
+  const label = el('label', undefined, 'task-content bulk-task'), box = el('input');
+  box.type = 'checkbox'; box.value = String(task.id); box.setAttribute('aria-label', 'Select task ' + task.id);
+  label.title = 'Shift-click to select a range';
+  box.addEventListener('click', e => {
+    const ids = Array.from(checklist.querySelectorAll<HTMLInputElement>('.bulk-task input'), b => Number(b.value));
+    const start = anchor === undefined ? -1 : ids.indexOf(anchor), end = ids.indexOf(task.id);
+    if (e.shiftKey && start >= 0) {
+      for (const id of ids.slice(Math.min(start, end), Math.max(start, end) + 1)) selectedTasks.add(id);
+    } else {
+      if (box.checked) selectedTasks.add(task.id); else selectedTasks.delete(task.id);
+      anchor = task.id;
+    }
+    syncSelection();
+  });
+  label.append(box, tagBadge(task.tag ?? 'Untagged'), el('span', compactTitle(task.text), 'task-title'));
+  return label;
+}
+
+function bulkEdit(): void {
+  if (readonly || !active || !selectedTasks.size) return;
+  const tasks = active.notes.filter(t => selectedTasks.has(t.id));
+  const draft = tasks.find(task => state.edits[task.id]);
+  if (draft) { report('Resolve the private edit draft for task ' + draft.id + ' before bulk editing.'); return; }
+  const title = tasks.length === 1 ? '1 task' : tasks.length + ' tasks';
+  const modal = layer('Edit ' + title, 'bulk'), close = modal.close;
+  const list = el('div', undefined, 'bulk-fields'), body = el('div', undefined, 'bulk-body scroll');
+  const status = el('p', '', 'tag-hint'), addRow = el('div', undefined, 'bulk-add'), name = el('input');
+  const definitions = new Map(fieldDefinitions.map(f => [f.name, f]));
+  const fields = new Map<string, () => FieldValue | undefined>();
+  let saving = false;
+  modal.close = () => { if (!saving) close(); };
+  function fieldRow(key: string | null, values: string[], type: FieldType, options?: FieldOption[]) {
+    const label = el('label', undefined, 'setting-toggle'), toggle = el('input');
+    const caption = key ?? 'Tag', mixed = values.some(value => value !== values[0]);
+    toggle.type = 'checkbox'; toggle.setAttribute('aria-label', 'Change ' + caption);
+    label.append(toggle, withFieldIcon(el('span', caption), key ? definitions.get(key) : undefined));
+    const input = type === 'choice' ? el('select') : el('textarea');
+    input.setAttribute('aria-label', key ? 'Agent field ' + key : 'Tag');
+    if (input instanceof HTMLSelectElement) {
+      input.add(new Option(key ? 'Not set' : 'Untagged', ''));
+      for (const option of options ?? []) input.add(new Option(option.label || option.value, option.value));
+      if (mixed || !Array.from(input.options).some(o => o.value === values[0])) {
+        const placeholder = new Option(mixed ? 'Mixed values' : values[0] + ' (removed)', '', true, true);
+        placeholder.disabled = true; input.add(placeholder, 0);
+      } else input.value = values[0];
+    } else {
+      input.rows = type === 'text' ? 1 : 2;
+      input.placeholder = mixed ? 'Mixed values' : type === 'text' ? 'Not set' : 'One entry per line';
+      if (!mixed) input.value = values[0];
+    }
+    const changed = () => {
+      if (mixed && input instanceof HTMLTextAreaElement) input.placeholder = toggle.checked ? 'Clear on apply' : 'Mixed values';
+      update();
+    };
+    input.addEventListener('input', () => { toggle.checked = true; changed(); });
+    toggle.addEventListener('change', () => { if (toggle.checked) input.focus(); changed(); });
+    list.append(label, input);
+    return () => {
+      if (!toggle.checked || (input instanceof HTMLSelectElement && input.selectedOptions[0]?.disabled)) return undefined;
+      if (type === 'list' || type === 'unique-list') return fieldItems(input.value, type === 'unique-list');
+      return input.value.trim() ? input.value : '';
+    };
+  }
+  const readTag = fieldRow(null, tasks.map(t => t.tag ?? ''), 'choice', active.tags.map(t => ({ value: t.name })));
+  function addField(key: string): void {
+    const values = tasks.map(t => Object.hasOwn(t.agent_notes, key) ? t.agent_notes[key] : '');
+    const definition = definitions.get(key);
+    fields.set(key, fieldRow(key, values.map(fieldText), definition?.type ?? (values.some(Array.isArray) ? 'list' : 'text'), definition?.options));
+  }
+  for (const key of new Set([...definitions.keys(), ...tasks.flatMap(t => Object.keys(t.agent_notes))])) addField(key);
+  const add = button('add', 'Add field', () => {
+    const key = savedTagName(name.value);
+    if (!key || fields.has(key)) { status.textContent = 'Enter a new field name (1–64 characters).'; name.focus(); return; }
+    addField(key); name.value = ''; update(); list.querySelector<HTMLElement>(':scope > :last-child')?.focus();
+  });
+  name.placeholder = 'New text field name'; name.setAttribute('aria-label', name.placeholder);
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
+  addRow.append(name, add);
+  body.append(el('p', 'Only checked changes apply. Lists replace all entries, one per line.', 'tag-hint'), list, addRow);
+  modal.panel.append(body, status);
+  const apply = textButton('Apply to ' + title, save);
+  apply.className = 'bulk-apply';
+  controls(modal.panel).append(textButton('Cancel', modal.close), apply);
+
+  function changes() {
+    const tag = readTag();
+    const patch = new Map<string, FieldValue | null>();
+    for (const [key, read] of fields) {
+      const value = read();
+      if (value !== undefined) patch.set(key, value.length ? value : null);
+    }
+    return tasks.map(task => {
+      const entries = [...patch].filter(([key, value]) => {
+        const old = Object.hasOwn(task.agent_notes, key) ? task.agent_notes[key] : null;
+        return JSON.stringify(old) !== JSON.stringify(value);
+      });
+      return { task, tag: typeof tag !== 'string' || tag === (task.tag ?? '') ? undefined : tag || null, fields: Object.fromEntries(entries) };
+    }).filter(change => change.tag !== undefined || Object.keys(change.fields).length);
+  }
+  function update(): void {
+    const n = changes().length;
+    status.textContent = n ? 'Tasks changing: ' + n + ' of ' + tasks.length : 'No changes';
+    apply.disabled = !n || readonly;
+  }
+  async function save(): Promise<void> {
+    if (saving || readonly) return;
+    const plan = changes();
+    saving = true; modal.panel.inert = true;
+    let done = 0;
+    try {
+      if (plan.some(change => Object.keys(change.fields).length)) {
+        const current = await loadFieldDefinitions();
+        if (JSON.stringify(current) !== JSON.stringify([...definitions.values()])) {
+          report('Field settings changed. Reopen the bulk editor.'); return;
+        }
+      }
+      for (const { task, tag, fields } of plan) {
+        const { id } = task;
+        status.textContent = 'Saving ' + (done + 1) + ' of ' + plan.length + '…';
+        let revision = task.updated_at;
+        if (tag !== undefined) {
+          const result = await call('tag', { id, revision, tag }, true);
+          if (!result) break;
+          if (!result.revision) { report('Tag revision not acknowledged. Check the task before retrying.'); break; }
+          revision = result.revision;
+        }
+        if (Object.keys(fields).length) {
+          const result = await call('agent', { id, revision, fields }, true);
+          if (!result) break;
+          if (!unread(task) && result.agentEvent !== undefined) { state.read[id] = Math.max(state.read[id] ?? 0, result.agentEvent); saveSoon(); }
+        }
+        done++;
+      }
+      if (done !== plan.length) notice.querySelector('span')?.prepend('Stopped at task ' + plan[done].task.id + '. Earlier writes kept. ');
+    } finally {
+      close(); selectionMode(false); await refresh();
+    }
+  }
+  update(); fitWindow();
+}
+
 function makeRow(task: Task): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
-  row.append(taskContent(task, actionSettings()[taskActionState(task)]));
+  row.append(bulkBar.hidden ? taskContent(task, actionSettings()[taskActionState(task)]) : selectableTask(task));
   return row;
 }
 function renderTasks(): void {
@@ -1136,6 +1316,10 @@ function renderTasks(): void {
   }
   checklist.classList.toggle('mixed', ordinaryRows.length > 0);
   pinned.hidden = !progressRows.length && !Array.from(pinned.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id)));
+  if (!bulkBar.hidden) {
+    for (const id of selectedTasks) if (!wanted.has(id)) selectedTasks.delete(id);
+    syncSelection();
+  }
   renderSelected(); fitWindow(); fitTaskRows(); updatePreview();
   if (restoreActionFocus !== undefined) (rowNodes.get(restoreActionFocus)?.querySelector<HTMLElement>('.task-title') ?? composer).focus({ preventScroll: true });
   if (scrollToId !== undefined) {
@@ -3149,6 +3333,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
+  if (!bulkBar.hidden) { selectionMode(false); return; }
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }
   window.close();
 });
