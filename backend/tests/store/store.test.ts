@@ -6,6 +6,7 @@ import { join } from 'node:path';
 // Frozen databases and expected results; see fixtures/reference/README.md.
 const reference = (name:string) => readFileSync(new URL('../fixtures/reference/'+name, import.meta.url), 'utf8');
 import { DatabaseSync } from 'node:sqlite';
+import { migrateToEight } from '../../src/schema.ts';
 import { Store, NoteError, markdown } from '../../src/store.ts';
 import { timestamp, validate_tag, validate_text, agentJSON, codepointCompare } from '../../src/compat.ts';
 import { parse_reminder_time, local_reminder_time } from '../../src/reminders.ts';
@@ -118,7 +119,47 @@ test('reminder parsing UTC6, invalid calendars, DST rejection, activation and du
  s.transition(n.id,'start'); assert(s.notes()[0].reminder_due_at); s.transition(n.id,'done'); s.transition(n.id,'restore'); assert.equal(s.notes()[0].reminder_due_at,null);
 });
 
-test('schema8 opens and ordinary polls without acquiring a SQLite write lock',t=>{
+test('editor autosaves publish net text and field changes only at a checkpoint',t=>{
+ const {store:s,path}=fixture(t);
+ const id=s.add('start'), cursor=s.task_events().cursor;
+ const save=(text:string)=>s.edit_with_revision(id,text,{expected_updated_at:s.get(id).updated_at,autosave:true})[1];
+ const fields=(value:string,autosave=true)=>s.update_agent(id,{PR:value},[],{expected_updated_at:s.get(id).updated_at,autosave});
+ const stale=save('typing'); fields('partial'); save('final'); const current=fields('ready');
+ assert.equal(s.checkpoint(id,stale),false);
+ assert.equal(s.get(id).text,'final');
+ assert.deepEqual(s.get(id).agent_notes,{PR:'ready'});
+ assert.deepEqual(s.task_events(cursor),{cursor,events:[]});
+ assert.deepEqual(s.field_events(cursor),{cursor,events:[]});
+ const reopened=new Store(path);
+ try { assert.equal(reopened.checkpoint(id,current.updated_at),true); } finally { reopened.close(); }
+ assert.equal(s.checkpoint(id,current.updated_at),false);
+ assert.equal(s.get(id).updated_at,current.updated_at);
+ assert.equal(s.get(id).agent_event_id,0n);
+ assert.deepEqual(s.history(id).map(e=>[e.action,e.previous_text,e.text]),[['add',null,'start'],['edit','start','final'],['agent','final','final']]);
+ assert.deepEqual(s.task_events(cursor).events.map(e=>e.event),['edited']);
+ assert.deepEqual(s.field_events(cursor).events.map(e=>[e.previousValue,e.value]),[[null,'ready']]);
+ save('undo'); assert.equal(s.checkpoint(id,save('final')),false);
+ fields('manual'); fields('programmatic',false);
+ save('complete'); s.transition(id,'done');
+ assert.deepEqual(s.history(id).map(e=>e.action),['add','edit','agent','agent','agent','edit','done']);
+ assert.deepEqual(s.field_events(cursor).events.map(e=>e.value),['ready','manual','programmatic',null]);
+ assert.equal(s.row('SELECT count(*) AS n FROM text_versions')!.n,3n);
+ assert.equal(s.row('SELECT count(*) AS n FROM field_versions')!.n,4n);
+});
+
+test('recovery checkpoints a task whose event log was cleared',t=>{
+ const {store:s}=fixture(t);
+ const id=s.add('before');
+ s.connection.exec('DELETE FROM events');
+ s.edit(id,'after',{expected_updated_at:s.get(id).updated_at,autosave:true});
+ s.connection.exec('UPDATE pending_edits SET saved_at=0');
+ s.recoverEdits();
+ assert.deepEqual(s.history(id).map(e=>[e.previous_text,e.text]),[['before','after']]);
+ assert.equal(s.hasAbandonedEdits(),false);
+ assert.ok(s.transition(id,'done'));
+});
+
+test('schema9 opens and ordinary polls without acquiring a SQLite write lock',t=>{
  const {store:s,path}=fixture(t); const holder=new DatabaseSync(path); t.after(()=>holder.close()); holder.exec('BEGIN IMMEDIATE');
  const reader=new Store(path,{timeout:0}); try { assert.deepEqual(reader.notes(),[]); assert.equal(reader.activate_due(),0); assert.deepEqual(reader.history(),[]); assert.throws(()=>reader.add('blocked'),/locked/); } finally {reader.close();holder.exec('ROLLBACK');}
  assert.equal(s.notes().length,0);
@@ -142,8 +183,15 @@ for(let version=0;version<=8;version++) test(`migration schema/data/sequence mat
  const {before,after}=migrations[version];
  assert.equal(before===null,version===0);
  if(before!==null) load(path,before);
+ // Verify the original schema-8 boundary verbatim, then the new lossless projection.
+ const old=new DatabaseSync(path);
+ try { if(version<8) migrateToEight(old,version); } finally { old.close(); }
+ assert.deepEqual(snapshot(path),after);
  const s=new Store(path); try {
-  assert.deepEqual(snapshot(path),after);
+  const migrated=snapshot(path);
+  assert.equal(migrated.version,9);
+  migrated.data.events=s.connection.prepare('SELECT * FROM event_history ORDER BY id').all().map(r=>({...r}));
+  assert.deepEqual(migrated.data,(after as typeof migrated).data);
   assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]); assert.equal(s.row('PRAGMA integrity_check')!.integrity_check,'ok');
   assert.equal(s.add('after'),version?41n:1n);
  } finally{s.close();}

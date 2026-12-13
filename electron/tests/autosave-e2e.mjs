@@ -316,6 +316,34 @@ try {
   assert.deepEqual((await load()).edits[String(untouched.id)], untouchedDraft, 'Closing without Autosave keeps the draft as it was');
   // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.
   await setAutosave(page,true);
+  // Drive the renderer's long deadlines without delaying the real 650 ms save.
+  const edited = () => note('task-events','--after','0').events.filter(e => e.taskId === task.id && e.event === 'edited').length;
+  const fieldChanges = () => note('field-events','--after','0').events.filter(e => e.taskId === task.id);
+  const before = edited(), previousFields = fieldChanges().length;
+  await openEditor();
+  await page.evaluate(() => {
+    const original = window.setTimeout;
+    window.setTimeout = (fn, delay, ...args) => original(fn, window.accelerate && delay === window.accelerate ? 1200 : delay, ...args);
+    window.restoreTimers = () => { window.setTimeout = original; };
+  });
+  await text.fill('Intermediate');
+  await until(() => current().text === 'Intermediate', 'Autosave reaches the task');
+  assert.equal(edited(),before,'No edit event during typing');
+  await page.evaluate(() => { window.accelerate = 30_000; });
+  await text.fill('Idle');
+  await until(() => edited() === before+1,'Idle checkpoint');
+  await page.evaluate(() => { window.accelerate = 300_000; });
+  await text.fill('Deadline');
+  await until(() => edited() === before+2,'Maximum editing interval checkpoint');
+  await page.evaluate(() => window.restoreTimers());
+  await notes.fill('Manual checkpoint');
+  await until(() => current().agent_notes.Notes === 'Manual checkpoint','Field autosave');
+  assert.equal(fieldChanges().length,previousFields);
+  await notes.press('Control+s');
+  await until(() => fieldChanges().length === previousFields+1,'Ctrl+S publishes the saved field');
+  await text.fill('Close checkpoint'); await page.keyboard.press('Escape');
+  await edit.waitFor({state:'detached'});
+  await until(() => edited() === before+3,'Closing publishes the edit');
   // One editor is paused on its recovered draft, the other saves.
   const type = input => { input.value = 'https://example.test/quit'; input.dispatchEvent(new Event('input',{bubbles:true})); };
   await openTask(paused.id);
@@ -342,6 +370,7 @@ try {
   assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).kittyStartPrompt, 'Saved on quit', 'Kitty is saved on quit');
   assert.equal((await saved()).footer.fields[0].label, 'Quit label', 'Fields is saved on quit');
   assert.equal(current().agent_notes.Links.includes('https://example.test/quit'), true, 'The typed entry is saved on quit');
+  assert.ok(fieldChanges().at(-1).value.includes('https://example.test/quit'),'Quit publishes the field');
   const drafts = JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).edits, kept = drafts[String(paused.id)];
   assert.deepEqual(drafts[String(untouched.id)], untouchedDraft, 'A paused editor left alone keeps its draft as it was');
   assert.deepEqual([kept.text, kept.fields?.Links], ['Paused task edited', ['https://example.test/quit']], 'A paused editor keeps the typed entry in its draft');

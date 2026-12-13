@@ -242,16 +242,21 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- `note` versions before 0.25.0 cannot read schema 8.
+- Schema 9 requires `note` 0.41.0+ and Electron 0.64.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schema 1–7 to **8** atomically, keeping note
+- The first database open upgrades schema 1–8 to **9** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged.
+- History keeps the original event IDs and values. Events reference shared text
+  and field versions. The migration does not discard old autosaves. Freed database
+  pages are reused by SQLite; the file need not shrink immediately.
 - Edits and tag changes keep the task ID and record old/new values in history.
+  Electron groups typing into [checkpoints](electron.md#composer-and-editor);
+  CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` still works with the schema-8 database but receives no updates: run
+`note` cannot open schema 9. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `note` resolves to the
 Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits

@@ -186,6 +186,13 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   **Escape/Close** then keeps the editor open too. **Escape/Close** dismisses
   the editor while the pending save finishes; closing the app also drains pending
   edits.
+- Autosaves update the task immediately, but **history and watchers** see only
+  net changes to text and agent fields after 30 seconds of inactivity, every
+  five minutes during continuous editing, or on **Ctrl+S**, close or quit.
+  Undoing back to the last checkpoint creates no event. Intermediate autosaves
+  are not recoverable versions. A tag, state, CLI or agent change first records
+  pending edits to that task. After an interruption, the desktop recovers
+  unpublished saves on refresh once they are five minutes old.
 - With Autosave off, the footer shows unsaved changes and a save under way, and nothing once saved. Text, tag (even a new one) and agent-field changes wait for the footer's
   **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). From the
   request until that save has settled (it first waits for images still being

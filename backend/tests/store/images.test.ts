@@ -48,9 +48,9 @@ test('images are stored once and pruned only when no task text or kept draft ref
     assert.deepEqual(s.prune_images([]).sort(), [first.hash, draft.hash].sort());
     assert.ok(s.image(archived.hash));
   } finally { s.close(); }
-  // The table is additive: the database stays at schema 8 for earlier backends.
+  // Creating the optional images table does not advance the history schema.
   const raw = new DatabaseSync(path, { readOnly: true });
-  try { assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 8); } finally { raw.close(); }
+  try { assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 9); } finally { raw.close(); }
 });
 
 test('bridge stores, reads and prunes images with strict parameters', async t => {
