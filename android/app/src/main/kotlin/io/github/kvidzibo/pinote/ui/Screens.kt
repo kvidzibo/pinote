@@ -197,6 +197,7 @@ fun App(model: Model) {
                 when {
                     model.unreadable -> Text("The tasks saved on this phone cannot be read, so Pinote shows and changes nothing. Reinstalling the app removes them.", Modifier.padding(24.dp))
                     model.screen == Screen.TASKS -> TasksScreen(model)
+                    model.restoring -> CircularProgressIndicator()
                     else -> EditorScreen(model)
                 }
             }
@@ -217,7 +218,7 @@ fun App(model: Model) {
 /** A panel over the bottom of the screen; one that is not [closable] goes only by its own buttons. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onClose: () -> Unit, closable: Boolean = true, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
+internal fun Sheet(onClose: () -> Unit, closable: Boolean = true, content: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(
     onClose, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), sheetGesturesEnabled = closable,
     // A tap on the handle would close the sheet.
     dragHandle = if (closable) { { BottomSheetDefaults.DragHandle() } } else null,
@@ -430,6 +431,8 @@ private fun ColumnScope.EditorScreen(model: Model) {
 private fun TasksScreen(model: Model) {
     val selecting = model.selected.isNotEmpty()
     BackHandler { if (selecting) model.selected = emptySet() else model.screen = Screen.EDITOR }
+    var backups by rememberSaveable { mutableStateOf(false) }
+    if (backups) BackupSheet { backups = false }
     var computers by remember { mutableStateOf(false) }
     var deleteSelected by remember { mutableStateOf(false) }
     if (computers) Computers(model) { computers = false }
@@ -487,6 +490,7 @@ private fun TasksScreen(model: Model) {
                             menu = false
                         })
                         HorizontalDivider(color = Rule)
+                        DropdownMenuItem({ Text("Google Drive backups") }, { menu = false; backups = true })
                         DropdownMenuItem({ Text("Pair with computer") }, { menu = false; model.save(); model.screen = Screen.SCAN })
                         if (model.computers.isNotEmpty()) DropdownMenuItem({ Text("Paired computers") }, { menu = false; computers = true })
                     }

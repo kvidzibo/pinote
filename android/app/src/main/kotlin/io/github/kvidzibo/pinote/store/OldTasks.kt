@@ -17,8 +17,13 @@ import kotlinx.serialization.json.JsonObject
  */
 internal fun readOldTasks(file: File): Saved? {
     if (!file.exists()) return null
-    fun bad(): Nothing = throw IOException("${file.name} is not readable")
-    val saved = try { Json.parseToJsonElement(file.readText()) as? JsonObject } catch (_: SerializationException) { null } ?: bad()
+    val saved = try { Json.parseToJsonElement(file.readText()) as? JsonObject } catch (_: SerializationException) { null }
+    return parseTasks(saved ?: throw IOException("${file.name} is not readable"))
+}
+
+/** Both legacy files and Drive snapshots have portable IDs, not this installation's row numbers. */
+internal fun parseTasks(saved: JsonObject): Saved {
+    fun bad(): Nothing = throw IOException("Unreadable tasks")
     val tag = saved["lastTag"]
     val ids = HashSet<String>()
     val tasks = (saved["tasks"] as? JsonArray ?: bad()).mapIndexed { index, each ->

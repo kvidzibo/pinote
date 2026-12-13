@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Nothing is backed up or transferred: the tasks stay on this phone. -->
+<!-- No system backups or transfers. Optional Drive snapshots contain tasks, not pairing data. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" />

@@ -38,6 +38,8 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 enum class Screen { EDITOR, TASKS, SCAN }
 
@@ -191,6 +193,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
 
     /** Saves now what the editor holds, and its tag as the one the next launch starts with: another task takes the editor, or the app is left. */
     fun save() {
+        if (restoring) return
         main.removeCallbacks(saveLater)
         saveWaits = false
         val text = editor.text
@@ -209,6 +212,38 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     fun leave() {
         save()
         try { files.submit {}.get(2, TimeUnit.SECONDS) } catch (_: Exception) {}
+    }
+
+    internal fun snapshot(): Saved {
+        save()
+        return saved ?: throw IOException("Cannot read tasks")
+    }
+
+    var restoring by mutableStateOf(false); private set
+
+    /** Replace only the state that was backed up. Publish after the transaction, never on a failed write. */
+    internal suspend fun restore(before: Saved, backup: Saved): Boolean {
+        save()
+        if (saved !== before || pairing || sending != null || restoring || saveFailed) return false
+        restoring = true
+        val next = backup.copy(tasks = backup.tasks.map { it.copy(id = newId()) },
+            computers = computers.map { it.copy(sent = emptyMap()) })
+        return suspendCoroutine { result ->
+            files.execute {
+                val ok = try { checkNotNull(store).write(next); true } catch (_: IOException) { false }
+                main.post {
+                    if (ok) {
+                        saved = next
+                        selected = emptySet()
+                        fresh = emptySet()
+                        tag = next.lastTag
+                        start(newId(), blank())
+                    }
+                    restoring = false
+                    result.resume(ok)
+                }
+            }
+        }
     }
 
     /** Writes again after a write that failed. */
@@ -290,7 +325,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
                     main.post received@{
                         polling.remove(pc.key)
                         val current = computers.find { it.key == pc.key } ?: return@received
-                        if (!visible || pairing || reply !is Reply.Delivery || reply.batch == current.received) return@received
+                        if (!visible || restoring || pairing || reply !is Reply.Delivery || reply.batch == current.received) return@received
                         val at = System.currentTimeMillis()
                         val added = reply.tasks.map { it.copy(id = newId(), created = at, updated = at) }
                         fresh = fresh + added.map { it.id }

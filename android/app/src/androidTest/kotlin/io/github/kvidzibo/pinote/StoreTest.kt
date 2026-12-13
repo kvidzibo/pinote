@@ -10,6 +10,9 @@ import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.Task
 import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.store.TaskStore
+import io.github.kvidzibo.pinote.ui.Model
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.IOException
 import org.junit.After
@@ -17,6 +20,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +40,23 @@ class StoreTest {
     @After fun end() { dir.deleteRecursively() }
 
     private fun <T> database(read: (SQLiteDatabase) -> T) = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE).use(read)
+
+    @Test fun restoreReplacesOnlyTheBackedUpStateAndKeepsLocalPairings() = runBlocking(Dispatchers.Main) {
+        val pc = Pairing(listOf("192.168.0.1"), 1234, "Work", "alias", "received", mapOf(1L to "sent"))
+        TaskStore(dir).write(two.copy(computers = listOf(pc)))
+        val model = Model(dir)
+        val stale = model.snapshot()
+        model.delete(2)
+        val backup = Saved(tags = listOf("Home")).put(1, "Restored", null, 700)
+        assertFalse(model.restore(stale, backup))
+        assertTrue(model.restore(model.snapshot(), backup))
+        val saved = TaskStore(dir).read()
+        assertTrue(saved.tasks.single().id > 2)
+        assertEquals(backup.tasks.single().copy(id = saved.tasks.single().id), saved.tasks.single())
+        assertEquals(listOf(pc.copy(sent = emptyMap())), saved.computers)
+        assertEquals(backup.tags, saved.tags)
+        assertEquals(saved, model.snapshot())
+    }
 
     @Test fun everythingIsThereAfterARestart() {
         assertEquals(Saved(), TaskStore(dir).read())

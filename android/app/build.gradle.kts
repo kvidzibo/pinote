@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.kvidzibo.pinote"
         minSdk = 35
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The key of the published APKs, see docs/development.md. Only a build given it can update an installed release.
@@ -80,6 +80,7 @@ baselineProfile {
 
 dependencies {
     implementation(libs.serialization.json)
+    implementation(libs.play.auth)
     implementation(libs.profileinstaller)
     baselineProfile(project(":baselineprofile"))
     implementation(platform(libs.compose.bom))
