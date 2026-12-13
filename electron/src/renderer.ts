@@ -150,6 +150,10 @@ function button(icon: IconSource, label: string, action: (event: MouseEvent) => 
   });
   return b;
 }
+function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | null, suffix = ''): void {
+  control.querySelector('img')!.hidden = !name;
+  label.textContent = (name || '#') + suffix;
+}
 function tagBadge(name: string): HTMLElement {
   const badge = el('span', undefined, 'badge'); badge.title = name;
   const image = el('img'); image.src = `icons/${icons.tag}-symbolic.svg`; image.alt = ''; image.setAttribute('aria-hidden', 'true');
@@ -454,11 +458,11 @@ function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
 }
 function placeToolbar(): void { toolbar.replaceChildren(...toolbarNodes(normalizeToolbar(state.toolbar))); fitWindow(); }
 function renderToolbar(): void {
-  tagLabel.textContent = creationTag ?? 'Untagged';
-  tagControl.title = `New-task tag: ${creationTag ?? 'Untagged'}`; tagControl.setAttribute('aria-label', tagControl.title);
+  showTag(tagControl, tagLabel, creationTag);
+  tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
   const count = active?.notes.filter(visible).length ?? 0;
-  filterCount.textContent = String(count);
-  filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'Untagged').join(', ') : 'None'} (${count} visible tasks, including in-progress)`;
+  filterCount.textContent = state.filters?.length === 1 && state.filters[0] === '' ? `# ${count}` : String(count);
+  filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} visible tasks, including in-progress)`;
   filterControl.setAttribute('aria-label', filterControl.title);
   filterControl.classList.toggle('filter-active', state.filters !== null);
   collapseControl.title = collapsed ? 'Expand checklist' : 'Collapse checklist'; collapseControl.setAttribute('aria-label', collapseControl.title);
@@ -1119,7 +1123,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
-    else if (id === 'task-tag') node = tagBadge(task.tag ?? 'Untagged');
+    else if (id === 'task-tag') {
+      if (!task.tag) continue;
+      node = tagBadge(task.tag);
+    }
     else if (id === 'actions') node = menuButton();
     else {
       const action = taskAction(task, id);
@@ -1288,7 +1295,9 @@ function selectableTask(task: Task): HTMLElement {
     }
     syncSelection();
   });
-  label.append(box, tagBadge(task.tag ?? 'Untagged'), el('span', compactTitle(task.text), 'task-title'));
+  label.append(box);
+  if (task.tag) label.append(tagBadge(task.tag));
+  label.append(el('span', compactTitle(task.text), 'task-title'));
   appendTaskFields(label, task);
   return label;
 }
@@ -1314,7 +1323,9 @@ function bulkEdit(): void {
     const input = type === 'choice' ? el('select') : el('textarea');
     input.setAttribute('aria-label', key ? 'Agent field ' + key : 'Tag');
     if (input instanceof HTMLSelectElement) {
-      input.add(new Option(key ? 'Not set' : 'Untagged', ''));
+      const empty = new Option(key ? 'Not set' : '#', '');
+      if (!key) { empty.title = 'No tag'; empty.setAttribute('aria-label', empty.title); }
+      input.add(empty);
       for (const option of options ?? []) input.add(new Option(option.label || option.value, option.value));
       if (mixed || !Array.from(input.options).some(o => o.value === values[0])) {
         const placeholder = new Option(mixed ? 'Mixed values' : values[0] + ' (removed)', '', true, true);
@@ -2154,7 +2165,7 @@ api.onPreviewClosed((token, editRequested) => {
     (source ?? composer).focus({ preventScroll: true });
   }
 });
-async function edit(task: Task): Promise<void> {
+async function edit(task: Task, afterClose?: () => void): Promise<void> {
   // A detached editor still owns its pending save; never open a second writer.
   if (closedEdits.has(task.id)) {
     await closedEdits.get(task.id);
@@ -2389,8 +2400,9 @@ async function edit(task: Task): Promise<void> {
     const locked = readonly || closing || conflict || held();
     editor.readOnly = locked; editor.acceptImages = held() && !readonly && !closing && !conflict;
     fieldsLocked = locked; lockFields();
-    tagName.textContent = (queuedTag === undefined ? tag : queuedTag) ?? 'Untagged';
-    tagControl.title = `Change tag: ${tagName.textContent}${queuedTag === undefined ? '' : ' (not saved)'}`; tagControl.setAttribute('aria-label', tagControl.title);
+    const displayedTag = queuedTag === undefined ? tag : queuedTag;
+    showTag(tagControl, tagName, displayedTag);
+    tagControl.title = `Change tag: ${displayedTag ?? 'No tag'}${queuedTag === undefined ? '' : ' (not saved)'}`; tagControl.setAttribute('aria-label', tagControl.title);
     // Stays enabled during an autosave: a tag picked meanwhile is queued behind it.
     tagControl.disabled = locked;
     undoButton.disabled = locked || !undoDepth(editor.view.state);
@@ -2518,7 +2530,10 @@ async function edit(task: Task): Promise<void> {
       return;
     }
     detached = true; close(); clearTimeout(timer);
-    const done = track(flush().finally(() => { editor.destroy(); liveEditors.delete(editor); editFlushers.delete(flush); closedEdits.delete(task.id); void pruneImages(); }));
+    const done = track(flush().finally(() => {
+      editor.destroy(); liveEditors.delete(editor); editFlushers.delete(flush); closedEdits.delete(task.id); void pruneImages();
+      afterClose?.();
+    }));
     closedEdits.set(task.id, done);
   };
   modal.panel.append(warning, editorHost, fieldList, footer); modal.update = check; check(); fitWindow(); editor.view.focus();
@@ -2531,14 +2546,19 @@ function recoverDrafts(): void {
     for (const [id, draft] of Object.entries(state.edits)) {
       const row = el('article', undefined, 'aux-row');
       row.append(el('h3', `Task ${id}`), el('p', `Revision: ${draft.revision}`, 'metadata'));
-      if (draft.pendingTag !== undefined) row.append(el('p', `Pending tag: ${draft.pendingTag ?? 'Untagged'}`, 'metadata'));
+      if (draft.pendingTag !== undefined) row.append(el('p', draft.pendingTag === null ? 'Pending change: remove tag' : `Pending tag: ${draft.pendingTag}`, 'metadata'));
       if (draft.pendingTagFolder !== undefined) row.append(el('p', `New tag folder: ${draft.pendingTagFolderIfNew ?? draft.pendingTagFolder ?? 'None'}`, 'metadata'));
       for (const [name, value] of Object.entries(draft.fields ?? {})) row.append(el('p', `Pending agent field ${name}: ${(Array.isArray(value) ? value.join(' · ') : value) || '(removed)'}`, 'metadata'));
       const text = el('textarea', undefined, 'recovery-text'); text.value = draft.text; text.readOnly = true; text.setAttribute('aria-label', `Private draft for task ${id}`); row.append(text);
       const bar = controls(row);
       bar.append(button('copy', 'Copy private draft', () => api.copy(draft.text)), button('edit', 'Open revision-bound editor', () => {
         const task = active?.notes.find(t => String(t.id) === id);
-        if (task) return edit(task);
+        if (task) return edit(task, () => {
+          if (!modal.panel.isConnected) return;
+          const focused = row.contains(document.activeElement);
+          draw();
+          if (focused) modal.panel.focus();
+        });
         report('This task is not active. Copy its private draft here, or restore the task from Archive first.');
       }), button('trash', 'Discard private draft', () => confirmAction('Discard draft?', `Discard the private text for task ${id}? No task will be changed.`, async () => {
         if (closedEdits.has(Number(id))) { report('This editor is still saving. Wait for it to finish before discarding local text.'); return; }
@@ -2599,13 +2619,16 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     // Preserve unknown saved selections until the registry catches up or the user clears them.
     for (const selected of state.filters ?? []) if (!names.includes(selected)) names.push(selected);
     for (const name of names) {
-      if (lower && !(name || 'Untagged').toLocaleLowerCase().includes(lower)) continue;
+      if (lower && !(name || '# No tag').toLocaleLowerCase().includes(lower)) continue;
       const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? (creationTag ?? '') === name : (task?.tag ?? '') === name;
       const count = active?.notes.filter(t => (t.tag ?? '') === name).length ?? 0;
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
-      const b = button('tag', `${name || 'Untagged'} ${counts(name)}`, () => choose(name), mode === 'task' && readonly);
+      const suffix = ' ' + counts(name);
+      const b = button('tag', (name || 'No tag') + suffix, () => choose(name), mode === 'task' && readonly);
       b.className = `tag-choice${selected ? ' chosen' : ''}`; b.dataset.tag = name;
-      b.append(el('span', `${name || 'Untagged'} ${counts(name)}`));
+      const label = el('span');
+      showTag(b, label, name, suffix);
+      b.append(label);
       if (mode === 'filter') { b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', String(selected)); b.prepend(el('span', selected ? '☑' : '☐')); }
       b.addEventListener('contextmenu', e => { e.preventDefault(); openSettings('tags', name || undefined); });
       list.append(b);

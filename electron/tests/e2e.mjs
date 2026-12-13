@@ -242,8 +242,11 @@ try {
   assert.ok(await page.locator('img[src]').evaluateAll(images=>images.every(i=>i.complete&&i.naturalWidth>0)),'Bundled icons must load');
   await page.screenshot({path:join(root,'checklist.png')});
   assert.equal(await page.getByRole('button',{name:'Add task (Enter)',exact:true}).count(),0);
-  await page.getByRole('button',{name:'New-task tag: Untagged',exact:true}).click();
-  assert.deepEqual(await page.locator('.tag-choice span').allTextContents(),['Work (101) ▶ 1','Empty filter (0)','Untagged (2)']);
+  assert.deepEqual(await page.locator('#ordinary .badge, #pinned .badge').allTextContents(),['Work']);
+  assert.equal(await page.locator('#toolbar .creation-tag').textContent(),'#');
+  assert.equal(await page.locator('#toolbar .filter-active').textContent(),'# 3');
+  await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
+  assert.deepEqual(await page.locator('.tag-choice span').allTextContents(),['Work (101) ▶ 1','Empty filter (0)','# (2)']);
   await page.keyboard.press('Escape');
   // CI runs these self-contained workflow checks (part 2) and the editor sequence (part 3)
   // beside the lifecycle sequence (part 1).
@@ -299,6 +302,7 @@ try {
     assert.equal(await page.locator('.task-row').count(),103);
     assert.equal(await page.locator('#ordinary .task-row').count(),102);
     assert.equal(await page.locator('#pinned .task-row').count(),1);
+    assert.equal(await filter.textContent(),'103');
     assert.match(await page.locator(`#pinned [data-id="${progress}"] [role="checkbox"] img`).getAttribute('src'),/task-complete-symbolic\.svg$/);
 
     // Each idle refresh writes the toolbar count, even when its value is unchanged.
@@ -379,10 +383,10 @@ try {
     assert.equal(outgoing.length,0,'Tab must not request remote resources');
     await dismissPreview(preview);
 
-    // Restore the original Untagged view and compact geometry for the existing workflow.
+    // Restore the original No tag view and compact geometry for the existing workflow.
     await filter.click();
     await page.getByRole('button',{name:'Clear selection (in-progress only)',exact:true}).click();
-    await filters.getByRole('checkbox').filter({hasText:'Untagged'}).click();
+    await filters.getByRole('checkbox',{name:/^No tag \(/}).click();
     await page.keyboard.press('Escape');
     await resize(geometry.width,geometry.height);
     await app.evaluate(({BrowserWindow},bounds)=>BrowserWindow.getAllWindows()[0].setBounds(bounds),geometry);
@@ -391,7 +395,7 @@ try {
     assert.equal(await sourceValue(draft),'');
     assert.equal(await page.locator('#ordinary .task-row').count(),2);
     assert.equal(await page.locator('#pinned .task-row').count(),1);
-    assert.match(await filter.getAttribute('aria-label'),/^Filter by tag: Untagged /);
+    assert.match(await filter.getAttribute('aria-label'),/^Filter by tag: No tag /);
   }
   // State changes immediately, but both directions retain placement until window exit.
   {
@@ -588,7 +592,7 @@ try {
       await page.mouse.move(0,0);
       const measure = () => target.evaluate(node => {
         const box=node.getBoundingClientRect(), style=getComputedStyle(node), line=getComputedStyle(node,'::after');
-        const fields=['.task-title','.badge'].map(selector=>node.querySelector(selector).getBoundingClientRect());
+        const fields=Array.from(node.querySelectorAll('.task-title, .badge'),field=>field.getBoundingClientRect());
         return {height:box.height,width:box.width,background:style.backgroundColor,image:style.backgroundImage,border:style.borderColor,
           left:parseFloat(line.left),right:parseFloat(line.right),lineHeight:line.height,pointerEvents:line.pointerEvents,
           expectedLeft:Math.min(...fields.map(r=>r.left))-box.left-node.clientLeft,
@@ -699,7 +703,7 @@ try {
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
     await resize(1100);
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
-    assert.deepEqual(await liveOrder(),customRow);
+    assert.deepEqual(await liveOrder(),customRow.filter(id=>id!=='task-tag'));
     await checkRowDecoration(row);
     await page.screenshot({path:join(root,'task-actions-custom-row.png')});
     const expected=call('snapshot',{view:'active'}).notes.find(n=>n.id===first);
@@ -737,7 +741,7 @@ try {
     await page.screenshot({path:join(root,'task-actions-settings-narrow.png')});
     await remove('Actions'); await save();
     await row.locator('[data-overflow-menu]').click(); assert.ok(await bar.isVisible()); await page.keyboard.press('Escape');
-    await resize(1100); assert.deepEqual(await liveOrder(),customRow.filter(id=>id!=='actions'));
+    await resize(1100); assert.deepEqual(await liveOrder(),customRow.filter(id=>id!=='actions' && id!=='task-tag'));
     assert.equal(await row.locator('[data-overflow-menu]').isVisible(),false);
     await row.locator('.task-title').click({button:'right'}); assert.ok(await bar.isVisible());
     assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Close task actions']);
@@ -1104,7 +1108,7 @@ try {
     await text.fill('Saved with Ctrl+S'); await page.keyboard.press('Control+s');
     await editDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
     assert.equal(task().text,'Saved with Ctrl+S');
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
     await page.getByRole('dialog',{name:'Task tag',exact:true}).locator('[data-tag="Work"]').click();
     await editDialog.getByRole('button',{name:'Change tag: Work (not saved)',exact:true}).waitFor();
     assert.equal(task().tag,null,'A tag pick waits for Save too');
@@ -1117,7 +1121,7 @@ try {
     await untilInPage(page, async id => !(await window.pinote.loadState()).edits[String(id)], id, 'Discarding drops the private draft');
     // Turning Autosave on with the editor open applies at once and saves what it holds.
     await selectTaskAction(page,id,'Edit text…'); await text.fill('Saved once Autosave is on');
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
     await page.getByRole('dialog',{name:'Task tag',exact:true}).locator('[data-tag="Work"]').click({button:'right'});
     await page.locator('#settings-tab-editor').click(); await autosaveBox.check(); await editorSave.click();
     await settingsSaved(page,'Editor'); await closeSettings(page);
@@ -1376,13 +1380,13 @@ try {
     await writeFile(faultFile,'slow-edit');
     await text.fill('First delayed autosave');
     await delayedEditReady('First delayed autosave');
-    assert.ok(await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).isEnabled(),'The tag control must not flash disabled during autosave');
+    assert.ok(await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).isEnabled(),'The tag control must not flash disabled during autosave');
     await text.fill('Newer typing during save');
     await writeFile(faultFile,'');
     await saved(); assert.equal(snapshot().text,'Newer typing during save','In-flight typing must chain from the exact acknowledged revision');
     await writeFile(faultFile,'slow-busy-edit');
     await text.fill('Retry only when asked');
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
     await delayedEditReady('Retry only when asked');
     await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^Work \(/}).click();
     await editDialog.getByText('Not saved — retry',{exact:true}).waitFor();
@@ -1401,8 +1405,8 @@ try {
     // Tag-only failure, including clearing a tag, survives closing and reopening.
     for(const pendingTag of [null,'Work']) {
       await writeFile(faultFile,'busy-tag');
-      await editDialog.getByRole('button',{name:`Change tag: ${snapshot().tag ?? 'Untagged'}`,exact:true}).click();
-      await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:new RegExp(`^${pendingTag ?? 'Untagged'} \\(`)}).click();
+      await editDialog.getByRole('button',{name:`Change tag: ${snapshot().tag ?? 'No tag'}`,exact:true}).click();
+      await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:new RegExp(`^${pendingTag ?? 'No tag'} \\(`)}).click();
       await editDialog.getByText('Not saved — retry',{exact:true}).waitFor();
       await page.keyboard.press('Escape');
       await untilInPage(page,async({id,tag})=>(await window.pinote.loadState()).edits[String(id)]?.pendingTag===tag,{id:added.id,tag:pendingTag},'The pending tag must reach the saved state');
@@ -1413,16 +1417,17 @@ try {
       await writeFile(faultFile,'');
       // The saved tag may hide this row under the current filter; recovery must still open it.
       if (!await page.getByRole('dialog',{name:'Recover edit drafts',exact:true}).count()) await selectNativeMenu(()=>page.getByRole('button',{name:'Menu',exact:true}).click(),'drafts');
+      await page.getByText(pendingTag === null ? 'Pending change: remove tag' : `Pending tag: ${pendingTag}`,{exact:true}).waitFor();
       await page.getByRole('button',{name:'Open revision-bound editor',exact:true}).click();
       await editDialog.getByText('Not saved — retry',{exact:true}).waitFor();
       await page.waitForTimeout(900);
       assert.notEqual(snapshot().tag,pendingTag,'Reopening must not replay the failed tag selection');
-      await editDialog.getByRole('button',{name:`Change tag: ${pendingTag ?? 'Untagged'} (not saved)`,exact:true}).waitFor();
+      await editDialog.getByRole('button',{name:`Change tag: ${pendingTag ?? 'No tag'} (not saved)`,exact:true}).waitFor();
       await editDialog.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
       await saved(); assert.equal(snapshot().tag,pendingTag);
     }
     await editDialog.getByRole('button',{name:'Change tag: Work',exact:true}).click();
-    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^Untagged \(/}).click();
+    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^No tag \(/}).click();
     await saved();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
@@ -1458,7 +1463,7 @@ try {
     await baseFolder('Choose base folder for new tags');
     await selectTaskAction(page, added.id, 'Edit text…');
     await text.fill('Text and tag saved together');
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
     await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^Work \(/}).click();
     await editDialog.getByRole('button',{name:'Change tag: Work',exact:true}).waitFor();
     await saved(); assert.equal(snapshot().tag,'Work'); assert.equal(snapshot().text,'Text and tag saved together');
@@ -1481,12 +1486,12 @@ try {
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='Editor tag').folder,root);
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await editDialog.getByRole('button',{name:'Change tag: Editor tag',exact:true}).click();
-    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^Untagged \(/}).click();
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).waitFor();
+    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^No tag \(/}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).waitFor();
     assert.equal(snapshot().tag,null);
     call('delete_tag',{name:'Editor tag'});
     // The editor journals the automatic folder, which a retry still applies.
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
     await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Auto tag');
     await page.getByRole('button',{name:'Create tag “Auto tag”…',exact:true}).click();
     await writeFile(faultFile,'busy-create-tag');
@@ -1500,12 +1505,12 @@ try {
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='Auto tag').folder,join(tagBase,'Auto tag'));
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await editDialog.getByRole('button',{name:'Change tag: Auto tag',exact:true}).click();
-    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^Untagged \(/}).click();
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).waitFor();
+    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^No tag \(/}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).waitFor();
     call('delete_tag',{name:'Auto tag'});
     // A folder that cannot be created fails the tag change; clearing the folder corrects it.
     await writeFile(join(tagBase,'Blocked tag'),'');
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
     await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Blocked tag');
     await page.getByRole('button',{name:'Create tag “Blocked tag”…',exact:true}).click();
     await page.getByRole('button',{name:'Create tag',exact:true}).click();
@@ -1516,8 +1521,8 @@ try {
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='Blocked tag').folder,null);
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     await editDialog.getByRole('button',{name:'Change tag: Blocked tag',exact:true}).click();
-    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^Untagged \(/}).click();
-    await editDialog.getByRole('button',{name:'Change tag: Untagged',exact:true}).waitFor();
+    await page.getByRole('dialog',{name:'Task tag',exact:true}).getByRole('button',{name:/^No tag \(/}).click();
+    await editDialog.getByRole('button',{name:'Change tag: No tag',exact:true}).waitFor();
     call('delete_tag',{name:'Blocked tag'});
     await text.fill('# Redesign the task editor\n\nKeep writing focused.\n\n- Save after a typing pause\n- Change tags in the header\n- Keep local text on failure');
     await saved();
@@ -1526,7 +1531,7 @@ try {
       await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,...size}),{width,height});
       await text.press('Control+Home');
       assert.equal(await editDialog.evaluate(panel=>panel.scrollWidth<=panel.clientWidth),true,'Editor must not clip horizontally');
-      for(const name of ['Change tag: Untagged','Undo text edit (Ctrl+Z)','Copy edit draft',`Close Edit task ${added.id}`]) {
+      for(const name of ['Change tag: No tag','Undo text edit (Ctrl+Z)','Copy edit draft',`Close Edit task ${added.id}`]) {
         const control=editDialog.getByRole('button',{name,exact:true});
         await control.scrollIntoViewIfNeeded();
         assert.equal(await control.evaluate(node=>{const r=node.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}),true,`${name} remains reachable at ${width}x${height}`);
@@ -1608,7 +1613,7 @@ try {
   await page.getByRole('button',{name:'Release reminder now',exact:true}).click();
   await page.keyboard.press('Escape');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
-  await page.getByRole('button',{name:'New-task tag: Untagged',exact:true}).click();
+  await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Side project');
   await page.getByRole('button',{name:'Create tag “Side project”…',exact:true}).click();
   await page.getByRole('button',{name:'Create tag',exact:true}).click();
@@ -1617,13 +1622,13 @@ try {
   await page.locator('.task-title').filter({hasText:/^Tagged Electron task$/}).waitFor();
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task').tag,'Side project');
   await page.getByRole('button',{name:'New-task tag: Side project',exact:true}).click();
-  assert.deepEqual(await page.locator('.tag-choice span').allTextContents(),['Side project (1)','Work (101) ▶ 1','Empty filter (0)','Untagged (4)']);
+  assert.deepEqual(await page.locator('.tag-choice span').allTextContents(),['Side project (1)','Work (101) ▶ 1','Empty filter (0)','# (4)']);
   await page.screenshot({path:join(root,'recent-tags.png')});
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape'); // reset creation tag, not the filter or existing tasks
   const tagged=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Tagged Electron task');
   await selectTaskAction(page, tagged.id, 'Change tag…');
-  await page.getByRole('dialog').getByRole('button',{name:/^Untagged \(/}).click();
+  await page.getByRole('dialog').getByRole('button',{name:/^No tag \(/}).click();
   await page.getByRole('dialog').waitFor({state:'detached'});
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===tagged.id).tag,null);
   // Settings → Data: read-only counts from the shared database, below the export folder; viewing them never marks the tab unsaved.
@@ -1922,7 +1927,7 @@ try {
   await page.getByRole('button',{name:'Retry saving changes (Ctrl+Enter)',exact:true}).click();
   await page.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await failedCloseEditor.fill('Private draft before failed close — still writable; app close flushes');
-  await page.getByRole('button',{name:'Change tag: Untagged',exact:true}).click();
+  await page.getByRole('button',{name:'Change tag: No tag',exact:true}).click();
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Created at app close');
   await page.getByRole('button',{name:'Create tag “Created at app close”…',exact:true}).click();
   await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},root);
@@ -2020,7 +2025,7 @@ try {
     await reopened.locator('#ordinary').evaluate(node=>{node.scrollTop=210;});
     await scrollSaved();
     await close(); reopened=await reopen();
-    assert.equal(await reopened.getByRole('button',{name:'New-task tag: Untagged',exact:true}).count(),1);
+    assert.equal(await reopened.getByRole('button',{name:'New-task tag: No tag',exact:true}).count(),1);
     assert.equal((await reopened.evaluate(()=>window.pinote.loadState())).filters,null);
     assert.equal(await reopened.locator('#ordinary').evaluate(node=>node.scrollTop),210);
     // Window settings: fixed start-up position and size replace the last ones; Remember last restores them.
@@ -2082,10 +2087,10 @@ try {
     }
     // A tag removed while closed must not leave a restored draft using a stale tag.
     call('create_tag',{name:'Restart-only tag',folder:null});
-    await reopened.getByRole('button',{name:'New-task tag: Untagged',exact:true}).click();
+    await reopened.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
     await reopened.getByRole('dialog',{name:'New-task tag',exact:true}).locator('[data-tag="Restart-only tag"]').click();
     await close(); call('delete_tag',{name:'Restart-only tag'}); reopened=await reopen();
-    assert.equal(await reopened.getByRole('button',{name:'New-task tag: Untagged',exact:true}).count(),1);
+    assert.equal(await reopened.getByRole('button',{name:'New-task tag: No tag',exact:true}).count(),1);
   }
   await writeFile(faultFile,'add');
   await reopened.evaluate(()=>{const input=document.querySelector('#draft');input.focus();window.getSelection().selectAllChildren(input);const data=new DataTransfer();data.setData('text/plain','Rapid uncertain add draft');input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));});
