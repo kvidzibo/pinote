@@ -309,7 +309,14 @@ the same button in the task editor exports the text as edited, saved or not.
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
     the actions only it has. When the selected state shows the other state's
     first button too, the two change places.
-- A save applies all three task states; without Autosave, leaving Settings
+- **Settings → Actions → Multi-select** controls the selection toolbar across
+  all task states. Check actions to show them and drag a handle or press **↑/↓**
+  on it to change their order. The preview runs nothing. Select all, the count
+  and Cancel stay fixed. **Restore default actions for Multi-select** shows
+  **Edit** and **Send to Phone** only. **Complete** and **Archive** ask for
+  confirmation before changing the selected tasks. Changes stop at the first
+  failure; earlier changes are kept.
+- A save applies all three task states and the selection toolbar; without Autosave, leaving Settings
   without saving discards changes. **Restore default actions** resets only
   the selected state, **Restore default actions for all states…** every one.
   Editing settings never runs an action. These preferences affect Electron only.

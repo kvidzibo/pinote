@@ -170,6 +170,11 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
   });
   return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
+export const BULK_ACTIONS = ['edit', 'done', 'archive', 'phone'] as const;
+export type BulkActionId = typeof BULK_ACTIONS[number];
+export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
+export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
+
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
 export const TOOLBAR_ITEMS = ['tag', 'template', 'fields', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts'] as const;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -198,6 +203,7 @@ export type UIState = {
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
   toolbar?: ToolbarSettings;
+  bulkActions?: BulkActions;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
   customActions?: CustomAction[];
 };

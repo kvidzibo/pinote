@@ -614,6 +614,8 @@ try {
     assert.equal(await tab('In progress').getAttribute('aria-selected'),'true');
     assert.deepEqual(await rowOrder(),defaultRow('done'));
     await page.keyboard.press('End');
+    assert.equal(await tab('Multi-select').getAttribute('aria-selected'),'true');
+    await page.keyboard.press('ArrowLeft');
     assert.equal(await tab('Marked for deletion').getAttribute('aria-selected'),'true');
     assert.deepEqual(await rowOrder(),defaultRow('unmark'));
     await page.keyboard.press('Home');
