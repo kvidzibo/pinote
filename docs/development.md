@@ -202,9 +202,8 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
   `/tmp` to look at them; do not commit them.
 - The end-to-end test runs the app in the emulator against the real Electron
   window, which the emulator reaches at `10.0.2.2`. It pairs from the code's
-  modules as the window computes them, without the camera, which only the test APK can do, and syncs
-  twice: a task with a new tag goes to the computer, the computer's task comes
-  back and is completed on the phone. The script then checks the computer's
+  modules as the window computes them, without the camera, which only the test APK can do, and transfers copies: a task with a new tag goes to the computer, the computer's task comes
+  back and is completed only on the phone. The script then checks the computer's
   tasks and the window's report. From `electron/`, with the variables above
   and the emulator running:
 
@@ -337,7 +336,7 @@ A tag of that name without a release fails the job.
 ### Rules the app keeps
 
 - It asks for the camera only to scan a pairing code, and connects only to the
-  addresses and port of that code, when the user syncs: plain HTTP, with no
+  addresses and port of that code, on send and while the app is visible: plain HTTP, with no
   proxy or redirect, carrying frames sealed with the pairing key. The key is in
   the Android Keystore and cannot be read back.
 - The other permissions Android grants at installation are for **Keep running
@@ -358,20 +357,16 @@ A tag of that name without a release fails the job.
   their order and drops the deleted ones, which no computer knew.
 - A task's number is never given out again: a deleted task keeps its row,
   without its text and with the time in `deleted`, and nothing removes those
-  rows. Each row also has `pc`, the computer's number once the phone has learnt
-  it, and `rev`, the number of the change that wrote it last, counted over all
-  tasks. A sync sends the rows whose `rev` is above `synced` in the settings,
-  which an answer moves past everything it wrote; a computer that starts over
-  gets every task again but no deleted one.
-- A sync reads and saves on the database thread and waits for the computer on
-  one more. Nothing is changed or saved until it ends, so an answer is taken as
-  the answer to exactly the changes sent. **Cancel** drops an answer not yet
-  being taken; the computer sends it again with the next one.
+  rows. The older `pc` and `rev` columns no longer drive transfers.
+- The settings store a list of computers, falling back to the old single
+  pairing on upgrade. Each holds a Keystore alias, sent receipts by local
+  task and the last received batch. The phone saves copies and the receipt
+  together. Only the committed receipt goes back to the computer.
 - Versions before 0.3 kept the tasks in `files/tasks.json`. The first start
   takes them into the database in the transaction that makes its tables, then
   deletes the file; one that cannot be read is kept and the app shows nothing.
   The file is read as those versions read it, with `kotlinx.serialization`,
-  which also writes and reads the sync's JSON.
+  which also writes and reads the transfer JSON.
   A file that appears beside a database already made, as after going back to
   such a version and forward again, is neither read nor deleted.
 - The state is changed on the main thread only and holds every change at once.

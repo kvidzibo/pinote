@@ -2,10 +2,9 @@
 
 [Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
 
-The phone link lets one paired phone sync its tasks with Pinote over the local
-network. It is **off by default** and off again whenever Pinote starts: you
-switch it on when you want to sync. It is the only part of Pinote that accepts
-network connections.
+Send selected tasks as **independent copies** between [Android](android.md)
+and one or more Electron instances on the same network. There is no sync.
+Update both apps before transferring; existing pairings and tasks stay in place.
 
 ## Use
 
@@ -17,55 +16,23 @@ The phone side is [Pinote for Android](android.md).
    the QR code. The code holds this computer's local addresses, the port and
    the pairing key. This is needed once: the phone stays paired while the link
    is off.
-3. Sync from the phone with the **sync** button in its Tasks bar. When the
-   sync changed something, the window shows a **Phone sync** report; see
-   [below](#the-report).
-4. The link switches off when you turn it off, after 10 minutes without a
-   request from the paired phone, and when Pinote closes. Turn it on again, and
-   confirm, before syncing. A new pairing code starts the 10 minutes again, to
-   leave time for the scan.
-5. **New pairing code** replaces the key and the port. Phones paired before stop
-   working until they scan the new code; what they synced stays linked.
+3. **Phone → PC:** check tasks, tap the up arrow and choose the computer.
+   The phone remembers successful sends by destination, warns on a repeat
+   and keeps the selection. The PC lists the new tasks and any new tags,
+   which have no folder until you choose one.
+4. **PC → phone:** Ctrl/Cmd+click a title, select tasks and click **Phone**.
+   Allow the connection if prompted. Open Pinote on the phone and leave
+   both apps open until the PC confirms delivery. No incoming phone port
+   or background service is needed.
+5. The link switches off when you turn it off, when Electron closes or
+   after 10 minutes without a request. **New pairing code** replaces the
+   key and port. Forget the old entry on Android and scan the new code.
 
-## What a sync does
-
-- **To the phone:** every `active` task the phone does not have yet. From then
-  on the phone hears of every change to that task: its text, tag and state, and
-  its removal. Tasks that are in progress, done or scheduled when first seen are
-  not sent.
-- **From the phone:** every task written there, with its tag and state, and
-  every later change to a synced task. A task deleted on the phone is removed
-  here; it stays in the archive and can be restored.
-- **Tags:** the phone receives the names of all saved tags. A tag that exists
-  only on the phone is saved here without a folder; a name that differs from a
-  saved one only by case becomes the saved one.
-- **Numbers:** each side numbers its tasks itself. The phone learns this
-  computer's number for each task and names synced tasks by it.
-- **Changes on one side** are taken by the other.
-- **Changes on both sides:** for the tag and the state, the computer's value
-  stays and the phone takes it. For the text, the computer's text stays and the
-  phone's is added as a new task whose title starts with `[phone]`; both tasks
-  are then on both sides.
-- **Reminders** stay on the computer: the phone sees a scheduled task as open,
-  and completing or starting it on the phone ends its reminder.
-- Agent fields, Pi sessions, history and images are not transferred. A text
-  with a pasted image keeps its image reference, which the phone cannot show.
-
-### The report
-
-The report lists, with each task's number and title (a task that could not be
-taken has no number on the computer):
-
-- **Needs attention:** tags that came from the phone, with a button to choose
-  their folder; texts edited on both sides; and tasks the computer could not
-  take, such as one without text.
-- **Added from phone**, **Sent to phone**, **Changed** and **Removed on phone**.
-  A removed task has a **Restore** button; restored, it returns to the phone
-  with the next sync.
-
-A task that is still open opens for editing when clicked. Closing the report
-discards it: nothing in it is needed later. A sync that changed nothing shows
-only a notice.
+Copies carry text, tag and state. Existing tag spelling wins on the PC.
+Reminders, images, agent fields, Pi sessions and history stay behind. Text
+can contain image references the other device cannot display. Later edits,
+completion and deletion never propagate. Cancel stops waiting but cannot
+recall a copy already delivered. Check the destination if unsure.
 
 ## Limits
 
@@ -76,15 +43,10 @@ only a notice.
   scan.
 - The code lists this computer's private addresses (`10.*`, `172.16–31.*`,
   `192.168.*`), or its other IPv4 addresses when it has none.
-- A phone whose changed tasks do not fit one request, 4 MiB or 20000 tasks,
-  cannot sync: changes cannot be sent in parts.
-- One phone at a time. A second phone, or the same phone after its data was
-  cleared, starts over: its tasks are added again and it receives the open
-  tasks again. So does the phone after `notes.db` was replaced by an older
-  copy.
-- While the window is read-only, shows a saved-state warning or is closing, a
-  sync is refused and changes nothing; the phone keeps its changes for the next
-  one.
+- Up to 20,000 tasks or 4 MiB per transfer. If a task is invalid, the
+  PC refuses the whole batch. Select fewer tasks or correct the problem.
+- One receiving phone per PC pairing key. Do not share a code across phones.
+- A read-only, closing or recovering window does not transfer tasks.
 - The link can always be switched off, also while the window is read-only.
 
 ## Security
@@ -144,71 +106,22 @@ the computer's clock by more than five minutes is refused, and so is one whose
 carry a later `ts`, so that an earlier one arriving after it changes nothing. A failure is
 `{"ok":false,"error":"<message for the user>"}`.
 
-The only `op` is `sync`:
+The only operation is `transfer`. An explicit phone send includes a batch
+UUID and a nonempty list of tasks with distinct positive safe integer IDs:
 
 ```json
-{"v":2,"ts":1765000000000,"op":"sync","link":"5f0c…","last":3,
- "tasks":[{"id":12,"pc":null,"text":"# Milk","tag":"Home","state":"open"},
-          {"id":4,"pc":7,"text":"","tag":null,"state":"deleted"}]}
+{"v":2,"ts":1765000000000,"op":"transfer","batch":"5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11",
+ "tasks":[{"id":12,"text":"# Milk","tag":"Home","state":"open"}]}
 ```
 
-| Member | Meaning |
-| --- | --- |
-| `link` | The `link` of the last reply that carried one, or `null` |
-| `last` | The `seq` of the last reply received under this link, or `0` |
-| `tasks` | Every task of the phone that changed since the last request that got a reply with `seq`; at most 20000, in a sealed request of at most 4 MiB |
-| `id` | The phone's own number for the task: a positive integer of at most 2^53 − 1, never reused, once per request |
-| `pc` | The computer's number for it, or `null` while the phone has not learnt one |
-| `text`, `tag` | As on the phone; ignored for a deleted task |
-| `state` | `open`, `in_progress`, `done` or `deleted` |
+The tag may be null. State is `open`, `in_progress` or `done`. IDs are
+local: the recipient assigns new ones. The PC replies `{"ok":true}` after
+import. Retrying the same batch has no further effect.
 
-A request whose `link` is not the computer's current one, or whose `last` is
-ahead of the computer's `seq` (its database is older than the phone's last
-sync), changes no task. The computer forgets what it had agreed with the phone
-before, takes a new `link` and tells the phone to start over:
-
-```json
-{"ok":true,"reset":true,"link":"9a1e…"}
-```
-
-The phone then forgets every `pc`, keeps the new `link`, sets `last` to `0`
-and syncs again with all its tasks. Otherwise the reply is:
-
-```json
-{"ok":true,"seq":4,"ids":[[12,31]],
- "tasks":[{"pc":9,"text":"Call","tag":null,"state":"in_progress"},{"pc":8,"state":"deleted"}],
- "tags":["Home"],"refused":[]}
-```
-
-| Member | Meaning |
-| --- | --- |
-| `seq` | To send as `last` next time |
-| `ids` | For each request task sent with `pc` `null` and taken: its `id` and its `pc` from now on |
-| `tasks` | What the phone must now hold under each `pc`: a task it lacks is added, a `deleted` one deleted |
-| `tags` | Every saved tag name |
-| `refused` | The `id`s of request tasks whose text or tag cannot be saved |
-| `more` | Present, and `true`, when further tasks wait that did not fit this reply, whose `tasks` take at most 32 MiB: the phone syncs again |
-
-- The phone applies only the reply to the last request it sent: once it has
-  sent another attempt, an earlier one's reply is discarded.
-- The phone applies `ids` first, then `tasks`, and saves them together with
-  `seq`: by naming a `seq` it confirms having everything that reply held. It
-  must not let the user change tasks between building the request and applying
-  the reply.
-- A task in `tasks` that the phone lacks can be in any state but `deleted`.
-- Text is saved with CRLF turned into LF and surrounding whitespace removed.
-  What remains must not be empty, must have at most 32768 Unicode code points,
-  and must contain no control characters other than tab and newline. A tag is
-  one line of at most 64 characters. A new task that fails this is refused and
-  stays only on the phone; for a synced one nothing the phone changed is taken,
-  and it gets the computer's values back.
-- A phone that got no reply sends the same request again, with what changed
-  since: tasks already taken are recognised by their `id` and added once.
-- Until a reply is confirmed by a later `last`, the computer takes the phone
-  to hold what it held before that reply, and sends its tasks again.
-- The title of a `[phone]` copy has the mark after any heading marks; a text at
-  the length limit is cut at its end to make room.
-- Pinote answers at most four requests at once and refuses further ones with a
-  failure to retry. It accepts at most eight connections and drops further ones
-  without a reply. It drops a connection that stops reading a reply for 30
-  seconds.
+While visible, Android checks each saved PC about every four seconds with
+`tasks:[]`, no batch and optionally `ack` naming the last batch saved from
+that PC. An idle PC replies `{"ok":true}`. Otherwise it includes
+`delivery: {batch, tasks}` with the same fields as a phone send. The PC
+holds one batch in memory until acknowledged, cancelled or disconnected.
+It repeats the same batch until acknowledged. The phone saves a batch only
+once, then acknowledges it in a subsequent check.

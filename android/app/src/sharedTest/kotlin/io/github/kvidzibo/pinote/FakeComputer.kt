@@ -18,8 +18,8 @@ val KEY = ByteArray(32) { it.toByte() }
 fun secret(bytes: ByteArray = KEY): SecretKey = SecretKeySpec(bytes, "AES")
 
 /** The computer's side of the link on a loopback port: opens each request and seals what [answer] returns. */
-class FakeComputer : Closeable {
-    var answer: (JsonObject) -> String = { """{"ok":true,"reset":true,"link":"l"}""" }
+class FakeComputer(private val key: ByteArray = KEY) : Closeable {
+    var answer: (JsonObject) -> String = { """{"ok":true}""" }
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = server.localPort
     /** The opened payload of every request that arrived whole, in order. */
@@ -48,7 +48,7 @@ class FakeComputer : Closeable {
         val nonce = frame.copyOf(12)
         val payload = try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secret(KEY), GCMParameterSpec(128, nonce))
+            cipher.init(Cipher.DECRYPT_MODE, secret(key), GCMParameterSpec(128, nonce))
             cipher.updateAAD("pinote-phone/2 request".toByteArray())
             Json.parseToJsonElement(String(cipher.doFinal(frame, 12, frame.size - 12))) as JsonObject
         } catch (_: Exception) {
@@ -58,7 +58,7 @@ class FakeComputer : Closeable {
         transport(socket, sealReply(answer(payload), nonce))
     }
 
-    fun sealReply(text: String, requestNonce: ByteArray, with: ByteArray = KEY): ByteArray {
+    fun sealReply(text: String, requestNonce: ByteArray, with: ByteArray = key): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secret(with))
         cipher.updateAAD("pinote-phone/2 response".toByteArray() + requestNonce)

@@ -15,7 +15,7 @@ test('phone link answers only frames sealed with the pairing key', async () => {
     return { status: response.status, bytes, reply: unseal(with_, bytes, frame.subarray(0, 12))?.payload, frame };
   };
   try {
-    const params = { link: null, last: 0, tasks: [{ id: 1, pc: null, text: '# From the phone ☘', tag: null, state: 'open' }] }, note = { v: 2, ts: now, op: 'sync', ...params };
+    const params = { batch: '5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11', tasks: [{ id: 1, text: '# From the phone ☘', tag: null, state: 'open' }] }, note = { v: 2, ts: now, op: 'transfer', ...params };
     assert.deepEqual([((await call({ ...note, ts: now - 5 })).reply as { ok: boolean }).ok, ((await call({ ...note, ts: now - 4 })).reply as { ok: boolean }).ok, seen], [false, false, []]);
     const added = await call(note);
     assert.deepEqual(taken, [now]);
@@ -45,9 +45,9 @@ test('phone link answers only frames sealed with the pairing key', async () => {
       assert.equal(status, 200); assert.equal((reply as { ok: boolean }).ok, false);
     }
     assert.equal(seen.length, 1);
-    assert.deepEqual((await call({ v: 2, ts: now + PHONE_CLOCK_SKEW_MS, op: 'sync' })).reply, { ok: true, tasks: 0 });
+    assert.deepEqual((await call({ v: 2, ts: now + PHONE_CLOCK_SKEW_MS, op: 'transfer' })).reply, { ok: true, tasks: 0 });
   } finally { await link.close(); }
-  await assert.rejects(post(seal(key, { v: 2, ts: now, op: 'sync' })));
+  await assert.rejects(post(seal(key, { v: 2, ts: now, op: 'transfer' })));
 });
 
 test('phone link answers a bounded number of requests at once', async () => {
@@ -56,7 +56,7 @@ test('phone link answers a bounded number of requests at once', async () => {
   // Every wait has a deadline, so a wrong limit fails here and the listener still closes.
   const until = async (ready: () => boolean) => { for (let i = 0; !ready(); i++) { assert.ok(i < 500, 'Timed out'); await new Promise(resolve => setTimeout(resolve, 10)); } };
   const call = async () => {
-    const frame = seal(key, { v: 2, ts: Date.now() + sent++, op: 'sync' }), response = await fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: frame as BodyInit, signal: AbortSignal.timeout(5000) });
+    const frame = seal(key, { v: 2, ts: Date.now() + sent++, op: 'transfer' }), response = await fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: frame as BodyInit, signal: AbortSignal.timeout(5000) });
     return unseal(key, Buffer.from(await response.arrayBuffer()), frame.subarray(0, 12))?.payload as { ok: boolean };
   };
   try {
@@ -75,7 +75,7 @@ test('phone link answers a bounded number of requests at once', async () => {
 test('phone link reports when no sealed request arrives for the idle time', async () => {
   const key = randomBytes(32); let idle = 0;
   const link = await startPhoneLink({ port: 0, key: () => key, handle: async () => ({ ok: true }), idleMs: 1000, onIdle: () => { idle++; } });
-  const send = (with_: Buffer) => fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: seal(with_, { v: 2, ts: Date.now(), op: 'sync' }) as BodyInit });
+  const send = (with_: Buffer) => fetch(`http://127.0.0.1:${link.port}/v1`, { method: 'POST', body: seal(with_, { v: 2, ts: Date.now(), op: 'transfer' }) as BodyInit });
   const pause = () => new Promise(resolve => setTimeout(resolve, 600));
   try {
     // A sealed request starts the time again; one without the key does not.
@@ -86,7 +86,7 @@ test('phone link reports when no sealed request arrives for the idle time', asyn
   // The limit holds by the clock, as when a suspended computer wakes; a request with a stale timestamp does not extend it.
   let clock = Date.now(), late = 0;
   const timed = await startPhoneLink({ port: 0, key: () => key, handle: async () => ({ ok: true }), now: () => clock, idleMs: 60_000, onIdle: () => { late++; } });
-  const at = (ts: number) => fetch(`http://127.0.0.1:${timed.port}/v1`, { method: 'POST', body: seal(key, { v: 2, ts, op: 'sync' }) as BodyInit }).then(response => response.status);
+  const at = (ts: number) => fetch(`http://127.0.0.1:${timed.port}/v1`, { method: 'POST', body: seal(key, { v: 2, ts, op: 'transfer' }) as BodyInit }).then(response => response.status);
   try {
     clock += 30_000; assert.equal(await at(clock), 200);
     clock += 50_000; assert.equal(await at(clock - PHONE_CLOCK_SKEW_MS - 1), 200);

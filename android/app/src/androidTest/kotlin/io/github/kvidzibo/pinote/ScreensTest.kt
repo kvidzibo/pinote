@@ -3,7 +3,6 @@ package io.github.kvidzibo.pinote
 import android.Manifest
 import android.app.ActivityManager
 import android.database.DatabaseUtils
-import android.view.KeyEvent
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,7 +21,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -145,7 +143,7 @@ class ScreensTest : AppTest() {
         await("No tasks to show.")
     }
 
-    @Test fun aPairedPhoneSyncsAndSaysWhyNot() {
+    @Test fun sendsOnlySelectedTasksAndKeepsThemSelected() {
         type("Mine")
         tap("Tasks")
         tap("More")
@@ -157,74 +155,66 @@ class ScreensTest : AppTest() {
         val computer = FakeComputer()
         try {
             pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
-            // Waiting for an answer can be cancelled.
-            computer.transport = { _, _ -> Thread.sleep(30_000) }
-            assertTrue(shown(hasContentDescription("Sync with desk: 1 change not sent")))
-            shot("tasks-paired")
-            sync()
-            await("Syncing with desk")
-            await("Sending 1 change…")
-            screen.waitUntil("the request arrived", 10_000) { computer.requests.isNotEmpty() }
-            shot("syncing")
-            // Only Cancel stops waiting: Back leaves the sheet.
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            Thread.sleep(500)
-            await("Syncing with desk")
-            tap("Cancel")
-            gone("Syncing with desk")
-            computer.transport = { socket, reply -> computer.respond(socket, "200 OK", reply) }
             computer.answer = { request ->
-                if (request["link"].toString() == "null") """{"ok":true,"reset":true,"link":"l1"}"""
-                else {
-                    val mine = (request["tasks"] as JsonArray).single().jsonObject["id"]
-                    """{"ok":true,"seq":1,"ids":[[$mine,9]],"tasks":[{"pc":5,"text":"# From the desk","tag":"Desk","state":"open"},""" +
-                        """{"pc":9,"text":"# Mine, edited on the desk","tag":"Desk","state":"open"}],"tags":["Desk"],"refused":[]}"""
+                if ((request["tasks"] as JsonArray).isEmpty())
+                    """{"ok":true,"delivery":{"batch":"5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11","tasks":[{"id":5,"text":"# From the desk","tag":"Desk","state":"open"}]}}"""
+                else """{"ok":true}"""
+            }
+            await("From the desk")
+            assertTrue(shown(hasText("From the desk") and hasStateDescription("Received from computer")))
+            back()
+            written("# Mine")
+            tap("Next task")
+            type("Keep")
+            tap("Tasks")
+            FakeComputer(ByteArray(32) { 7 }).use { other ->
+                pair("pinote://pair?v=2&h=127.0.0.1&p=${other.port}&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=laptop")
+                tap("Select Mine")
+                tap("Select From the desk")
+                tap("Send to PC")
+                await("laptop")
+                shot("destinations")
+                tap("desk", hasText("desk ·", substring = true))
+                await("Sent 2 to desk")
+                tap("Done")
+                await("2 selected")
+                shot("sent-tasks")
+                sendTo("desk · ${computer.port} ·")
+                await("Already sent 2")
+                shot("resend-warning")
+                tap("Cancel")
+                tap("laptop", hasText("laptop ·", substring = true))
+                await("Sent 2 to laptop")
+                tap("Done")
+                tap("Delete selected")
+                await("Delete 2 selected tasks")
+                tap("Delete")
+                gone("Mine")
+                gone("From the desk")
+                await("Keep")
+                // The computer deliberately repeats its previous delivery. Even after
+                // deleting the copies and restarting, the phone acknowledges rather than reimporting.
+                val before = computer.requests.size
+                launch()
+                tap("Tasks")
+                screen.waitUntil("receipt persisted", 10000) {
+                    computer.requests.drop(before).any { it["ack"].toString().contains("5f0c2c0e") }
+                }
+                gone("From the desk")
+                await("Keep")
+                for (pc in listOf(computer, other)) {
+                    val sent = pc.requests.map { it["tasks"] as JsonArray }.single { it.isNotEmpty() }
+                    assertEquals(2, sent.size)
+                    assertFalse(sent.toString().contains("Keep"))
                 }
             }
-            sync()
-            await("Synced with desk")
-            counted("Sent", 1)
-            counted("Received", 2)
-            shot("report")
-            tap("Done")
-            screen.waitUntil("nothing is left to send", 10_000) { shown(hasContentDescription("Sync with desk")) }
-            await("From the desk")
-            assertTrue(shown(hasText("From the desk") and hasStateDescription("Changed by the last sync")))
-            // The task left in the editor shows what the computer made of it.
-            back()
-            written("# Mine, edited on the desk")
-            screen.onNode(hasContentDescription("Tag") and hasText("Desk")).assertExists()
-            tap("Tasks")
-            // What one answer took stays taken when the next request of the same sync fails.
-            computer.answer = { request ->
-                if (request["last"].toString() == "1") """{"ok":true,"seq":2,"ids":[],"tasks":[{"pc":6,"text":"# Part one","tag":null,"state":"open"}],"tags":[],"refused":[],"more":true}"""
-                else """{"ok":false,"error":"Busy."}"""
-            }
-            sync()
-            await("Synced in part with desk")
-            await("Busy.")
-            counted("Received", 1)
-            tap("Close")
-            await("Part one")
         } finally {
             computer.close()
         }
-        // The link is off now.
-        sync()
-        await("Desk refused the connection")
-        shot("sync-failed")
-        tap("Pair again")
-        await("Pair with a computer")
-        tap("Close")
-        await("Mine")
     }
 
     @Test fun aFailedSaveIsShownUntilOneSucceeds() {
         val computer = FakeComputer()
-        computer.answer = { request ->
-            if (request["link"].toString() == "null") """{"ok":true,"reset":true,"link":"l1"}"""
-            else """{"ok":true,"seq":1,"ids":[],"tasks":[],"tags":[],"refused":[]}"""
-        }
         pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
         type("Kept")
         Thread.sleep(1500)
@@ -242,7 +232,7 @@ class ScreensTest : AppTest() {
         launch()
         tap("Tasks")
         await("Kept later")
-        // A sync would replace what is not saved with what the database holds: it is not started.
+        // Do not send while a save is failing.
         tap("Kept later")
         other = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE)
         other.beginTransaction()
@@ -251,19 +241,19 @@ class ScreensTest : AppTest() {
         // A pairing that cannot be saved leaves the one before, with its key.
         pair("pinote://pair?v=2&h=127.0.0.2&p=2048&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=other", "This phone could not save the pairing. Scan the code again.")
         tap("Tasks")
-        sync()
+        tap("Select Kept later still")
+        sendTo("desk ·")
         await("The last change is not saved")
-        shot("not-synced")
-        tap("Close")
+        tap("Done")
         other.endTransaction()
         other.close()
-        // The sync asked for the write again.
+        // Opening the task list already queued another write.
         gone("Not saved")
         await("Kept later still")
-        // The pairing before, with its key, is the one a sync uses.
+        // The pairing before, with its key, is still usable.
         try {
-            sync()
-            await("Synced with desk")
+            sendTo("desk ·")
+            await("Sent 1 to desk")
         } finally {
             computer.close()
         }

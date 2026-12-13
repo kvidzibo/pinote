@@ -193,7 +193,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(3[89]|[4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.38.0+ with protocol 1.'); // Earlier backends lack the phone sync.
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(39|[4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.39.0+ with protocol 1.'); // Earlier backends lack explicit phone transfers.
   const hash = createHash('sha256').update(identity.database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
   const profile = join(xdg('XDG_STATE_HOME', '.local/state'), 'pinote', 'electron', hash);
@@ -367,27 +367,35 @@ async function boot() {
     if (!closing) { closing = true; activeMenu?.closePopup(window); window?.webContents.send('close-requested'); }
   });
   const savePhone = () => phoneWrites = phoneWrites.catch(() => {}).then(() => atomic(join(dataDir, 'phone.json'), phone));
-  // A sync is one backend operation, queued and refused like the window's own: the read-only, recovery and closing rules
-  // apply. The same request sent again changes nothing more, so a phone that got no reply simply repeats it.
+  // The outbox lives only for this send, on this pairing. Keep returning the
+  // same snapshot until the phone acknowledges its committed local copy.
+  let outbox: { delivery: { batch: string; tasks: unknown[] }; finish(ok: boolean): void } | undefined;
+  const finishSend = (ok: boolean) => { outbox?.finish(ok); outbox = undefined; };
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting || closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
-    const before = state.warning, response = await callBackend('phone_sync', request), done = 'result' in response ? response.result as Operations['phone_sync']['result'] : undefined;
-    // An outcome that is unknown or could not be recorded puts the window into recovery, as for its own writes.
+    if (Array.isArray(request.tasks) && !request.tasks.length && Object.keys(request).every(k => k === 'tasks' || k === 'ack')) {
+      if (outbox && request.ack === outbox.delivery.batch) finishSend(true);
+      if (!outbox || readonly || state.warning) return { ok: true };
+      return { ok: true, delivery: outbox.delivery };
+    }
+    const before = state.warning, response = await callBackend('phone_transfer', request), done = 'result' in response ? response.result as Operations['phone_transfer']['result'] : undefined;
     const warning = state.warning === before ? '' : state.warning;
-    if ((done?.report || warning) && window && !window.isDestroyed()) window.webContents.send('phone-synced', done?.report ?? null, warning);
-    return done ? { ok: true, ...done.reply } : { ok: false, error: (response as { error: { message: string } }).error.message };
+    if ((done?.report || warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', done?.report ?? null, warning);
+    return done ? { ok: true } : { ok: false, error: (response as { error: { message: string } }).error.message };
   };
   const listenPhone = async () => {
     if (!phoneOn || !phone || phoneServer) return;
     const port = phone.port, paired = phone.key;
     phoneUnheard?.stop();
-    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(phone!.key, 'base64url'), handle: phoneHandle, latest: phone.latest,
+    try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(paired, 'base64url'),
+      handle: request => phoneOn && phone?.key === paired ? phoneHandle(request) : Promise.resolve({ ok: false, error: 'Phone link closed.' }), latest: phone.latest,
       // Saved, so that a request captured earlier is still refused after the link or Pinote starts again.
       onTaken: async ts => { if (phone?.key === paired) { phone = { ...phone, latest: ts }; await savePhone(); } }, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
     catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
   };
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
+    finishSend(false);
     phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
     const server = phoneServer; phoneServer = undefined;
     if (server) { await server.close(); log('Phone link stopped'); }
@@ -446,6 +454,15 @@ async function boot() {
   };
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
     'phone-link': () => phoneStatus(),
+    'cancel-phone-send': () => finishSend(false),
+    'send-to-phone': (_event, selected: unknown) => {
+      if (!phoneOn || !phoneServer || phoneSaving || readonly || state.warning || exiting || closing) throw new Error('The phone link is unavailable.');
+      if (outbox) throw new Error('A transfer is already waiting for the phone.');
+      const delivery = { batch: randomUUID(), tasks: selected };
+      if (!Array.isArray(selected) || !validParams('phone_transfer', delivery) || Buffer.byteLength(JSON.stringify(delivery)) > 4 * 1024 * 1024)
+        throw new Error('Select fewer tasks. One transfer carries up to 4 MB or 20,000 tasks.');
+      return new Promise<boolean>(finish => { outbox = { delivery: { batch: delivery.batch, tasks: selected }, finish }; });
+    },
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.
     'set-phone-link': async (_event, enabled: unknown, renew: unknown) => {
@@ -458,7 +475,7 @@ async function boot() {
       try {
         if (enabled && !phoneOn) {
           const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Allow a paired phone to connect?',
-            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Only a phone that scanned the pairing code can sync its tasks with this computer.',
+            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Only a phone that scanned the pairing code can send and receive selected tasks.',
             buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
           if (result.response !== 1) return phoneStatus();
         }
@@ -469,6 +486,7 @@ async function boot() {
           const previous = phone;
           let port = original?.port ?? 0;
           if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
+          if (fresh) finishSend(false);
           phone = fresh ? { port, key } : original!;
           // An existing pairing is switched on without writing anything.
           if (fresh) try { await savePhone(); }
@@ -528,7 +546,7 @@ async function boot() {
       }
     },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'phone_sync'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'phone_transfer'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {

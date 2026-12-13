@@ -933,7 +933,7 @@ function configurePhone(modal: Pane): void {
     } else code.replaceChildren();
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
-  modal.panel.append(label, el('p', 'While this is on, a phone on the same network that scanned the pairing code can sync its tasks with this computer: open tasks go to the phone, tasks and changes from the phone come here, and a report follows each sync. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
+  modal.panel.append(label, el('p', 'Send selected tasks as independent copies between this computer and a paired phone on the same network. Open Pinote on the phone to receive them. Edits and deletions stay local. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, shown = '';
   const load = () => {
@@ -1089,9 +1089,41 @@ let anchor: number | undefined;
 const bulkBar = el('div', undefined, 'bulk-bar'), selectVisible = el('input'), countSelected = el('span');
 const editSelected = button('edit', 'Edit selected tasks', bulkEdit);
 editSelected.append('Edit');
+let sending = false;
+// A disconnected phone must not block shutdown: do not track the delivery promise.
+const sendSelected = button('export', 'Send to Phone', () => { void sendToPhone(); });
+async function sendToPhone(): Promise<void> {
+  if (!active || readonly || !selectedTasks.size || sending) return;
+  const copies = active.notes.filter(t => selectedTasks.has(t.id)).map(({ id, text, tag, state }) =>
+    ({ id, text, tag, state: state === 'in_progress' ? state : 'open' }));
+  sending = true; syncSelection();
+  try {
+    const status = await api.setPhoneLink(true, false);
+    if (!status.enabled || stopped()) return;
+    if (!status.listening || status.problem) { report(status.problem ?? 'Check Settings → Phone.'); return; }
+    const waiting = layer('Send to Phone', 'phone-send'), close = waiting.close;
+    waiting.panel.append(el('p', 'Open Pinote on your phone to connect.'),
+      el('p', 'First time? Close this dialog and scan the code in Settings → Phone, then send again.', 'tag-hint'));
+    waiting.close = () => { void api.cancelPhoneSend(); close(); };
+    try {
+      const sent = await api.sendToPhone(copies);
+      report(sent ? `Sent ${copies.length} task${copies.length === 1 ? '' : 's'} to phone.`
+        : 'Delivery not confirmed. Check the phone before sending again.');
+    } finally {
+      // Receiving copies can open a report on top. Do not dismiss it or its editor.
+      if (layers.at(-1) === waiting) close();
+      else if (layers.includes(waiting)) {
+        layers.splice(layers.indexOf(waiting), 1);
+        waiting.overlay.remove();
+      }
+    }
+  } catch (error) { report(ipcMessage(error)); }
+  finally { sending = false; syncSelection(); }
+}
+sendSelected.append('Phone');
 selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks'; selectVisible.setAttribute('aria-label', selectVisible.title);
 countSelected.setAttribute('role', 'status');
-bulkBar.append(selectVisible, countSelected, editSelected, button('close', 'Cancel selection', () => selectionMode(false)));
+bulkBar.append(selectVisible, countSelected, editSelected, sendSelected, button('close', 'Cancel selection', () => selectionMode(false)));
 bulkBar.hidden = true; checklist.before(bulkBar);
 function selectionMode(on: boolean, id?: number): void {
   closeTaskActions(false);
@@ -1109,6 +1141,7 @@ function syncSelection(): void {
   selectVisible.indeterminate = n > 0 && n < boxes.length;
   countSelected.textContent = n + ' selected';
   editSelected.disabled = !n || readonly;
+  sendSelected.disabled = !n || readonly || sending;
 }
 selectVisible.addEventListener('change', () => {
   anchor = undefined; selectedTasks.clear();
@@ -3360,25 +3393,19 @@ function setClosing(value: boolean): void {
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();
 }
-// What syncs with the phone did, shown until closed: a further sync adds to the open report.
-const PHONE_SECTIONS = ['tags', 'conflicts', 'refused', 'added', 'sent', 'changes', 'removed'] as const;
-const PHONE_STATES = { open: 'open', in_progress: 'in progress', done: 'done', deleted: 'removed' };
 let phoneReport: { shown: PhoneReport; draw(): void } | undefined;
 function showPhoneReport(next: PhoneReport): void {
-  if (PHONE_SECTIONS.every(key => !next[key].length)) { if (!phoneReport) report('Phone sync: nothing to change.'); return; }
   if (phoneReport) {
-    const shown = phoneReport.shown, later = new Set([...next.changes, ...next.removed, ...next.conflicts].map(entry => entry.id));
-    // A removal that a later sync has overtaken can no longer be undone from here.
-    shown.removed = shown.removed.filter(removed => !later.has(removed.id));
-    for (const key of PHONE_SECTIONS) (shown[key] as unknown[]).push(...next[key]);
+    phoneReport.shown.tags.push(...next.tags);
+    phoneReport.shown.added.push(...next.added);
     phoneReport.draw(); return;
   }
-  const modal = layer('Phone sync', 'phone-report'), shown = next, body = el('div', undefined, 'phone-report scroll');
+  const modal = layer('Received from phone', 'phone-report'), shown = next, body = el('div', undefined, 'phone-report scroll');
   modal.panel.append(body);
   const close = modal.close; modal.close = () => { phoneReport = undefined; close(); };
   const drop = <T>(list: T[], item: T) => { list.splice(list.indexOf(item), 1); draw(); };
   // A task still open is opened for editing; one completed or removed is in the archive.
-  const row = (entry: { id: number; text: string }, note?: string, ...actions: HTMLElement[]) => {
+  const row = (entry: { id: number; text: string }) => {
     const line = el('div', undefined, 'phone-row'), open = el('button', undefined, 'phone-task'); open.type = 'button';
     open.append(el('span', `#${entry.id}`, 'phone-note'), el('span', compactTitle(entry.text)));
     open.addEventListener('click', () => {
@@ -3386,12 +3413,12 @@ function showPhoneReport(next: PhoneReport): void {
       // An editor opened before the report stays beneath it.
       if (layers.some(l => l.kind === 'edit' && l.taskId === entry.id)) report(`Task #${entry.id} is open for editing behind this report.`);
       else if (task) void track(edit(task)); else report(`Task #${entry.id} is not in the open list.`); });
-    line.append(open); if (note) line.append(el('span', note, 'phone-note')); line.append(...actions);
+    line.append(open);
     return line;
   };
-  const section = (title: string, rows: HTMLElement[], attention = false, count = rows.length) => {
+  const section = (title: string, rows: HTMLElement[], attention = false) => {
     if (!rows.length) return;
-    const part = el('section', undefined, attention ? 'phone-section attention' : 'phone-section'); part.append(el('h3', `${title} · ${count}`), ...rows); body.append(part);
+    const part = el('section', undefined, attention ? 'phone-section attention' : 'phone-section'); part.append(el('h3', `${title} · ${rows.length}`), ...rows); body.append(part);
   };
   const card = (content: HTMLElement[], ...actions: HTMLElement[]) => { const box = el('div', undefined, 'phone-card'), main = el('div'); main.append(...content); box.append(main, ...actions); return box; };
   const draw = () => {
@@ -3404,25 +3431,12 @@ function showPhoneReport(next: PhoneReport): void {
           if (await call('tag_folder', { name, folder: chosen })) { drop(shown.tags, name); await refresh(); }
         }), button('close', `Keep ${name} without a folder`, () => drop(shown.tags, name)));
       }),
-      ...shown.conflicts.map(conflict => card([el('p', 'Text edited on both sides: both are kept.', 'phone-note'), row(conflict), row({ id: conflict.copy, text: conflict.copyText })],
-        button('close', 'Dismiss', () => drop(shown.conflicts, conflict)))),
-      ...shown.refused.map(refused => card([el('p', `Not taken from the phone: ${refused.error}`, 'phone-note'), el('p', compactTitle(refused.text).trim() || '(empty)')],
-        button('close', 'Dismiss', () => drop(shown.refused, refused)))),
     ], true);
     section('Added from phone', shown.added.map(entry => row(entry)));
-    if (shown.sent.length) {
-      const list = el('details'); list.append(el('summary', `${shown.sent.length} open task${shown.sent.length === 1 ? '' : 's'}`), ...shown.sent.map(entry => row(entry)));
-      section('Sent to phone', [list], false, shown.sent.length);
-    }
-    section('Changed', shown.changes.map(change => row(change, `${change.what === 'state' ? PHONE_STATES[change.state] : change.what === 'text' ? 'edited' : 'tag changed'} ${change.by === 'phone' ? 'on phone' : '→ phone'}`)));
-    section('Removed on phone', shown.removed.map(removed => row(removed, undefined, button('undo', `Restore task #${removed.id}`, async () => {
-      if (await call('transition', { id: removed.id, revision: removed.revision, state: 'removed', action: 'restore' })) { drop(shown.removed, removed); await refresh(); }
-    }))));
-    if (!body.childElementCount) body.append(el('p', 'Nothing left to look at.', 'tag-hint'));
   };
   phoneReport = { shown, draw }; draw();
 }
-api.onPhoneSynced((synced, warning) => { if (warning) recoveryWarning(warning, true); if (synced) showPhoneReport(synced); void track(refresh()); });
+api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;

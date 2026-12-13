@@ -13,14 +13,14 @@ class LinkClientTest {
     private val client = LinkClient(connectMs = 1000)
 
     private fun send(hosts: List<String> = listOf("127.0.0.1"), port: Int = computer.port, replyMs: Int = 5000, with: LinkClient = client) =
-        with.send(hosts, port, secret(), syncRequest(1, null, 0, emptyList()), replyMs)
+        with.send(hosts, port, secret(), transferRequest(1), replyMs)
 
     @After fun close() = computer.close()
 
     @Test fun returnsTheSealedReply() {
         computer.answer = { """{"ok":false,"error":"Busy"}""" }
         assertEquals(Outcome.Answered(Reply.Failed("Busy"), "127.0.0.1"), send())
-        assertEquals("""{"v":2,"ts":1,"op":"sync","link":null,"last":0,"tasks":[]}""", computer.requests.single().toString())
+        assertEquals("""{"v":2,"ts":1,"op":"transfer","tasks":[]}""", computer.requests.single().toString())
         assertTrue(computer.heads.single().startsWith("POST /v1 HTTP/1.1\r\n"))
     }
 
@@ -36,7 +36,7 @@ class LinkClientTest {
     }
 
     @Test fun sendsNothingWithoutAUsableKey() {
-        assertEquals(Outcome.NoKey, client.send(listOf("127.0.0.1"), computer.port, secret(ByteArray(5)), syncRequest(1, null, 0, emptyList()), 5000))
+        assertEquals(Outcome.NoKey, client.send(listOf("127.0.0.1"), computer.port, secret(ByteArray(5)), transferRequest(1), 5000))
         assertEquals(0, computer.heads.size)
     }
 

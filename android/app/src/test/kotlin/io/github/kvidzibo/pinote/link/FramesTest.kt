@@ -1,6 +1,7 @@
 package io.github.kvidzibo.pinote.link
 
 import io.github.kvidzibo.pinote.secret
+import io.github.kvidzibo.pinote.store.Task
 import io.github.kvidzibo.pinote.store.TaskState
 import java.io.File
 import java.util.Base64
@@ -26,15 +27,15 @@ class FramesTest {
 
     @Test fun sealsTheRequestAsTheDesktopDoes() {
         assertArrayEquals(request.bytes("frame"), sealRequest(key, request.text("payload"), request.bytes("nonce")))
-        val tasks = listOf(SyncTask(12, null, "# Pienas\n\"ąžuolas\" 🥛", "Namai", TaskState.OPEN), SyncTask(4, 7, "", null, null))
-        assertEquals(request.text("payload"), syncRequest(1765000000000, "5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11", 3, tasks))
+        val tasks = listOf(Task(12, "# Pienas\n\"ąžuolas\" 🥛", "Namai", TaskState.OPEN, 0, 0))
+        assertEquals(request.text("payload"), transferRequest(1765000000000, tasks, "5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11"))
     }
 
     @Test fun opensTheReplyOnlyForItsRequest() {
         val frame = reply.bytes("frame")
         assertEquals(reply.text("payload"), openReply(key, frame, request.bytes("nonce")))
         assertEquals(
-            Reply.Synced(4, listOf(12L to 31L), listOf(Incoming(9, "Paskambinti", null, TaskState.IN_PROGRESS), Incoming(8, "", null, null)), listOf("Namai"), emptyList(), false),
+            Reply.Delivery("5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11", listOf(Task(9, "Paskambinti", null, TaskState.IN_PROGRESS, 0, 0))),
             parseReply(reply.text("payload")),
         )
         assertNull(openReply(key, frame, reply.bytes("nonce")))

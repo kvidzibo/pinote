@@ -5,9 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.kvidzibo.pinote.link.Incoming
-import io.github.kvidzibo.pinote.link.Reply
-import io.github.kvidzibo.pinote.link.SyncTask
+import io.github.kvidzibo.pinote.store.Pairing
 import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.Task
 import io.github.kvidzibo.pinote.store.TaskState
@@ -90,7 +88,7 @@ class StoreTest {
         assertThrows(IOException::class.java) { TaskStore(dir) }
         database { it.version = 2 }
         assertEquals(two, TaskStore(dir).read())
-        // So is one whose sync settings cannot be read.
+        // So is one whose saved tags cannot be read.
         database { it.execSQL("INSERT INTO settings VALUES ('tags', '[\"Work\",1]')") }
         assertThrows(IOException::class.java) { TaskStore(dir) }
     }
@@ -129,44 +127,16 @@ class StoreTest {
         assertEquals(Saved(listOf(Task(1, "# One", null, TaskState.OPEN, 1, 1), Task(2, "# Two", "Work", TaskState.DONE, 3, 4)), "Work"), store.read())
         assertEquals(3, store.newId())
         assertEquals("later", json.readText())
-        store.reset("l")
-        assertEquals(listOf(1L, 2L), store.outbox().tasks?.map { it.id })
     }
 
-    @Test fun aSyncSendsTheChangesAndTakesTheAnswerWhole() {
-        val store = TaskStore(dir) { 9000 }
-        store.write(two.put(3, "# Three", null, 2500))
-        store.write(two)
-        // Before the computer has named a link it takes no task: it starts over first, and hears of no deletion.
-        val first = store.outbox()
-        assertEquals(listOf(null, 0L, emptyList<SyncTask>()), listOf(first.link, first.last, first.tasks))
-        store.reset("l1")
-        val both = listOf(SyncTask(1, null, "# One\n- \"two\"", null, TaskState.OPEN), SyncTask(2, null, "# Two", "Work", TaskState.IN_PROGRESS))
-        assertEquals("l1", store.outbox().link)
-        assertEquals(both, store.outbox().tasks)
-        // Deleted after a request whose answer may have been lost: the computer is told by the phone's number.
-        store.write(two.put(5, "# Five", null, 2600))
-        store.write(two)
-        assertEquals(both + SyncTask(5, null, "", null, null), store.outbox().tasks)
-        val taken = store.take(Reply.Synced(1, listOf(1L to 31L, 2L to 32L), listOf(Incoming(32, "# Two!", "Work", TaskState.DONE), Incoming(40, "# From the computer", "Home", TaskState.OPEN)), listOf("Home", "Work"), emptyList(), false))
-        // A task new to the phone gets a number no task had.
-        assertEquals(
-            two.copy(tasks = listOf(two.tasks[0], Task(2, "# Two!", "Work", TaskState.DONE, 2000, 9000), Task(6, "# From the computer", "Home", TaskState.OPEN, 9000, 9000)), tags = listOf("Home", "Work")),
-            taken,
-        )
-        assertEquals(taken, TaskStore(dir).read())
-        // The next request names the answer, and nothing it wrote goes back.
-        assertEquals(1L, store.outbox().last)
-        assertEquals(emptyList<SyncTask>(), store.outbox().tasks)
-        // What the phone changes next goes under the computer's numbers.
-        store.write(taken.put(6, "# From the computer!", "Home", 9500).delete(1))
-        assertEquals(listOf(SyncTask(1, 31, "", null, null), SyncTask(6, 40, "# From the computer!", "Home", TaskState.OPEN)), store.outbox().tasks)
-        // The computer deletes one and brings back the one the phone deleted, under its number.
-        val back = store.take(Reply.Synced(2, emptyList(), listOf(Incoming(31, "# One", null, TaskState.OPEN), Incoming(32, "", null, null)), listOf("Work"), emptyList(), false))
-        assertEquals(listOf(1L, 6L), back.tasks.map { it.id })
-        // Started over, the phone sends every task it has, without the computer's numbers.
-        store.reset("l2")
-        assertEquals(listOf(SyncTask(1, null, "# One", null, TaskState.OPEN), SyncTask(6, null, "# From the computer!", "Home", TaskState.OPEN)), store.outbox().tasks)
-        assertEquals(0L, store.outbox().last)
+    @Test fun keepsTheExistingComputerAndEachDestinationsReceipts() {
+        TaskStore(dir).write(two)
+        database { it.execSQL("""INSERT INTO settings VALUES ('pairing','{"hosts":["127.0.0.1"],"port":4000,"name":"desk","key":"legacy"}')""") }
+        val store = TaskStore(dir)
+        val desk = Pairing(listOf("127.0.0.1"), 4000, "desk", "legacy")
+        assertEquals(listOf(desk), store.read().computers)
+        val next = two.copy(computers = listOf(desk.copy(sent = mapOf(1L to "receipt")), desk.copy(port = 5000, key = "second", received = "batch")))
+        store.write(next)
+        assertEquals(next, TaskStore(dir).read())
     }
 }
