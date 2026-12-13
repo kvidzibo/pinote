@@ -85,6 +85,16 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     var tag by mutableStateOf(saved?.lastTag); private set
     // A task from the computer may hold nothing but a marker.
     val written get() = !isEmptyTask(editor.text) || all.any { it.id == id && it.text == editor.text }
+    internal var barOrder by mutableStateOf(BarItem.order(options.getString("barOrder", null))); private set
+
+    internal fun saveBarOrder(order: List<BarItem>) {
+        barOrder = order
+        options.edit {
+            if (order == BarItem.entries) remove("barOrder")
+            else putString("barOrder", order.joinToString(",") { it.name })
+        }
+    }
+
     var saveOnEmptyLine by mutableStateOf(options.getBoolean("saveOnEmptyLine", false)); private set
 
     var newTask = true; private set

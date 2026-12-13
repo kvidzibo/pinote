@@ -57,6 +57,10 @@ being written.
   title. **Heading** and **Bullet** turn the line into one, or back into text.
   **Bold**, **Italic** and **Code** put their markers around the selection, or
   around the caret; **Link** adds `[text](address)`.
+- **Tasks → More → Customize bottom bar** changes the order of the buttons
+  above the keyboard. Drag the handles and check the preview, then **Save**.
+  **Reset** restores the default order in the preview; **Cancel** discards
+  changes. The order is saved on this phone only.
 - **Undo** takes back the last step; typing without a pause is one step.
 - **More** has **Complete**, **Set reminder…**, **Share**, **Copy** and **Delete**. Completing or
   deleting the task leaves the editor ready for a new one.

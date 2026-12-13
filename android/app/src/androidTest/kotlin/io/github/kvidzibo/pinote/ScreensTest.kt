@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
@@ -42,6 +43,37 @@ class ScreensTest : AppTest() {
     private fun type(text: String) = editor.performTextInput(text)
 
     private fun written(text: String) = assertEquals(text, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+    @Test fun bottomBarOrderSurvivesRelaunchUntilResetIsSaved() {
+        fun customize() {
+            tap("Tasks")
+            tap("More")
+            tap("Customize bottom bar")
+            await("Bottom bar")
+        }
+        fun cameraFirst() = screen.onNodeWithContentDescription("Take photo").fetchSemanticsNode().boundsInRoot.left <
+            screen.onNodeWithContentDescription("Attach image").fetchSemanticsNode().boundsInRoot.left
+
+        customize()
+        screen.onNodeWithContentDescription("Move Take photo", useUnmergedTree = true).performTouchInput {
+            swipe(center, center.copy(y = center.y - height))
+        }
+        shot("bottom-bar")
+        tap("Save")
+        launch()
+        assertTrue(cameraFirst())
+        shot("editor-reordered")
+        customize()
+        tap("Reset")
+        tap("Cancel")
+        launch()
+        assertTrue(cameraFirst())
+        customize()
+        tap("Reset")
+        tap("Save")
+        launch()
+        assertFalse(cameraFirst())
+    }
 
     @Test fun editorBellSavesNewTaskAndChipCancelsItsReminder() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)

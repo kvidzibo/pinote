@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.Edit
 import io.github.kvidzibo.pinote.store.IMAGE_LIMIT
 import io.github.kvidzibo.pinote.store.Photo
@@ -44,7 +43,7 @@ private fun decode(source: ImageDecoder.Source, side: Int) = ImageDecoder.decode
 }
 
 @Composable
-internal fun AttachButtons(model: Model) {
+internal fun rememberAttachmentAction(model: Model): (BarItem) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var task by rememberSaveable { mutableLongStateOf(0L) }
@@ -91,13 +90,10 @@ internal fun AttachButtons(model: Model) {
             model.message = "Cannot open the camera."
         }
     }
-    IconAction(R.drawable.ic_photo, "Attach image") {
+    return { item ->
         task = model.id
-        picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-    }
-    IconAction(R.drawable.ic_camera, "Take photo") {
-        task = model.id
-        permission.launch(Manifest.permission.CAMERA)
+        if (item == BarItem.PHOTO) picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+        else permission.launch(Manifest.permission.CAMERA)
     }
 }
 
