@@ -378,7 +378,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
     val text = model.editor.text
     val written = model.written
     val reminders = (context.applicationContext as PinoteApp).reminders
-    val due = reminders.scheduled(model.id)
+    val due = if (written) reminders.scheduled(model.id) else null
     val unfinished = model.all.none { it.id == model.id && it.state == TaskState.DONE }
     // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
     LaunchedEffect(over, model.id) {

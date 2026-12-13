@@ -84,7 +84,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     var editor by mutableStateOf(blank()); private set
     var tag by mutableStateOf(saved?.lastTag); private set
     // A task from the computer may hold nothing but a marker.
-    val written get() = !isEmptyTask(editor.text) || all.any { it.id == id }
+    val written get() = !isEmptyTask(editor.text) || all.any { it.id == id && it.text == editor.text }
     var saveOnEmptyLine by mutableStateOf(options.getBoolean("saveOnEmptyLine", false)); private set
 
     var newTask = true; private set

@@ -55,6 +55,10 @@ class ScreensTest : AppTest() {
             app.reminders.schedule(id, System.currentTimeMillis() + 3_600_000)
         }
         screen.onNodeWithContentDescription("Change reminder").assertIsEnabled()
+        editor.performTextReplacement("# ")
+        screen.onNodeWithContentDescription("Set reminder").assertIsNotEnabled()
+        screen.onNodeWithContentDescription("Cancel reminder").assertDoesNotExist()
+        type("Call Alex")
         tap("Cancel reminder")
         screen.runOnIdle { assertEquals(null, app.reminders.scheduled(id)) }
         screen.onNodeWithContentDescription("Set reminder").assertIsEnabled()
