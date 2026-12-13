@@ -4,13 +4,14 @@ import { privateDirectory, privateFile, resolvePath, checkCancelled } from './ru
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
 import * as schema from './schema.ts';
 import { createHash } from 'node:crypto';
-import { imageHashes, imageInfo, type ImageInfo } from './images.ts';
+import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
 export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[] }
 export interface ImportSummary { notes:number; tags:number }
 export interface PhoneTransfer {
+  images?:Record<string,string|null>;
   batch:string;
   tasks:{id:number;text:string;tag:string|null;state:'open'|'in_progress'|'done'}[];
 }
@@ -269,12 +270,13 @@ export class Store {
   }
   /** Stores image bytes once by their SHA-256 hash. */
   add_image(bytes:Uint8Array):ImageInfo&{hash:string;changed:boolean} {
+    return this.transaction(()=>this.insertImage(bytes));
+  }
+  private insertImage(bytes:Uint8Array) {
     const info=imageInfo(bytes), hash=createHash('sha256').update(bytes).digest('hex');
-    return this.transaction(()=>{
-      this.connection.exec('CREATE TABLE IF NOT EXISTS images (hash TEXT PRIMARY KEY NOT NULL, mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL)');
-      const changed=this.run('INSERT OR IGNORE INTO images(hash,mime,width,height,bytes,created_at) VALUES (?,?,?,?,?,?)',hash,info.mime,info.width,info.height,bytes,timestamp()).changes>0;
-      return {...info,hash,changed};
-    });
+    this.connection.exec('CREATE TABLE IF NOT EXISTS images (hash TEXT PRIMARY KEY NOT NULL, mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL)');
+    const changed=this.run('INSERT OR IGNORE INTO images(hash,mime,width,height,bytes,created_at) VALUES (?,?,?,?,?,?)',hash,info.mime,info.width,info.height,bytes,timestamp()).changes>0;
+    return {...info,hash,changed};
   }
   image(hash:string):{mime:string;bytes:Uint8Array}|null {
     if(!this.hasImages()) return null;
@@ -297,6 +299,18 @@ export class Store {
     return this.transaction(()=>{
       const source='phone:'+request.batch;
       if(this.row('SELECT 1 FROM imports WHERE source=?',source)) return {report:null};
+      if(request.images) {
+        const refs=new Set(request.tasks.flatMap(task=>imageHashes(task.text)));
+        const missing:string[]=[], present=this.hasImages();
+        for(const [hash,data] of Object.entries(request.images)) {
+          if(!refs.has(hash)) throw new NoteError('Unreferenced phone image.');
+          if(data===null&&(!present||!this.row('SELECT 1 FROM images WHERE hash=?',hash))) missing.push(hash);
+        }
+        // A manifest is not a receipt. Commit the tasks and verified bytes together.
+        if(missing.length) return {report:null,missing};
+        for(const [hash,data] of Object.entries(request.images))
+          if(data!==null&&this.insertImage(decodeImage(data)).hash!==hash) throw new NoteError('Damaged phone image.');
+      }
       const report={tags:[] as string[],added:[] as {id:Id;text:string}[]};
       // The report names tasks by their titles: the texts themselves go to the phone only.
       const title=(text:string)=>Array.from(text.split('\n',1)[0]).slice(0,200).join('');

@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-private const val VERSION = 2
+private const val VERSION = 3
 /** The bytes of a text that a cursor returns for certain: its window has 2 MB. */
 private const val WINDOW_TEXT = 1_000_000
 
@@ -40,7 +40,16 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
 
     /** What the database holds: a write changes only what differs from it. */
     private var written = try {
-        sqlite { start(File(dir, "tasks.json")).also { issued.set(long("SELECT COALESCE(MAX(id), 0) FROM tasks")) } }
+        sqlite {
+            val saved = start(File(dir, "tasks.json"))
+            issued.set(long("SELECT COALESCE(MAX(id), 0) FROM tasks"))
+            val hashes = db.rawQuery("SELECT hash FROM images", null).use { rows ->
+                buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+            }
+            val used = hashes.intersect(saved.tasks.hashes())
+            transaction { removeImages(hashes - used) }
+            saved.copy(images = used.associateWith { Photo(reader(it)) })
+        }
     } catch (error: IOException) {
         db.close()
         throw error
@@ -54,8 +63,35 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
 
     /** Saved before it returns: the tasks that changed, all of them or none. */
     fun write(saved: Saved) {
-        sqlite { transaction { put(written, saved) } }
+        val added = saved.images.keys - written.images.keys
+        sqlite {
+            transaction {
+                put(written, saved)
+                for (hash in added) db.execSQL("INSERT INTO images VALUES (?, ?)", arrayOf(hash, saved.images.getValue(hash).read()))
+                removeImages(written.images.keys - saved.images.keys)
+            }
+        }
+        for ((hash, image) in saved.images) if (image !== written.images[hash]) image.read = reader(hash)
         written = saved
+    }
+
+    // CursorWindow cannot hold a 4 MiB blob. Read bounded slices instead.
+    private fun reader(hash: String): () -> ByteArray = {
+        sqlite {
+            val out = java.io.ByteArrayOutputStream()
+            do {
+                val part = db.rawQuery("SELECT substr(data, ?, 524288) FROM images WHERE hash = ?", arrayOf((out.size() + 1).toString(), hash)).use {
+                    if (!it.moveToFirst()) throw IOException("Image unavailable")
+                    it.getBlob(0)
+                }
+                out.write(part)
+            } while (part.size == 524288 && out.size() < IMAGE_LIMIT)
+            out.toByteArray()
+        }
+    }
+
+    private fun removeImages(hashes: Set<String>) {
+        for (hash in hashes) db.execSQL("DELETE FROM images WHERE hash = ?", arrayOf(hash))
     }
 
     /** Makes the tables on the first start, with the tasks of the file that versions before 0.3 kept them in. */
@@ -85,6 +121,11 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 }
                 return migrated
             }
+            2 -> return transaction {
+                createImages()
+                db.version = VERSION
+                tasks()
+            }
             // A file found beside a database that has its tables was not taken over: it is left alone.
             VERSION -> return tasks()
             else -> throw IOException("tasks.db is of a newer version")
@@ -92,7 +133,10 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         return tasks().also { old.delete() }
     }
 
+    private fun createImages() = db.execSQL("CREATE TABLE images (hash TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL)")
+
     private fun create() {
+        createImages()
         db.execSQL("CREATE TABLE tasks (id INTEGER PRIMARY KEY NOT NULL, pc INTEGER UNIQUE, text TEXT NOT NULL, tag TEXT, state TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, deleted INTEGER, rev INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX tasks_rev ON tasks (rev)")
     }
@@ -167,11 +211,12 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
 
     private fun long(sql: String) = db.compileStatement(sql).use { it.simpleQueryForLong() }
 
-    private inline fun transaction(work: () -> Unit) {
+    private inline fun <T> transaction(work: () -> T): T {
         db.beginTransaction()
         try {
-            work()
+            val result = work()
             db.setTransactionSuccessful()
+            return result
         } finally {
             db.endTransaction()
         }

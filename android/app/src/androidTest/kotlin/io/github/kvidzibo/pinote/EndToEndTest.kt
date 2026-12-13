@@ -9,6 +9,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.ui.decodeQr
+import io.github.kvidzibo.pinote.editor.Edit
+import io.github.kvidzibo.pinote.store.digest
+import io.github.kvidzibo.pinote.store.imageHashes
+import android.graphics.Bitmap
+import java.io.ByteArrayOutputStream
 import org.junit.Assume.assumeNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,8 +41,22 @@ class EndToEndTest : AppTest() {
         screen.onNode(hasSetTextAction() and !hasContentDescription("Task")).performTextInput("Phone tag")
         tap("Use")
         screen.onNode(hasContentDescription("Task") and hasSetTextAction()).performTextInput(note)
+        val out = ByteArrayOutputStream()
+        // Larger than the 2 MiB cursor window: send the saved photo, not just a pending byte array.
+        val random = kotlin.random.Random(775)
+        val pixels = IntArray(900 * 900) { random.nextInt() or 0xff000000.toInt() }
+        Bitmap.createBitmap(pixels, 900, 900, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, out)
+        val bytes = out.toByteArray()
+        check(bytes.size > 2 * 1024 * 1024)
+        instrumentation.runOnMainSync {
+            app.model.format { Edit(it.text + "\n", it.text.length + 1) }
+            app.model.attach(app.model.id, bytes, bytes.digest())
+            app.model.leave()
+        }
         tap("Tasks")
         await(task)
+        val hash = imageHashes(app.model.all.single { it.text.startsWith(task) }.text).single()
+        check(app.model.images.getValue(hash).read().digest() == hash)
         tap("Select $note")
         sendTo("10.0.2.2")
         await("Sent 1 to")

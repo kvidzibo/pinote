@@ -79,7 +79,7 @@ fun Scanner(model: Model, onClose: () -> Unit) {
     }
     if (!granted) {
         Box(Modifier.fillMaxSize()) {
-            Explained("Pinote uses the camera only to read the pairing code from the computer's screen. Nothing is recorded or sent.") {
+            Explained("This scanner uses the camera only to read the pairing code from the computer's screen. Nothing is recorded or sent.") {
                 if (silent) Button({ context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }) { Text("Open the app's settings") }
                 else Button({ ask.launch(Manifest.permission.CAMERA) }) { Text("Allow the camera") }
             }

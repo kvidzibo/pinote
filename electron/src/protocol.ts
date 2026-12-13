@@ -36,7 +36,7 @@ export type Operations = {
   image: { params: { hash: string }; result: { found: true; mime: string; data: string } | { found: false } };
   image_prune: { params: { keep: string[] }; result: { changed: boolean; removed: string[] } };
   // The main process imports a whole batch or none. A retry has no new report.
-  phone_transfer: { params: { batch: string; tasks: unknown[] }; result: { report: PhoneReport | null } };
+  phone_transfer: { params: { batch: string; tasks: unknown[]; images?: Record<string, string | null> }; result: { report: PhoneReport | null; missing?: string[] } };
   // Read by the main process for Settings → Data; not exposed to renderers.
   stats: { params: Record<string, never>; result: BackendStats };
 };

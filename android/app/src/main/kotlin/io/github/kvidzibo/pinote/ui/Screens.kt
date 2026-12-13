@@ -114,6 +114,7 @@ import io.github.kvidzibo.pinote.editor.Style
 import io.github.kvidzibo.pinote.editor.bullet
 import io.github.kvidzibo.pinote.editor.heading
 import io.github.kvidzibo.pinote.editor.indent
+import io.github.kvidzibo.pinote.editor.imageRef
 import io.github.kvidzibo.pinote.editor.link
 import io.github.kvidzibo.pinote.editor.outdent
 import io.github.kvidzibo.pinote.editor.styles
@@ -171,12 +172,33 @@ private fun Style.span() = when (this) {
     Style.ADDRESS -> SpanStyle(color = Dim)
 }
 
-/** The Markdown source with its styling: no character is added or hidden. */
+/** Show one marker per attached image, with the caret on either side of the whole reference. */
 private val Styled = VisualTransformation { text ->
+    val refs = imageRef.findAll(text.text).map { it.range }.toList()
+    val source = if (refs.isEmpty()) text.text else text.text.replace(imageRef, "▧")
+    val mapping = if (refs.isEmpty()) OffsetMapping.Identity else object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int {
+            var hidden = 0
+            for (ref in refs) {
+                if (offset <= ref.first) break
+                if (offset <= ref.last) return ref.first - hidden
+                hidden += ref.last - ref.first
+            }
+            return offset - hidden
+        }
+        override fun transformedToOriginal(offset: Int): Int {
+            var original = offset
+            for (ref in refs) {
+                if (original <= ref.first) break
+                original += ref.last - ref.first
+            }
+            return original
+        }
+    }
     TransformedText(buildAnnotatedString {
-        append(text.text)
-        for (span in styles(text.text)) addStyle(span.style.span(), span.start, span.end)
-    }, OffsetMapping.Identity)
+        append(source)
+        for (span in styles(source)) addStyle(span.style.span(), span.start, span.end)
+    }, mapping)
 }
 
 private val Hint: AnnotatedString = buildAnnotatedString {
@@ -416,8 +438,10 @@ private fun ColumnScope.EditorScreen(model: Model) {
         }
     }
     HorizontalDivider(color = Rule)
-    // What a phone keyboard lacks: Shift+Tab and Tab first, then the markers.
+    Thumbnails(model)
+    // Attachments and Markdown shortcuts.
     Row(Modifier.fillMaxWidth().height(48.dp).background(Panel).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        AttachButtons(model)
         IconAction(R.drawable.ic_outdent, "Outdent") { model.format(::outdent) }
         IconAction(R.drawable.ic_indent, "Indent") { model.format(::indent) }
         Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(Rule))

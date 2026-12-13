@@ -41,6 +41,7 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
   image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {},
   phone_transfer: { batch: v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),
+    images: v => v === undefined || record(v) && Object.entries(v).every(([hash, data]) => imageHash(hash) && (data === null || base64(data))),
     tasks: v => Array.isArray(v) && v.length > 0 && v.length <= 20000 && [...v].every(task => exact(task, ['id', 'text', 'tag', 'state']) &&
       id(task.id) && typeof task.text === 'string' && (task.tag === null || typeof task.tag === 'string') &&
       typeof task.state === 'string' && ['open', 'in_progress', 'done'].includes(task.state)) },
@@ -164,6 +165,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'image') return result.found === false ? Object.keys(result).length === 1 : result.found === true && imageMime(result.mime) && base64(result.data);
   if (operation === 'image_add') return typeof result.changed === 'boolean' && imageHash(result.hash) && imageMime(result.mime) && [result.width, result.height].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n > 0);
   if (operation === 'image_prune') return typeof result.changed === 'boolean' && Array.isArray(result.removed) && result.removed.every(imageHash);
+  if (operation === 'phone_transfer' && exact(result, ['report', 'missing'])) return result.report === null && Array.isArray(result.missing) && result.missing.every(imageHash);
   if (operation === 'phone_transfer') return exact(result, ['report']) && (result.report === null ||
     exact(result.report, ['tags', 'added']) && Array.isArray(result.report.tags) && result.report.tags.every(tag => str(tag, 256)) &&
     Array.isArray(result.report.added) && result.report.added.every(entry => exact(entry, ['id', 'text']) && id(entry.id) && taskText(entry.text)));

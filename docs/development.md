@@ -203,7 +203,7 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
   `/tmp` to look at them; do not commit them.
 - The end-to-end test runs the app in the emulator against the real Electron
   window, which the emulator reaches at `10.0.2.2`. It pairs from the code's
-  modules as the window computes them, without the camera, which only the test APK can do, and transfers copies: a task with a new tag goes to the computer, the computer's task comes
+  modules as the window computes them, without the camera, which only the test APK can do, and transfers copies with images: a task with a new tag goes to the computer, the computer's task comes
   back and is completed only on the phone. The script then checks the computer's
   tasks and the window's report. From `electron/`, with the variables above
   and the emulator running:
@@ -365,7 +365,8 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
 
 ### Rules the app keeps
 
-- The phone link asks for the camera only to scan a pairing code, and connects only to the
+- The camera is used for pairing codes and user-initiated photo capture.
+  The system picker grants access to selected images. The phone link connects only to the
   addresses and port of that code, on send and while the app is visible: plain HTTP, with no
   proxy or redirect, carrying frames sealed with the pairing key. The key is in
   the Android Keystore and cannot be read back.
@@ -391,7 +392,9 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
 - The schema is numbered in `PRAGMA user_version`; a change to it adds a step
   from the number before, since installed apps hold their tasks in it. Version
   1, of app 0.3, numbered tasks by UUID; the step to 2 numbers them from 1 in
-  their order and drops the deleted ones, which no computer knew.
+  their order and drops the deleted ones, which no computer knew. Version 3
+  adds the images table keyed by SHA-256. Image bytes and changes to tasks
+  commit together. Reads use slices smaller than the Android cursor window.
 - A task's number is never given out again: a deleted task keeps its row,
   without its text and with the time in `deleted`, and nothing removes those
   rows. The older `pc` and `rev` columns no longer drive transfers.
@@ -416,8 +419,9 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
 - The editing rules work on plain lines, without a Markdown parser: unlike the
   desktop editor they do not see a heading inside a quote, and take a `##` line
   inside an HTML block for one.
-- Styling never changes the text: no character is added or hidden.
-- Nothing is backed up or transferred to another device.
+- Styling preserves Markdown source. Image references display as single markers.
+- Android system backups and device transfer are disabled. Only explicit Phone
+  Link transfers and optional Drive backups include attachments.
 - Action buttons are icons or letters with a content description and a tooltip;
   the icons are vector drawables in `app/src/main/res`.
 

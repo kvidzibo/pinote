@@ -7,7 +7,7 @@ import type { NetworkInterfaceInfo } from 'node:os';
 
 export const PHONE_PROTOCOL = 2;
 /** Sealed request bytes: the phone's selected tasks, within what the backend takes in one request. */
-export const MAX_PHONE_REQUEST = 4 * 1024 * 1024;
+export const MAX_PHONE_REQUEST = 12 * 1024 * 1024;
 /** How far a request's clock may differ, which also bounds how long a captured request can be replayed. */
 export const PHONE_CLOCK_SKEW_MS = 5 * 60 * 1000;
 /** Requests being answered at once, fewer than the connection limit; further ones are told to retry, so neither a phone nor a replayed request can queue unbounded backend work. */

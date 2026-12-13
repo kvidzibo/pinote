@@ -3,9 +3,12 @@ package io.github.kvidzibo.pinote.backup
 import io.github.kvidzibo.pinote.link.long
 import io.github.kvidzibo.pinote.link.string
 import io.github.kvidzibo.pinote.store.Saved
+import io.github.kvidzibo.pinote.store.digest
+import io.github.kvidzibo.pinote.store.encoded
+import io.github.kvidzibo.pinote.store.hashes
+import io.github.kvidzibo.pinote.store.photos
 import io.github.kvidzibo.pinote.store.parseTasks
 import java.io.IOException
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -31,8 +34,6 @@ internal interface Drive {
     fun delete(id: String)
 }
 
-private fun ByteArray.hash() = MessageDigest.getInstance("SHA-256").digest(this).toHexString()
-
 private fun Saved.checkTags() {
     // Store reads a tag alongside up to 1 MB of text in a 2 MB cursor window.
     if (tasks.any { (it.tag?.length ?: 0) > 250_000 } || (lastTag?.length ?: 0) > 250_000 ||
@@ -45,7 +46,10 @@ private fun encode(saved: Saved): ByteArray {
     saved.checkTags()
     val limit = BackupError("Tasks exceed the 8 MB Drive backup limit.")
     val out = StringBuilder()
-    out.append("""{"version":1,"lastTag":""").append(JsonPrimitive(saved.lastTag))
+    val used = saved.tasks.hashes()
+    val images = saved.images.filterKeys { it in used }
+    val version = if (images.isEmpty()) 1 else 2
+    out.append("""{"version":$version,"lastTag":""").append(JsonPrimitive(saved.lastTag))
         .append(""","tags":""").append(JsonArray(saved.tags.map(::JsonPrimitive))).append(""","tasks":[""")
     saved.tasks.forEachIndexed { index, task ->
         if (out.length + task.text.length > MAX_BYTES) throw limit
@@ -55,19 +59,22 @@ private fun encode(saved: Saved): ByteArray {
             put("state", task.state.name); put("created", task.created); put("updated", task.updated)
         })
     }
-    return out.append("]}").toString().encodeToByteArray().also { if (it.size > MAX_BYTES) throw limit }
+    out.append(']')
+    if (images.isNotEmpty()) out.append(""","images":""").append(images.encoded(MAX_BYTES - out.length) ?: throw limit)
+    return out.append("}").toString().encodeToByteArray().also { if (it.size > MAX_BYTES) throw limit }
 }
 
 internal fun Drive.read(copy: Copy): Saved {
     val bytes = download(copy.id)
     try {
-        require(bytes.hash() == copy.hash)
+        require(bytes.digest() == copy.hash)
         val json = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
-        require(json["version"].long() == 1L)
+        val version = json["version"].long()
+        require(version == 1L || version == 2L)
         val tags = json.getValue("tags").jsonArray.map { requireNotNull(it.string()) }
         val saved = parseTasks(json).copy(tags = tags)
         saved.checkTags()
-        return saved
+        return if (version == 1L) saved else saved.copy(images = json.getValue("images").jsonObject.photos(saved.tasks.hashes()))
     } catch (_: Exception) {
         throw BackupError("Damaged or incompatible backup. Nothing restored.")
     }
@@ -99,7 +106,7 @@ internal class Snapshots(private val drive: Drive, installation: String) {
         val bytes = encode(saved)
         val previous = drive.list().filter { it.name == regular || it.name == safety }
         val latest = previous.filter { it.name == regular }.maxByOrNull { it.time }
-        val copy = if (automatic && latest?.hash == bytes.hash()) latest else upload(regular, bytes)
+        val copy = if (automatic && latest?.hash == bytes.digest()) latest else upload(regular, bytes)
         // Never prune another installation, or anything before a verified upload.
         val older = previous.filterNot { it.id == copy.id }
         // A second upload today must not delete the only pre-deletion copy.
@@ -115,6 +122,6 @@ internal class Snapshots(private val drive: Drive, installation: String) {
     }
 
     private fun upload(name: String, bytes: ByteArray): Copy = drive.upload(name, bytes).also {
-        if (it.hash != bytes.hash()) throw BackupError("Drive could not verify the backup. Try again.")
+        if (it.hash != bytes.digest()) throw BackupError("Drive could not verify the backup. Try again.")
     }
 }

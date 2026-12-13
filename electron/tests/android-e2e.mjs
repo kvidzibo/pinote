@@ -29,7 +29,13 @@ await writeFile(join(dataDir,'window.json'),JSON.stringify({width:520,height:640
 // A task saved beforehand shows when the window has loaded its tasks, and is what the phone must list.
 const task = 'On the computer', note = `From the emulator ${randomUUID().slice(0,8)}`;
 const notes = () => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','list','--all','--json'],{env,encoding:'utf8'}));
-execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',task],{env});
+const bridge = (operation, params) => JSON.parse(execFileSync(env.PINOTE_BRIDGE_COMMAND, [], {
+  env, input: JSON.stringify({ protocol:1, operation, params }), encoding:'utf8', maxBuffer: 6 * 1024 * 1024,
+})).result;
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const {hash} = bridge('image_add', { data: png });
+const original = task + '\n![image](pinote:sha256-' + hash + ')';
+execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',original],{env});
 // Gradle and adb use the caller's own home, where the SDK, the debug key and the adb key are.
 const android = (command, args) => execFileSync(command, args, { cwd: resolve('../android'), encoding: 'utf8', stdio: ['ignore','pipe','inherit'] });
 
@@ -63,9 +69,12 @@ try {
   assert.match(output, /^OK \(1 test\)$/m, output);
 
   // The computer's side: the phone's task was added once, under the tag it brought, and completion stayed on the phone.
-  const all = notes(), mine = all.filter(entry => entry.text === `# ${note}`);
+  const all = notes(), mine = all.filter(entry => entry.text.startsWith(`# ${note}\n![image]`));
   assert.deepEqual(mine.map(entry => [entry.tag, entry.state]), [['Phone tag','active']]);
-  assert.equal(all.find(entry => entry.text === task).state, 'active');
+  const sent = mine[0].text.match(/pinote:sha256-([a-f0-9]{64})/)[1];
+  assert.notEqual(sent, hash);
+  assert.equal(bridge('image', { hash: sent }).mime, 'image/webp');
+  assert.equal(all.find(entry => entry.text === original).state, 'active');
   // The window reports the delivery and offers a folder for the new tag.
   const report = page.getByRole('dialog',{name:'Received from phone'});
   await report.getByText(note).first().waitFor();

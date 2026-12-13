@@ -144,6 +144,13 @@ try {
   wm = spawn('i3',['-a','-c',config],{env,stdio:'ignore'});
   for(let i=0;i<100;i++) { if(spawnSync('i3-msg',['-s',socket,'-t','get_tree'],{env,stdio:'ignore'}).status===0) break; await new Promise(r=>setTimeout(r,30)); }
   env.I3SOCK = socket;
+  // Part 2 measures explicit widths. A late content fit after clearing the draft
+  // can otherwise restore the startup width during the 280 px layout checks.
+  if (part === '2') {
+    const dir = join(env.XDG_DATA_HOME,'pinote/electron');
+    await mkdir(dir,{recursive:true,mode:0o700});
+    await writeFile(join(dir,'window.json'),JSON.stringify({width:420,height:360}));
+  }
   const started = performance.now();
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   app.process().stderr.on('data',b=>logs.push(b.toString()));
