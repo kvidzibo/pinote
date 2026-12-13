@@ -243,6 +243,8 @@ scripts/baseline-profile.sh --check   # as CI
   the tests, `scripts/` and Markdown, and a hash of the profiles. The required
   `android-profile` check fails when either no longer matches, so such a change
   comes with new profiles.
+- GitHub marks both profiles and the checksum as generated. Local Git diffs
+  show only that they changed. Use `git diff --text` to inspect their contents.
 
 ### Launch time
 

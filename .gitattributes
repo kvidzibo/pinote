@@ -1,0 +1,3 @@
+android/app/src/release/generated/baselineProfiles/baseline-prof.txt linguist-generated=true -diff
+android/app/src/release/generated/baselineProfiles/startup-prof.txt linguist-generated=true -diff
+android/app/baseline-profile.sha256 linguist-generated=true -diff
