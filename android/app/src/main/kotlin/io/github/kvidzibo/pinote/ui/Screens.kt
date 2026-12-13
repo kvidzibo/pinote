@@ -87,8 +87,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -482,6 +485,9 @@ private fun TasksScreen(model: Model) {
                         DropdownMenuItem({ Text("Enter on empty line saves") }, {
                             model.toggleSaveOnEmptyLine()
                             menu = false
+                        }, Modifier.semantics {
+                            role = Role.Checkbox
+                            toggleableState = ToggleableState(model.saveOnEmptyLine)
                         }, trailingIcon = { Checkbox(model.saveOnEmptyLine, null) })
                         DropdownMenuItem({ Text(if (running) "Stop running in background" else "Keep running in background") }, {
                             running = !running

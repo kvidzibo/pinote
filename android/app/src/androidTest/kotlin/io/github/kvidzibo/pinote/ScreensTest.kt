@@ -6,6 +6,8 @@ import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -85,7 +87,9 @@ class ScreensTest : AppTest() {
         written("# First\n\n")
         tap("Tasks")
         tap("More")
-        tap("Enter on empty line saves")
+        val option = "Enter on empty line saves"
+        screen.onNodeWithText(option).assertIsOff()
+        tap(option)
         launch()
         type("Second")
         repeat(2) { type("\n") }
@@ -95,6 +99,9 @@ class ScreensTest : AppTest() {
         tap("Tasks")
         tap("Second")
         written("# Second\n")
+        tap("Tasks")
+        tap("More")
+        screen.onNodeWithText(option).assertIsOn()
     }
 
     @Test fun plusSavesAndClearsAndTheTagIsRemembered() {
