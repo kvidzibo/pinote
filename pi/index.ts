@@ -187,14 +187,15 @@ export default function pinote(pi: ExtensionAPI): void {
           if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
           else {
             await kitty.claim(launch.task_id, session.signal);
-            // The autostart setting sends the start prompt at once instead of drafting it; invalid settings draft.
-            let mode = 'never', suffix = '';
-            try { ({ autostart: mode, autostartSuffix: suffix } = parseAutostart(readConfigDocument().value)); } catch { /* Draft. */ }
-            if (prompt?.trim() && mode !== 'never') {
+            // A handoff without a prompt only selects the task. An empty draft doesn't disable autostart.
+            let settings;
+            try { settings = parseAutostart(readConfigDocument().value); } catch { /* Draft. */ }
+            if (prompt !== undefined && settings?.autostartPrompt.trim() && settings.autostart !== 'never') {
+              const { autostart: mode, autostartSuffix: suffix } = settings;
               // The title is the first line, split as the backend splits it for the tab name. Read last: a failed read drops the view, and only the draft and the card depend on it.
               const task = mode === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
               const ends = (text: string) => text.trimEnd().endsWith(suffix), text = task?.text;
-              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) autostart = prompt;
+              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) autostart = settings.autostartPrompt;
             }
           }
         }

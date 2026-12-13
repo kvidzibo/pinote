@@ -368,7 +368,7 @@ you set.
   command runs, as **Start in Kitty…** does.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
   environment variable, for commands that start Pi: Pi then selects the task
-  and drafts the start prompt, or sends it as **Settings → Kitty** says.
+  and drafts the start prompt or sends the separate autostart prompt.
 - **Start prompt** is that draft for this action, up to 4000 characters;
   empty uses the one in **Settings → Kitty**. It takes the placeholders
   below.
@@ -461,9 +461,9 @@ Requirements:
 
 The launch passes the task ID, revision and an optional start prompt. Pi does not
 select the task if the revision no longer matches. Launching never completes the
-task. The start prompt is a draft in Pi's editor, unless **Send the start prompt
-at once** makes it your first message: by default for a task whose text ends
-with `?` (ignoring trailing whitespace). A tab keeps its task: starting Pi again in it, or
+task. By default, if the task text ends with `?` (ignoring trailing whitespace),
+Pi sends the **Autostart prompt** as your first message. Otherwise it puts
+the **Start prompt** in the editor for you to review. A tab keeps its task: starting Pi again in it, or
 `/new`, selects the task unless another Pi pane in the tab already holds it.
 
 **Settings → Kitty** sets:
@@ -471,12 +471,13 @@ with `?` (ignoring trailing whitespace). A tab keeps its task: starting Pi again
 | Setting | Behavior |
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. |
-| Start prompt | Default `is task clear?`. Placed in Pi's empty editor as a draft, or sent as the next setting says; empty disables it. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
-| Send the start prompt at once | **Always**, **Never**, or when the task's title (its first line), its whole text (default) or either ends with **Ending** (default `?`, up to 100 characters). The prompt then starts Pi's run instead of waiting in the editor. An empty start prompt is never sent. |
+| Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
+| Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
+| Autostart | **Always**, **Never**, or when the task's title (its first line), its whole text (default) or either ends with **Ending** (default `?`, up to 100 characters). The ending and the autostart prompt are independent. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 
-The first two are saved with Electron's working state; the last three are shared
+The first two are saved with Electron's working state; the rest are shared
 with Pi through `pi-note.json`.
 
 On macOS, Pinote also looks for `kitty` in `/Applications/kitty.app` and

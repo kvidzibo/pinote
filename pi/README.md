@@ -129,8 +129,8 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
   `closed`, in that order. Unset without a PR.
 
 Electron's **Start in Kitty…** opens a named tab with the task selected and
-prefills an empty editor with its **Start prompt**, or sends it at once as your
-first message when [`autostart`](#sending-the-start-prompt) says so. The
+prefills an empty editor with its **Start prompt**, or sends the separate
+[**Autostart prompt**](#autostart) as your first message. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
 prompt: never tokens, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, and a missing
 or stale revision fails closed. See
@@ -155,10 +155,10 @@ in the session file.
   array. Reads, previews, reload/resume and carried selections do not. IDs are
   metadata only, not agent context: transcripts are not uploaded.
 
-### Sending the start prompt
+### Autostart
 
-`autostart` in `pi-note.json` (Electron: **Kitty… → Send the start prompt at
-once**) decides whether a launch sends its start prompt instead of drafting it:
+`autostart` in `pi-note.json` (Electron: **Settings → Kitty → Autostart**)
+decides when Pi sends `autostartPrompt` instead of inserting the draft:
 
 - `text-ends-with` (default): when the task text ends with `autostartSuffix`.
 - `title-ends-with`: when the task's first line does.
@@ -166,8 +166,12 @@ once**) decides whether a launch sends its start prompt instead of drafting it:
 - `always` or `never`.
 
 `autostartSuffix` defaults to `?`: one line of 1 to 100 characters, without
-spaces around it. Whitespace after the ending in the task is ignored. An empty
-start prompt is never sent, and invalid settings draft the prompt.
+spaces around it. Whitespace after the ending in the task is ignored.
+
+`autostartPrompt` defaults to `?` independently of the ending. It is literal
+text (up to 4000 characters, tabs and newlines allowed). A blank autostart
+prompt or invalid settings leave Pi in draft mode. An empty draft does not
+disable autostart. A handoff that omits `prompt` only selects the task.
 
 ### After completing a task
 

@@ -732,11 +732,12 @@ function configureKitty(modal: Pane): void {
   name.input.spellcheck = false;
   const prompt = el('textarea'); prompt.rows = 2; prompt.spellcheck = false; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT;
   const promptLabel = el('label', 'Start prompt'); promptLabel.append(prompt);
-  for (const input of [name.input, prompt]) input.addEventListener('input', () => { update(); modal.edited(); });
+  const autoPrompt = el('textarea'); autoPrompt.rows = 2; autoPrompt.spellcheck = false;
+  const autoLabel = el('label', 'Autostart prompt'); autoLabel.append(autoPrompt);
   const launch = el('div', undefined, 'window-setting'); launch.setAttribute('role', 'group'); launch.setAttribute('aria-label', 'Start in Kitty');
   launch.append(el('p', 'Start in Kitty', 'settings-heading'), name.wrapper,
     el('p', '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.', 'tag-hint'),
-    promptLabel, el('p', 'Placed in Pi\'s empty editor, or sent at once as set below. Leave empty for none. Takes {id} {tag} {title} {text} {folder} {state} {field:Name}; {field:Name|text} uses the text when empty.', 'tag-hint'));
+    promptLabel, el('p', 'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. Takes {id} {tag} {title} {text} {folder} {state} {field:Name}; {field:Name|text} uses the text when empty.', 'tag-hint'));
   // Pi: shared with Pi settings in pi-note.json.
   const toggle = el('input'); toggle.type = 'checkbox'; toggle.disabled = true;
   const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', 'One task per tab'));
@@ -750,12 +751,13 @@ function configureKitty(modal: Pane): void {
     return { box, inputs, chosen: () => inputs.find(input => input.checked)?.value as T | undefined };
   };
   const completion = group<TaskCompletionAction>('kitty-completion', 'When a task is completed in Pi', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
-  const autostart = group<AutostartMode>('kitty-autostart', 'Send the start prompt at once', [['always', 'Always'], ['title-ends-with', 'If the title ends with the ending'],
+  const autostart = group<AutostartMode>('kitty-autostart', 'Autostart', [['always', 'Always'], ['title-ends-with', 'If the title ends with the ending'],
     ['text-ends-with', 'If the task ends with the ending'], ['title-or-text-ends-with', 'If the title or the task ends with the ending'], ['never', 'Never']]);
   const ending = field('Ending'); ending.input.spellcheck = false; ending.input.disabled = true;
-  ending.input.addEventListener('input', () => { update(); modal.edited(); });
+  for (const input of [name.input, prompt, autoPrompt, ending.input]) input.addEventListener('input', () => { update(); modal.edited(); });
   autostart.box.append(ending.wrapper);
-  launch.append(autostart.box, el('p', 'Sent as your first message to Pi instead of being placed in its editor. The title is the task\'s first line. Shared with Pi settings.', 'tag-hint'));
+  launch.append(autoLabel, el('p', 'Sent as your first message to Pi on autostart. No placeholders. Leave empty to draft instead.', 'tag-hint'),
+    autostart.box, el('p', 'The title is the task\'s first line. Autostart settings are shared with Pi.', 'tag-hint'));
   const radios = [...completion.inputs, ...autostart.inputs];
   for (const input of [toggle, ...radios]) input.addEventListener('change', () => { update(); modal.edited(true); });
   const piGroup = el('div', undefined, 'window-setting'); piGroup.setAttribute('role', 'group'); piGroup.setAttribute('aria-label', 'Pi');
@@ -768,16 +770,17 @@ function configureKitty(modal: Pane): void {
   const validEnding = () => { const size = Array.from(ending.input.value.trim()).length; return size > 0 && size <= 100; };
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), mode = autostart.chosen();
-    return onTaskComplete && mode && { oneTaskPerTab: toggle.checked, onTaskComplete, autostart: mode, autostartSuffix: ending.input.value.trim() };
+    return onTaskComplete && mode && { oneTaskPerTab: toggle.checked, onTaskComplete, autostart: mode, autostartSuffix: ending.input.value.trim(), autostartPrompt: autoPrompt.value };
   };
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...radios, ending.input]) input.disabled = toggle.disabled;
+    for (const input of [...radios, ending.input, autoPrompt]) input.disabled = toggle.disabled;
     name.input.disabled = prompt.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.input.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.'
+      : !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
       : settings && !validEnding() ? 'Not saved: the ending needs 1 to 100 characters.' : '';
     issue.textContent = problem; issue.hidden = !problem;
     save.disabled = !stateLoaded || saving || readonly || !!problem;
@@ -790,11 +793,12 @@ function configureKitty(modal: Pane): void {
     toggle.checked = loaded.oneTaskPerTab;
     for (const input of radios) input.checked = input.value === loaded.onTaskComplete || input.value === loaded.autostart;
     ending.input.value = loaded.autostartSuffix;
+    autoPrompt.value = loaded.autostartPrompt;
     status.textContent = ''; update();
   }, error => { status.textContent = `Could not load Kitty settings: ${ipcMessage(error)}`; });
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
   const save = button('save', 'Save Kitty settings', async () => {
-    if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.input.value) || !validKittyStartPrompt(prompt.value)) return;
+    if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.input.value) || !validKittyStartPrompt(prompt.value) || !validKittyStartPrompt(autoPrompt.value)) return;
     saving = true; status.textContent = ''; update();
     const title = name.input.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value;
@@ -1568,7 +1572,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   panel.append(header, name.wrapper, iconGroup, commandLabel, spaces,
     el('p', 'Placeholders: {id} {tag} {title} {text} {folder} {state} {field:Name}. Each stays inside its argument. An empty value drops its argument and the flag before it, unless it names a default: {field:Name|default}.', 'settings-hint'),
     previewGroup, group('Run in', modes), group('Only for tags', tagList), group('Show in row', rowLine), start.label, handoff.label, promptLabel,
-    el('p', 'Pi\'s draft when it gets the task, or its first message as Settings → Kitty sets; takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
+    el('p', 'Pi\'s draft when not autostarting. Takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
   const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked,
     ...(prompt.value ? { prompt: prompt.value } : {}), ...(tags.length ? { tags: [...tags] } : {}) });
   const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.map(row => [row.state, row.input.checked])); };
