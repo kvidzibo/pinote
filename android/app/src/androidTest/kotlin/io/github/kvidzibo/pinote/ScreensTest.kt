@@ -242,7 +242,9 @@ class ScreensTest : AppTest() {
         try {
             pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
             computer.answer = { request ->
-                if ((request["tasks"] as JsonArray).isEmpty())
+                // A protocol-2 desktop before attachment support rejects the capability flag.
+                if ("attachments" in request) """{"ok":false,"error":"Invalid operation."}"""
+                else if ((request["tasks"] as JsonArray).isEmpty())
                     """{"ok":true,"delivery":{"batch":"5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11","tasks":[{"id":5,"text":"# From the desk","tag":"Desk","state":"open"}]}}"""
                 else """{"ok":true}"""
             }

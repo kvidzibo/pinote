@@ -369,7 +369,7 @@ async function boot() {
   const savePhone = () => phoneWrites = phoneWrites.catch(() => {}).then(() => atomic(join(dataDir, 'phone.json'), phone));
   // The outbox lives only for this send, on this pairing. Keep returning the
   // same snapshot until the phone acknowledges its committed local copy.
-  let outbox: { delivery: { batch: string; tasks: unknown[]; hashes: string[] }; photos: Map<string, string>; finish(ok: boolean): void } | undefined;
+  let outbox: { delivery: { batch: string; tasks: unknown[]; hashes: string[] }; photos: Map<string, string>; finish(ok: boolean): void; reject(error: Error): void } | undefined;
   let preparing: string | undefined;
   const finishSend = (ok: boolean) => { preparing = undefined; outbox?.finish(ok); outbox = undefined; };
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
@@ -384,7 +384,12 @@ async function boot() {
     if (Array.isArray(request.tasks) && !request.tasks.length && Object.keys(request).every(k => ['tasks', 'ack', 'attachments'].includes(k))) {
       if (outbox && request.ack === outbox.delivery.batch) finishSend(true);
       if (!outbox || readonly || state.warning) return { ok: true };
-      if (outbox.delivery.hashes.length && request.attachments !== true) return { ok: false, error: 'Update Pinote on the phone to receive images.' };
+      if (outbox.delivery.hashes.length && request.attachments !== true) {
+        const error = 'Update Pinote on the phone to receive images.';
+        outbox.reject(new Error(error));
+        outbox = undefined;
+        return { ok: false, error };
+      }
       return { ok: true, delivery: outbox.delivery };
     }
     if (Buffer.byteLength(JSON.stringify(request.tasks ?? [])) > 4 * 1024 * 1024 || Buffer.byteLength(JSON.stringify(request.images ?? {})) > 8 * 1024 * 1024)
@@ -490,7 +495,7 @@ async function boot() {
       } finally {
         if (preparing === delivery.batch) preparing = undefined;
       }
-      return new Promise<boolean>(finish => { outbox = { delivery: { batch: delivery.batch, tasks: selected, hashes: [...photos.keys()] }, photos, finish }; });
+      return new Promise<boolean>((finish, reject) => { outbox = { delivery: { batch: delivery.batch, tasks: selected, hashes: [...photos.keys()] }, photos, finish, reject }; });
     },
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.

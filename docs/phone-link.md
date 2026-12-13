@@ -4,7 +4,10 @@
 
 Send selected tasks as **independent copies** between [Android](android.md)
 and one or more Electron instances on the same network. There is no sync.
-Update both apps before transferring; existing pairings and tasks stay in place.
+Update both apps to transfer images; existing pairings and tasks stay in place.
+Text transfers still work with earlier protocol-2 apps. Older desktops send
+only image references. If the receiving app is too old for image transfers,
+the updated sender asks you to update it rather than dropping attachments.
 
 ## Use
 

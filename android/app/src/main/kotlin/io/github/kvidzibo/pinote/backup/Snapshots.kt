@@ -3,12 +3,12 @@ package io.github.kvidzibo.pinote.backup
 import io.github.kvidzibo.pinote.link.long
 import io.github.kvidzibo.pinote.link.string
 import io.github.kvidzibo.pinote.store.Saved
+import io.github.kvidzibo.pinote.store.digest
 import io.github.kvidzibo.pinote.store.encoded
 import io.github.kvidzibo.pinote.store.hashes
 import io.github.kvidzibo.pinote.store.photos
 import io.github.kvidzibo.pinote.store.parseTasks
 import java.io.IOException
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -33,8 +33,6 @@ internal interface Drive {
     fun download(id: String): ByteArray
     fun delete(id: String)
 }
-
-private fun ByteArray.hash() = MessageDigest.getInstance("SHA-256").digest(this).toHexString()
 
 private fun Saved.checkTags() {
     // Store reads a tag alongside up to 1 MB of text in a 2 MB cursor window.
@@ -69,7 +67,7 @@ private fun encode(saved: Saved): ByteArray {
 internal fun Drive.read(copy: Copy): Saved {
     val bytes = download(copy.id)
     try {
-        require(bytes.hash() == copy.hash)
+        require(bytes.digest() == copy.hash)
         val json = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
         val version = json["version"].long()
         require(version == 1L || version == 2L)
@@ -108,7 +106,7 @@ internal class Snapshots(private val drive: Drive, installation: String) {
         val bytes = encode(saved)
         val previous = drive.list().filter { it.name == regular || it.name == safety }
         val latest = previous.filter { it.name == regular }.maxByOrNull { it.time }
-        val copy = if (automatic && latest?.hash == bytes.hash()) latest else upload(regular, bytes)
+        val copy = if (automatic && latest?.hash == bytes.digest()) latest else upload(regular, bytes)
         // Never prune another installation, or anything before a verified upload.
         val older = previous.filterNot { it.id == copy.id }
         // A second upload today must not delete the only pre-deletion copy.
@@ -124,6 +122,6 @@ internal class Snapshots(private val drive: Drive, installation: String) {
     }
 
     private fun upload(name: String, bytes: ByteArray): Copy = drive.upload(name, bytes).also {
-        if (it.hash != bytes.hash()) throw BackupError("Drive could not verify the backup. Try again.")
+        if (it.hash != bytes.digest()) throw BackupError("Drive could not verify the backup. Try again.")
     }
 }

@@ -27,8 +27,11 @@ class MainActivity : ComponentActivity() {
         val model = model
         // Every launch starts a new task; a rotation keeps the one being written, and so does a return to the app
         // after Android closed it in the background.
-        if (savedInstanceState == null) launch(intent)
-        else model.reopen(
+        if (savedInstanceState == null) {
+            // A restored activity can still receive its pending camera result. A fresh launch cannot.
+            cacheDir.resolve("shots").listFiles()?.forEach { it.delete() }
+            launch(intent)
+        } else model.reopen(
             savedInstanceState.getLong(TASK), savedInstanceState.getBoolean(NEW_TASK),
             Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name),
             TextRange(savedInstanceState.getInt(FROM), savedInstanceState.getInt(TO)),

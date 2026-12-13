@@ -388,7 +388,11 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                 val existing = images
                 val request = transferRequest(timestamp(), ack = ack, attachments = true)
                 thread(isDaemon = true) {
-                    val reply = (exchange(pc, request, 10000) as? Outcome.Answered)?.reply
+                    // Older protocol-2 desktops reject the extra capability on an otherwise valid poll.
+                    val answer = (exchange(pc, request, 10000) as? Outcome.Answered)?.reply
+                    val reply = if (answer == Reply.Failed("Invalid operation."))
+                        (exchange(pc, transferRequest(timestamp(), ack = ack), 10000) as? Outcome.Answered)?.reply
+                    else answer
                     val missing = (reply as? Reply.Delivery)?.hashes.orEmpty() - existing.keys
                     val received = if (reply is Reply.Delivery && missing.isNotEmpty()) {
                         val fetch = transferRequest(timestamp(), batch = reply.batch, fetch = missing)
@@ -465,6 +469,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                         }))
                         "Sent ${tasks.size} to ${pc.title()}"
                     }
+                    offered.isNotEmpty() && reply == Reply.Failed("Invalid operation.") ->
+                        "Update Pinote on the computer to send tasks with images."
                     reply is Reply.Failed -> reply.error
                     else -> outcome.problem(pc.title()).run { (listOf(title) + tips).joinToString("\n") }
                 }
