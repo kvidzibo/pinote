@@ -44,7 +44,8 @@ class StoreTest {
     @Test fun restoreReplacesOnlyTheBackedUpStateAndKeepsLocalPairings() = runBlocking(Dispatchers.Main) {
         val pc = Pairing(listOf("192.168.0.1"), 1234, "Work", "alias", "received", mapOf(1L to "sent"))
         TaskStore(dir).write(two.copy(computers = listOf(pc)))
-        val model = Model(dir)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val model = Model(dir, context.getSharedPreferences(dir.name, android.content.Context.MODE_PRIVATE))
         val stale = model.snapshot()
         model.delete(2)
         val backup = Saved(tags = listOf("Home")).put(1, "Restored", null, 700)

@@ -12,6 +12,6 @@ class PinoteApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        model = Model(filesDir)
+        model = Model(filesDir, getSharedPreferences("options", MODE_PRIVATE))
     }
 }

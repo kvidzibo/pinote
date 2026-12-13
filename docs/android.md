@@ -36,6 +36,9 @@ being written.
   only when a save failed and stays until one succeeds; the tasks stay in the
   app meanwhile, so keep it open. A task written or erased down to nothing but markers is not kept.
 - **+** saves what is in the editor and clears it for the next task.
+  Turn on **Tasks → More → Enter on empty line saves** to do the same by
+  pressing **Enter** on an empty line. From a title, press **Enter** three
+  times: start a bullet, leave the list, then save. This is off by default.
 - The **tag** button chooses, creates or clears the task's tag. A new task
   starts with the tag of the task that was in the editor before it, also after
   the app was closed.
