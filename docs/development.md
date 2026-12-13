@@ -339,13 +339,14 @@ A tag of that name without a release fails the job.
   addresses and port of that code, on send and while the app is visible: plain HTTP, with no
   proxy or redirect, carrying frames sealed with the pairing key. The key is in
   the Android Keystore and cannot be read back.
-- The other permissions Android grants at installation are for **Keep running
-  in background**: a foreground service and a start after the phone has started.
+- Setting a reminder asks for notification permission. Local reminder times
+  live in private preferences, separate from the task transfer format.
+  `ReminderReceiver` restores pending AlarmManager alarms at boot and on update.
 - **Keep running in background** is whether the receiver `Boot` is enabled,
   which Android keeps through updates; no file holds it. While it is, the
   service `KeepRunning` keeps the process, started by every launch, by the
-  phone's start and by an update. The app does not ask to post notifications,
-  so the service's notification is not shown.
+  phone's start and by an update. Granting notification permission
+  for reminders also lets Android show the service's notification.
 - The tasks are in `files/tasks.db`, SQLite as Android has it, without a
   library. A save writes the tasks that changed in one transaction, which is on
   disk before the save returns: the tasks are the old ones or the new ones, also

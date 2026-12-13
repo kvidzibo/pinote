@@ -8,8 +8,10 @@ class PinoteApp : Application() {
     /** The emulator tests put a model with its own directory here before they start the activity. */
     lateinit var model: Model
 
+    val reminders by lazy { Reminders(this) }
+
     override fun onCreate() {
         super.onCreate()
-        model = Model(filesDir)
+        model = Model(filesDir, onTasksChanged = { reminders.prune(it) })
     }
 }

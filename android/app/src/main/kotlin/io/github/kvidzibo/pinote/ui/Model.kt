@@ -48,7 +48,7 @@ private fun blank() = TextFieldValue(START, TextRange(START.length))
  * What the screens show and do. The state is read and changed on the main thread only, and holds every change at
  * once; the database is written on one other thread, in the order asked, so that it catches up with the state.
  */
-class Model(dir: File, private val pauseMs: Long = 650) {
+class Model(dir: File, private val pauseMs: Long = 650, private val onTasksChanged: (List<Task>) -> Unit = {}) {
     private val client = LinkClient()
     private val main = Handler(Looper.getMainLooper())
     private val files = Executors.newSingleThreadExecutor()
@@ -80,6 +80,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
     val computers get() = saved?.computers.orEmpty()
     var selected by mutableStateOf(emptySet<Long>())
     var sending by mutableStateOf<Pairing?>(null); private set
+    var pickingReminder by mutableStateOf<Long?>(null)
     var message by mutableStateOf<String?>(null)
     var fresh by mutableStateOf(emptySet<Long>()); private set
     private var sentAt = 0L
@@ -393,6 +394,7 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         if (next == null) return
         // Nothing new to write, but a write that failed is tried again.
         if (next == saved) { if (saveFailed) write(); return }
+        if (next.tasks !== all) onTasksChanged(next.tasks)
         saved = next
         write()
     }

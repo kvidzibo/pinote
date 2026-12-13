@@ -54,7 +54,7 @@ being written.
   **Bold**, **Italic** and **Code** put their markers around the selection, or
   around the caret; **Link** adds `[text](address)`.
 - **Undo** takes back the last step; typing without a pause is one step.
-- **More** has **Complete**, **Share**, **Copy** and **Delete**. Completing or
+- **More** has **Complete**, **Set reminder…**, **Share**, **Copy** and **Delete**. Completing or
   deleting the task leaves the editor ready for a new one.
 
 ## Tasks
@@ -76,6 +76,23 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
   ends it for now but leaves the setting on. It holds about 25 MB of memory and
   uses next to no battery while you are not using it.
 - **+** starts a new task.
+
+## Reminders
+
+Tap **More → Set reminder…** in the editor or press and hold an unfinished
+task in the list. Allow notifications and pick a date and time. The task stays
+in the list. Use the same menu to change or cancel the reminder. Completing
+or deleting the task cancels it too.
+
+Tap the notification to open the task, or expand it to snooze without opening
+Pinote. **1 hour** and **3 hours** count from the tap. **Tomorrow** uses the
+original scheduled time on the next local calendar day, even if the notification
+arrived late. For example, snoozing a 14:30 reminder at 14:45 gives you
+14:30 tomorrow. Swipe it away to dismiss without snoozing.
+
+Reminders work without **Keep running in background**. Android may delay
+delivery, especially in battery-saving modes. Reminders stay on the device
+where you set them; sending a task only sends a copy of the task.
 
 ## Send and receive
 
@@ -102,4 +119,4 @@ See [Phone link](phone-link.md) for connection and retry details.
   computer.
 - The tasks are not in any backup or device transfer, and uninstalling the app
   deletes them. **Share** and **Copy** take a task's text out.
-- No images, templates, reminders or agent fields.
+- No images, templates or agent fields.

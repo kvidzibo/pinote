@@ -22,10 +22,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        (application as PinoteApp).reminders.restore()
         val model = model
         // Every launch starts a new task; a rotation keeps the one being written, and so does a return to the app
         // after Android closed it in the background.
-        if (savedInstanceState == null) model.next()
+        if (savedInstanceState == null) launch(intent)
         else model.reopen(savedInstanceState.getLong(TASK), Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name), TextRange(savedInstanceState.getInt(FROM), savedInstanceState.getInt(TO)))
         setContent { App(model) }
         if (KeepRunning.isOn(this)) KeepRunning.start(this)
@@ -34,7 +35,16 @@ class MainActivity : ComponentActivity() {
     /** The launcher brings the app back: that is a launch too. Returning from another app is not, and keeps the task. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        model.next()
+        launch(intent)
+    }
+
+    private fun launch(intent: Intent) {
+        model.pickingReminder = null
+        val id = intent.getLongExtra(REMINDER_TASK, 0)
+        if (id == 0L) return model.next()
+        model.save()
+        val task = model.all.find { it.id == id } ?: return model.next()
+        model.open(task)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
