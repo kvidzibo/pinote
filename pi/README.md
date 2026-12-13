@@ -265,6 +265,10 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   `"composer": true` adds the desktop's
   [new-task picker](../docs/electron.md#composer-and-editor). `note agent
   update` does not read definitions, so it stores any text.
+- `"taskList": true` shows a read-only value beside the desktop task title.
+  Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
+  for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions
+  drop these settings when saving field definitions.
 - `"internal": true` (**Hide from agents** in the desktop) keeps a field from
   agents: it gets no tool and its value is left out of the context message.
   `note agent get` still prints it. A watcher's alert on the field is shown

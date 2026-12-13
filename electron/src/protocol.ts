@@ -279,6 +279,7 @@ export type WindowSettings = { startup: WindowStartup; imageView: ImageView; cur
 export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   /** A choice field's options, and whether it has a picker beside the new-task input. */
   options?: FieldOption[]; composer?: boolean;
+  taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
   /** Kept from agents: no tool, and the value stays out of their context. */
   internal?: boolean;
   /** A shipped icon shown beside the field name. */

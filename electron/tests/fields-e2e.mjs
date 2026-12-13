@@ -234,6 +234,10 @@ try {
   assert.match(await iconOf(list.getByRole('button',{name:/^Engine:/})),/icons\/lucide-brain-circuit\.svg$/);
   assert.match(await iconOf(list.getByRole('button',{name:/^Model:/})),/icons\/lucide-sparkles\.svg$/);
   assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow with options');
+  await dialog.getByRole('checkbox',{name:'Show in task list',exact:true}).check();
+  assert.ok(await dialog.getByRole('checkbox',{name:'Small size',exact:true}).isChecked());
+  await dialog.getByRole('checkbox',{name:'Show icon',exact:true}).check();
+  await until(async () => (await model())?.taskListIcon === true,'Task list settings save');
   await page.screenshot({path:join(root,'fields-choice-760.png')});
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
   // The picker sets the value on each new task and remembers it.
@@ -251,6 +255,10 @@ try {
   const chosen = Number(await row.getAttribute('data-id')), chosenNotes = () => note('agent','get',String(chosen)).agent_notes;
   await until(() => chosenNotes().Engine === 'opus:high','A new task gets the picked value');
   await picked.waitFor();
+  const chip = row.locator('.task-field.small');
+  assert.equal(await chip.textContent(),'Opus high');
+  assert.match(await iconOf(chip),/icons\/lucide-brain-circuit\.svg$/);
+  assert.equal(await page.locator('.task-field').count(),1,'Empty values are omitted');
   await page.screenshot({path:join(root,'composer-choice.png')});
   await resize(420);
   assert.equal(await page.locator('#toolbar').evaluate(node=>node.scrollWidth<=node.clientWidth),true,'The picker fits a narrow toolbar');

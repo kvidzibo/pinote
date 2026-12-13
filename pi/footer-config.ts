@@ -52,6 +52,7 @@ export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newS
 export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
   /** A choice field's options, and whether the desktop offers the field beside the new-task input. */
   options?: FieldOption[]; composer?: boolean;
+  taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
   /** Kept from agents: no tool, and the value stays out of the context message. */
   internal?: boolean;
   /** The desktop's icon beside the field name: one of its shipped icon names. */
@@ -137,6 +138,9 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (field.type !== undefined && !fieldTypes.includes(field.type as FieldType)) throw new Error("type must be text, list, unique-list or choice");
       const options = field.options === undefined ? undefined : parseOptions(field.options);
       if (field.composer !== undefined && typeof field.composer !== "boolean") throw new Error("composer must be a boolean");
+      for (const key of ["taskList", "taskListIcon", "taskListSmall"]) {
+        if (field[key] !== undefined && typeof field[key] !== "boolean") throw new Error(`${key} must be a boolean`);
+      }
       if (field.internal !== undefined && typeof field.internal !== "boolean") throw new Error("internal must be a boolean");
       if (field.icon !== undefined && (typeof field.icon !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(field.icon) || field.icon.length > 64)) throw new Error("icon must be an icon name: lowercase letters, digits and hyphens, at most 64 characters");
       if (field.width !== undefined && !width(field.width)) throw new Error("field width must be an integer from 3 to 1000");
@@ -145,6 +149,9 @@ export function parseFooterConfig(value: unknown): FooterConfig {
         ...(field.width === undefined ? {} : { width: field.width as number }),
         ...(field.type === undefined ? {} : { type: field.type as FieldType }),
         ...(options === undefined ? {} : { options }), ...(field.composer === undefined ? {} : { composer: field.composer as boolean }),
+        ...(field.taskList === undefined ? {} : { taskList: field.taskList as boolean }),
+        ...(field.taskListIcon === undefined ? {} : { taskListIcon: field.taskListIcon as boolean }),
+        ...(field.taskListSmall === undefined ? {} : { taskListSmall: field.taskListSmall as boolean }),
         ...(field.internal === undefined ? {} : { internal: field.internal as boolean }),
         ...(field.icon === undefined ? {} : { icon: field.icon as string }) };
     });
