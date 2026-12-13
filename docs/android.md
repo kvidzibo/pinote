@@ -58,7 +58,7 @@ being written.
   **Bold**, **Italic** and **Code** put their markers around the selection, or
   around the caret; **Link** adds `[text](address)`.
 - **Undo** takes back the last step; typing without a pause is one step.
-- **More** has **Complete**, **Share**, **Copy** and **Delete**. Completing or
+- **More** has **Complete**, **Set reminder…**, **Share**, **Copy** and **Delete**. Completing or
   deleting the task leaves the editor ready for a new one.
 
 ## Tasks
@@ -68,7 +68,8 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
 
 - Tap a task to edit it; changes are saved to that task.
 - Press and hold a task for **Start** or **Stop**, **Complete** or **Reopen**,
-  and **Delete**.
+  and **Delete**. For unfinished tasks, the menu also lets you set, change
+  or cancel a [reminder](#reminders).
 - The filter button shows how many tasks are listed and limits them to one tag
   or to untagged ones. **Search** finds text anywhere in a task.
 - **More → Show completed** lists completed tasks too.
@@ -77,9 +78,30 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
   app is updated it starts again in the background, which makes the next
   launch faster too. It is off at first; **Stop running in background** turns
   it off. While on, Android lists Pinote among its active apps, where **Stop**
-  ends it for now but leaves the setting on. It holds about 25 MB of memory and
+  ends it for now but leaves the setting on. If you allow notifications for
+  reminders, Android also shows **Pinote is ready** while the background
+  service runs. It holds about 25 MB of memory and
   uses next to no battery while you are not using it.
 - **+** starts a new task.
+
+## Reminders
+
+Tap **More → Set reminder…** in the editor or press and hold an unfinished
+task in the list. Allow notifications and pick a date and time. The task stays
+in the list. Use the same menu to change or cancel the reminder. Completing
+or deleting the task cancels it too.
+
+Tap the notification to open the task, or expand it to snooze without opening
+Pinote. **1 hour** and **3 hours** count from the tap. **Tomorrow** uses the
+original scheduled time on the next local calendar day, even if the notification
+arrived late. For example, snoozing a 14:30 reminder at 14:45 gives you
+14:30 tomorrow. Swipe it away to dismiss without snoozing.
+
+Reminders work without **Keep running in background**. For precise timing,
+enable **Settings → Apps → Special app access → Alarms & reminders → Pinote**.
+Without that access Android can delay delivery by up to an hour, or longer
+under battery restrictions. Reminders stay on the device
+where you set them; sending a task only sends a copy of the task.
 
 ## Send and receive
 
@@ -116,7 +138,8 @@ Off by default. Requires Google Play services, a Google account and a build
    Look for **Before restore** to undo a restore.
 
 Backups contain all tasks, including completed ones, their timestamps and
-tags, not deleted tasks, computer pairings or settings. Existing pairings on
+tags, not deleted tasks, reminders, computer pairings or settings. Restoring
+cancels reminders for the tasks it replaces. Existing pairings on
 the phone survive a restore, but sent history is cleared. Sending a restored
 task can duplicate it on a computer. The desktop database isn't backed up.
 
@@ -138,4 +161,4 @@ hidden app data in Drive removes the backups.
   computer.
 - Android system backups and device transfer exclude Pinote. Uninstalling it
   deletes local tasks. **Share** and **Copy** take a task's text out.
-- No images, templates, reminders or agent fields.
+- No images, templates or agent fields.

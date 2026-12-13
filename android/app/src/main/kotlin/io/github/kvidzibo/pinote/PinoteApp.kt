@@ -10,8 +10,11 @@ class PinoteApp : Application() {
     lateinit var model: Model
     internal val backups by lazy { Backups(this) }
 
+    lateinit var reminders: Reminders
+
     override fun onCreate() {
         super.onCreate()
-        model = Model(filesDir, getSharedPreferences("options", MODE_PRIVATE))
+        reminders = Reminders(this)
+        model = Model(filesDir, getSharedPreferences("options", MODE_PRIVATE), cancelReminder = reminders::cancel)
     }
 }

@@ -205,6 +205,7 @@ fun App(model: Model) {
                     else -> EditorScreen(model)
                 }
             }
+            model.pickingReminder?.let { ReminderPicker(model, it) }
             model.sending?.let { pc ->
                 Sheet({}, closable = false) {
                     SheetHeading({ CircularProgressIndicator() }, "Sending to ${pc.title()}", null)
@@ -378,6 +379,8 @@ private fun ColumnScope.EditorScreen(model: Model) {
             IconAction(R.drawable.ic_more, "More", written) { over = Over.MENU }
             DropdownMenu(over == Over.MENU, { over = null }) {
                 DropdownMenuItem({ Text("Complete") }, { model.setState(model.id, TaskState.DONE); over = null })
+                if (model.all.none { it.id == model.id && it.state == TaskState.DONE })
+                    ReminderItems(model, model.id) { over = null }
                 DropdownMenuItem({ Text("Share") }, {
                     over = null
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
@@ -574,6 +577,7 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
             }
             if (task.state == TaskState.DONE) item("Reopen") { model.setState(task.id, TaskState.OPEN) }
             else item("Complete") { model.setState(task.id, TaskState.DONE) }
+            if (task.state != TaskState.DONE) ReminderItems(model, task.id) { menu = false }
             item("Delete", Danger, onDelete)
         }
     }

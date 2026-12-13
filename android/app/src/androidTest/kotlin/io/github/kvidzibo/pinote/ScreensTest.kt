@@ -2,6 +2,7 @@ package io.github.kvidzibo.pinote
 
 import android.Manifest
 import android.app.ActivityManager
+import android.app.NotificationManager
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsEnabled
@@ -17,13 +18,16 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.kvidzibo.pinote.link.KeystoreVault
+import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.store.TaskStore
 import java.io.File
+import java.time.ZonedDateTime
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +42,38 @@ class ScreensTest : AppTest() {
     private fun type(text: String) = editor.performTextInput(text)
 
     private fun written(text: String) = assertEquals(text, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+    @Test fun reminderSurvivesRewritingAndRelaunchThenSnoozesAndCancelsOnCompletion() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        type("Call")
+        val id = app.model.id
+        val due = ZonedDateTime.now().withNano(0)
+        val future = due.plusDays(1).toInstant().toEpochMilli()
+        screen.runOnIdle {
+            app.model.save()
+            app.reminders.schedule(id, future)
+        }
+        editor.performTextReplacement("# ")
+        screen.runOnIdle { app.model.save() }
+        type("Call Alex")
+        launch()
+        screen.runOnIdle {
+            assertEquals(future, app.reminders.scheduled(id))
+            app.reminders.schedule(id, due.toInstant().toEpochMilli())
+        }
+        val notices = app.getSystemService(NotificationManager::class.java)
+        fun reminder() = notices.activeNotifications.find { it.tag == id.toString() }?.notification
+        screen.waitUntil("reminder posted", 20_000) { reminder() != null }
+        reminder()!!.actions.single { it.title.toString() == "Tomorrow" }.actionIntent.send()
+        screen.waitUntil("snoozed", 5_000) {
+            val tomorrow = ZonedDateTime.now().plusDays(1).with(due.toLocalTime())
+            app.reminders.scheduled(id) == tomorrow.toInstant().toEpochMilli() && reminder() == null
+        }
+        screen.runOnIdle {
+            app.model.setState(id, TaskState.DONE)
+            assertEquals(null, app.reminders.scheduled(id))
+        }
+    }
 
     @Test fun startsWithAHashAndSavesWhatIsTypedWithoutBeingAsked() {
         written("# ")

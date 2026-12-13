@@ -15,8 +15,8 @@ private const val CHANNEL = "running"
 
 /**
  * Keeps the app running in the background, and with it the screen it shows, so that the launcher brings it back at
- * once instead of starting it anew. Only a foreground service keeps Android from ending the process. The app does not
- * ask to post notifications, so its notification is not shown: the app is listed among the active apps instead.
+ * once instead of starting it anew. Only a foreground service keeps Android from ending the process. Android also shows its
+ * notification if the user grants notification permission for reminders.
  *
  * The setting is whether [Boot] is enabled: Android keeps that through updates, and the receiver needs nothing more.
  */
