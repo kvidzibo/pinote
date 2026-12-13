@@ -2840,9 +2840,11 @@ function configureFields(modal: Pane): void {
     ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
-    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, ...field }) =>
-      // Options belong to the choice type: another type is saved without them.
-      ({ ...field, ...(field.type === 'choice' ? { ...(options ? { options } : {}), ...(composer ? { composer } : {}) } : {}) })) } : {}) });
+    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, taskList, taskListIcon, taskListSmall, ...field }) =>
+      ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
+        ...(taskListSmall === false ? { taskListSmall } : {}),
+        // Options belong to the choice type: another type is saved without them.
+        ...(field.type === 'choice' ? { ...(options ? { options } : {}), ...(composer ? { composer } : {}) } : {}) })) } : {}) });
   const dirty = () => !!settings && !!draft && JSON.stringify(input(draft)) !== JSON.stringify(input(settings.footer));
   const load = async () => {
     try {
