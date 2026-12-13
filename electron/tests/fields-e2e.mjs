@@ -89,6 +89,10 @@ try {
   await newName.fill('Owner'); await newName.press('Enter'); await creating.waitFor({state:'detached'});
   await dialog.getByRole('searchbox',{name:'Find field',exact:true}).fill('own');
   assert.deepEqual(await list.locator('.tag-choice:visible').evaluateAll(nodes=>nodes.map(node=>node.dataset.field)),['Owner'],'The search narrows the list');
+  // The arrow keys step over the rows a search hides.
+  await dialog.getByRole('searchbox',{name:'Find field',exact:true}).fill('o');
+  await list.locator('.tag-choice[data-field="Notes"]').focus(); await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.field),'Owner','Links and PRs are hidden');
   await dialog.getByRole('searchbox',{name:'Find field',exact:true}).fill('');
   await list.getByRole('button',{name:'Owner: text, enabled',exact:true}).waitFor();
   await type.selectOption('list');

@@ -844,7 +844,7 @@ function configureKitty(modal: Pane): void {
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.'
       : !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
       : settings && !validEnding() ? 'Not saved: the ending needs 1 to 100 characters.' : '';
-    modal.note(problem || failure, true);
+    modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
     modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || changed());
@@ -924,7 +924,7 @@ function configureWindow(modal: Pane): void {
     for (const input of views.inputs) input.disabled = off;
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
-    modal.note(problem || failure, true);
+    modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = off || saving || !!problem;
     modal.busy(saving);
     modal.dirty(!!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView));
@@ -1099,7 +1099,7 @@ function configureData(modal: Pane): void {
   };
   draw(); modal.update = draw;
   const database = settingSection('Database'), files = settingSection('Other files');
-  const load = () => api.dataStats().then(stats => {
+  const load = () => { modal.note('Loading…'); return api.dataStats().then(stats => {
     const short = (path: string) => path === stats.home || path.startsWith(`${stats.home}/`) ? `~${path.slice(stats.home.length)}` : path;
     const label = (text: string) => el('span', text, 'data-label'), value = (text: string) => el('span', text, 'data-value');
     const path = (full: string) => { const box = el('span', short(full), 'data-path'); box.title = full; return box; };
@@ -1116,7 +1116,7 @@ function configureData(modal: Pane): void {
       settingRow('Settings', pathField(path(stats.settings.path), size(stats.settings.bytes), button('folder', 'Show settings file in folder', () => api.showDataFile('settings')))),
       settingRow('Log', pathField(path(stats.log.path), size(stats.log.bytes), button('folder', 'Show log in folder', () => api.showDataFile('log')))));
     modal.note('');
-  }, error => modal.note(`Could not load data: ${ipcMessage(error)}`, true));
+  }, error => modal.note(`Could not load data: ${ipcMessage(error)}`, true)); };
   database.firstElementChild!.append(button('refresh', 'Refresh database statistics', load));
   modal.panel.append(settingSection('Export', settingRow('Folder', pathField(folder, choose, clear))), backupControls(), database, files);
   void load();
@@ -1902,6 +1902,8 @@ function configureTaskActions(modal: Pane): void {
   modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
     if (locked()) return;
     Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); draw();
+    // An open custom action asks before it loses its own changes.
+    if (editor?.dirty()) editor.close();
   }));
   modal.update = () => editor?.sync(); draw(); fitWindow();
 }
@@ -3317,7 +3319,7 @@ function configureFields(modal: Pane): void {
   // The handles order the whole list: a search shows its matches and locks them.
   const drawList = (moved?: string) => {
     const all = draft?.fields ?? [], query = search.value.trim().toLocaleLowerCase(), matches = all.filter(item => item.name.toLocaleLowerCase().includes(query));
-    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 fields · drag to reorder`;
+    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used · drag to reorder`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
     orderedList(list, all.map(item => item.name), name => name, name => {
       const item = all.find(other => other.name === name)!, chosen = !layoutSelected && selected === name;
@@ -3342,7 +3344,7 @@ function configureFields(modal: Pane): void {
   list.addEventListener('keydown', e => {
     // The arrow keys on a handle move its field.
     if ((e.target as HTMLElement).classList.contains('action-drag')) return;
-    const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('.tag-choice'));
+    const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('.tag-choice')).filter(button => !button.closest('[hidden]'));
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault(); buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
