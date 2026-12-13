@@ -28,9 +28,10 @@ The phone side is [Pinote for Android](android.md).
    after 10 minutes without a request. **New pairing code** replaces the
    key and port. Forget the old entry on Android and scan the new code.
 
-Copies carry text, tag and state. Existing tag spelling wins on the PC.
-Reminders, images, agent fields, Pi sessions and history stay behind. Text
-can contain image references the other device cannot display. Later edits,
+Copies carry text, tag, state and stored images referenced by the selected
+tasks. Both devices reuse images they already have by SHA-256. References to
+unavailable images remain text. Existing tag spelling wins on the PC.
+Reminders, agent fields, Pi sessions and history stay behind. Later edits,
 completion and deletion never propagate. Cancel stops waiting but cannot
 recall a copy already delivered. Check the destination if unsure.
 
@@ -43,7 +44,8 @@ recall a copy already delivered. Check the destination if unsure.
   scan.
 - The code lists this computer's private addresses (`10.*`, `172.16–31.*`,
   `192.168.*`), or its other IPv4 addresses when it has none.
-- Up to 20,000 tasks or 4 MiB per transfer. If a task is invalid, the
+- Up to 20,000 tasks, 4 MiB of task data and 8 MiB of encoded image data
+  (about 6 MiB of images) per transfer. If a task is invalid, the
   PC refuses the whole batch. Select fewer tasks or correct the problem.
 - One receiving phone per PC pairing key. Do not share a code across phones.
 - A read-only, closing or recovering window does not transfer tasks.
@@ -86,7 +88,7 @@ pinote://pair?v=2&h=192.168.1.20,10.0.0.5&p=51234&k=<key>&n=<computer name>
 
 Each request is `POST http://<host>:<port>/v1` with a sealed frame as the body.
 The reply is `200` with a sealed frame. Any other request, an unreadable frame,
-or a body over 4 MiB gets no sealed reply: an empty `404`, another HTTP error
+or a body over 12 MiB gets no sealed reply: an empty `404`, another HTTP error
 status, or a closed connection.
 
 A frame is `nonce (12 bytes) | ciphertext | tag (16 bytes)`: AES-256-GCM under
@@ -118,10 +120,19 @@ The tag may be null. State is `open`, `in_progress` or `done`. IDs are
 local: the recipient assigns new ones. The PC replies `{"ok":true}` after
 import. Retrying the same batch has no further effect.
 
+For attached images the phone includes an `images` object keyed by SHA-256,
+initially with null values. If any are missing, the PC returns
+`{"ok":true,"missing":[…]}` without importing. The phone sends the same
+batch with a fresh timestamp and base64 values for just those hashes.
+The PC checks references, hashes and image limits before committing.
+
 While visible, Android checks each saved PC about every four seconds with
-`tasks:[]`, no batch and optionally `ack` naming the last batch saved from
+`tasks:[]`, `attachments:true`, no batch and optionally `ack` naming the last batch saved from
 that PC. An idle PC replies `{"ok":true}`. Otherwise it includes
-`delivery: {batch, tasks}` with the same fields as a phone send. The PC
+`delivery: {batch, tasks, hashes}`. The phone can request missing images
+with `tasks:[]`, `attachments:true`, the delivery's `batch` and a `fetch`
+array of hashes. The PC returns an `images` object only for hashes in that
+pending delivery. The phone verifies them before saving. The PC
 holds one batch in memory until acknowledged, cancelled or disconnected.
 It repeats the same batch until acknowledged. The phone saves a batch only
 once, then acknowledges it in a subsequent check.

@@ -57,13 +57,14 @@ internal fun BackupSheet(close: () -> Unit) {
         Text("Google Drive backups", style = MaterialTheme.typography.titleLarge)
         val account = backups.account
         if (account == null) {
-            Text("Save tasks and tags in Pinote’s private Drive folder. Google encrypts backups. Pairing details stay on this phone.")
+            Text("Save tasks, attached images and tags in Pinote’s private Drive folder. Google encrypts backups. Pairing details stay on this phone.")
             Text("Keep seven daily copies and four older weekly copies. You can restore from the same Google account on another phone.")
             Button({
                 choose.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null))
             }, Modifier.fillMaxWidth(), enabled = idle) { Text("Connect Google account") }
         } else {
             Text(account)
+            Text("Backups include attached images. Limit: 8 MiB per backup.")
             Text(if (backups.last == 0L) "No backup from this phone yet." else "Last backup: ${date(backups.last)}")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Back up daily when tasks change", Modifier.weight(1f))

@@ -936,7 +936,7 @@ function configurePhone(modal: Pane): void {
     } else code.replaceChildren();
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
-  modal.panel.append(label, el('p', 'Send selected tasks as independent copies between this computer and a paired phone on the same network. Open Pinote on the phone to receive them. Edits and deletions stay local. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
+  modal.panel.append(label, el('p', 'Send selected tasks and their images as independent copies between this computer and a paired phone on the same network. Open Pinote on the phone to receive them. Edits and deletions stay local. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, shown = '';
   const load = () => {

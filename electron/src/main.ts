@@ -193,7 +193,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(39|[4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.39.0+ with protocol 1.'); // Earlier backends lack explicit phone transfers.
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.([4-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.40.0+ with protocol 1.'); // Earlier backends lack phone attachments.
   const hash = createHash('sha256').update(identity.database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
   const profile = join(xdg('XDG_STATE_HOME', '.local/state'), 'pinote', 'electron', hash);
@@ -369,18 +369,30 @@ async function boot() {
   const savePhone = () => phoneWrites = phoneWrites.catch(() => {}).then(() => atomic(join(dataDir, 'phone.json'), phone));
   // The outbox lives only for this send, on this pairing. Keep returning the
   // same snapshot until the phone acknowledges its committed local copy.
-  let outbox: { delivery: { batch: string; tasks: unknown[] }; finish(ok: boolean): void } | undefined;
-  const finishSend = (ok: boolean) => { outbox?.finish(ok); outbox = undefined; };
+  let outbox: { delivery: { batch: string; tasks: unknown[]; hashes: string[] }; photos: Map<string, string>; finish(ok: boolean): void } | undefined;
+  let preparing: string | undefined;
+  const finishSend = (ok: boolean) => { preparing = undefined; outbox?.finish(ok); outbox = undefined; };
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting || closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
-    if (Array.isArray(request.tasks) && !request.tasks.length && Object.keys(request).every(k => k === 'tasks' || k === 'ack')) {
+    if (Array.isArray(request.tasks) && !request.tasks.length && request.attachments === true && Array.isArray(request.fetch)) {
+      const pending = outbox;
+      if (!pending || readonly || state.warning || request.batch !== pending.delivery.batch ||
+          request.fetch.length > pending.photos.size || !request.fetch.every(hash => typeof hash === 'string' && pending.photos.has(hash)))
+        return { ok: false, error: 'This delivery is no longer available.' };
+      return { ok: true, images: Object.fromEntries(request.fetch.map(hash => [hash, pending.photos.get(hash)])) };
+    }
+    if (Array.isArray(request.tasks) && !request.tasks.length && Object.keys(request).every(k => ['tasks', 'ack', 'attachments'].includes(k))) {
       if (outbox && request.ack === outbox.delivery.batch) finishSend(true);
       if (!outbox || readonly || state.warning) return { ok: true };
+      if (outbox.delivery.hashes.length && request.attachments !== true) return { ok: false, error: 'Update Pinote on the phone to receive images.' };
       return { ok: true, delivery: outbox.delivery };
     }
+    if (Buffer.byteLength(JSON.stringify(request.tasks ?? [])) > 4 * 1024 * 1024 || Buffer.byteLength(JSON.stringify(request.images ?? {})) > 8 * 1024 * 1024)
+      return { ok: false, error: 'Select fewer tasks or images.' };
     const before = state.warning, response = await callBackend('phone_transfer', request), done = 'result' in response ? response.result as Operations['phone_transfer']['result'] : undefined;
     const warning = state.warning === before ? '' : state.warning;
     if ((done?.report || warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', done?.report ?? null, warning);
+    if (done?.missing) return { ok: true, missing: done.missing };
     return done ? { ok: true } : { ok: false, error: (response as { error: { message: string } }).error.message };
   };
   const listenPhone = async () => {
@@ -455,13 +467,30 @@ async function boot() {
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
     'phone-link': () => phoneStatus(),
     'cancel-phone-send': () => finishSend(false),
-    'send-to-phone': (_event, selected: unknown) => {
+    'send-to-phone': async (_event, selected: unknown) => {
       if (!phoneOn || !phoneServer || phoneSaving || readonly || state.warning || exiting || closing) throw new Error('The phone link is unavailable.');
-      if (outbox) throw new Error('A transfer is already waiting for the phone.');
+      if (preparing || outbox) throw new Error('A transfer is already waiting for the phone.');
       const delivery = { batch: randomUUID(), tasks: selected };
       if (!Array.isArray(selected) || !validParams('phone_transfer', delivery) || Buffer.byteLength(JSON.stringify(delivery)) > 4 * 1024 * 1024)
         throw new Error('Select fewer tasks. One transfer carries up to 4 MB or 20,000 tasks.');
-      return new Promise<boolean>(finish => { outbox = { delivery: { batch: delivery.batch, tasks: selected }, finish }; });
+      const photos = new Map<string, string>();
+      preparing = delivery.batch;
+      try {
+        let size = 0;
+        for (const hash of new Set(selected.flatMap(task => imageHashes(task.text)))) {
+          const image = await loadImage(hash, true);
+          // Closing the waiting dialog also cancels a snapshot still being prepared.
+          if (preparing !== delivery.batch || exiting || closing) return false;
+          if (!image) continue;
+          const data = image.bytes.toString('base64');
+          size += data.length + 70;
+          if (size > 8 * 1024 * 1024) throw new Error('Select fewer images. One transfer carries up to 6 MiB of images.');
+          photos.set(hash, data);
+        }
+      } finally {
+        if (preparing === delivery.batch) preparing = undefined;
+      }
+      return new Promise<boolean>(finish => { outbox = { delivery: { batch: delivery.batch, tasks: selected, hashes: [...photos.keys()] }, photos, finish }; });
     },
     // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
     // new port: phones paired before stop working.
@@ -475,7 +504,7 @@ async function boot() {
       try {
         if (enabled && !phoneOn) {
           const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Allow a paired phone to connect?',
-            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Only a phone that scanned the pairing code can send and receive selected tasks.',
+            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Only a phone that scanned the pairing code can send and receive selected tasks and attached images.',
             buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
           if (result.response !== 1) return phoneStatus();
         }

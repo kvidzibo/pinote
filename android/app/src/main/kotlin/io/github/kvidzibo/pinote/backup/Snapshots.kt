@@ -3,6 +3,9 @@ package io.github.kvidzibo.pinote.backup
 import io.github.kvidzibo.pinote.link.long
 import io.github.kvidzibo.pinote.link.string
 import io.github.kvidzibo.pinote.store.Saved
+import io.github.kvidzibo.pinote.store.encoded
+import io.github.kvidzibo.pinote.store.hashes
+import io.github.kvidzibo.pinote.store.photos
 import io.github.kvidzibo.pinote.store.parseTasks
 import java.io.IOException
 import java.security.MessageDigest
@@ -45,7 +48,10 @@ private fun encode(saved: Saved): ByteArray {
     saved.checkTags()
     val limit = BackupError("Tasks exceed the 8 MB Drive backup limit.")
     val out = StringBuilder()
-    out.append("""{"version":1,"lastTag":""").append(JsonPrimitive(saved.lastTag))
+    val used = saved.tasks.hashes()
+    val images = saved.images.filterKeys { it in used }
+    val version = if (images.isEmpty()) 1 else 2
+    out.append("""{"version":$version,"lastTag":""").append(JsonPrimitive(saved.lastTag))
         .append(""","tags":""").append(JsonArray(saved.tags.map(::JsonPrimitive))).append(""","tasks":[""")
     saved.tasks.forEachIndexed { index, task ->
         if (out.length + task.text.length > MAX_BYTES) throw limit
@@ -55,7 +61,9 @@ private fun encode(saved: Saved): ByteArray {
             put("state", task.state.name); put("created", task.created); put("updated", task.updated)
         })
     }
-    return out.append("]}").toString().encodeToByteArray().also { if (it.size > MAX_BYTES) throw limit }
+    out.append(']')
+    if (images.isNotEmpty()) out.append(""","images":""").append(images.encoded(MAX_BYTES - out.length) ?: throw limit)
+    return out.append("}").toString().encodeToByteArray().also { if (it.size > MAX_BYTES) throw limit }
 }
 
 internal fun Drive.read(copy: Copy): Saved {
@@ -63,11 +71,12 @@ internal fun Drive.read(copy: Copy): Saved {
     try {
         require(bytes.hash() == copy.hash)
         val json = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
-        require(json["version"].long() == 1L)
+        val version = json["version"].long()
+        require(version == 1L || version == 2L)
         val tags = json.getValue("tags").jsonArray.map { requireNotNull(it.string()) }
         val saved = parseTasks(json).copy(tags = tags)
         saved.checkTags()
-        return saved
+        return if (version == 1L) saved else saved.copy(images = json.getValue("images").jsonObject.photos(saved.tasks.hashes()))
     } catch (_: Exception) {
         throw BackupError("Damaged or incompatible backup. Nothing restored.")
     }

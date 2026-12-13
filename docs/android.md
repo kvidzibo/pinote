@@ -61,6 +61,18 @@ being written.
 - **More** has **Complete**, **Set reminder…**, **Share**, **Copy** and **Delete**. Completing or
   deleting the task leaves the editor ready for a new one.
 
+## Images
+
+Use **Attach image** in the bar above the keyboard to pick a photo, or
+**Take photo** to use the camera. Pinote inserts a marker at the caret.
+Tap a thumbnail to view or remove the attachment. **Undo** works here too.
+
+The phone saves a WebP copy (up to 2560 pixels on the long side, 4 MiB per
+image) in its private database, not a link to the original. Identical bytes
+share one copy. Removing the last reference releases it once the editor no
+longer needs it for Undo. **Copy** and **Share** send only Markdown text,
+including the image references. Use Phone Link to send the images too.
+
 ## Tasks
 
 The list button opens the tasks on this phone, including received copies, each with its title (the
@@ -137,7 +149,7 @@ Off by default. Requires Google Play services, a Google account and a build
    Drive. If that fails or tasks change meanwhile, it won't replace them.
    Look for **Before restore** to undo a restore.
 
-Backups contain all tasks, including completed ones, their timestamps and
+Backups contain all tasks, including completed ones, their attached images, timestamps and
 tags, not deleted tasks, reminders, computer pairings or settings. Restoring
 cancels reminders for the tasks it replaces. Existing pairings on
 the phone survive a restore, but sent history is cleared. Sending a restored
@@ -145,7 +157,10 @@ task can duplicate it on a computer. The desktop database isn't backed up.
 
 Drive encrypts the data, not with a separate password. Pinote can't see
 other Drive files. The snapshots are hidden from the Drive file list and
-separate from Android device backups. Each snapshot is limited to 8 MiB.
+separate from Android device backups. Each snapshot is limited to 8 MiB,
+including encoded images. If the snapshot is too large, backup fails rather
+than skipping images. This also applies to the safety copy before restore.
+Older, text-only backups still restore, but cannot supply missing images.
 Pinote keeps the latest copy for seven distinct UTC days and four earlier
 weeks, plus the previous copy if made the same day and the latest safety
 copy. Each installation cleans up only its own history on regular backups.
@@ -161,4 +176,4 @@ hidden app data in Drive removes the backups.
   computer.
 - Android system backups and device transfer exclude Pinote. Uninstalling it
   deletes local tasks. **Share** and **Copy** take a task's text out.
-- No images, templates or agent fields.
+- No templates or agent fields.

@@ -510,7 +510,7 @@ connection if asked, then open Pinote on the phone. Keep the dialog open
 until delivery is confirmed. The link starts off each time you launch Electron.
 
 **Received from phone** lists new copies and lets you assign folders to new
-tags. Later changes stay local. See [Phone link](phone-link.md) for pairing,
+tags. Stored images travel with selected tasks in both directions. Later changes stay local. See [Phone link](phone-link.md) for pairing,
 limits, security and the protocol.
 
 ## Configuration

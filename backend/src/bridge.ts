@@ -8,8 +8,8 @@ import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel, folder_available } from './model.ts';
 import { start_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT } from './kitty.ts';
-// Requests hold at most one base64 image (4 MiB of bytes).
-export const PROTOCOL = 1, MAX_REQUEST = 6 * 1024 * 1024, MAX_ID = 9007199254740991;
+// Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
+export const PROTOCOL = 1, MAX_REQUEST = 12 * 1024 * 1024, MAX_ID = 9007199254740991;
 export class BridgeError extends Error { readonly code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge request.'); };
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
@@ -66,7 +66,9 @@ export function validate(request: any): [string, Record<string, any>] {
   const op = request.operation, p = request.params;
   if (typeof op !== 'string' || !Object.hasOwn(fields, op) || !isObject(p)) invalid();
   if (op === 'phone_transfer') {
-    if (!exact(p, fields[op]) || !wellFormed(p.batch) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(p.batch) ||
+    const attachments = Object.hasOwn(p, 'images');
+    if (attachments && (!isObject(p.images) || !Object.entries(p.images).every(([hash,data]) => validImageHash(hash) && (data === null || typeof data === 'string')))) invalid();
+    if (!exact(p, attachments ? [...fields[op], 'images'] : fields[op]) || !wellFormed(p.batch) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(p.batch) ||
       !Array.isArray(p.tasks) || !p.tasks.length || p.tasks.length > MAX_PHONE_TASKS || !p.tasks.every(phoneTask) ||
       new Set(p.tasks.map((task: any) => task.id)).size !== p.tasks.length) invalid();
     return [op, p];

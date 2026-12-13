@@ -12,6 +12,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.content.edit
 import io.github.kvidzibo.pinote.editor.Edit
+import io.github.kvidzibo.pinote.editor.imageRef
 import io.github.kvidzibo.pinote.editor.backspace
 import io.github.kvidzibo.pinote.editor.isEmptyTask
 import io.github.kvidzibo.pinote.editor.lineStart
@@ -27,6 +28,13 @@ import io.github.kvidzibo.pinote.link.Reply
 import io.github.kvidzibo.pinote.link.SEND_REPLY_MS
 import io.github.kvidzibo.pinote.link.parsePairingCode
 import io.github.kvidzibo.pinote.link.transferRequest
+import io.github.kvidzibo.pinote.store.Photo
+import io.github.kvidzibo.pinote.store.encoded
+import io.github.kvidzibo.pinote.store.hashes
+import io.github.kvidzibo.pinote.store.imageHashes
+import io.github.kvidzibo.pinote.store.photos
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import io.github.kvidzibo.pinote.store.Pairing
 import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.Task
@@ -62,6 +70,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     private var saveWaits = false
     private var unsaved = false
     private val undone = ArrayDeque<TextFieldValue>()
+    private val undoImages = mutableSetOf<String>()
     private var typedAt = 0L
     /** The task of the editor as it was before its text was erased: text that comes back is that task still. */
     private var erased: Task? = null
@@ -138,7 +147,10 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             // Pasted text stays as it is.
             inserted != null -> if (inserted.length == 1 && was.start == was.end) typed(was, inserted[0]) else null
             was.start != was.end -> null
-            caret == was.start - 1 && new == old.removeRange(caret, was.start) -> backspace(was)
+            caret == was.start - 1 && new == old.removeRange(caret, was.start) -> {
+                val photo = if (old[caret] == ')') imageRef.findAll(old).firstOrNull { it.range.last == caret } else null
+                if (photo == null) backspace(was) else Edit(old.removeRange(photo.range), photo.range.first)
+            }
             // Enter with the word before it corrected.
             caret > 0 && new[caret - 1] == '\n' && new.length - caret == old.length - was.start && new.endsWith(old.substring(was.start)) &&
                 lineStart(new, caret - 1) == lineStart(old, was.start) && old.startsWith(new.substring(0, lineStart(new, caret - 1))) ->
@@ -147,6 +159,21 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         }
         editor = ruled?.let { TextFieldValue(it.text, TextRange(it.start, it.end)) } ?: next
         if (editor.text != old) changed(before, ruled != null)
+    }
+
+    val images get() = saved?.images.orEmpty()
+
+    fun attach(task: Long, bytes: ByteArray, hash: String) {
+        if (task != id || screen != Screen.EDITOR || restoring) {
+            message = "Task changed. Choose the image again."
+            return
+        }
+        if (hash !in images) saved = saved?.copy(images = images + (hash to Photo { bytes }))
+        format { edit ->
+            val ref = "![image](pinote:sha256-$hash)"
+            Edit(edit.text.replaceRange(edit.start, edit.end, ref), edit.start + ref.length)
+        }
+        save()
     }
 
     /** A button of the format bar. */
@@ -358,17 +385,25 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             val ack = store?.read()?.computers?.find { it.key == pc.key }?.received
             main.post {
                 if (!visible || pairing || sending?.key == pc.key || computers.none { it.key == pc.key }) { polling.remove(pc.key); return@post }
-                val request = transferRequest(timestamp(), ack = ack)
+                val existing = images
+                val request = transferRequest(timestamp(), ack = ack, attachments = true)
                 thread(isDaemon = true) {
                     val reply = (exchange(pc, request, 10000) as? Outcome.Answered)?.reply
+                    val missing = (reply as? Reply.Delivery)?.hashes.orEmpty() - existing.keys
+                    val received = if (reply is Reply.Delivery && missing.isNotEmpty()) {
+                        val fetch = transferRequest(timestamp(), batch = reply.batch, fetch = missing)
+                        val result = (exchange(pc, fetch, SEND_REPLY_MS) as? Outcome.Answered)?.reply as? Reply.Images
+                        try { result?.data?.photos(missing) } catch (_: IllegalArgumentException) { null }
+                    } else emptyMap()
                     main.post received@{
                         polling.remove(pc.key)
                         val current = computers.find { it.key == pc.key } ?: return@received
                         if (!visible || restoring || pairing || reply !is Reply.Delivery || reply.batch == current.received) return@received
+                        if (received == null || received.keys != missing || !(images.keys + missing).containsAll(reply.hashes)) return@received
                         val at = System.currentTimeMillis()
                         val added = reply.tasks.map { it.copy(id = newId(), created = at, updated = at) }
                         fresh = fresh + added.map { it.id }
-                        commit(saved?.copy(tasks = all + added, computers = computers.map {
+                        commit(saved?.copy(tasks = all + added, images = received + images, computers = computers.map {
                             if (it == current) it.copy(received = reply.batch) else it
                         }))
                         // Queue the acknowledgement behind the write, without waiting
@@ -385,7 +420,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         val pc = computers.find { it.key == destination.key } ?: return
         val tasks = all.filter { it.id in selected }.sortedBy { it.id }
         if (tasks.isEmpty()) return
-        val limit = "Select fewer tasks. One transfer carries up to 4 MB or $MAX_REQUEST_TASKS tasks."
+        val limit = "Select fewer tasks. One transfer carries up to 4 MB of text, 6 MB of images or $MAX_REQUEST_TASKS tasks."
         if (tasks.size > MAX_REQUEST_TASKS || tasks.sumOf { it.text.length.toLong() + (it.tag?.length ?: 0) } > MAX_REQUEST_BYTES) {
             message = limit
             return
@@ -395,14 +430,28 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         attempt = active
         sending = pc
         val ts = timestamp()
+        val available = images
         thread(isDaemon = true) {
             // Repeat the same batch after a lost reply. A confirmed resend
             // includes the prior receipt and deliberately creates new copies.
             val seed = pc.key + tasks.map { pc.sent[it.id] } + transferRequest(0, tasks)
             val batch = UUID.nameUUIDFromBytes(seed.toByteArray()).toString()
-            val request = transferRequest(ts, tasks, batch)
-            val outcome = if (request.toByteArray().size + 28 > MAX_REQUEST_BYTES) null
+            val offered = tasks.hashes().intersect(available.keys).associateWith { JsonNull }
+            val request = transferRequest(ts, tasks, batch, images = if (offered.isEmpty()) null else JsonObject(offered))
+            val first = if (request.toByteArray().size + 28 > MAX_REQUEST_BYTES) null
                 else exchange(pc, request, SEND_REPLY_MS, active)
+            val missing = ((first as? Outcome.Answered)?.reply as? Reply.Missing)?.hashes
+            val outcome = when {
+                missing == null || active.cancelled -> first
+                missing.isEmpty() || !offered.keys.containsAll(missing) -> Outcome.NoUsableAnswer
+                else -> try {
+                    val data = available.filterKeys { it in missing }.encoded(8 * 1024 * 1024)
+                    if (data == null) null else {
+                        val full = transferRequest(timestamp(), tasks, batch, images = JsonObject(offered + data))
+                        if (full.toByteArray().size + 28 > 12 * 1024 * 1024) null else exchange(pc, full, SEND_REPLY_MS, active)
+                    }
+                } catch (_: IOException) { Outcome.NoUsableAnswer }
+            }
             main.post {
                 if (attempt !== active) return@post
                 attempt = null
@@ -447,7 +496,9 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         editor = if (task == null) blank() else TextFieldValue(task.text, TextRange(task.text.length))
         erased = null
         undone.clear()
+        undoImages.clear()
         canUndo = false
+        if (images.isNotEmpty()) commit(saved)
     }
 
     private fun changed(before: TextFieldValue, whole: Boolean) {
@@ -455,6 +506,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         // Typing without a pause is undone as one step; a rule or a button is a step of its own.
         if (whole || undone.isEmpty() || at - typedAt > pauseMs) {
             undone.addLast(before)
+            if (images.isNotEmpty()) undoImages.addAll(imageHashes(before.text))
             if (undone.size > 200) undone.removeFirst()
         }
         typedAt = if (whole) 0 else at
@@ -470,8 +522,13 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         main.postDelayed(saveLater, pauseMs)
     }
 
-    private fun commit(next: Saved?) {
-        if (next == null) return
+    private fun commit(change: Saved?) {
+        if (change == null) return
+        val next = if (change.images.isEmpty()) change else {
+            val keep = change.tasks.hashes()
+            keep.addAll(undoImages)
+            change.copy(images = change.images.filterKeys { it in keep })
+        }
         // Nothing new to write, but a write that failed is tried again.
         if (next == saved) { if (saveFailed) write(); return }
         saved = next

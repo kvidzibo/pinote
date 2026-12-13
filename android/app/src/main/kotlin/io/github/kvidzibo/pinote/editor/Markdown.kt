@@ -50,7 +50,9 @@ private fun Edit.reindent(from: Int, old: Int, indent: String): Edit {
 }
 
 /** The first line without its heading marker: what a list shows for the task. */
-fun title(text: String): String = text.substringBefore('\n').replace(Regex("^ {0,3}#{1,6}[ \t]+"), "").trim()
+val imageRef = Regex("""!\[[^\]\n]*\]\(pinote:sha256-([0-9a-f]{64})\)""")
+
+fun title(text: String): String = text.substringBefore('\n').replace(imageRef, "[Image]").replace(Regex("^ {0,3}#{1,6}[ \t]+"), "").trim()
 
 private val NO_TEXT = Regex("^[ \t>]*(?:#{1,6}|[-+*])?(?:[ \t*~]|`{2,}|\\[]\\(\\))*$")
 

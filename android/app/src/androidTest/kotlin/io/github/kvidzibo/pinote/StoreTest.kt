@@ -6,6 +6,12 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.store.Pairing
+import io.github.kvidzibo.pinote.store.Photo
+import io.github.kvidzibo.pinote.store.digest
+import io.github.kvidzibo.pinote.backup.Copy
+import io.github.kvidzibo.pinote.backup.Drive
+import io.github.kvidzibo.pinote.backup.Snapshots
+import io.github.kvidzibo.pinote.backup.read
 import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.Task
 import io.github.kvidzibo.pinote.store.TaskState
@@ -62,6 +68,29 @@ class StoreTest {
         assertEquals(saved, model.snapshot())
     }
 
+    @Test fun attachmentsSurviveRestartAndDriveRestore() {
+        val bytes = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        val hash = bytes.digest()
+        val task = two.put(3, "![image](pinote:sha256-$hash)", null, 3000)
+        TaskStore(dir).write(task.copy(images = mapOf(hash to Photo { bytes })))
+        val drive = object : Drive {
+            lateinit var data: ByteArray
+            override fun list() = emptyList<Copy>()
+            override fun upload(name: String, bytes: ByteArray): Copy {
+                data = bytes
+                return Copy("id", name, java.time.Instant.now(), bytes.digest())
+            }
+            override fun download(id: String) = data
+            override fun delete(id: String) = error("No old snapshots")
+        }
+        val store = TaskStore(dir)
+        val copy = Snapshots(drive, "phone").backup(store.read(), false)
+        store.write(two)
+        assertTrue(TaskStore(dir).read().images.isEmpty())
+        store.write(drive.read(copy))
+        assertArrayEquals(bytes, TaskStore(dir).read().images.getValue(hash).read())
+    }
+
     @Test fun everythingIsThereAfterARestart() {
         assertEquals(Saved(), TaskStore(dir).read())
         TaskStore(dir).write(two)
@@ -109,9 +138,9 @@ class StoreTest {
         assertArrayEquals(damaged, file.readBytes())
         file.delete()
         TaskStore(dir).write(two)
-        database { it.version = 3 }
+        database { it.version = 4 }
         assertThrows(IOException::class.java) { TaskStore(dir) }
-        database { it.version = 2 }
+        database { it.execSQL("DROP TABLE images"); it.version = 2 }
         assertEquals(two, TaskStore(dir).read())
         // So is one whose saved tags cannot be read.
         database { it.execSQL("INSERT INTO settings VALUES ('tags', '[\"Work\",1]')") }
