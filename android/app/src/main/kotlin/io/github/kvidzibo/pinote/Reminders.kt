@@ -43,22 +43,28 @@ class Reminders(private val app: PinoteApp, private val storage: String = CHANNE
 
     fun scheduled(id: Long) = entries[id]?.takeIf { it > 0 }
 
-    private fun action(id: Long, due: Long, name: String): PendingIntent {
+    private fun action(id: Long, due: Long, name: String, exact: Boolean = false): PendingIntent {
         val intent = Intent(app, ReminderReceiver::class.java).setAction(name).setIdentifier("$storage:$id:$due")
             .putExtra(REMINDER_TASK, id).putExtra(DUE, due)
-        return PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        return PendingIntent.getBroadcast(app, if (exact) 1 else 0, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun arm(id: Long, due: Long) {
-        val fire = action(id, due, FIRE)
-        if (alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, fire)
-        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, fire)
+        // Revoking exact access removes exact alarms without a broadcast. Keep an independent fallback.
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, action(id, due, FIRE))
+        if (alarms.canScheduleExactAlarms())
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, action(id, due, FIRE, exact = true))
+    }
+
+    private fun disarm(id: Long, due: Long) {
+        alarms.cancel(action(id, due, FIRE))
+        alarms.cancel(action(id, due, FIRE, exact = true))
     }
 
     fun cancel(id: Long) {
         val old = entries.remove(id) ?: return
         prefs.edit { remove(id.toString()) }
-        if (old > 0) alarms.cancel(action(id, old, FIRE))
+        if (old > 0) disarm(id, old)
         else notices.cancel(id.toString(), 0)
     }
 
@@ -94,6 +100,7 @@ class Reminders(private val app: PinoteApp, private val storage: String = CHANNE
                 .setContentIntent(PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_IMMUTABLE))
                 .setDeleteIntent(action(id, due, DISMISS))
             for (choice in Snooze.entries) notice.addAction(Notification.Action.Builder(null, choice.label, action(id, due, choice.name)).build())
+            disarm(id, due)
             entries[id] = -due
             prefs.edit { putLong(id.toString(), -due) }
             notices.notify(id.toString(), 0, notice.build())
