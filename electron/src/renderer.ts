@@ -94,7 +94,7 @@ const icons = {
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
   close: 'window-close', schedule: 'preferences-system-notifications',
-  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', up: 'go-up', down: 'go-down', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
+  list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -354,6 +354,50 @@ function field(label: string, value = ''): { wrapper: HTMLLabelElement; input: H
   const wrapper = el('label', label), input = el('input'); input.value = value; wrapper.append(input); return { wrapper, input };
 }
 function controls(panel: HTMLElement): HTMLElement { const bar = el('div', undefined, 'controls'); panel.append(bar); return bar; }
+// Settings share these parts: a section under one heading, rows with the label on the left, and one control per job.
+function settingSection(title: string, ...content: HTMLElement[]): HTMLElement {
+  const section = el('section', undefined, 'settings-section'); section.setAttribute('aria-label', title);
+  section.append(el('h3', title, 'settings-heading'), ...content); return section;
+}
+let settingIds = 0;
+/** The label names `control`; text after it is a hint. */
+function settingRow(label: string, control: HTMLElement, ...rest: (HTMLElement | string)[]): HTMLElement {
+  const row = el('div', undefined, 'setting-row'), name = el('label', label), box = el('div');
+  control.id ||= `setting-${++settingIds}`; name.htmlFor = control.id;
+  box.append(control, ...rest.map(node => typeof node === 'string' ? el('p', node, 'tag-hint') : node)); row.append(name, box); return row;
+}
+/** A single on/off choice. */
+function settingSwitch(checked = false): HTMLInputElement {
+  const input = el('input'); input.type = 'checkbox'; input.className = 'switch'; input.checked = checked; return input;
+}
+/** Two or three short choices, of which one is taken. */
+function segmented<T extends string>(title: string, name: string, choices: readonly (readonly [T, string])[]) {
+  const box = el('div', undefined, 'segmented'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', title);
+  const inputs = choices.map(([value, text]) => {
+    const input = el('input'), label = el('label'); input.type = 'radio'; input.name = name; input.value = value;
+    label.append(input, el('span', text)); box.append(label); return input;
+  });
+  return { box, inputs, chosen: () => inputs.find(input => input.checked)?.value as T | undefined };
+}
+/** A path with its buttons inside one box. */
+function pathField(text: HTMLElement, ...buttons: HTMLElement[]): HTMLElement {
+  const box = el('div', undefined, 'path-field'); box.append(text, ...buttons); return box;
+}
+/** Placeholders `target` takes: a click inserts one at the cursor. */
+function placeholderChips(target: HTMLInputElement | HTMLTextAreaElement, names: string[]): HTMLElement {
+  const box = el('div', undefined, 'placeholder-chips');
+  for (const name of names) {
+    const chip = textButton(name, () => {
+      if (target.disabled || target.readOnly) return;
+      target.focus(); target.setRangeText(name, target.selectionStart ?? target.value.length, target.selectionEnd ?? target.value.length, 'end');
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    chip.title = `Insert ${name}`; chip.setAttribute('aria-label', chip.title); box.append(chip);
+  }
+  return box;
+}
+/** An icon button that also shows `text`. */
+function labelled(control: HTMLButtonElement, text: string): HTMLButtonElement { control.append(el('span', text)); control.classList.add('labelled'); return control; }
 /** `option` adds an unchecked checkbox; the action gets whether it was checked. */
 function confirmAction(title: string, description: string, action: (option: boolean) => Promise<void>, confirm = 'Confirm', option?: string): void {
   const modal = layer(title), toggle = el('input'); modal.panel.append(el('p', description));
@@ -503,20 +547,25 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // `saveWith` registers a tab's Save button (Ctrl+S anywhere on the page clicks the selected tab's). With Autosave on it is
 // hidden and clicked after `edited`, unless `manual`; a disabled button (an invalid value) is not clicked. A save covers the
 // edits made before it started. Autosaves run one at a time, so each gets the revision the previous one wrote.
+// Every tab ends in one footer: its state on the left, or what the tab reports with `note`, and its buttons on the right.
+// `saveWith` puts Save there, after `discard`, which drops the unsaved changes; other buttons join `footer` before them.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
   saved: (from: string | null, to: string) => void; rebase?: (from: string | null, to: string) => void;
-  edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean) => void };
+  edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement) => void;
+  footer: HTMLElement; note: (text: string, problem?: boolean) => void };
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
-const settingsTabs: [SettingsTab, string, (pane: Pane, select?: string, create?: boolean) => void][] = [
-  ['tags', 'Tags', manageTags], ['templates', 'Templates', manageTemplates], ['actions', 'Actions', configureTaskActions], ['editor', 'Editor', configureComposer], ['fields', 'Fields', configureFields],
-  ['watchers', 'Watchers', configureWatchers], ['kitty', 'Kitty', configureKitty], ['window', 'Window', configureWindow], ['phone', 'Phone', configurePhone], ['data', 'Data', configureData],
+// Three groups: what tasks have, the application, and what it works with. `SETTINGS_GROUPS` names each group's first tab.
+const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: string, create?: boolean) => void][] = [
+  ['tags', 'Tags', 'tag', manageTags], ['templates', 'Templates', 'template', manageTemplates], ['fields', 'Fields', 'list', configureFields], ['actions', 'Actions', { src: customIconUrl('zap') }, configureTaskActions],
+  ['editor', 'Editor', 'edit', configureComposer], ['window', 'Window', { src: customIconUrl('app-window') }, configureWindow], ['data', 'Data', { src: customIconUrl('database') }, configureData],
+  ['kitty', 'Kitty', { src: customIconUrl('kitty') }, configureKitty], ['watchers', 'Watchers', 'preview', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
 ];
+const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
-  const header = page.panel.querySelector('header')!;
-  header.replaceChildren(button('back', 'Back', () => page.close()), header.querySelector('h2')!);
   const strip = el('div', undefined, 'settings-tabs'); strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Settings sections');
+  page.panel.querySelector('header')!.replaceChildren(button('back', 'Back', () => page.close()), strip);
   const panes = new Map<SettingsTab, Pane>(), unsaved = new Set<SettingsTab>(), saving = new Set<SettingsTab>();
   // Autosave: each tab's pending save, its Save button's visibility, and stopping them on leaving.
   const flushers = new Map<SettingsTab, () => void>(), shows: (() => void)[] = [], stops: (() => void)[] = [];
@@ -541,9 +590,10 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     const panel = el('div', undefined, 'settings-pane'); panel.id = `settings-pane-${id}`; panel.hidden = true;
     panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', `settings-tab-${id}`); return panel;
   });
-  page.panel.append(strip, ...panels);
-  const tabs = settingsTabs.map(([id], index) => {
-    const b = textButton('', () => select(id)); b.id = `settings-tab-${id}`; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `settings-pane-${id}`);
+  page.panel.append(...panels);
+  const tabs = settingsTabs.map(([id, text, icon], index) => {
+    const b = labelled(button(icon, text, () => select(id)), text); b.id = `settings-tab-${id}`; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `settings-pane-${id}`);
+    b.classList.toggle('group-start', SETTINGS_GROUPS.includes(id));
     b.addEventListener('keydown', event => {
       const count = settingsTabs.length;
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : event.key === 'ArrowRight' ? (index + 1) % count : event.key === 'ArrowLeft' ? (index + count - 1) % count : undefined;
@@ -554,16 +604,25 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   });
   const label = (index: number) => {
     const [id, text] = settingsTabs[index], dirty = unsaved.has(id);
-    tabs[index].textContent = text; tabs[index].classList.toggle('unsaved', dirty);
+    tabs[index].classList.toggle('unsaved', dirty);
     tabs[index].title = dirty ? `${text}, unsaved changes` : text; tabs[index].setAttribute('aria-label', tabs[index].title);
     if (tabs[index].tabIndex === 0) tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   function select(id: SettingsTab): void {
-    const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , build] = settingsTabs[index];
-    let pane = panes.get(chosen); const fresh = !pane;
+    const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , , build] = settingsTabs[index];
+    let pane = panes.get(chosen), built = () => {}; const fresh = !pane;
     if (!pane) {
-      let edits = 0, tried = 0, button: HTMLButtonElement | undefined, manual = false, asked = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      let edits = 0, tried = 0, button: HTMLButtonElement | undefined, drop: HTMLButtonElement | undefined, manual = false, asked = false;
+      let timer: ReturnType<typeof setTimeout> | undefined, noted = '', failed = false;
+      const foot = el('div', undefined, 'settings-footer'), state = el('p'), bar = el('div', undefined, 'controls');
+      state.setAttribute('role', 'status'); foot.append(state, bar);
+      // What the tab reports comes first; otherwise how its changes are saved, and whether any wait.
+      const status = () => {
+        const dirty = unsaved.has(chosen);
+        if (drop) drop.disabled = !dirty || saving.has(chosen);
+        state.textContent = noted || (!button ? 'Changes here apply at once.' : dirty ? 'Unsaved changes.' : autosave() && !manual ? 'Autosave on: all changes saved.' : 'No unsaved changes.');
+        state.className = noted ? failed ? 'problem' : '' : !button ? 'instant' : dirty ? 'problem' : 'saved';
+      };
       // Edits already tried are not retried: a failed save waits for the next edit, unless a save is `asked` by hand.
       const flush = () => {
         clearTimeout(timer); timer = undefined;
@@ -572,20 +631,22 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
         asked = false; button.click();
       };
       const show = () => {
-        if (!button) return;
-        button.hidden = autosave() && !manual;
-        const bar = button.parentElement;
-        if (bar?.classList.contains('controls')) bar.hidden = Array.from(bar.children).every(node => (node as HTMLElement).hidden);
+        if (button) button.hidden = autosave() && !manual;
+        if (drop) drop.hidden = !!button?.hidden;
+        bar.hidden = Array.from(bar.children).every(node => (node as HTMLElement).hidden); status();
       };
       flushers.set(chosen, flush); shows.push(show); stops.push(() => clearTimeout(timer));
-      const own: Pane = pane = { panel: panels[index], close: () => undefined,
+      const own: Pane = pane = { panel: panels[index], close: () => undefined, footer: bar,
+        note: (text, problem = false) => { noted = text; failed = problem; status(); },
         edited: (now = false) => {
           edits++;
           if (!autosave() || !button || manual) return;
           clearTimeout(timer); timer = setTimeout(flush, now ? 0 : 650);
         },
-        saveWith: (save, always = false) => {
-          button = save; manual = always; buttons.set(chosen, save); show();
+        saveWith: (save, always = false, discard) => {
+          button = save; drop = discard; manual = always; buttons.set(chosen, save); save.classList.add('primary');
+          if (discard) bar.append(labelled(discard, 'Discard'));
+          bar.append(labelled(save, 'Save')); show();
           // With Autosave a save asked for by hand (Save, Ctrl+S) also waits for the save in flight.
           save.addEventListener('click', event => {
             if (!autosave() || !saving.size || saving.has(chosen)) return;
@@ -596,8 +657,9 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
         // A save disables its focused button: focus returns to the page once it settles. A save that worked shows
         // nothing, and a pane reports its own failure; `data-saving` is for the tests.
         busy: value => {
-          if (value) { if (!saving.has(chosen)) { focused = document.activeElement as HTMLElement | null; tried = edits; } saving.add(chosen); page.panel.dataset.saving = ''; return; }
+          if (value) { if (!saving.has(chosen)) { focused = document.activeElement as HTMLElement | null; tried = edits; } saving.add(chosen); page.panel.dataset.saving = ''; status(); return; }
           if (!saving.delete(chosen)) return;
+          status();
           // Edits made while saving are saved next, once the tab has settled; leaving waits for every save.
           if (autosave() && timer === undefined && edits !== tried) waiting.add(chosen);
           setTimeout(next);
@@ -605,15 +667,15 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
             (focused?.isConnected && !(focused as HTMLButtonElement).disabled && focused.getClientRects().length ? focused : tabs[index]).focus();
           if (!saving.size) delete page.panel.dataset.saving;
         },
-        dirty: value => { if (value === unsaved.has(chosen)) return; if (value) unsaved.add(chosen); else unsaved.delete(chosen); label(index); } };
-      panes.set(chosen, pane);
+        dirty: value => { if (value === unsaved.has(chosen)) return; if (value) unsaved.add(chosen); else unsaved.delete(chosen); label(index); status(); } };
+      panes.set(chosen, pane); built = () => { panels[index].append(foot); show(); };
     }
     current = chosen;
     tabs.forEach((b, at) => { b.setAttribute('aria-selected', String(at === index)); b.tabIndex = at === index ? 0 : -1; });
     panels.forEach((panel, at) => { panel.hidden = at !== index; });
     // Builders measure their content, so a pane is shown before it is built.
     const opening = fresh && chosen === tab;
-    if (fresh) build(pane, opening ? item : undefined, opening && create); else fitTaskRows();
+    if (fresh) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
     // A new item keeps the field its builder focused.
     if (!(opening && create && panels[index].contains(document.activeElement))) tabs[index].focus();
     tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -647,16 +709,14 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   tabs.forEach((_tab, index) => label(index)); select(tab); fitWindow();
 }
 function configureComposer(modal: Pane): void {
-  const checkbox = (text: string, checked: boolean) => {
-    const input = el('input'); input.type = 'checkbox'; input.checked = checked; input.disabled = readonly;
-    const label = el('label', undefined, 'setting-toggle'); label.append(input, el('span', text)); return { input, label };
-  };
-  const markdown = checkbox('Start as Markdown', state.composerStartAsMarkdown === true), automatic = checkbox('Autosave', autosave()), atTop = checkbox('Editor at top', state.composerAtTop === true), toggle = markdown.input;
-  modal.panel.append(markdown.label, el('p', 'Start new drafts with # and heading formatting. Off keeps the current plain-text start. Existing text is kept.'),
-    atTop.label, el('p', 'Show the new task editor and toolbar above the tasks, with in-progress tasks right below. Off keeps them at the bottom.'),
-    automatic.label, el('p', 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.'));
-  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.input.checked !== (state.composerAtTop === true) || automatic.input.checked !== autosave() || toolbarKey(draft) !== toolbarKey(state.toolbar));
-  for (const input of [toggle, atTop.input, automatic.input]) input.addEventListener('change', () => { mark(); modal.edited(true); });
+  const toggle = settingSwitch(state.composerStartAsMarkdown === true), automatic = settingSwitch(autosave()), atTop = settingSwitch(state.composerAtTop === true);
+  toggle.disabled = atTop.disabled = automatic.disabled = readonly;
+  modal.panel.append(settingSection('New task editor',
+    settingRow('Start as Markdown', toggle, 'New drafts start with # and heading formatting. Existing text is kept.'),
+    settingRow('Editor at top', atTop, 'The editor and toolbar sit above the tasks, with in-progress tasks right below.'),
+    settingRow('Autosave', automatic, 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.')));
+  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || toolbarKey(draft) !== toolbarKey(state.toolbar));
+  for (const input of [toggle, atTop, automatic]) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
   const draft = normalizeToolbar(state.toolbar);
   // Hidden and compact items are sets: their order carries no meaning.
@@ -703,9 +763,9 @@ function configureComposer(modal: Pane): void {
     if (focus && control) list.querySelector<HTMLElement>(`[data-element="${focus}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
   }
   const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; Object.assign(draft, defaultToolbar()); draw(); changed(); }, readonly);
-  const heading = el('div', undefined, 'toolbar-heading'); heading.append(el('p', 'Toolbar', 'settings-heading'), reset);
-  modal.panel.append(heading, preview, headings, list, position,
+  const toolbar = settingSection('Toolbar', preview, headings, list, position,
     el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
+  toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
   let saving = false, applied = false;
@@ -715,12 +775,12 @@ function configureComposer(modal: Pane): void {
     // With Autosave the checkboxes stay enabled: a change made meanwhile is saved next.
     const quiet = autosave();
     const at = focused();
-    saving = true; save.disabled = true; if (!quiet) { toggle.disabled = atTop.input.disabled = automatic.input.disabled = holding = true; draw(); } modal.busy(true);
+    saving = true; save.disabled = true; if (!quiet) { toggle.disabled = atTop.disabled = automatic.disabled = holding = true; draw(); } modal.busy(true);
     const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] as const;
     // Only a changed value is written.
     if (toggle.checked !== (previous[0] === true)) state.composerStartAsMarkdown = toggle.checked;
-    if (atTop.input.checked !== (previous[2] === true)) state.composerAtTop = atTop.input.checked;
-    if (automatic.input.checked !== autosave()) state.autosave = automatic.input.checked ? undefined : false;
+    if (atTop.checked !== (previous[2] === true)) state.composerAtTop = atTop.checked;
+    if (automatic.checked !== autosave()) state.autosave = automatic.checked ? undefined : false;
     if (toolbarKey(draft) !== toolbarKey(previous[3])) state.toolbar = structuredClone(draft);
     try {
       await persist();
@@ -728,90 +788,83 @@ function configureComposer(modal: Pane): void {
       placeComposer(); placeToolbar(); applied = true; mark();
     } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] = previous; throw error; }
     finally {
-      saving = false; save.disabled = toggle.disabled = atTop.input.disabled = automatic.input.disabled = readonly; modal.busy(false);
+      saving = false; save.disabled = toggle.disabled = atTop.disabled = automatic.disabled = readonly; modal.busy(false);
       if (holding) { holding = false; if (modal.panel.isConnected) draw(...at); }
       // Open editors and the other tabs follow Autosave at once.
       if (previous[1] !== state.autosave) for (const open of layers) if (open.kind === 'edit' || open.kind === 'settings') open.update?.();
     }
   }, readonly);
-  controls(modal.panel).append(save); modal.saveWith(save);
+  modal.saveWith(save, false, button('undo', 'Discard unsaved new task editor changes', () => {
+    if (readonly || saving) return;
+    toggle.checked = state.composerStartAsMarkdown === true; atTop.checked = state.composerAtTop === true; automatic.checked = autosave();
+    Object.assign(draft, normalizeToolbar(state.toolbar)); draw(); mark();
+  }));
 }
 function configureKitty(modal: Pane): void {
-  const status = el('p', 'Loading…', 'tag-hint'); status.setAttribute('role', 'status');
   // Start in Kitty: Electron-only working state.
-  const name = field('Tab name', state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE);
-  name.input.spellcheck = false;
-  const prompt = el('textarea'); prompt.rows = 2; prompt.spellcheck = false; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT;
-  const promptLabel = el('label', 'Start prompt'); promptLabel.append(prompt);
-  const autoPrompt = el('textarea'); autoPrompt.rows = 2; autoPrompt.spellcheck = false;
-  const autoLabel = el('label', 'Autostart prompt'); autoLabel.append(autoPrompt);
-  const launch = el('div', undefined, 'window-setting'); launch.setAttribute('role', 'group'); launch.setAttribute('aria-label', 'Start in Kitty');
-  launch.append(el('p', 'Start in Kitty', 'settings-heading'), name.wrapper,
-    el('p', '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.', 'tag-hint'),
-    promptLabel, el('p', 'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. Takes {id} {tag} {title} {text} {folder} {state} {field:Name}; {field:Name|text} uses the text when empty.', 'tag-hint'));
+  const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
+  name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
   // Pi: shared with Pi settings in pi-note.json.
-  const toggle = el('input'); toggle.type = 'checkbox'; toggle.disabled = true;
-  const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', 'One task per tab'));
-  const group = <T extends string>(name: string, title: string, choices: [T, string][]) => {
-    const inputs = choices.map(([value, text]) => {
-      const input = el('input'); input.type = 'radio'; input.name = name; input.value = value; input.disabled = true;
-      const option = el('label', undefined, 'setting-toggle'); option.append(input, el('span', text)); return input;
-    });
-    const box = el('div', undefined, 'window-setting'); box.setAttribute('role', 'radiogroup'); box.setAttribute('aria-label', title);
-    box.append(el('p', title, 'settings-heading'), ...inputs.map(input => input.parentElement!));
-    return { box, inputs, chosen: () => inputs.find(input => input.checked)?.value as T | undefined };
-  };
-  const completion = group<TaskCompletionAction>('kitty-completion', 'When a task is completed in Pi', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
-  const autostart = group<AutostartMode>('kitty-autostart', 'Autostart', [['always', 'Always'], ['title-ends-with', 'If the title ends with the ending'],
-    ['text-ends-with', 'If the task ends with the ending'], ['title-or-text-ends-with', 'If the title or the task ends with the ending'], ['never', 'Never']]);
-  const ending = field('Ending'); ending.input.spellcheck = false; ending.input.disabled = true;
-  for (const input of [name.input, prompt, autoPrompt, ending.input]) input.addEventListener('input', () => { update(); modal.edited(); });
-  autostart.box.append(ending.wrapper);
-  launch.append(autoLabel, el('p', 'Sent as your first message to Pi on autostart. No placeholders. Leave empty to draft instead.', 'tag-hint'),
-    autostart.box, el('p', 'The title is the task\'s first line. Autostart settings are shared with Pi.', 'tag-hint'));
-  const radios = [...completion.inputs, ...autostart.inputs];
-  for (const input of [toggle, ...radios]) input.addEventListener('change', () => { update(); modal.edited(true); });
-  const piGroup = el('div', undefined, 'window-setting'); piGroup.setAttribute('role', 'group'); piGroup.setAttribute('aria-label', 'Pi');
-  piGroup.append(el('p', 'Pi', 'settings-heading'), label,
-    el('p', 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.', 'tag-hint'),
-    completion.box, el('p', 'Closing a pane also ends the shell Pi ran in. Shared with Pi settings.', 'tag-hint'));
-  const issue = el('p', undefined, 'watcher-problem'); issue.setAttribute('role', 'status'); issue.hidden = true;
-  modal.panel.append(launch, piGroup, issue, status);
-  let settings: KittySettings | undefined, saving = false;
-  const validEnding = () => { const size = Array.from(ending.input.value.trim()).length; return size > 0 && size <= 100; };
+  const toggle = settingSwitch(), autostart = el('select'), ending = el('input'); ending.spellcheck = false; ending.className = 'short'; ending.setAttribute('aria-label', 'Ending');
+  const completion = segmented<TaskCompletionAction>('When a task is completed in Pi', 'kitty-completion', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
+  autostart.append(...([['always', 'Always'], ['title-ends-with', 'If the title ends with'], ['text-ends-with', 'If the task ends with'],
+    ['title-or-text-ends-with', 'If the title or the task ends with'], ['never', 'Never']] as [AutostartMode, string][]).map(([value, text]) => new Option(text, value)));
+  const usesEnding = () => autostart.value.endsWith('ends-with');
+  for (const input of [name, prompt, autoPrompt, ending]) input.addEventListener('input', () => { update(); modal.edited(); });
+  for (const input of [toggle, autostart, ...completion.inputs]) input.addEventListener('change', () => {
+    // An ending left invalid is not kept out of sight.
+    if (settings && !usesEnding() && !validEnding()) ending.value = settings.autostartSuffix;
+    update(); modal.edited(true);
+  });
+  const shared = [settingSection('Autostart',
+    settingRow('Autostart', autostart, ending, 'Sends the autostart prompt at once. The title is the task\'s first line; the ending takes 1 to 100 characters.'),
+    settingRow('Autostart prompt', autoPrompt, 'Sent as your first message to Pi on autostart. No placeholders. Leave empty to draft instead.')),
+  settingSection('Pi sessions',
+    settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
+    settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.'))];
+  for (const section of shared) { const badge = el('span', 'Pi', 'shared-badge'); badge.title = 'Shared with Pi settings'; section.firstElementChild!.append(badge); }
+  modal.panel.append(settingSection('Start in Kitty',
+    settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
+    settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
+      'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.')), ...shared);
+  let settings: KittySettings | undefined, saving = false, failure = '';
+  const validEnding = () => { const size = Array.from(ending.value.trim()).length; return size > 0 && size <= 100; };
   const draft = (): KittyShared | undefined => {
-    const onTaskComplete = completion.chosen(), mode = autostart.chosen();
-    return onTaskComplete && mode && { oneTaskPerTab: toggle.checked, onTaskComplete, autostart: mode, autostartSuffix: ending.input.value.trim(), autostartPrompt: autoPrompt.value };
+    const onTaskComplete = completion.chosen();
+    return onTaskComplete && { oneTaskPerTab: toggle.checked, onTaskComplete, autostart: autostart.value as AutostartMode, autostartSuffix: ending.value.trim(), autostartPrompt: autoPrompt.value };
   };
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...radios, ending.input, autoPrompt]) input.disabled = toggle.disabled;
-    name.input.disabled = prompt.disabled = !stateLoaded || held || readonly;
-    const problem = !validKittyTabTitle(name.input.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
+    for (const input of [...completion.inputs, autostart, ending, autoPrompt]) input.disabled = toggle.disabled;
+    ending.hidden = !usesEnding();
+    name.disabled = prompt.disabled = !stateLoaded || held || readonly;
+    const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.'
       : !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
       : settings && !validEnding() ? 'Not saved: the ending needs 1 to 100 characters.' : '';
-    issue.textContent = problem; issue.hidden = !problem;
+    modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.input.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || shared());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || changed());
   };
-  const shared = () => { const next = draft(); return !!settings && !!next && (Object.keys(next) as (keyof KittyShared)[]).some(key => next[key] !== settings![key]); };
-  const load = () => api.kittySettings().then(loaded => {
-    settings = loaded;
-    toggle.checked = loaded.oneTaskPerTab;
-    for (const input of radios) input.checked = input.value === loaded.onTaskComplete || input.value === loaded.autostart;
-    ending.input.value = loaded.autostartSuffix;
-    autoPrompt.value = loaded.autostartPrompt;
-    status.textContent = ''; update();
-  }, error => { status.textContent = `Could not load Kitty settings: ${ipcMessage(error)}`; });
+  const changed = () => { const next = draft(); return !!settings && !!next && (Object.keys(next) as (keyof KittyShared)[]).some(key => next[key] !== settings![key]); };
+  // What is saved: also what Discard returns to.
+  const fill = () => {
+    name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT;
+    if (settings) {
+      toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
+      autostart.value = settings.autostart; ending.value = settings.autostartSuffix; autoPrompt.value = settings.autostartPrompt;
+    }
+    update();
+  };
+  const load = () => api.kittySettings().then(loaded => { settings = loaded; failure = ''; fill(); }, error => { failure = `Could not load Kitty settings: ${ipcMessage(error)}`; update(); });
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
   const save = button('save', 'Save Kitty settings', async () => {
-    if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.input.value) || !validKittyStartPrompt(prompt.value) || !validKittyStartPrompt(autoPrompt.value)) return;
-    saving = true; status.textContent = ''; update();
-    const title = name.input.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
+    if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.value) || !validKittyStartPrompt(prompt.value) || !validKittyStartPrompt(autoPrompt.value)) return;
+    saving = true; failure = ''; update();
+    const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
@@ -822,112 +875,106 @@ function configureKitty(modal: Pane): void {
       }
       // Only changed values rewrite the file shared with Pi.
       const sent = draft();
-      if (settings && sent && validEnding() && shared()) {
+      if (settings && sent && validEnding() && changed()) {
         // What was sent is saved, with the revision of that write: a change made elsewhere since then makes the next save
         // stale instead of being overwritten. A choice changed during the save stays and is saved next.
         const from = settings.raw, to = await api.saveKittySettings(sent, from);
         modal.saved(from, to); settings = { raw: to, ...sent };
       }
-    } catch (error) { status.textContent = ipcMessage(error); }
+    } catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
-  controls(modal.panel).append(save); modal.saveWith(save); update(); void load();
+  modal.saveWith(save, false, button('undo', 'Discard unsaved Kitty changes', () => { if (!saving) { failure = ''; fill(); } }));
+  fill(); void load();
 }
 function configureWindow(modal: Pane): void {
-  const status = el('p', 'Loading…', 'tag-hint'); status.setAttribute('role', 'status');
-  let settings: WindowSettings | undefined, saving = false;
+  let settings: WindowSettings | undefined, saving = false, failure = '';
   // One setting: Remember last, or fixed values that fill from the current window when first chosen.
-  const group = (heading: string, name: string, fields: [label: string, key: string, min: number][]) => {
-    const radio = (text: string) => { const input = el('input'); input.type = 'radio'; input.name = name; const label = el('label', undefined, 'setting-toggle'); label.append(input, el('span', text)); return { input, label }; };
-    const remember = radio('Remember last'), fixed = radio('Fixed');
-    const row = el('div', undefined, 'window-fields');
+  const group = (heading: string, title: string, name: string, fields: [label: string, key: string, min: number][], hint: string[] = []) => {
+    const choice = segmented(heading, name, [['', 'Remember last'], ['fixed', 'Fixed']]), [remember, fixed] = choice.inputs;
+    const values = el('div', undefined, 'window-fields');
     const inputs = fields.map(([text, key, min]) => {
       const input = el('input'); input.type = 'number'; input.step = '1'; input.min = String(min); input.max = '100000'; input.dataset.key = key;
-      const label = el('label'); label.append(el('span', text), input); row.append(label); return input;
+      const label = el('label'); label.append(el('span', text), input); values.append(label); return input;
     });
-    const section = el('div', undefined, 'window-setting'); section.setAttribute('role', 'radiogroup'); section.setAttribute('aria-label', heading);
-    const choice = el('div', undefined, 'window-choice'); choice.append(remember.label, fixed.label);
-    section.append(el('p', heading, 'settings-heading'), choice, row); modal.panel.append(section);
+    const row = settingRow(title, choice.box, values, ...hint);
     // Empty fixed values start from the window's current bounds, not those at opening.
-    const fill = (current: WindowSettings['current']) => { if (fixed.input.checked) for (const input of inputs) if (!input.value) input.value = String(current[input.dataset.key as keyof WindowSettings['current']]); update(); modal.edited(true); };
-    for (const input of [remember.input, fixed.input]) input.addEventListener('change', () => {
+    const fill = (current: WindowSettings['current']) => { if (fixed.checked) for (const input of inputs) if (!input.value) input.value = String(current[input.dataset.key as keyof WindowSettings['current']]); update(); modal.edited(true); };
+    for (const input of choice.inputs) input.addEventListener('change', () => {
       update(); modal.edited(true);
-      if (fixed.input.checked && inputs.some(input => !input.value)) void api.windowSettings().then(fresh => fill(fresh.current), () => { if (settings) fill(settings.current); });
+      if (fixed.checked && inputs.some(input => !input.value)) void api.windowSettings().then(fresh => fill(fresh.current), () => { if (settings) fill(settings.current); });
     });
-    const value = () => fixed.input.checked ? Object.fromEntries(inputs.map(input => [input.dataset.key!, Number(input.value)])) : undefined;
-    const load = (saved?: Record<string, number>) => { remember.input.checked = !saved; fixed.input.checked = !!saved; inputs.forEach(input => { input.value = saved ? String(saved[input.dataset.key!]) : ''; }); };
-    return { remember: remember.input, fixed: fixed.input, inputs, value, load, valid: () => !fixed.input.checked || inputs.every(input => input.value !== '' && input.checkValidity()) };
+    const value = () => fixed.checked ? Object.fromEntries(inputs.map(input => [input.dataset.key!, Number(input.value)])) : undefined;
+    const load = (saved?: Record<string, number>) => { remember.checked = !saved; fixed.checked = !!saved; inputs.forEach(input => { input.value = saved ? String(saved[input.dataset.key!]) : ''; }); };
+    return { row, values, remember, fixed, inputs, value, load, valid: () => !fixed.checked || inputs.every(input => input.value !== '' && input.checkValidity()) };
   };
-  const position = group('Starting position', 'window-position', [['X', 'x', -100000], ['Y', 'y', -100000]]);
-  const size = group('Starting size', 'window-size', [['Width', 'width', 280], ['Height', 'height', 120]]);
-  modal.panel.append(el('p', 'Applies when Pinote starts, kept on screen. Positions are desktop coordinates. Your window manager may still tile or move it.'));
-  const views = ([['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']] as [ImageView, string][]).map(([value, text]) => {
-    const input = el('input'); input.type = 'radio'; input.name = 'image-view'; input.value = value;
-    const label = el('label', undefined, 'setting-toggle'); label.append(input, el('span', text)); return { input, label };
-  });
-  const viewSection = el('div', undefined, 'window-setting'); viewSection.setAttribute('role', 'radiogroup'); viewSection.setAttribute('aria-label', 'Open images in');
-  const viewChoice = el('div', undefined, 'window-choice'); viewChoice.append(...views.map(view => view.label));
-  for (const view of views) view.input.addEventListener('change', () => { update(); modal.edited(true); });
+  const position = group('Starting position', 'Position', 'window-position', [['X', 'x', -100000], ['Y', 'y', -100000]]);
+  const size = group('Starting size', 'Size', 'window-size', [['Width', 'width', 280], ['Height', 'height', 120]],
+    ['Kept on screen. Positions are desktop coordinates. Your window manager may still tile or move the window.']);
+  const views = segmented<ImageView>('Open images in', 'image-view', [['window', 'Image window'], ['overlay', 'This window'], ['system', 'System viewer']]);
+  for (const input of views.inputs) input.addEventListener('change', () => { update(); modal.edited(true); });
   const same = (a?: Record<string, number>, b?: Record<string, number>) => a && b ? Object.keys(b).every(key => a[key] === b[key]) : !a && !b;
-  viewSection.append(el('p', 'Open images in', 'settings-heading'), viewChoice);
-  const issue = el('p', undefined, 'watcher-problem'); issue.setAttribute('role', 'status'); issue.hidden = true;
-  modal.panel.append(viewSection, el('p', 'Click a picture in a task, or double-click it in an editor.'), issue, status);
+  modal.panel.append(settingSection('At startup', position.row, size.row),
+    settingSection('Images', settingRow('Open images in', views.box, 'Click a picture in a task, or double-click it in an editor.')));
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const off = !settings || saving && !autosave() || readonly;
-    for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.inputs.forEach(input => { input.disabled = off || !group.fixed.checked; }); }
-    for (const view of views) view.input.disabled = off;
+    // Fixed values show only when they apply.
+    for (const group of [position, size]) { group.remember.disabled = group.fixed.disabled = off; group.values.hidden = !group.fixed.checked; group.inputs.forEach(input => { input.disabled = off; }); }
+    for (const input of views.inputs) input.disabled = off;
     const problem = !settings ? '' : !position.valid() ? 'Not saved: a fixed position needs whole numbers for X and Y.'
       : !size.valid() ? 'Not saved: a fixed size needs a whole-number width of at least 280 and height of at least 120.' : '';
-    issue.textContent = problem; issue.hidden = !problem;
+    modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = off || saving || !!problem;
     modal.busy(saving);
-    modal.dirty(!!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.find(view => view.input.checked)?.input.value !== settings.imageView));
+    modal.dirty(!!settings && (!position.valid() || !size.valid() || !same(position.value(), settings.startup.position) || !same(size.value(), settings.startup.size) || views.chosen() !== settings.imageView));
+  };
+  // What is saved: also what Discard returns to.
+  const fill = () => {
+    if (settings) { position.load(settings.startup.position); size.load(settings.startup.size); for (const input of views.inputs) input.checked = input.value === settings.imageView; }
+    update();
   };
   // After an autosave the inputs are kept: they hold what was saved, or newer edits.
-  const load = (keep = false) => api.windowSettings().then(loaded => {
-    settings = loaded;
-    if (!keep) { position.load(loaded.startup.position); size.load(loaded.startup.size); for (const view of views) view.input.checked = view.input.value === loaded.imageView; }
-    status.textContent = ''; update();
-  }, error => { status.textContent = `Could not load window settings: ${ipcMessage(error)}`; });
+  const load = (keep = false) => api.windowSettings().then(loaded => { settings = loaded; failure = ''; if (keep) update(); else fill(); },
+    error => { failure = `Could not load window settings: ${ipcMessage(error)}`; update(); });
   const save = button('save', 'Save window settings', async () => {
     if (!settings || saving || stopped() || !position.valid() || !size.valid()) return;
     // Inputs edited during an autosave keep their values, even if Autosave is turned off meanwhile.
-    saving = true; status.textContent = ''; update(); const quiet = autosave();
+    saving = true; failure = ''; update(); const quiet = autosave();
     const startup: WindowStartup = {};
     const fixedPosition = position.value(), fixedSize = size.value();
     if (fixedPosition) startup.position = fixedPosition as WindowStartup['position'];
     if (fixedSize) startup.size = fixedSize as WindowStartup['size'];
-    try { await api.saveWindowSettings(startup, views.find(view => view.input.checked)!.input.value as ImageView); await load(quiet || autosave()); }
-    catch (error) { status.textContent = ipcMessage(error); }
+    try { await api.saveWindowSettings(startup, views.chosen()!); await load(quiet || autosave()); }
+    catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
   for (const input of [...position.inputs, ...size.inputs]) input.addEventListener('input', () => { update(); modal.edited(); });
-  controls(modal.panel).append(save); modal.saveWith(save); void load();
+  modal.saveWith(save, false, button('undo', 'Discard unsaved window changes', () => { if (!saving) { failure = ''; fill(); } }));
+  void load();
 }
 // The link is switched and its pairing code replaced at once, so the tab is never dirty.
 function configurePhone(modal: Pane): void {
-  const toggle = el('input'); toggle.type = 'checkbox';
-  const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', 'Allow a paired phone to connect'));
+  const toggle = settingSwitch(), shown = el('span', undefined, 'tag-hint'); toggle.setAttribute('aria-label', 'Allow a paired phone to connect');
   const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
   const address = el('span', undefined, 'data-path');
-  const issue = el('p', undefined, 'watcher-problem'); issue.setAttribute('role', 'status'); issue.hidden = true;
-  let status: PhoneStatus | undefined, busy = false;
+  let status: PhoneStatus | undefined, busy = false, problem = '';
   const apply = async (enabled: boolean, renew: boolean) => {
     if (busy || stopped()) return;
     busy = true; update();
-    try { status = await api.setPhoneLink(enabled, renew); shown = JSON.stringify([status, readonly]); issue.textContent = status.problem ?? ''; }
-    catch (error) { issue.textContent = ipcMessage(error); }
+    try { status = await api.setPhoneLink(enabled, renew); seen = JSON.stringify([status, readonly]); problem = status.problem ?? ''; }
+    catch (error) { problem = ipcMessage(error); }
     finally { busy = false; update(); }
   };
-  const renew = button('refresh', 'New pairing code', () => apply(true, true));
-  const row = el('div', undefined, 'phone-address'); row.append(el('span', 'Address', 'data-label'), address, renew);
-  const hint = el('p', 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.', 'tag-hint');
+  const renew = labelled(button('refresh', 'New pairing code', () => apply(true, true)), 'New code');
+  const row = settingRow('Address', pathField(address)), pairing = settingRow('Pairing code', code, renew, 'Scan the code with Pinote on the phone. A new pairing code disconnects phones paired before.');
+  row.classList.add('phone-address');
   const update = () => {
     renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
     if (!busy) toggle.checked = !!status?.enabled;
-    issue.hidden = !issue.textContent;
-    row.hidden = hint.hidden = !status?.enabled;
+    modal.note(problem, true);
+    shown.textContent = status?.enabled ? 'On · switches off after 10 minutes without a request from the phone' : 'Off';
+    row.hidden = pairing.hidden = !status?.enabled;
     address.textContent = status?.listening ? status.hosts.map(host => `${host}:${status!.port}`).join(', ') || `Port ${status.port}` : 'Not listening';
     code.hidden = !status?.qr;
     if (status?.qr) {
@@ -940,17 +987,22 @@ function configurePhone(modal: Pane): void {
     } else code.replaceChildren();
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
-  modal.panel.append(label, el('p', 'Send selected tasks and their images as independent copies between this computer and a paired phone on the same network. Open Pinote on the phone to receive them. Edits and deletions stay local. It switches off after 10 minutes without a request from the phone, and Pinote always starts with it off; the phone stays paired. Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'), issue, code, row, hint);
+  const how = el('ul', undefined, 'settings-list');
+  for (const text of ['Sends selected tasks and their images as independent copies between this computer and a paired phone on the same network.',
+    'Open Pinote on the phone to receive them. Edits and deletions stay local.',
+    'Pinote always starts with the link off; the phone stays paired.',
+    'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.']) how.append(el('li', text));
+  modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown), row, pairing), settingSection('How it works', how));
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
-  let loading = false, shown = '';
+  let loading = false, seen = '';
   const load = () => {
     if (loading || busy || modal.panel.hidden) return;
     loading = true;
     void api.phoneLink().then(loaded => {
       const next = JSON.stringify([loaded, readonly]);
-      if (busy || next === shown) return;
-      shown = next; status = loaded; issue.textContent = loaded.problem ?? ''; update();
-    }, error => { if (!status) { issue.textContent = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
+      if (busy || next === seen) return;
+      seen = next; status = loaded; problem = loaded.problem ?? ''; update();
+    }, error => { if (!status) { problem = `Could not load the phone link: ${ipcMessage(error)}`; update(); } }).finally(() => { loading = false; });
   };
   modal.update = load; update(); load();
   // Also by itself, until Settings closes: the link switches itself off whether or not the tasks refresh.
@@ -962,65 +1014,56 @@ const formatBytes = (bytes: number) => {
   return unit ? `${value.toFixed(1)} ${units[unit]}` : `${bytes} B`;
 };
 function backupControls() {
-  const grid = el('div', undefined, 'data-grid'), heading = el('h3', 'Backups', 'backup-heading');
-  const label = (text: string) => el('span', text, 'data-label');
-  const path = textButton('', () => run('open')); path.className = 'backup-path';
+  const path = el('span', undefined, 'data-path');
+  const open = button({ src: customIconUrl('external-link') }, 'Open backup folder', () => run('open'));
   const choose = button('folder', 'Choose backup folder', () => run('choose'));
   const reset = button('reset', 'Reset backup folder', () => run('reset'));
-  const storage = el('span', 'Loading…', 'data-value'), latest = el('span', '—', 'data-value'), oldest = el('span', '—', 'data-value');
+  const storage = el('p', 'Loading…', 'tag-hint');
   const status = el('p', '', 'warning'); status.setAttribute('role', 'status');
-  const toggle = (name: string) => {
-    const input = el('input'); input.type = 'checkbox'; input.setAttribute('aria-label', name);
-    input.onchange = () => void run('save');
-    const box = el('label', undefined, 'setting-toggle data-value'); box.append(input, el('span'));
-    return { input, box };
-  };
-  const auto = toggle('Auto backup'), cleanup = toggle('Automatic cleanup');
-  auto.box.lastChild!.textContent = 'Daily when data changes';
+  const toggle = () => { const input = settingSwitch(); input.onchange = () => void run('save'); return input; };
+  const auto = toggle(), cleanup = toggle();
   const count = (name: string) => {
     const input = el('input'); input.type = 'number'; input.min = '1'; input.max = '365'; input.required = true;
     input.setAttribute('aria-label', name); input.onchange = () => void run('save');
     return input;
   };
-  const daily = count('Daily copies'), weekly = count('Weekly copies'), keep = el('div', undefined, 'data-value backup-keep');
-  keep.append(daily, el('span', 'daily'), weekly, el('span', 'weekly'));
-  const actions = el('div', undefined, 'data-value controls');
-  const create = button('save', 'Back up now', () => run('create')), clean = button('trash', 'Clean up…', () => run('review'));
-  create.append('Back up now'); clean.append('Clean up…'); actions.append(create, clean);
+  const daily = count('Daily copies'), weekly = count('Weekly copies'), keep = el('div', undefined, 'backup-keep');
+  keep.append(el('span', 'keep'), daily, el('span', 'daily'), weekly, el('span', 'weekly'));
+  const actions = el('div', undefined, 'controls');
+  const create = labelled(button({ src: customIconUrl('hard-drive-download') }, 'Back up now', () => run('create')), 'Back up now'), clean = labelled(button('trash', 'Clean up…', () => run('review')), 'Clean up…');
+  create.classList.add('primary'); actions.append(create, clean);
   const refresh = button('refresh', 'Refresh backup statistics', () => run('stats'));
-  heading.append(refresh);
-  grid.append(heading, label('Folder'), path, choose, reset, label('Storage'), storage, label('Latest'), latest, label('Oldest'), oldest,
-    label('Auto backup'), auto.box, label('Cleanup'), cleanup.box, label('Keep'), keep,
-    el('span', 'Manual backups are always protected.', 'data-value tag-hint'), actions, status, el('hr'));
+  const section = settingSection('Backups', settingRow('Folder', pathField(path, open, choose, reset), storage),
+    settingRow('Auto backup', auto, el('span', 'Daily when data changes')), settingRow('Automatic cleanup', cleanup, keep, 'Manual backups are always protected.'),
+    settingRow('', actions), status);
+  section.firstElementChild!.append(refresh);
   let busy = false;
   const run = async (action: import('./protocol.ts').BackupAction) => {
     if (busy) return;
     busy = true;
-    for (const control of grid.querySelectorAll('input, button')) control.setAttribute('disabled', '');
+    for (const control of section.querySelectorAll('input, button')) control.setAttribute('disabled', '');
     try {
-      const policy = { automatic: auto.input.checked, cleanup: cleanup.input.checked, daily: daily.valueAsNumber, weekly: weekly.valueAsNumber };
+      const policy = { automatic: auto.checked, cleanup: cleanup.checked, daily: daily.valueAsNumber, weekly: weekly.valueAsNumber };
       if (action === 'create' && statePending) await persist();
       const info = await api.backups(action, policy);
-      const { settings, entries } = info;
-      path.textContent = info.folder; path.title = 'Open backup folder: ' + info.folder; path.setAttribute('aria-label', path.title);
-      auto.input.checked = settings.automatic; cleanup.input.checked = settings.cleanup;
-      cleanup.box.lastChild!.textContent = settings.cleanup ? 'After each backup' : 'Off · Manual cleanup only';
+      const { settings, entries } = info, time = (item: typeof entries[number]) => new Date(item.time).toLocaleString();
+      path.textContent = path.title = info.folder;
+      auto.checked = settings.automatic; cleanup.checked = settings.cleanup;
       daily.value = String(settings.daily); weekly.value = String(settings.weekly);
-      for (const control of [path, choose, create, clean, auto.input, cleanup.input]) control.disabled = readonly;
+      for (const control of [open, choose, create, clean, auto, cleanup]) control.disabled = readonly;
       reset.disabled = readonly || !settings.folder;
       daily.disabled = weekly.disabled = readonly;
-      storage.textContent = entries.length + (entries.length === 1 ? ' backup · ' : ' backups · ') + formatBytes(entries.reduce((n, item) => n + item.bytes, 0));
-      latest.textContent = entries.length ? new Date(entries[0].time).toLocaleString() : '—';
-      oldest.textContent = entries.length ? new Date(entries.at(-1)!.time).toLocaleString() : '—';
+      storage.textContent = `${entries.length} backup${entries.length === 1 ? '' : 's'} · ${formatBytes(entries.reduce((n, item) => n + item.bytes, 0))}`
+        + (entries.length ? ` · latest ${time(entries[0])} · oldest ${time(entries.at(-1)!)}` : '');
       status.textContent = info.error ?? '';
-      if (info.remove && grid.isConnected && !closing) {
+      if (info.remove && section.isConnected && !closing) {
         const dialog = layer('Clean up backups'), remove = new Set(info.remove);
         const list = el('div', undefined, 'backup-list');
         let bytes = 0;
         for (const item of entries) {
           const deleting = remove.has(item.name);
           if (deleting) bytes += item.bytes;
-          const row = el('p', (deleting ? 'Delete' : item.manual ? 'Manual' : 'Keep  ') + ' · ' + new Date(item.time).toLocaleString() + ' · ' + formatBytes(item.bytes));
+          const row = el('p', (deleting ? 'Delete' : item.manual ? 'Manual' : 'Keep  ') + ' · ' + time(item) + ' · ' + formatBytes(item.bytes));
           row.title = item.name; if (deleting) row.className = 'warning';
           list.append(row);
         }
@@ -1038,11 +1081,10 @@ function backupControls() {
     } finally { busy = false; refresh.disabled = false; }
   };
   void run('stats');
-  return grid;
+  return section;
 }
 // Changes on Data are saved immediately; the tab is never dirty.
 function configureData(modal: Pane): void {
-  const grid = el('div', undefined, 'data-grid'), status = el('p', 'Loading…', 'tag-hint'); status.setAttribute('role', 'status');
   const folder = el('span', undefined, 'data-path');
   let saving = false;
   const setFolder = async (next: string | undefined) => {
@@ -1050,16 +1092,14 @@ function configureData(modal: Pane): void {
     try { await persist(); } catch (error) { state.exportFolder = previous; throw error; } finally { saving = false; draw(); }
   };
   const choose = button('folder', 'Choose default export folder', async () => { const chosen = await api.chooseFolder(); if (chosen !== null) await setFolder(chosen); });
-  const clear = button('clear', 'Clear default export folder', () => setFolder(undefined));
+  const clear = button('close', 'Clear default export folder', () => setFolder(undefined));
   const draw = () => {
     folder.textContent = state.exportFolder ?? 'Documents folder'; folder.title = state.exportFolder ?? '';
     choose.disabled = readonly || saving || !stateLoaded; clear.disabled = choose.disabled || state.exportFolder === undefined;
   };
-  grid.append(el('h3', 'Export'), el('span', 'Folder', 'data-label'), folder, choose, clear, el('hr'));
   draw(); modal.update = draw;
-  const database = el('div', undefined, 'data-grid');
-  modal.panel.append(grid, backupControls(), database, status);
-  void api.dataStats().then(stats => {
+  const database = settingSection('Database'), files = settingSection('Other files');
+  const load = () => { modal.note('Loading…'); return api.dataStats().then(stats => {
     const short = (path: string) => path === stats.home || path.startsWith(`${stats.home}/`) ? `~${path.slice(stats.home.length)}` : path;
     const label = (text: string) => el('span', text, 'data-label'), value = (text: string) => el('span', text, 'data-value');
     const path = (full: string) => { const box = el('span', short(full), 'data-path'); box.title = full; return box; };
@@ -1067,18 +1107,19 @@ function configureData(modal: Pane): void {
     // Lines break only between counts, after a separator.
     const counts = Object.entries({ active: stats.tasks.active, 'in progress': stats.tasks.in_progress, scheduled: stats.tasks.scheduled, done: stats.tasks.done, removed: stats.tasks.removed }), tasks = value('');
     tasks.append(...counts.flatMap(([name, count], index) => [...index ? [' '] : [], el('span', `${count} ${name}${index < counts.length - 1 ? ' ·' : ''}`)]));
-    database.append(el('h3', 'Database'),
-      label('Location'), path(stats.database.path), button('copy', 'Copy database path', () => api.copy(stats.database.path)), button('folder', 'Show database in folder', () => api.showDataFile('database')),
-      label('Size'), value(formatBytes(stats.database.bytes)),
-      label('Tasks'), tasks,
-      label('Images'), value(`${stats.images.count} · ${formatBytes(stats.images.bytes)}`),
-      label('History'), value(`${stats.events} events`),
-      label('Modified'), value(new Date(stats.database.modified).toLocaleString()),
-      el('hr'), el('h3', 'Other files'),
-      label('Settings'), path(stats.settings.path), size(stats.settings.bytes), button('folder', 'Show settings file in folder', () => api.showDataFile('settings')),
-      label('Log'), path(stats.log.path), size(stats.log.bytes), button('folder', 'Show log in folder', () => api.showDataFile('log')));
-    status.textContent = 'Statistics are read-only. Reopen Settings to refresh.';
-  }, error => { status.className = 'warning'; status.textContent = `Could not load data: ${ipcMessage(error)}`; });
+    const numbers = el('div', undefined, 'data-grid');
+    numbers.append(label('Size'), value(formatBytes(stats.database.bytes)), label('Tasks'), tasks, label('Images'), value(`${stats.images.count} · ${formatBytes(stats.images.bytes)}`),
+      label('History'), value(`${stats.events} events`), label('Modified'), value(new Date(stats.database.modified).toLocaleString()));
+    database.replaceChildren(database.firstElementChild!, settingRow('File', pathField(path(stats.database.path),
+      button('copy', 'Copy database path', () => api.copy(stats.database.path)), button('folder', 'Show database in folder', () => api.showDataFile('database')))), numbers);
+    files.replaceChildren(files.firstElementChild!,
+      settingRow('Settings', pathField(path(stats.settings.path), size(stats.settings.bytes), button('folder', 'Show settings file in folder', () => api.showDataFile('settings')))),
+      settingRow('Log', pathField(path(stats.log.path), size(stats.log.bytes), button('folder', 'Show log in folder', () => api.showDataFile('log')))));
+    modal.note('');
+  }, error => modal.note(`Could not load data: ${ipcMessage(error)}`, true)); };
+  database.firstElementChild!.append(button('refresh', 'Refresh database statistics', load));
+  modal.panel.append(settingSection('Export', settingRow('Folder', pathField(folder, choose, clear))), backupControls(), database, files);
+  void load();
 }
 function dueLabel(task: Task): string {
   const date = task.reminder_due_at ?? task.remind_at;
@@ -1655,7 +1696,7 @@ function orderedList<T extends string>(container: HTMLElement, order: T[], label
 }
 function focusHandle(container: HTMLElement, id?: string): void {
   if (!id) return;
-  const handle = container.querySelector<HTMLButtonElement>(`[data-element="${id}"] .action-drag`);
+  const handle = container.querySelector<HTMLButtonElement>(`[data-element="${CSS.escape(id)}"] .action-drag`);
   handle?.focus({ preventScroll: true }); handle?.scrollIntoView({ block: 'nearest' });
 }
 const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolean) => {
@@ -1707,7 +1748,7 @@ function configureTaskActions(modal: Pane): void {
   heading.append(el('span'), el('span', 'Actions · drag = menu order'), el('span', 'Row'), el('span', 'Menu'));
   const items = el('div', undefined, 'action-settings-list'), menuLine = el('div', undefined, 'action-setting');
   items.setAttribute('role', 'group'); items.setAttribute('aria-label', 'Menu order');
-  const create = button('add', 'New custom action…', () => openEditor(), readonly);
+  const create = labelled(button('add', 'New custom action…', () => openEditor(), readonly), 'Custom action');
   const createLine = el('div', undefined, 'controls action-create');
   createLine.append(create, el('span', 'Your own command, run in a Kitty tab or in the background.', 'settings-hint'));
   const rowHeading = el('p', undefined, 'settings-heading');
@@ -1826,11 +1867,10 @@ function configureTaskActions(modal: Pane): void {
         },
         duplicate: action => openEditor(undefined, action, id),
       });
-      bar.before(editor.panel); modal.panel.classList.add('editing'); editor.focus();
+      modal.footer.parentElement!.before(editor.panel); modal.panel.classList.add('editing'); editor.focus();
     };
     if (editor) editor.close(open); else open();
   }
-  const bar = controls(modal.panel);
   const reset = button('reset', 'Restore default task actions', () => {
     if (locked()) return;
     if (multi) Object.assign(bulk, defaultBulkActions());
@@ -1858,7 +1898,14 @@ function configureTaskActions(modal: Pane): void {
       if (modal.panel.isConnected) { if (quiet) mark(); else draw(); }
     }
   }, readonly);
-  bar.append(reset, resetAll, save); modal.saveWith(save); modal.update = () => editor?.sync(); draw(); fitWindow();
+  modal.footer.append(reset, resetAll);
+  modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
+    if (locked()) return;
+    Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); draw();
+    // An open custom action asks before it loses its own changes.
+    if (editor?.dirty()) editor.close();
+  }));
+  modal.update = () => editor?.sync(); draw(); fitWindow();
 }
 type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; close: (then?: () => void) => void;
   /** Follows the page: the rows the action is in, and the task the preview is for. */
@@ -2668,17 +2715,18 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
   let folder: string | null = null, follow = state.tagBaseFolder !== undefined;
   const existing = (tag: string) => { const lower = savedTagName(tag)?.toLowerCase(); return active?.tags.find(t => t.name.toLowerCase() === lower); };
   const autoFolder = (tag: string) => state.tagBaseFolder === undefined || existing(tag) ? null : tagFolderPath(state.tagBaseFolder, tag);
-  const folderLabel = el('p', undefined, 'folder-path'), folderHint = el('p', 'Created if missing when you create the tag.', 'tag-hint');
+  const folderLabel = el('span', undefined, 'folder-path'), folderHint = el('p', 'Created if missing when you create the tag.', 'tag-hint');
   const showFolder = () => {
     const match = follow ? existing(name.input.value) : undefined, shown = match ? match.folder : follow ? autoFolder(name.input.value) : folder;
     folderLabel.textContent = shown ?? 'No default folder'; folderLabel.title = shown ?? ''; folderHint.hidden = !follow || !!match || !shown;
   };
   name.input.addEventListener('input', showFolder);
-  modal.panel.append(folderLabel, folderHint); modal.update = showFolder; showFolder();
-  const bar = controls(modal.panel); let saving = false;
-  bar.append(button('folder', 'Choose default Kitty folder', async () => { const chosen = await api.chooseFolder(); if (chosen) { folder = chosen; follow = false; showFolder(); } }),
-    button('clear', 'Clear default folder', () => { folder = null; follow = false; showFolder(); }),
-    button('save', 'Create tag', async () => {
+  modal.panel.append(pathField(folderLabel,
+    button('folder', 'Choose default Kitty folder', async () => { const chosen = await api.chooseFolder(); if (chosen) { folder = chosen; follow = false; showFolder(); } }),
+    button('close', 'Clear default folder', () => { folder = null; follow = false; showFolder(); })), folderHint);
+  modal.update = showFolder; showFolder();
+  let saving = false;
+  const submit = labelled(button('done', 'Create tag', async () => {
       if (saving) return; saving = true;
       try {
         // The name is read once so the folder always matches the tag submitted.
@@ -2693,7 +2741,9 @@ function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Ta
         const result = await call('create_tag', { name: typed, folder: chosen, ...(folderIfNew ? { folderIfNew } : {}), ...(attachTask ? target(attachTask) : {}) });
         if (result) { await refresh(); const savedName = result.tag ?? typed.trim(); modal.close(); await after?.(savedName); }
       } finally { saving = false; }
-    }, readonly));
+    }, readonly), 'Create');
+  submit.classList.add('primary'); controls(modal.panel).append(submit);
+  name.input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit.click(); } });
   name.input.focus();
 }
 function manageTags(modal: Pane, selected?: string): void {
@@ -2701,22 +2751,24 @@ function manageTags(modal: Pane, selected?: string): void {
   const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar');
   const searchBar = el('div', undefined, 'tag-search'), search = el('input');
   search.type = 'search'; search.placeholder = 'Find tag…'; search.setAttribute('aria-label', 'Find saved tag');
-  const create = button('add', 'Create saved tag', () => newTag('', name => { selected = name; search.value = ''; draw(); }));
+  const create = button('add', 'Create saved tag', () => newTag('', name => { selected = name; general = false; search.value = ''; draw(); }));
   searchBar.append(search, create);
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Saved tags');
-  const baseSection = el('section', undefined, 'tag-base'), baseRow = el('div', undefined, 'tag-base-header'), basePath = el('p', undefined, 'folder-path');
+  const basePath = el('span', undefined, 'folder-path');
   const setBase = (next: string | undefined) => save(async () => {
     const previous = state.tagBaseFolder; state.tagBaseFolder = next;
     try { await persist(); } catch (error) { state.tagBaseFolder = previous; throw error; }
   });
-  baseRow.append(el('p', 'Base folder', 'tag-editor-label'), button('folder', 'Choose base folder for new tags', async () => { const chosen = await api.chooseFolder(); if (chosen !== null) await setBase(chosen); }),
-    button('clear', 'Clear base folder', () => setBase(undefined)));
-  baseSection.append(baseRow, basePath, el('p', 'New tags default to a folder named after the tag inside it.', 'tag-hint'));
-  sidebar.append(searchBar, count, list, el('p', 'Tags stay saved without tasks.', 'tag-hint'), baseSection);
+  const baseButtons = [button('folder', 'Choose base folder for new tags', async () => { const chosen = await api.chooseFolder(); if (chosen !== null) await setBase(chosen); }),
+    button('close', 'Clear base folder', () => setBase(undefined))];
+  // What new tags start with has its own entry, above the tags.
+  const defaults = button('settings', 'Defaults', () => { selected = undefined; general = true; draw(); }); defaults.append(el('span', 'Defaults'));
+  sidebar.append(searchBar, count, defaults, list, el('p', 'Tags stay saved without tasks.', 'tag-hint'));
   const editor = el('div', undefined, 'tag-editor'); layout.append(sidebar, editor); modal.panel.append(layout);
   selected ??= active?.tags[0]?.name;
-  let lastDraw = '', listSelection: string | undefined, editorTag: string | undefined, folderPath: HTMLElement | undefined, saving = false;
+  // `general`: Defaults is shown instead of a tag. `editorTag` is the tag in the editor, null for Defaults.
+  let general = selected === undefined, lastDraw = '', listSelection: string | undefined, editorTag: string | null | undefined, folderPath: HTMLElement | undefined, saving = false;
   const showSelection = () => {
     const chosen = list.querySelector<HTMLElement>('.chosen'); if (!chosen) return;
     const row = chosen.getBoundingClientRect(), viewport = list.getBoundingClientRect();
@@ -2733,52 +2785,50 @@ function manageTags(modal: Pane, selected?: string): void {
   };
   const drawEditor = (tag?: Tag) => {
     editor.replaceChildren(); folderPath = undefined;
+    if (general) { editor.append(el('h3', 'Defaults'), settingRow('Base folder', pathField(basePath, ...baseButtons), 'New tags default to a folder named after the tag inside it.')); return; }
     if (!tag) { editor.append(el('p', 'Select a tag to edit its name and default Kitty folder.', 'empty')); return; }
-    editor.append(el('h3', tag.name));
-    const name = field('Tag name', tag.name), nameRow = el('div', undefined, 'tag-name-row');
-    nameRow.append(name.wrapper, button('save', 'Rename tag', () => save(async () => {
-      const result = await call('rename_tag', { name: tag.name, newName: name.input.value });
+    const name = el('input'); name.value = tag.name;
+    const rename = labelled(button('done', 'Rename tag', () => save(async () => {
+      const result = await call('rename_tag', { name: tag.name, newName: name.value });
       if (result) {
-        const next = result.tag ?? name.input.value.trim();
+        const next = result.tag ?? name.value.trim();
         if (creationTag === tag.name) creationTag = next;
         if (state.filters) state.filters = state.filters.map(t => t === tag.name ? next : t);
         saveSoon(); selected = next; search.value = ''; await refresh();
       }
-    })));
-    editor.append(nameRow, el('p', 'Renaming updates this tag on every task.', 'tag-hint'));
-    const folder = el('section', undefined, 'tag-folder'), folderRow = el('div', undefined, 'tag-folder-row');
-    folderPath = el('p', undefined, 'folder-path');
-    folderRow.append(folderPath, button('folder', 'Set default Kitty folder', () => save(async () => {
-      const chosen = await api.chooseFolder(); if (chosen === null) return;
-      if (await call('tag_folder', { name: tag.name, folder: chosen })) await refresh();
-    })), button('clear', 'Clear default Kitty folder', () => save(async () => {
-      if (await call('tag_folder', { name: tag.name, folder: null })) await refresh();
-    })));
-    folder.append(el('p', 'Default Kitty folder', 'tag-editor-label'), folderRow,
-      el('p', 'Used by “Start in Kitty…”. Folder changes apply immediately.', 'tag-hint'));
+    })), 'Rename');
+    name.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); rename.click(); } });
+    folderPath = el('span', undefined, 'folder-path');
+    editor.append(el('h3', tag.name), settingRow('Tag name', name, rename, 'Renaming updates this tag on every task. Enter renames.'),
+      settingRow('Kitty folder', pathField(folderPath, button('folder', 'Set default Kitty folder', () => save(async () => {
+        const chosen = await api.chooseFolder(); if (chosen === null) return;
+        if (await call('tag_folder', { name: tag.name, folder: chosen })) await refresh();
+      })), button('close', 'Clear default Kitty folder', () => save(async () => {
+        if (await call('tag_folder', { name: tag.name, folder: null })) await refresh();
+      }))), 'Where “Start in Kitty…” opens tasks with this tag.'));
     const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
-    explanation.append(el('p', 'Delete saved tag', 'tag-editor-label'), el('p', 'Clears it from tasks. Tasks and history stay.', 'tag-hint'));
-    danger.append(explanation, button('trash', 'Delete saved tag…', () => confirmAction('Delete tag?', `Delete “${tag.name}” and clear it from every task? Tasks and history are kept.`, archive => save(async () => {
+    explanation.append(el('p', 'Delete tag', 'tag-editor-label'), el('p', 'Clears it from tasks. Tasks and history stay.', 'tag-hint'));
+    danger.append(explanation, labelled(button('trash', 'Delete saved tag…', () => confirmAction('Delete tag?', `Delete “${tag.name}” and clear it from every task? Tasks and history are kept.`, archive => save(async () => {
       const result = await call('delete_tag', archive ? { name: tag.name, archive } : { name: tag.name });
       if (result) {
         if (creationTag === tag.name) creationTag = null;
         if (state.filters) { state.filters = state.filters.filter(t => t !== tag.name); if (!state.filters.length) state.filters = null; }
         saveSoon(); selected = undefined; await refresh();
       }
-    }), 'Confirm', 'Also move its tasks to the archive')));
-    editor.append(folder, danger);
+    }), 'Confirm', 'Also move its tasks to the archive')), 'Delete…'));
+    editor.append(danger);
   };
   const draw = () => {
     const tags = active?.tags ?? [], query = search.value.trim().toLocaleLowerCase();
     const matches = tags.filter(tag => tag.name.toLocaleLowerCase().includes(query));
-    count.textContent = query ? `${matches.length} of ${tags.length} saved tags` : `Saved tags · ${tags.length}`;
+    count.textContent = query ? `${matches.length} of ${tags.length} tags` : `${tags.length} tag${tags.length === 1 ? '' : 's'}`;
     const key = JSON.stringify([tags.map(tag => tag.name), selected, query]);
     if (key !== lastDraw) {
       lastDraw = key;
       const focused = list.contains(document.activeElement) ? document.activeElement?.getAttribute('aria-label') : null;
       const top = list.scrollTop; list.replaceChildren();
       for (const tag of matches) {
-        const b = button('tag', tag.name, () => { selected = tag.name; draw(); });
+        const b = button('tag', tag.name, () => { selected = tag.name; general = false; draw(); });
         b.append(el('span', tag.name)); b.className = `tag-choice${selected === tag.name ? ' chosen' : ''}`;
         b.setAttribute('aria-pressed', String(selected === tag.name)); list.append(b);
         if (focused === tag.name) b.focus();
@@ -2789,13 +2839,15 @@ function manageTags(modal: Pane, selected?: string): void {
     }
     const tag = tags.find(tag => tag.name === selected);
     // Polling updates folder metadata, but never replaces a name being edited.
-    if (editorTag !== tag?.name || !editor.childElementCount) { editorTag = tag?.name; drawEditor(tag); }
+    const shown = general ? null : tag?.name;
+    if (editorTag !== shown || !editor.childElementCount) { editorTag = shown; drawEditor(tag); }
     if (folderPath) { folderPath.textContent = tag?.folder ?? 'No default folder'; folderPath.title = tag?.folder ?? ''; }
     basePath.textContent = state.tagBaseFolder ?? 'No base folder'; basePath.title = state.tagBaseFolder ?? '';
-    for (const b of baseRow.querySelectorAll('button')) b.disabled = readonly || saving || !stateLoaded;
-    create.disabled = readonly || saving; search.disabled = saving;
+    defaults.className = `tag-choice${general ? ' chosen' : ''}`; defaults.setAttribute('aria-pressed', String(general));
+    create.disabled = readonly || saving; search.disabled = defaults.disabled = saving;
     for (const b of list.querySelectorAll('button')) b.disabled = saving;
     for (const b of editor.querySelectorAll('button')) b.disabled = readonly || saving;
+    for (const b of baseButtons) b.disabled = readonly || saving || !stateLoaded;
     const input = editor.querySelector('input'); if (input) input.readOnly = readonly || saving;
   };
   search.addEventListener('input', draw);
@@ -2880,13 +2932,12 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   sidebar.append(searchBar, count, list);
   const editor = el('div', undefined, 'tag-editor'), form = el('div', undefined, 'template-form');
   const empty = el('p', 'Select a template to edit it, or add one with +.', 'empty');
-  const heading = el('h3'), name = field('Template name'), text = el('textarea'), textLabel = el('label', 'Template text');
-  name.input.spellcheck = false; text.rows = 6; text.spellcheck = false; textLabel.append(text);
-  const status = el('p', undefined, 'tag-hint'); status.setAttribute('role', 'status');
+  const heading = el('h3'), name = { input: el('input') }, text = el('textarea');
+  name.input.spellcheck = false; text.rows = 6; text.spellcheck = false;
   const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
   explanation.append(el('p', 'Delete template', 'tag-editor-label'), el('p', 'Tasks created from it stay.', 'tag-hint'));
-  const save = button('save', 'Save template', () => store()); save.classList.add('template-save');
-  const remove = button('trash', 'Delete template…', () => {
+  const save = button('save', 'Save template', () => store());
+  const remove = labelled(button('trash', 'Delete template…', () => {
     if (!editing || saving || readonly) return;
     confirmAction('Delete template?', `Delete “${editing.name}”? Tasks created from it stay.`, async () => {
       // The template being edited is deleted, as an autosave made meanwhile left it.
@@ -2901,9 +2952,9 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
       // Delete is hidden once none is left, so the closing dialog keeps focus on the re-enabled +.
       if (!editing) add.focus();
     });
-  });
-  danger.append(explanation, save, remove);
-  form.append(heading, name.wrapper, textLabel, el('p', 'Prefills the new-task input. The first line should start with “#”.', 'tag-hint'), status, danger);
+  }), 'Delete…');
+  danger.append(explanation, remove);
+  form.append(heading, settingRow('Template name', name.input), settingRow('Template text', text, 'Prefills the new-task input. The first line should start with “#”.'), danger);
   editor.append(empty, form); layout.append(sidebar, editor); modal.panel.append(layout);
   // `editing` is the saved template in the editor, null for a new one, undefined for none.
   let editing: Template | null | undefined, saving = false, error = '', lastDraw = '', storing: Promise<void> | undefined;
@@ -2951,12 +3002,10 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     const changed = dirty();
     modal.dirty(changed); modal.busy(saving);
     heading.textContent = editing ? editing.name : 'New template';
-    status.textContent = error || (changed ? 'Unsaved changes.' : '');
-    status.classList.toggle('watcher-problem', !!error);
-    empty.hidden = editing !== undefined; form.hidden = !empty.hidden; explanation.hidden = remove.hidden = !editing;
+    modal.note(error, true);
+    empty.hidden = editing !== undefined; form.hidden = !empty.hidden; danger.hidden = !editing;
     name.input.readOnly = text.readOnly = readonly || saving && !autosave();
     save.disabled = add.disabled = remove.disabled = readonly || saving || !stateLoaded;
-    danger.hidden = !editing && save.hidden;
     for (const b of list.querySelectorAll('button')) b.disabled = saving;
   };
   // Rows are rebuilt only when names or the search change, so a dialog can return focus to the row that opened it.
@@ -2998,7 +3047,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
       e.preventDefault(); buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
   });
-  modal.saveWith(save);
+  modal.saveWith(save, false, button('undo', 'Discard unsaved template changes', () => { if (!saving) open(editing); }));
   open(create ? null : templates().find(t => t.name === select) ?? templates()[0]);
   modal.update = draw; (create ? name.input : search).focus(); fitWindow();
 }
@@ -3028,17 +3077,14 @@ function footerProblem(footer: FooterSettings): string | undefined {
 function configureFields(modal: Pane): void {
   modal.panel.classList.add('manage-tags', 'watchers', 'fields');
   const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar'), editor = el('div', undefined, 'tag-editor watcher-editor');
-  const addBar = el('div', undefined, 'tag-search'), newName = el('input');
-  newName.placeholder = 'New field…'; newName.spellcheck = false; newName.setAttribute('aria-label', 'New field name');
+  const searchBar = el('div', undefined, 'tag-search'), search = el('input');
+  search.type = 'search'; search.placeholder = 'Find field…'; search.setAttribute('aria-label', 'Find field');
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Fields');
-  const footer = el('div', undefined, 'watcher-footer'), status = el('p', 'Loading fields…', 'tag-hint'); status.setAttribute('role', 'status');
   // `selected` is a field name; the footer layout has its own entry below the fields.
   let settings: FieldSettings | undefined, draft: FooterSettings | undefined, selected: string | undefined, layoutSelected = false, busy = false, note = '', error = '';
   // The draft as last seen: any change to it is an edit, however it was made.
   let edited: string | undefined;
-  // The selected field's move buttons follow its place when rows join or leave the list.
-  let orderButtons = () => {};
   // The selected field's bar hint follows the draft: it warns only while nothing is saved.
   let barHint = () => {};
   // Presets that were never changed stay out of the file.
@@ -3060,23 +3106,28 @@ function configureFields(modal: Pane): void {
     draw();
   };
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
-  const addField = () => {
+  // A new field is named in its own dialog, like a new tag.
+  const add = button('add', 'Add field', () => {
     if (!draft || busy && !autosave()) return;
-    const name = newName.value.normalize('NFC').trim();
-    if (!name) return;
-    error = /[\x00-\x1f\x7f-\x9f]/u.test(name) || Array.from(name).length > 64 ? 'A field name takes at most 64 characters on one line.'
-      : name === 'Bar' || name === 'PR' ? `${name} is reserved${name === 'PR' ? '; use PRs' : ''}.`
-      : draft.fields.some(field => field.name === name) ? `${name} already exists.`
-      : draft.fields.filter(field => field.saved).length >= 64 ? 'At most 64 fields can be saved.' : '';
-    if (error) { update(); return; }
-    // After the saved fields: presets not saved yet stay last, as Pi lists them.
-    draft.fields.splice(draft.fields.filter(field => field.saved).length, 0, { name, label: name, type: 'text', enabled: true, link: true, format: '<value>', instructions: '', saved: true });
-    selected = name; layoutSelected = false; newName.value = ''; note = ''; draw();
-    editor.querySelector<HTMLSelectElement>('select')?.focus();
-  };
-  const add = button('add', 'Add field', addField);
-  newName.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addField(); } });
-  const revert = button('reset', 'Discard unsaved field changes', () => { if (!settings || busy) return; draft = structuredClone(settings.footer); note = ''; draw(); });
+    const dialog = layer('New field'), named = field('Name'), problem = el('p', undefined, 'warning'); problem.setAttribute('role', 'alert'); named.input.spellcheck = false;
+    const submit = labelled(button('done', 'Create field', () => {
+      const name = named.input.value.normalize('NFC').trim();
+      if (!draft || !name) return;
+      problem.textContent = /[\x00-\x1f\x7f-\x9f]/u.test(name) || Array.from(name).length > 64 ? 'A field name takes at most 64 characters on one line.'
+        : name === 'Bar' || name === 'PR' ? `${name} is reserved${name === 'PR' ? '; use PRs' : ''}.`
+        : draft.fields.some(field => field.name === name) ? `${name} already exists.`
+        : draft.fields.filter(field => field.saved).length >= 64 ? 'At most 64 fields can be saved.' : '';
+      if (problem.textContent) return;
+      // After the saved fields: presets not saved yet stay last, as Pi lists them.
+      draft.fields.splice(draft.fields.filter(field => field.saved).length, 0, { name, label: name, type: 'text', enabled: true, link: true, format: '<value>', instructions: '', saved: true });
+      selected = name; layoutSelected = false; search.value = ''; note = ''; dialog.close(); draw();
+      editor.querySelector<HTMLSelectElement>('select')?.focus();
+    }), 'Create');
+    submit.classList.add('primary'); dialog.panel.append(named.wrapper, problem); controls(dialog.panel).append(submit);
+    named.input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit.click(); } });
+    named.input.focus();
+  });
+  const revert = button('undo', 'Discard unsaved field changes', () => { if (!settings || busy) return; draft = structuredClone(settings.footer); note = ''; draw(); });
   const save = button('save', 'Save field settings', async () => {
     if (!settings || !draft || busy || readonly || !dirty() || footerProblem(draft)) return;
     busy = true; error = ''; update();
@@ -3122,29 +3173,31 @@ function configureFields(modal: Pane): void {
     if (layoutSelected || draft.fields.some(item => item.name === selected)) drawList();
     else { selected = draft.fields[0]?.name; draw(); }
   };
-  addBar.append(newName, add); sidebar.append(addBar, count, list, el('p', 'Shared with Pi. Task values are kept when a definition changes.', 'tag-hint'));
-  footer.append(status, revert, save); layout.append(sidebar, editor); modal.panel.append(layout, footer); modal.saveWith(save);
-  const toggle = (text: string, checked: boolean, change: (checked: boolean) => void) => {
-    const label = el('label', undefined, 'setting-toggle'), box = el('input'); box.type = 'checkbox'; box.checked = checked;
-    box.addEventListener('change', () => change(box.checked)); label.append(box, el('span', text)); return label;
+  // The footer layout has its own entry, above the fields.
+  const layoutChoice = button('settings', 'Pi footer layout', () => { layoutSelected = true; draw(); }); layoutChoice.append(el('span', 'Pi footer layout'));
+  searchBar.append(search, add); sidebar.append(searchBar, count, layoutChoice, list,
+    el('p', 'Shared with Pi. Task values are kept when a definition changes. The order is that of the task editor and, without a custom bar, of Pi\'s footer.', 'tag-hint'));
+  layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, false, revert);
+  const locked = () => busy && !autosave();
+  const toggle = (text: string, checked: boolean, change: (checked: boolean) => void, ...hint: (HTMLElement | string)[]) => {
+    const box = settingSwitch(checked); box.addEventListener('change', () => change(box.checked)); return settingRow(text, box, ...hint);
   };
-  const number = (label: string, value: number | undefined, change: (value: number | undefined) => void, placeholder = '') => {
-    const named = field(label, value === undefined ? '' : String(value)); named.input.type = 'number'; named.input.step = '1'; named.input.placeholder = placeholder;
-    named.input.addEventListener('input', () => change(named.input.value === '' ? undefined : Number(named.input.value)));
-    return named.wrapper;
+  const number = (label: string, value: number | undefined, change: (value: number | undefined) => void, placeholder = '', ...hint: string[]) => {
+    const input = el('input'); input.value = value === undefined ? '' : String(value); input.type = 'number'; input.step = '1'; input.placeholder = placeholder;
+    input.addEventListener('input', () => change(input.value === '' ? undefined : Number(input.value)));
+    return settingRow(label, input, ...hint);
   };
-  const move = (items: unknown[], index: number, by: number) => { if (index < 0 || index + by < 0 || index + by >= items.length) return; items.splice(index + by, 0, ...items.splice(index, 1)); draw(); };
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
     // Any change to a preset saves it as a definition.
     const touch = () => { item.saved = true; update(); };
     // Rows may join or leave the list after a save: actions find the field when used.
-    const index = fields.indexOf(item), at = () => fields.indexOf(item), type = el('select'), typeLabel = el('label', 'Type');
+    const at = () => fields.indexOf(item), type = el('select');
     for (const [value, text] of FIELD_TYPES) { const option = el('option', text); option.value = value; type.append(option); }
     // The options editor belongs to the choice type: changing to or from it redraws the editor.
     type.value = item.type; type.addEventListener('change', () => {
       const redraw = (item.type === 'choice') !== (type.value === 'choice'); item.type = type.value as FieldType; touch();
       if (redraw) { draw(); editor.querySelector<HTMLSelectElement>('select')?.focus(); }
-    }); typeLabel.append(type);
+    });
     const choice: HTMLElement[] = [];
     if (item.type === 'choice') {
       // Options a saved definition lacks are written with the first change, not by opening it.
@@ -3153,15 +3206,14 @@ function configureFields(modal: Pane): void {
       const changed = () => { item.options = options; touch(); };
       const text = (placeholder: string, label: string, value = '') => { const input = el('input'); input.placeholder = placeholder; input.value = value; input.spellcheck = false; input.setAttribute('aria-label', label); return input; };
       const drawOptions = (focusAdd = false) => {
-        rows.replaceChildren();
-        options.forEach((option, index) => {
-          const row = el('div', undefined, 'watcher-row'), label = text('Label', `Option ${index + 1} label`, option.label), value = text('Value', `Option ${index + 1} value`, option.value);
-          label.addEventListener('input', () => { if (label.value.trim()) option.label = label.value; else delete option.label; changed(); });
+        // Options are told apart by their place: the list is drawn again once one has moved.
+        orderedList(rows, options.map((_option, index) => String(index)), id => `option ${Number(id) + 1}`, id => {
+          const option = options[Number(id)], label = text('Label', `Option ${Number(id) + 1} label`, option.label);
+          label.addEventListener('input', () => { if (label.value.trim()) option.label = label.value; else delete option.label; changed(); }); return label;
+        }, locked, (id, to) => { options.splice(to, 0, ...options.splice(Number(id), 1)); changed(); drawOptions(); focusHandle(rows, String(to)); }, (row, id) => {
+          const index = Number(id), option = options[index], value = text('Value', `Option ${index + 1} value`, option.value);
           value.addEventListener('input', () => { option.value = value.value; changed(); });
-          const shift = (by: number) => { options.splice(index + by, 0, ...options.splice(index, 1)); changed(); drawOptions(); };
-          row.append(label, value, button('up', `Move option ${index + 1} up`, () => shift(-1), index === 0), button('down', `Move option ${index + 1} down`, () => shift(1), index === options.length - 1),
-            button('close', `Remove option ${index + 1}`, () => { options.splice(index, 1); changed(); drawOptions(); }));
-          rows.append(row);
+          row.append(value, button('close', `Remove option ${index + 1}`, () => { options.splice(index, 1); changed(); drawOptions(); }));
         });
         // A label alone is taken as the value.
         const row = el('div', undefined, 'watcher-row'), label = text('New option label', 'New option label'), value = text('Value', 'New option value');
@@ -3174,91 +3226,79 @@ function configureFields(modal: Pane): void {
         if (focusAdd) label.focus();
       };
       drawOptions();
-      choice.push(el('p', 'Options', 'tag-editor-label'), rows,
-        el('p', 'A task stores the value and shows the label; without a label the value is shown. A removed option stays on tasks that have it, but cannot be picked again.', 'tag-hint'),
-        toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); }),
-        el('p', 'Adds a picker next to Template. A new task gets the picked value, and the pick is remembered.', 'tag-hint'));
+      choice.push(settingRow('Options', rows, 'Drag to reorder. A task stores the value and shows the label; without a label the value is shown. A removed option stays on tasks that have it, but cannot be picked again.'),
+        toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); },
+          'Adds a picker next to Template. A new task gets the picked value, and the pick is remembered.'));
     }
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
-    const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice'), iconGroup = el('div', undefined, 'field-group');
+    const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice');
     // Redrawn for the new icon, focus returns to the icon button.
     const setIcon = (icon?: string) => { if (icon) item.icon = icon; else delete item.icon; touch(); draw(); editor.querySelector<HTMLButtonElement>('.action-icon-choice button')?.focus(); };
     iconLine.append(button(iconSrc ? { src: iconSrc } : 'add', 'Choose icon…', () => chooseActionIcon(item.icon ?? '', setIcon, false)),
       el('span', iconSrc ? item.icon : item.icon ? `${item.icon} (not available)` : 'No icon', 'settings-hint'),
       ...item.icon ? [button('close', 'Remove icon', () => setIcon())] : []);
-    iconGroup.append(el('span', 'Icon'), iconLine);
-    const taskListOptions = el('div', undefined, 'field-group task-list-options');
+    const taskListOptions = el('div', undefined, 'task-list-options');
     taskListOptions.hidden = !item.taskList;
     taskListOptions.append(
       toggle('Show icon', !!item.taskListIcon, checked => { item.taskListIcon = checked; touch(); }),
       toggle('Small size', item.taskListSmall !== false, checked => { item.taskListSmall = checked; touch(); }));
-    const label = field('Label', item.label), format = field('Format', item.format);
-    label.input.addEventListener('input', () => { item.label = label.input.value; touch(); });
-    format.input.spellcheck = false; format.input.addEventListener('input', () => { item.format = format.input.value; touch(); });
-    const display = el('div', undefined, 'watcher-row'); display.append(label.wrapper, format.wrapper,
-      number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'));
-    const instructions = el('textarea'), instructionsLabel = el('label', 'Agent instructions');
+    const label = el('input'), format = el('input'); label.value = item.label; format.value = item.format;
+    label.addEventListener('input', () => { item.label = label.value; touch(); });
+    format.spellcheck = false; format.addEventListener('input', () => { item.format = format.value; touch(); });
+    const instructions = el('textarea');
     instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; touch(); });
-    instructionsLabel.append(instructions);
-    const order = el('div', undefined, 'watcher-row field-order');
-    const up = button('up', `Move ${item.name} up`, () => move(fields, at(), -1)), down = button('down', `Move ${item.name} down`, () => move(fields, at(), 1));
-    orderButtons = () => { up.disabled = at() <= 0; down.disabled = at() === fields.length - 1; }; orderButtons();
-    order.append(up, down,
-      el('span', 'Order in the task editor and, without a custom bar, in Pi\'s footer.', 'tag-hint'));
     // The bar is not part of a definition: choosing it leaves a preset unsaved.
     const visibleHint = el('p', undefined, 'tag-hint');
     barHint = () => { visibleHint.textContent = `Shows the value in Pi's bottom bar. Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
       : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
-    editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')], typeLabel,
-      el('p', 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list of options. A saved value changes shape the next time it is edited.', 'tag-hint'), ...choice,
-      toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); draw(); }),
-      el('p', 'Agents get no tool for the field and do not see its value in the task they are given.', 'tag-hint'),
-      // A hidden field has no tool: there is nothing for agents to maintain.
-      ...item.internal ? [] : [toggle('Agents maintain this field', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
-        instructionsLabel, el('p', 'What to save and when. Given to agents as trusted instructions while the field is enabled.', 'tag-hint')],
-      el('p', 'Display', 'tag-editor-label'), iconGroup,
-      el('p', 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.', 'tag-hint'), display,
-      el('p', 'Format placeholders: <value>, <url>, <number>. Used for Pi\'s footer and for list entries in previews.', 'tag-hint'),
-      toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); }),
-      taskListOptions,
-      toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
-      // Without a bar the fields agents maintain are shown: the first choice made here writes that bar down.
-      toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
-        if (!draft) return;
-        const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
-        draft.bar = checked ? [...bar, item.name] : bar; update();
-      }), visibleHint, order);
+    editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')],
+      settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list of options. A saved value changes shape the next time it is edited.'), ...choice,
+      settingSection('Agents',
+        toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); draw(); },
+          'Agents get no tool for the field and do not see its value in the task they are given.'),
+        // A hidden field has no tool: there is nothing for agents to maintain.
+        ...item.internal ? [] : [toggle('Maintained by agents', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
+          settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions while the field is enabled.')]),
+      settingSection('Display',
+        settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
+        settingRow('Label', label), settingRow('Format', format, placeholderChips(format, ['<value>', '<url>', '<number>']), 'Used for Pi\'s footer and for list entries in previews.'),
+        number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
+        toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); }),
+        taskListOptions,
+        toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
+        // Without a bar the fields agents maintain are shown: the first choice made here writes that bar down.
+        toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
+          if (!draft) return;
+          const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
+          draft.bar = checked ? [...bar, item.name] : bar; update();
+        }, visibleHint)));
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
-      danger.append(explanation, button('trash', `Remove field ${item.name}`, () => {
+      danger.append(explanation, labelled(button('trash', `Remove field ${item.name}`, () => {
         const index = at(); if (index < 0) return;
         fields.splice(index, 1); if (draft?.bar) draft.bar = draft.bar.filter(name => name !== item.name);
         selected = fields[Math.min(index, fields.length - 1)]?.name; draw();
-      }));
+      }), 'Remove'));
       editor.append(danger);
     }
   };
   const drawLayout = (target: FooterSettings) => {
-    const widths = el('div', undefined, 'watcher-row');
-    widths.append(number('Title width', target.titleWidth, value => { target.titleWidth = value ?? NaN; update(); }),
-      number('Field width', target.fieldWidth, value => { target.fieldWidth = value ?? NaN; update(); }),
-      number('Max fields', target.maxFields, value => { target.maxFields = value ?? NaN; update(); }));
-    editor.append(el('h3', 'Pi footer'), widths, el('p', 'Widths in terminal cells (3–1000). Max fields caps the bottom bar (0–64); empty values stay hidden.', 'tag-hint'),
-      toggle('Icons instead of labels', target.fieldIcons === true, checked => { target.fieldIcons = checked; update(); }),
-      el('p', 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.', 'tag-hint'),
+    editor.append(el('h3', 'Pi footer'),
+      number('Title width', target.titleWidth, value => { target.titleWidth = value ?? NaN; update(); }),
+      number('Field width', target.fieldWidth, value => { target.fieldWidth = value ?? NaN; update(); }, '', 'Widths in terminal cells (3–1000).'),
+      number('Max fields', target.maxFields, value => { target.maxFields = value ?? NaN; update(); }, '', 'Caps the bottom bar (0–64); empty values stay hidden.'),
+      toggle('Icons instead of labels', target.fieldIcons === true, checked => { target.fieldIcons = checked; update(); },
+        'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
       toggle('Custom bar order', target.bar !== null, checked => {
         target.bar = checked ? target.fields.filter(item => item.enabled).map(item => item.name) : null; draw();
-      }), el('p', 'Off: enabled fields in definition order.', 'tag-hint'));
+      }, 'Off: enabled fields in definition order.'));
     const bar = target.bar; if (!bar) return;
     const rows = el('div', undefined, 'field-bar'); rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Bar order');
-    bar.forEach((name, index) => {
-      const row = el('div', undefined, 'watcher-row'), label = withFieldIcon(el('span', `${index + 1}. ${name}`, 'field-bar-name'), target.fields.find(item => item.name === name));
-      row.append(label, button('up', `Move ${name} up`, () => move(bar, index, -1), index === 0), button('down', `Move ${name} down`, () => move(bar, index, 1), index === bar.length - 1),
-        button('close', `Hide ${name} from the bar`, () => { bar.splice(index, 1); draw(); }));
-      rows.append(row);
-    });
-    editor.append(rows, el('p', 'Each field\'s Visible in Pi adds it here.', 'tag-hint'));
+    orderedList(rows, bar, name => name, name => withFieldIcon(el('span', name, 'action-name'), target.fields.find(item => item.name === name)), locked,
+      name => { draw(); focusHandle(editor, name); },
+      (row, name) => row.append(button('close', `Hide ${name} from the bar`, () => { bar.splice(bar.indexOf(name), 1); draw(); })));
+    editor.append(settingRow('Bar order', rows, 'Drag to reorder. Each field\'s Visible in Pi adds it here.'));
   };
   // Without rebuilding controls: typing must keep its focus.
   const update = () => {
@@ -3272,45 +3312,45 @@ function configureFields(modal: Pane): void {
     }
     modal.busy(busy); modal.dirty(dirty());
     const now = draft && JSON.stringify(input(draft)); if (now !== edited) { edited = now; modal.edited(); }
-    status.textContent = error || (problem && autosave() ? `Not saved: ${problem}` : problem) || (dirty() ? 'Unsaved changes.' : note);
-    status.classList.toggle('watcher-problem', !!(error || problem));
+    modal.note(error || (problem && autosave() ? `Not saved: ${problem}` : problem) || note, !!(error || problem));
     // With Autosave, saving never disables what is being edited.
-    save.disabled = busy || readonly || !dirty() || !!problem; revert.disabled = busy || !dirty(); add.disabled = newName.disabled = busy && !autosave() || !draft;
+    save.disabled = busy || readonly || !dirty() || !!problem; add.disabled = layoutChoice.disabled = locked() || !draft;
   };
-  const drawList = () => {
-    count.textContent = draft ? `Fields · ${draft.fields.filter(field => field.saved).length} / 64` : '';
+  // The handles order the whole list: a search shows its matches and locks them.
+  const drawList = (moved?: string) => {
+    const all = draft?.fields ?? [], query = search.value.trim().toLocaleLowerCase(), matches = all.filter(item => item.name.toLocaleLowerCase().includes(query));
+    count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used · drag to reorder`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
-    list.replaceChildren(); orderButtons();
-    for (const item of draft?.fields ?? []) {
-      const chosen = !layoutSelected && selected === item.name;
-      const b = button('preview', item.name, () => { selected = item.name; layoutSelected = false; draw(); });
-      b.replaceChildren(el('span', undefined, 'watcher-dot'), withFieldIcon(el('span', item.name), item), el('span', undefined, 'field-kind'));
-      b.className = `tag-choice${chosen ? ' chosen' : ''}`; b.dataset.field = b.dataset.choice = item.name; b.setAttribute('aria-pressed', String(chosen));
-      list.append(b); if (focused === item.name) b.focus();
-    }
-    if (draft) {
-      const b = button('settings', 'Pi footer layout', () => { layoutSelected = true; draw(); });
-      b.replaceChildren(el('span', 'Pi footer layout'));
-      b.className = `tag-choice field-layout-choice${layoutSelected ? ' chosen' : ''}`; b.dataset.choice = '\n'; b.setAttribute('aria-pressed', String(layoutSelected));
-      list.append(b); if (focused === '\n') b.focus();
-    }
+    orderedList(list, all.map(item => item.name), name => name, name => {
+      const item = all.find(other => other.name === name)!, chosen = !layoutSelected && selected === name;
+      const b = button('preview', name, () => { selected = name; layoutSelected = false; draw(); });
+      b.replaceChildren(el('span', undefined, 'watcher-dot'), withFieldIcon(el('span', name), item), el('span', undefined, 'field-kind'));
+      b.className = `tag-choice${chosen ? ' chosen' : ''}`; b.dataset.field = b.dataset.choice = name; b.setAttribute('aria-pressed', String(chosen)); return b;
+    }, () => !!query || locked(), (name, to) => { all.splice(to, 0, ...all.splice(all.findIndex(item => item.name === name), 1)); drawList(name); update(); },
+    (row, name) => { row.hidden = !matches.some(item => item.name === name); });
+    if (draft && !matches.length) list.append(el('p', 'No matching fields.', 'empty'));
+    layoutChoice.className = `tag-choice${layoutSelected ? ' chosen' : ''}`; layoutChoice.setAttribute('aria-pressed', String(layoutSelected));
+    if (moved) focusHandle(list, moved); else if (focused) Array.from(list.querySelectorAll<HTMLElement>('[data-choice]')).find(node => node.dataset.choice === focused)?.focus();
   };
   const draw = () => {
-    error = ''; orderButtons = barHint = () => {}; drawList(); editor.replaceChildren();
+    error = ''; barHint = () => {}; drawList(); editor.replaceChildren();
     if (draft) {
       const item = draft.fields.find(field => field.name === selected);
       if (layoutSelected) drawLayout(draft); else if (item) drawField(item, draft.fields); else editor.append(el('p', 'Select a field, or add one with +.', 'empty'));
     }
     update();
   };
+  search.addEventListener('input', () => { drawList(); update(); });
   list.addEventListener('keydown', e => {
-    const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('button'));
+    // The arrow keys on a handle move its field.
+    if ((e.target as HTMLElement).classList.contains('action-drag')) return;
+    const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('.tag-choice')).filter(button => !button.closest('[hidden]'));
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault(); buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
   });
-  draw(); newName.focus(); fitWindow(); void load();
+  draw(); search.focus(); fitWindow(); void load();
 }
 function configureWatchers(modal: Pane): void {
   modal.panel.classList.add('manage-tags', 'watchers');
@@ -3319,7 +3359,6 @@ function configureWatchers(modal: Pane): void {
   search.type = 'search'; search.placeholder = 'Find watcher…'; search.setAttribute('aria-label', 'Find watcher');
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Watchers');
-  const footer = el('div', undefined, 'watcher-footer'), status = el('p', 'Loading watchers…', 'tag-hint'); status.setAttribute('role', 'status');
   let settings: WatcherSettings | undefined, draft: Watcher[] = [], selected: string | undefined, busy = false, note = '', error = '';
   let refreshEditor = () => {}, suggestFields = () => {};
   const empty = (value: WatcherValue | undefined) => value === undefined || value === '' || Array.isArray(value) && !value.length;
@@ -3358,7 +3397,7 @@ function configureWatchers(modal: Pane): void {
       selected = (known ?? chosen).id; note = ''; search.value = ''; draw();
     } catch (reason) { error = ipcMessage(reason); update(); }
   });
-  const revert = button('reset', 'Discard unsaved watcher changes', () => { if (!settings || busy) return; draft = structuredClone(settings.watchers); note = ''; draw(); });
+  const revert = button('undo', 'Discard unsaved watcher changes', () => { if (!settings || busy) return; draft = structuredClone(settings.watchers); note = ''; draw(); });
   const save = button('save', 'Save watcher settings…', async () => {
     if (!settings || busy || !dirty()) return;
     busy = true; error = ''; update();
@@ -3368,9 +3407,9 @@ function configureWatchers(modal: Pane): void {
   });
   searchBar.append(search, add); sidebar.append(searchBar, count, list, el('p', 'Trusted code, not sandboxed. Runs while Pinote is open.', 'tag-hint'));
   // Saving asks for confirmation, so Watchers keeps its Save button with Autosave on.
-  footer.append(status, revert, save); layout.append(sidebar, editor); modal.panel.append(layout, footer); modal.saveWith(save, true);
-  const checks = (title: string, names: readonly string[], chosen: string[]) => {
-    const group = el('div', undefined, 'watcher-events'); group.setAttribute('role', 'group'); group.setAttribute('aria-label', title);
+  layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, true, revert);
+  const checks = (title: string, names: readonly string[], chosen: string[], ...hint: string[]) => {
+    const group = el('div', undefined, 'watcher-events'); group.setAttribute('role', 'group'); group.setAttribute('aria-label', `${title} events`);
     for (const name of names) {
       const label = el('label', undefined, 'setting-toggle'), input = el('input'); input.type = 'checkbox'; input.checked = chosen.includes(name);
       input.addEventListener('change', () => {
@@ -3379,10 +3418,10 @@ function configureWatchers(modal: Pane): void {
       });
       label.append(input, el('span', name)); group.append(label);
     }
-    return [el('p', title, 'tag-editor-label'), group];
+    return settingRow(title, group, ...hint);
   };
   const parameter = (w: Watcher, param: WatcherParam): HTMLElement => {
-    const box = el('div', undefined, 'watcher-param'), current = w.params[param.key];
+    const current = w.params[param.key], hint = param.help ? [param.help] : [];
     const set = (value: WatcherValue | undefined) => {
       for (const target of param.configKey ? draft : [w]) {
         const key = target === w ? param.key : target.spec.find(other => other.configKey === param.configKey)?.key;
@@ -3393,16 +3432,16 @@ function configureWatchers(modal: Pane): void {
     };
     const title = `${param.label}${param.required ? ' *' : ''}`;
     if (param.type === 'boolean') {
-      const label = el('label', undefined, 'setting-toggle'), input = el('input'); input.type = 'checkbox'; input.checked = current === true;
-      input.addEventListener('change', () => set(input.checked)); label.append(input, el('span', title)); box.append(label);
-    } else if (param.type === 'select') {
-      const label = el('label', title), select = el('select');
+      const input = settingSwitch(current === true); input.addEventListener('change', () => set(input.checked)); return settingRow(title, input, ...hint);
+    }
+    if (param.type === 'select') {
+      const select = el('select');
       for (const option of ['', ...param.options ?? []]) { const node = el('option', option || 'Select…'); node.value = option; select.append(node); }
       select.value = typeof current === 'string' && param.options?.includes(current) ? current : '';
-      select.addEventListener('change', () => set(select.value || undefined)); label.append(select); box.append(label);
-    } else if (param.type === 'list') {
-      const rows = Array.isArray(current) ? current : [];
-      box.append(el('p', title, 'tag-editor-label'));
+      select.addEventListener('change', () => set(select.value || undefined)); return settingRow(title, select, ...hint);
+    }
+    if (param.type === 'list') {
+      const rows = Array.isArray(current) ? current : [], box = el('div', undefined, 'watcher-param');
       rows.forEach((row, index) => {
         const line = el('div', undefined, 'watcher-row');
         for (const column of param.columns ?? []) {
@@ -3415,29 +3454,24 @@ function configureWatchers(modal: Pane): void {
       });
       const more = el('div', undefined, 'watcher-row');
       more.append(button('add', `Add ${param.label} row`, () => { if (rows.length < 64) { rows.push({}); set(rows); draw(); } }), el('span', `Add to ${param.label}`, 'tag-hint'));
-      box.append(more);
-    } else {
-      const line = el('div', undefined, 'watcher-row'), named = field(title, current === undefined ? '' : String(current));
-      if (param.type === 'number') named.input.type = 'number';
-      named.input.addEventListener('input', () => {
-        const value = named.input.value;
-        set(value === '' ? undefined : param.type === 'number' ? Number.isFinite(Number(value)) ? Number(value) : undefined : value);
-      });
-      line.append(named.wrapper);
-      if (param.type === 'directory') line.append(button('folder', `Choose ${param.label}`, async () => {
-        const chosen = await api.chooseFolder(); if (chosen === null) return;
-        named.input.value = chosen; set(chosen);
-      }));
-      box.append(line);
+      box.append(more); return settingRow(title, box, ...hint);
     }
-    if (param.help) box.append(el('p', param.help, 'tag-hint'));
-    return box;
+    const input = el('input'); input.value = current === undefined ? '' : String(current);
+    if (param.type === 'number') input.type = 'number';
+    input.addEventListener('input', () => {
+      const value = input.value;
+      set(value === '' ? undefined : param.type === 'number' ? Number.isFinite(Number(value)) ? Number(value) : undefined : value);
+    });
+    return settingRow(title, input, ...param.type === 'directory' ? [button('folder', `Choose ${param.label}`, async () => {
+      const chosen = await api.chooseFolder(); if (chosen === null) return;
+      input.value = chosen; set(chosen);
+    })] : [], ...hint);
   };
   const drawEditor = (w?: Watcher) => {
     editor.replaceChildren(); refreshEditor = suggestFields = () => {};
     if (!w) { editor.append(el('p', settings ? 'Select a watcher, or add a script with +.' : '', 'empty')); return; }
-    const issue = el('p', undefined, 'watcher-problem'), toggle = el('label', undefined, 'setting-toggle'), enabled = el('input');
-    enabled.type = 'checkbox'; toggle.append(enabled, el('span', 'Enabled while Pinote is open'));
+    const issue = el('p', undefined, 'watcher-problem'), toggle = el('label', undefined, 'setting-toggle'), enabled = settingSwitch(), title = el('div', undefined, 'watcher-title');
+    enabled.setAttribute('aria-label', 'Enabled while Pinote is open'); toggle.title = 'Enabled while Pinote is open'; toggle.append(el('span', 'Enabled'), enabled); title.append(el('h3', w.name), toggle);
     enabled.addEventListener('change', () => { w.enabled = enabled.checked; update(); });
     refreshEditor = () => {
       const text = problem(w); issue.textContent = text ?? ''; issue.hidden = !text;
@@ -3462,27 +3496,24 @@ function configureWatchers(modal: Pane): void {
       chips.append(chip);
     }
     chips.append(input, options);
-    const limits = el('div', undefined, 'watcher-row');
-    for (const key of Object.keys(WATCHER_LIMITS) as (keyof typeof WATCHER_LIMITS)[]) {
-      const named = field(`${limitLabels[key]} (seconds)`, String(w[key]));
-      Object.assign(named.input, { type: 'number', min: String(WATCHER_LIMITS[key].min), max: String(WATCHER_LIMITS[key].max), step: '1' });
+    const limits = (Object.keys(WATCHER_LIMITS) as (keyof typeof WATCHER_LIMITS)[]).map(key => {
+      const input = el('input'); input.value = String(w[key]); input.setAttribute('aria-label', `${limitLabels[key]} (seconds)`);
+      Object.assign(input, { type: 'number', min: String(WATCHER_LIMITS[key].min), max: String(WATCHER_LIMITS[key].max), step: '1' });
       // Blank or invalid stays visible as a problem rather than silently becoming a default.
-      named.input.addEventListener('input', () => { w[key] = named.input.value === '' ? NaN : Number(named.input.value); update(); });
-      limits.append(named.wrapper);
-    }
-    editor.append(el('h3', w.name), el('p', `${w.bundled ? 'Bundled' : 'Custom'} · ${w.path}`, 'tag-hint watcher-path'),
-      ...w.description ? [el('p', w.description)] : [], issue, toggle,
-      ...checks('App events', APP_EVENTS, w.appEvents), el('p', 'startup: once each time Pinote starts.', 'tag-hint'),
-      ...checks('Task events', TASK_EVENTS, w.taskEvents), ...checks('Field events', FIELD_EVENTS, w.fieldEvents),
-      el('p', 'Fields', 'tag-editor-label'), chips,
-      el('p', 'Field events: only these fields. Task events: only tasks that have one. Empty: all.', 'tag-hint'),
-      el('p', 'Limits', 'tag-editor-label'), limits,
-      el('p', 'Cooldown: the least time between two runs of this watcher; 0 for none. Events meanwhile wait.', 'tag-hint'));
-    if (w.spec.length) editor.append(el('p', 'Parameters', 'tag-editor-label'), ...w.spec.map(param => parameter(w, param)));
+      input.addEventListener('input', () => { w[key] = input.value === '' ? NaN : Number(input.value); update(); });
+      return settingRow(limitLabels[key], input, el('span', key === 'cooldownSeconds' ? 'seconds between two runs · 0 for none' : 'seconds', 'tag-hint'));
+    });
+    const script = el('span', w.path, 'data-path watcher-path'); script.title = w.path;
+    editor.append(title, ...w.description ? [el('p', w.description)] : [], issue, settingRow('Script', pathField(script), w.bundled ? 'Bundled with Pinote.' : 'Your own script.'),
+      settingSection('Runs on', checks('App', APP_EVENTS, w.appEvents, 'startup: once each time Pinote starts.'),
+        checks('Task', TASK_EVENTS, w.taskEvents), checks('Field', FIELD_EVENTS, w.fieldEvents),
+        settingRow('Only fields', chips, 'Field events: only these fields. Task events: only tasks that have one. Empty: all.')),
+      settingSection('Limits', ...limits, el('p', 'Events that arrive during the cooldown wait.', 'tag-hint')));
+    if (w.spec.length) editor.append(settingSection('Parameters', ...w.spec.map(param => parameter(w, param))));
     if (!w.bundled) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove watcher', 'tag-editor-label'), el('p', 'The script file is kept.', 'tag-hint'));
-      danger.append(explanation, button('trash', 'Remove watcher', () => { draft.splice(draft.indexOf(w), 1); selected = draft[0]?.id; draw(); }));
+      danger.append(explanation, labelled(button('trash', 'Remove watcher', () => { draft.splice(draft.indexOf(w), 1); selected = draft[0]?.id; draw(); }), 'Remove'));
       editor.append(danger);
     }
     refreshEditor();
@@ -3498,14 +3529,13 @@ function configureWatchers(modal: Pane): void {
     refreshEditor();
     // A failed save stays visible until the next attempt or selection.
     modal.busy(busy); modal.dirty(dirty());
-    status.textContent = error || (dirty() ? 'Unsaved changes. Saving asks for confirmation.' : note);
-    status.classList.toggle('watcher-problem', !!error);
-    save.disabled = revert.disabled = busy || !dirty(); add.disabled = busy || !settings;
+    modal.note(error || (dirty() ? 'Unsaved changes. Saving asks for confirmation.' : note), !!error || dirty());
+    save.disabled = busy || !dirty(); add.disabled = busy || !settings;
   };
   const draw = () => {
     const query = search.value.trim().toLocaleLowerCase(), matches = draft.filter(w => w.name.toLocaleLowerCase().includes(query));
     error = '';
-    count.textContent = query ? `${matches.length} of ${draft.length} watchers` : `Watchers · ${draft.length} / 32`;
+    count.textContent = query ? `${matches.length} of ${draft.length} watchers` : `${draft.length} of 32 watchers`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.watcher : undefined;
     list.replaceChildren();
     for (const w of matches) {

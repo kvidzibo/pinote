@@ -45,7 +45,7 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();
   const dialog = page.locator('#settings-pane-fields'), list = dialog.getByRole('group',{name:'Fields',exact:true});
   const save = dialog.getByRole('button',{name:'Save field settings',exact:true}), status = dialog.getByRole('status');
-  const saveAll = async () => { await save.click(); await settingsSaved(page,'Fields'); assert.equal(await status.textContent(),''); };
+  const saveAll = async () => { await save.click(); await settingsSaved(page,'Fields'); assert.equal(await status.textContent(),'No unsaved changes.'); };
   const type = dialog.getByRole('combobox',{name:'Type',exact:true});
   const resize = async width => {
     for (let stable=0; stable<2;) {
@@ -63,8 +63,8 @@ try {
 
   // Definitions with their effective types; unsaved presets follow the saved ones.
   await list.getByRole('button',{name:/^Notes: text, enabled$/}).waitFor();
-  assert.deepEqual(await list.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
-    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, disabled, preset','Model: choice, disabled, preset','Pi footer layout']);
+  assert.deepEqual(await list.locator('.tag-choice').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
+    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, disabled, preset','Model: choice, disabled, preset']);
   assert.equal(await save.isDisabled(),true,'Nothing to save before a change');
   await capture('fields-760');
   await list.getByRole('button',{name:/^Links:/}).click();
@@ -81,24 +81,33 @@ try {
   assert.match((await saved()).footer.fields[2].instructions,/Append each PR URL/);
 
   // A new field, an invalid one, and the footer layout.
-  const newName = dialog.getByRole('textbox',{name:'New field name',exact:true});
-  await newName.fill('Links'); await newName.press('Enter');
-  await status.getByText('Links already exists.',{exact:true}).waitFor();
-  await newName.fill('Owner'); await newName.press('Enter');
+  // + names a new field in its own dialog; the box beside it searches the list.
+  const creating = page.getByRole('dialog',{name:'New field',exact:true}), newName = creating.getByRole('textbox',{name:'Name',exact:true});
+  const addField = async name => { await dialog.getByRole('button',{name:'Add field',exact:true}).click(); await newName.fill(name); await newName.press('Enter'); };
+  await addField('Links');
+  await creating.getByText('Links already exists.',{exact:true}).waitFor();
+  await newName.fill('Owner'); await newName.press('Enter'); await creating.waitFor({state:'detached'});
+  await dialog.getByRole('searchbox',{name:'Find field',exact:true}).fill('own');
+  assert.deepEqual(await list.locator('.tag-choice:visible').evaluateAll(nodes=>nodes.map(node=>node.dataset.field)),['Owner'],'The search narrows the list');
+  // The arrow keys step over the rows a search hides.
+  await dialog.getByRole('searchbox',{name:'Find field',exact:true}).fill('o');
+  await list.locator('.tag-choice[data-field="Notes"]').focus(); await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.field),'Owner','Links and PRs are hidden');
+  await dialog.getByRole('searchbox',{name:'Find field',exact:true}).fill('');
   await list.getByRole('button',{name:'Owner: text, enabled',exact:true}).waitFor();
   await type.selectOption('list');
   await dialog.getByRole('textbox',{name:'Format',exact:true}).fill('<owner>');
   await status.getByText('Owner: the format supports only <value>, <number> and <url>.',{exact:true}).waitFor();
   assert.equal(await save.isDisabled(),true,'An invalid format cannot be saved');
   await dialog.getByRole('textbox',{name:'Format',exact:true}).fill('@<value>');
-  await dialog.getByRole('button',{name:'Move Owner up',exact:true}).click();
-  await list.getByRole('button',{name:'Pi footer layout',exact:true}).click();
+  await dialog.getByRole('button',{name:'Reorder Owner',exact:true}).press('ArrowUp');
+  await dialog.getByRole('button',{name:'Pi footer layout',exact:true}).click();
   await dialog.getByRole('spinbutton',{name:'Max fields',exact:true}).fill('6');
   await dialog.getByRole('checkbox',{name:'Icons instead of labels',exact:true}).check();
   await dialog.getByRole('checkbox',{name:'Custom bar order',exact:true}).check();
   const bar = dialog.getByRole('group',{name:'Bar order',exact:true});
   await bar.getByRole('button',{name:'Hide Notes from the bar',exact:true}).click();
-  await bar.getByRole('button',{name:'Move PRs up',exact:true}).click();
+  await bar.getByRole('button',{name:'Reorder PRs',exact:true}).press('ArrowUp');
   await capture('fields-layout-760');
   await saveAll();
   const footer = (await saved()).footer;
@@ -205,7 +214,7 @@ try {
 
   // A choice field: options with labels, a picker beside the new-task input, a dropdown in the task editor.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();
-  await dialog.getByRole('textbox',{name:'New field name',exact:true}).fill('Engine'); await dialog.getByRole('textbox',{name:'New field name',exact:true}).press('Enter');
+  await addField('Engine');
   await type.selectOption('choice');
   const options = dialog.getByRole('group',{name:'Options',exact:true});
   const addOption = async (label, value) => {
@@ -216,7 +225,7 @@ try {
   await addOption('Opus high','opus:high'); await addOption('haiku:off',''); await addOption('Sonnet','opus:high');
   await status.getByText('Not saved: Engine: option values must differ.',{exact:true}).waitFor();
   await options.getByRole('textbox',{name:'Option 3 value',exact:true}).fill('sonnet:medium');
-  await options.getByRole('button',{name:'Move option 3 up',exact:true}).click();
+  await options.getByRole('button',{name:'Reorder option 3',exact:true}).press('ArrowUp');
   await dialog.getByRole('checkbox',{name:'Show in composer',exact:true}).check();
   const model = async () => (await saved()).footer.fields.find(field => field.name === 'Engine');
   await until(async () => (await model())?.composer === true,'The choice field saves');

@@ -1027,6 +1027,11 @@ try {
       await name.waitFor(); for(let i=0;i<200 && await name.isDisabled();i++) await page.waitForTimeout(10);
       assert.equal(await name.inputValue(),'{tag}{title:30}');
       assert.equal(await prompt.inputValue(),'is task clear?');
+      // A placeholder chip inserts at the cursor; Discard returns to what is saved.
+      await name.press('End'); await kitty.getByRole('button',{name:'Insert {id}',exact:true}).first().click();
+      assert.equal(await name.inputValue(),'{tag}{title:30}{id}');
+      await kitty.getByRole('button',{name:'Discard unsaved Kitty changes',exact:true}).click();
+      assert.equal(await name.inputValue(),'{tag}{title:30}');
       await name.fill('  '); assert.equal(await save.isDisabled(),true,'A blank tab name cannot be saved');
       await name.fill('{tag}{title}'); await prompt.fill('\u202e'); assert.equal(await save.isDisabled(),true,'A prompt with terminal controls cannot be saved');
       const shared = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), before = await readFile(shared,'utf8').catch(()=>null);
@@ -1455,8 +1460,9 @@ try {
     const baseFolder=async(action)=>{
       await openSettingsTab(page,'tags');
       const manage=page.locator('#settings-pane-tags');
+      await manage.getByRole('button',{name:'Defaults',exact:true}).click();
       await manage.getByRole('button',{name:action,exact:true}).click();
-      await manage.locator('.tag-sidebar .folder-path').filter({hasText:action==='Clear base folder' ? 'No base folder' : tagBase}).waitFor();
+      await manage.locator('.tag-editor .folder-path').filter({hasText:action==='Clear base folder' ? 'No base folder' : tagBase}).waitFor();
       await closeSettings(page);
     };
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},tagBase);
@@ -1636,8 +1642,8 @@ try {
     const data = page.locator('#settings-pane-data'), stats = call('stats',{});
     await openSettingsTab(page,'data');
     assert.equal(await data.locator('.data-path').first().textContent(),'Documents folder');
-    const location = data.locator('.data-path').nth(1);
-    await location.filter({hasText:stats.database.path}).waitFor();
+    const location = data.locator('.data-path').filter({hasText:stats.database.path});
+    await location.waitFor();
     assert.equal(await location.getAttribute('title'),stats.database.path);
     await data.getByText(`${stats.tasks.active} active · ${stats.tasks.in_progress} in progress ·`).waitFor();
     assert.equal(await page.locator('#settings-tab-data').getAttribute('aria-label'),'Data');
@@ -1654,7 +1660,7 @@ try {
     await manage.getByRole('heading',{name:'Work',exact:true}).waitFor();
     assert.equal(await page.locator('#settings-tab-tags').getAttribute('aria-selected'),'true');
     await page.keyboard.press('ArrowLeft');
-    assert.ok(await page.locator('#settings-tab-data[aria-selected="true"]').evaluate(n=>n===document.activeElement));
+    assert.ok(await page.locator('#settings-tab-phone[aria-selected="true"]').evaluate(n=>n===document.activeElement));
     await page.keyboard.press('Home'); assert.equal(await manage.isVisible(),true);
     await closeSettings(page); await page.keyboard.press('Escape');
     await page.getByRole('dialog',{name:'New-task tag',exact:true}).waitFor({state:'detached'});
@@ -1662,7 +1668,8 @@ try {
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     const create = page.getByRole('dialog',{name:'New tag',exact:true});
     await create.getByRole('textbox',{name:'Name',exact:true}).fill('pinote');
-    await create.getByRole('button',{name:'Create tag',exact:true}).click();
+    // Enter in the name creates the tag, like its button.
+    await page.keyboard.press('Enter');
     await create.waitFor({state:'detached'});
     await manage.getByRole('heading',{name:'pinote',exact:true}).waitFor();
     const search = manage.getByRole('searchbox',{name:'Find saved tag',exact:true});
@@ -1749,8 +1756,9 @@ try {
     call('delete_tag',{name:'docs'});
     await manage.getByRole('textbox',{name:'Tag name',exact:true}).waitFor({state:'detached'});
     // Base folder: a new tag's folder follows its name and is created with the tag.
-    const base=join(root,'tag-base'), basePath=manage.locator('.tag-sidebar .folder-path');
+    const base=join(root,'tag-base'), basePath=manage.locator('.tag-editor .folder-path');
     await mkdir(base); await writeFile(join(base,'blocked'),'');
+    await manage.getByRole('button',{name:'Defaults',exact:true}).click();
     await app.evaluate(({dialog},folder)=>{globalThis.__baseFolderDialog=dialog.showOpenDialog; dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},base);
     try { await manage.getByRole('button',{name:'Choose base folder for new tags',exact:true}).click(); await basePath.filter({hasText:base}).waitFor(); }
     finally { await app.evaluate(({dialog})=>{dialog.showOpenDialog=globalThis.__baseFolderDialog;}); }
@@ -1803,6 +1811,7 @@ try {
     await create.waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='blocked').folder,null);
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+    await manage.getByRole('button',{name:'Defaults',exact:true}).click();
     for (const [width,height] of [[760,560],[280,360]]) {
       await app.evaluate(({BrowserWindow},{width,height})=>BrowserWindow.getAllWindows()[0].setSize(width,height),{width,height});
       await page.waitForFunction(width=>innerWidth===width,width);
@@ -2041,19 +2050,19 @@ try {
       await setAutosave(reopened,false);
       await open();
       for(const name of ['Starting position','Starting size']) assert.equal(await group(name).getByRole('radio',{name:'Remember last',exact:true}).isChecked(),true);
-      assert.equal(await group('Starting position').getByRole('spinbutton',{name:'X',exact:true}).isDisabled(),true);
+      assert.equal(await settings().getByRole('spinbutton',{name:'X',exact:true}).isHidden(),true,'Fixed values show only when they apply');
       assert.equal(await group('Open images in').getByRole('radio',{name:'Image window',exact:true}).isChecked(),true,'Images open in the image window by default');
       await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).check();
       await group('Starting position').getByRole('radio',{name:'Fixed',exact:true}).check();
       await reopened.waitForFunction(()=>document.querySelector('[data-key="y"]')?.value!=='');
-      assert.equal(await group('Starting position').getByRole('spinbutton',{name:'X',exact:true}).inputValue(),String(original.x),'Fixed values start from the current window');
-      await group('Starting position').getByRole('spinbutton',{name:'X',exact:true}).fill('40');
-      await group('Starting position').getByRole('spinbutton',{name:'Y',exact:true}).fill('60');
+      assert.equal(await settings().getByRole('spinbutton',{name:'X',exact:true}).inputValue(),String(original.x),'Fixed values start from the current window');
+      await settings().getByRole('spinbutton',{name:'X',exact:true}).fill('40');
+      await settings().getByRole('spinbutton',{name:'Y',exact:true}).fill('60');
       await group('Starting size').getByRole('radio',{name:'Fixed',exact:true}).check();
-      await group('Starting size').getByRole('spinbutton',{name:'Width',exact:true}).fill('100');
+      await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('100');
       assert.equal(await settings().getByRole('button',{name:'Save window settings',exact:true}).isDisabled(),true,'Sizes below the window minimum are rejected');
-      await group('Starting size').getByRole('spinbutton',{name:'Width',exact:true}).fill('360');
-      await group('Starting size').getByRole('spinbutton',{name:'Height',exact:true}).fill('300');
+      await settings().getByRole('spinbutton',{name:'Width',exact:true}).fill('360');
+      await settings().getByRole('spinbutton',{name:'Height',exact:true}).fill('300');
       await reopened.screenshot({path:join(root,'window-settings.png')});
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,width:280,height:300}));
       await reopened.waitForFunction(()=>innerWidth===280);
@@ -2062,7 +2071,7 @@ try {
       await save(); await restart();
       assert.deepEqual(await bounds(),{x:40,y:60,width:360,height:300},'Fixed start-up geometry replaces the last one');
       await open();
-      assert.equal(await group('Starting size').getByRole('spinbutton',{name:'Height',exact:true}).inputValue(),'300');
+      assert.equal(await settings().getByRole('spinbutton',{name:'Height',exact:true}).inputValue(),'300');
       assert.equal(await group('Open images in').getByRole('radio',{name:'System viewer',exact:true}).isChecked(),true,'The image setting survives a restart');
       await group('Open images in').getByRole('radio',{name:'Image window',exact:true}).check();
       for(const name of ['Starting position','Starting size']) await group(name).getByRole('radio',{name:'Remember last',exact:true}).check();

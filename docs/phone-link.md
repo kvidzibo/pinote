@@ -13,8 +13,8 @@ the updated sender asks you to update it rather than dropping attachments.
 
 The phone side is [Pinote for Android](android.md).
 
-1. Open **Settings → Phone** in the Electron window and turn on **Allow a paired
-   phone to connect**. Pinote asks for confirmation before it opens the port.
+1. Open **Settings → Phone** in the Electron window and turn on **Allow
+   connection**. Pinote asks for confirmation before it opens the port.
 2. In the app on the phone, open **Tasks → More → Pair with computer** and scan
    the QR code. The code holds this computer's local addresses, the port and
    the pairing key. This is needed once: the phone stays paired while the link
@@ -28,7 +28,7 @@ The phone side is [Pinote for Android](android.md).
    both apps open until the PC confirms delivery. No incoming phone port
    or background service is needed.
 5. The link switches off when you turn it off, when Electron closes or
-   after 10 minutes without a request. **New pairing code** replaces the
+   after 10 minutes without a request. **New code** replaces the
    key and port. Forget the old entry on Android and scan the new code.
 
 Copies carry text, tag, state and stored images referenced by the selected
