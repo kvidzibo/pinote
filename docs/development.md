@@ -341,7 +341,8 @@ A tag of that name without a release fails the job.
   the Android Keystore and cannot be read back.
 - Setting a reminder asks for notification permission. Local reminder times
   live in private preferences, separate from the task transfer format.
-  `ReminderReceiver` restores pending AlarmManager alarms at boot and on update.
+  `ReminderReceiver` restores pending AlarmManager alarms at boot, on update
+  and when the user enables exact alarm access.
 - **Keep running in background** is whether the receiver `Boot` is enabled,
   which Android keeps through updates; no file holds it. While it is, the
   service `KeepRunning` keeps the process, started by every launch, by the

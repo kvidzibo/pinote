@@ -90,8 +90,10 @@ original scheduled time on the next local calendar day, even if the notification
 arrived late. For example, snoozing a 14:30 reminder at 14:45 gives you
 14:30 tomorrow. Swipe it away to dismiss without snoozing.
 
-Reminders work without **Keep running in background**. Android may delay
-delivery, especially in battery-saving modes. Reminders stay on the device
+Reminders work without **Keep running in background**. For precise timing,
+enable **Settings → Apps → Special app access → Alarms & reminders → Pinote**.
+Without that access Android can delay delivery by up to an hour, or longer
+under battery restrictions. Reminders stay on the device
 where you set them; sending a task only sends a copy of the task.
 
 ## Send and receive

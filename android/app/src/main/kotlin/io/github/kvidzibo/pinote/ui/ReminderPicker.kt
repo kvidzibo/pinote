@@ -1,10 +1,12 @@
 package io.github.kvidzibo.pinote.ui
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.DropdownMenuItem
@@ -70,7 +72,11 @@ internal fun ReminderPicker(model: Model, id: Long) {
                     due.toLocalDateTime() != day.atTime(h, m) -> model.message = "That local time does not exist. Choose another time."
                     !due.toInstant().isAfter(Instant.now()) -> model.message = "Choose a future reminder time."
                     !reminders.enabled() -> blocked()
-                    else -> reminders.schedule(id, due.toInstant().toEpochMilli())
+                    else -> {
+                        reminders.schedule(id, due.toInstant().toEpochMilli())
+                        if (!context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
+                            Toast.makeText(context, "Reminder set. For precise timing, allow Alarms & reminders in Android settings.", Toast.LENGTH_LONG).show()
+                    }
                 }
             }, initial.hour, initial.minute, DateFormat.is24HourFormat(context))
         }

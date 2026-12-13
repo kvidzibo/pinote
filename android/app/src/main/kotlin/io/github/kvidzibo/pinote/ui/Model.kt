@@ -48,7 +48,7 @@ private fun blank() = TextFieldValue(START, TextRange(START.length))
  * What the screens show and do. The state is read and changed on the main thread only, and holds every change at
  * once; the database is written on one other thread, in the order asked, so that it catches up with the state.
  */
-class Model(dir: File, private val pauseMs: Long = 650, private val onTasksChanged: (List<Task>) -> Unit = {}) {
+class Model(dir: File, private val pauseMs: Long = 650, private val cancelReminder: (Long) -> Unit = {}) {
     private val client = LinkClient()
     private val main = Handler(Looper.getMainLooper())
     private val files = Executors.newSingleThreadExecutor()
@@ -178,6 +178,7 @@ class Model(dir: File, private val pauseMs: Long = 650, private val onTasksChang
     /** A task completed or deleted while in the editor leaves it empty for a new one. */
     fun setState(task: Long, state: TaskState) {
         save()
+        if (state == TaskState.DONE) cancelReminder(task)
         commit(saved?.setState(task, state, System.currentTimeMillis()))
         if (task == id && state == TaskState.DONE) start(newId(), blank())
     }
@@ -187,6 +188,7 @@ class Model(dir: File, private val pauseMs: Long = 650, private val onTasksChang
     fun delete(ids: Set<Long>) {
         if (id in ids) { unsaved = false; start(newId(), blank()) } else save()
         commit(saved?.copy(tasks = all.filterNot { it.id in ids }, computers = computers.map { it.copy(sent = it.sent - ids) }))
+        ids.forEach(cancelReminder)
         selected -= ids
     }
 
@@ -362,7 +364,12 @@ class Model(dir: File, private val pauseMs: Long = 650, private val onTasksChang
 
     private fun newId() = store?.newId() ?: 0L
 
+    // An emptied editor can still be retyped or undone until another task takes its place.
+    fun reminderTask(task: Long) = (all.find { it.id == task } ?: erased?.takeIf { it.id == task })
+        ?.takeUnless { it.state == TaskState.DONE }
+
     private fun start(task: Long, text: TextFieldValue) {
+        if (erased != null && all.none { it.id == id }) cancelReminder(id)
         id = task
         editor = text
         erased = null
@@ -394,7 +401,6 @@ class Model(dir: File, private val pauseMs: Long = 650, private val onTasksChang
         if (next == null) return
         // Nothing new to write, but a write that failed is tried again.
         if (next == saved) { if (saveFailed) write(); return }
-        if (next.tasks !== all) onTasksChanged(next.tasks)
         saved = next
         write()
     }

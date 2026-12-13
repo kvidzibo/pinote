@@ -13,8 +13,6 @@ import android.content.pm.PackageManager
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.core.content.edit
 import io.github.kvidzibo.pinote.editor.title
-import io.github.kvidzibo.pinote.store.Task
-import io.github.kvidzibo.pinote.store.TaskState
 import java.time.Instant
 import java.time.ZoneId
 
@@ -34,10 +32,10 @@ enum class Snooze(val label: String) {
     }
 }
 
-class Reminders(private val app: PinoteApp) {
+class Reminders(private val app: PinoteApp, private val storage: String = CHANNEL) {
     private val alarms = app.getSystemService(AlarmManager::class.java)
     private val notices = app.getSystemService(NotificationManager::class.java)
-    private val prefs = app.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
+    private val prefs = app.getSharedPreferences(storage, Context.MODE_PRIVATE)
     // Positive while scheduled, negative while the notification offers snooze actions.
     private val entries = mutableStateMapOf<Long, Long>().apply {
         for ((id, value) in prefs.all) put(id.toLong(), value as Long)
@@ -46,13 +44,15 @@ class Reminders(private val app: PinoteApp) {
     fun scheduled(id: Long) = entries[id]?.takeIf { it > 0 }
 
     private fun action(id: Long, due: Long, name: String): PendingIntent {
-        val intent = Intent(app, ReminderReceiver::class.java).setAction(name).setIdentifier("$id:$due")
+        val intent = Intent(app, ReminderReceiver::class.java).setAction(name).setIdentifier("$storage:$id:$due")
             .putExtra(REMINDER_TASK, id).putExtra(DUE, due)
         return PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun arm(id: Long, due: Long) {
-        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, action(id, due, FIRE))
+        val fire = action(id, due, FIRE)
+        if (alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, fire)
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, fire)
     }
 
     fun cancel(id: Long) {
@@ -60,10 +60,6 @@ class Reminders(private val app: PinoteApp) {
         prefs.edit { remove(id.toString()) }
         if (old > 0) alarms.cancel(action(id, old, FIRE))
         else notices.cancel(id.toString(), 0)
-    }
-
-    fun prune(tasks: List<Task>) {
-        for (id in entries.keys.toList()) if (tasks.none { it.id == id && it.state != TaskState.DONE }) cancel(id)
     }
 
     fun schedule(id: Long, due: Long) {
@@ -75,10 +71,11 @@ class Reminders(private val app: PinoteApp) {
 
     fun restore() {
         if (app.model.unreadable || entries.isEmpty()) return
-        prune(app.model.all)
         val visible = notices.activeNotifications.map { it.tag }.toSet()
         for ((id, at) in entries.toMap()) {
-            if (at > 0) arm(id, at) else if (id.toString() !in visible) cancel(id)
+            if (app.model.reminderTask(id) == null) cancel(id)
+            else if (at > 0) arm(id, at)
+            else if (id.toString() !in visible) cancel(id)
         }
     }
 
@@ -86,7 +83,7 @@ class Reminders(private val app: PinoteApp) {
         if (app.model.unreadable) return
         val id = intent.getLongExtra(REMINDER_TASK, 0)
         val due = intent.getLongExtra(DUE, 0)
-        val task = app.model.all.find { it.id == id && it.state != TaskState.DONE } ?: return cancel(id)
+        val task = app.model.reminderTask(id) ?: return cancel(id)
         if (intent.action == FIRE) {
             if (scheduled(id) != due) return
             if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !enabled()) return cancel(id)
@@ -116,7 +113,8 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val reminders = (context.applicationContext as PinoteApp).reminders
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> reminders.restore()
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> reminders.restore()
             FIRE, DISMISS, in Snooze.entries.map { it.name } -> reminders.receive(intent)
         }
     }
