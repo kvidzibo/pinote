@@ -87,8 +87,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -109,7 +112,6 @@ import io.github.kvidzibo.pinote.editor.Style
 import io.github.kvidzibo.pinote.editor.bullet
 import io.github.kvidzibo.pinote.editor.heading
 import io.github.kvidzibo.pinote.editor.indent
-import io.github.kvidzibo.pinote.editor.isEmptyTask
 import io.github.kvidzibo.pinote.editor.link
 import io.github.kvidzibo.pinote.editor.outdent
 import io.github.kvidzibo.pinote.editor.styles
@@ -345,8 +347,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
     // A menu or dialog belongs to the task it was opened for.
     var over by rememberSaveable(model.id) { mutableStateOf<Over?>(null) }
     val text = model.editor.text
-    // A task from the computer may hold nothing but a marker.
-    val written = !isEmptyTask(text) || model.all.any { it.id == model.id }
+    val written = model.written
     // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
     LaunchedEffect(over, model.id) {
         if (over == null) {
@@ -484,6 +485,13 @@ private fun TasksScreen(model: Model) {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text(if (done) "Hide completed" else "Show completed") }, { done = !done; menu = false })
+                        DropdownMenuItem({ Text("Enter on empty line saves") }, {
+                            model.toggleSaveOnEmptyLine()
+                            menu = false
+                        }, Modifier.semantics {
+                            role = Role.Checkbox
+                            toggleableState = ToggleableState(model.saveOnEmptyLine)
+                        }, trailingIcon = { Checkbox(model.saveOnEmptyLine, null) })
                         DropdownMenuItem({ Text(if (running) "Stop running in background" else "Keep running in background") }, {
                             running = !running
                             KeepRunning.set(context, running)

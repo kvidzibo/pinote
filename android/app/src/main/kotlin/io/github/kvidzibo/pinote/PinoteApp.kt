@@ -13,6 +13,6 @@ class PinoteApp : Application() {
     override fun onCreate() {
         super.onCreate()
         reminders = Reminders(this)
-        model = Model(filesDir, cancelReminder = reminders::cancel)
+        model = Model(filesDir, getSharedPreferences("options", MODE_PRIVATE), cancelReminder = reminders::cancel)
     }
 }

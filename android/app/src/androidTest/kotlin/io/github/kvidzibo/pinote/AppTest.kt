@@ -34,14 +34,15 @@ abstract class AppTest {
     @After fun end() {
         activity.close()
         app.deleteSharedPreferences(dir.name)
+        app.deleteSharedPreferences(dir.name + "-reminders")
         dir.deleteRecursively()
     }
 
     /** Starts the app as after its process has ended: only what was saved is there. */
     protected fun launch() {
         if (::activity.isInitialized) activity.close()
-        app.reminders = Reminders(app, dir.name)
-        app.model = Model(dir, cancelReminder = app.reminders::cancel)
+        app.reminders = Reminders(app, dir.name + "-reminders")
+        app.model = Model(dir, app.getSharedPreferences(dir.name, android.content.Context.MODE_PRIVATE), cancelReminder = app.reminders::cancel)
         activity = ActivityScenario.launch(MainActivity::class.java)
     }
 

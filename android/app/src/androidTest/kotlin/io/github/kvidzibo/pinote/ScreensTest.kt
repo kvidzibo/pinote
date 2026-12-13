@@ -7,6 +7,8 @@ import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -113,6 +115,29 @@ class ScreensTest : AppTest() {
         editor.performTextInputSelection(TextRange(2, 3))
         type("New\n")
         written("# New\n\n- one\n- \n- two")
+    }
+
+    @Test fun enterOnAnEmptyLineStartsTheNextTaskOnlyWhenEnabled() {
+        type("First")
+        repeat(3) { type("\n") }
+        written("# First\n\n")
+        tap("Tasks")
+        tap("More")
+        val option = "Enter on empty line saves"
+        screen.onNodeWithText(option).assertIsOff()
+        tap(option)
+        launch()
+        type("Second")
+        repeat(2) { type("\n") }
+        written("# Second\n")
+        type("\n")
+        written("# ")
+        tap("Tasks")
+        tap("Second")
+        written("# Second\n")
+        tap("Tasks")
+        tap("More")
+        screen.onNodeWithText(option).assertIsOn()
     }
 
     @Test fun plusSavesAndClearsAndTheTagIsRemembered() {
