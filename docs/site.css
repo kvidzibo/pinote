@@ -1,0 +1,86 @@
+* { box-sizing: border-box; }
+body {
+  max-width: 66rem;
+  margin: auto;
+  padding: 0 5%;
+  background: #f7f8f3;
+  color: #182d29;
+  font: 1.05rem/1.6 system-ui, sans-serif;
+}
+header, footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  padding: 1.3rem 0;
+  font-size: .95rem;
+}
+header { justify-content: space-between; border-bottom: 1px solid #ccd6ce; }
+footer { border-top: 1px solid #ccd6ce; }
+a { color: #075f52; text-underline-offset: .22em; }
+a:hover { color: #953800; }
+.brand {
+  color: #182d29;
+  font-size: 1.4rem;
+  letter-spacing: -.05em;
+  font-weight: 800;
+  text-decoration: none;
+}
+.brand::before {
+  content: "✓";
+  display: inline-block;
+  margin-right: .45rem;
+  padding: 0 .38rem;
+  border-radius: .45rem;
+  background: #b2ee9a;
+}
+h1, h2 { line-height: 1.12; letter-spacing: -.045em; margin: 0; }
+h1 { font-size: clamp(2.4rem, 5vw, 3.9rem); }
+h2 { font-size: 1.45rem; }
+p { margin: 1rem 0; }
+.label {
+  font: bold .84rem/1.5 monospace;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #096858;
+  margin: 0 0 1rem;
+}
+.intro, .details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3rem;
+  padding: 3rem 0;
+}
+.intro { align-items: center; padding: 4rem 0; }
+.details { border-top: 1px solid #ccd6ce; }
+.button {
+  display: inline-block;
+  background: #125447;
+  color: white;
+  border-radius: .65rem;
+  padding: .8rem 1.3rem;
+  margin-top: .6rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.button:hover { background: #182d29; color: white; }
+aside {
+  background: #182d29;
+  color: #f7f8f3;
+  border-radius: 1.25rem;
+  padding: clamp(1.3rem, 3vw, 2.4rem);
+  box-shadow: .5rem .5rem #b2ee9a;
+}
+aside .label { color: #b2ee9a; }
+aside h2 { font-size: 2rem; margin-top: 1rem; }
+aside ul { list-style: none; padding: 0; margin-bottom: 0; }
+aside li { display: flex; gap: .8rem; padding: .6rem 0; border-top: 1px solid #37504a; }
+aside h2::before { content: "# "; color: #b2ee9a; }
+aside li::before { content: "–"; color: #b2ee9a; }
+.policy { margin: 3rem auto; max-width: 42rem; }
+.policy h2 { margin-top: 2rem; }
+.policy li { margin-bottom: .8rem; }
+@media (max-width: 48rem) {
+  .intro, .details { grid-template-columns: 1fr; padding: 2rem 0; gap: 2rem; }
+  aside { margin-right: .5rem; }
+}

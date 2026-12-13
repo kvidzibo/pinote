@@ -336,6 +336,13 @@ A tag of that name without a release fails the job.
 
 ### Google Drive setup
 
+GitHub Pages serves `docs/` from `main` as static files (`.nojekyll`).
+For Google Auth Platform → Branding, use the public
+[home page](https://kvidzibo.github.io/pinote/) and
+[privacy policy](https://kvidzibo.github.io/pinote/privacy/).
+Add `kvidzibo.github.io` under authorised domains. Keep both pages current
+when changing how the app handles data.
+
 The Android OAuth client is matched by package and signing certificate.
 No API key, client secret, backend or Firebase configuration goes in the APK.
 

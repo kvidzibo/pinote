@@ -132,6 +132,7 @@ class ScreensTest : AppTest() {
         written("# Second\n")
         type("\n")
         written("# ")
+        await("Task added")
         tap("Tasks")
         tap("Second")
         written("# Second\n")
@@ -149,7 +150,9 @@ class ScreensTest : AppTest() {
         type("First")
         tap("Next task")
         written("# ")
+        await("Task added")
         type("Second")
+        gone("Task added")
         tap("Indent")
         tap("Bold")
         written("# Second****")
@@ -180,6 +183,9 @@ class ScreensTest : AppTest() {
         tap("First thing")
         tap("Next task")
         screen.onNode(hasContentDescription("Tag") and hasText("Work")).assertExists()
+        // Drain the file queue so a confirmation posted after the write cannot escape the check.
+        instrumentation.runOnMainSync { app.model.leave() }
+        screen.onNodeWithText("Task added").assertDoesNotExist()
     }
 
     @Test fun tasksAreStartedCompletedFilteredAndDeleted() {
@@ -303,7 +309,10 @@ class ScreensTest : AppTest() {
         var other = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE)
         other.beginTransaction()
         type(" later")
+        tap("Next task")
+        written("# ")
         await("Not saved")
+        screen.onNodeWithText("Task added").assertDoesNotExist()
         shot("not-saved")
         other.endTransaction()
         other.close()

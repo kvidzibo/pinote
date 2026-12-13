@@ -83,10 +83,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -372,7 +374,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
         }
         Spacer(Modifier.weight(1f))
         IconAction(R.drawable.ic_undo, "Undo", model.canUndo, model::undo)
-        IconAction(R.drawable.ic_add, "Next task", written, model::next)
+        IconAction(R.drawable.ic_add, "Next task", written, model::finishTask)
         Box {
             IconAction(R.drawable.ic_more, "More", written) { over = Over.MENU }
             DropdownMenu(over == Over.MENU, { over = null }) {
@@ -392,17 +394,27 @@ private fun ColumnScope.EditorScreen(model: Model) {
         }
     }
     NotSaved(model)
-    BasicTextField(
-        model.editor, model::type, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus).semantics { contentDescription = "Task" },
-        textStyle = Source, cursorBrush = SolidColor(Accent), visualTransformation = Styled,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        decorationBox = { field ->
-            Box {
-                if (text == "# ") Text(Hint, Modifier.clearAndSetSemantics {}, style = Source, color = Dim)
-                field()
-            }
-        },
-    )
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        BasicTextField(
+            model.editor, model::type, Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus).semantics { contentDescription = "Task" },
+            textStyle = Source, cursorBrush = SolidColor(Accent), visualTransformation = Styled,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            decorationBox = { field ->
+                Box {
+                    if (text == "# ") Text(Hint, Modifier.clearAndSetSemantics {}, style = Source, color = Dim)
+                    field()
+                }
+            },
+        )
+        if (model.taskAdded && !model.saveFailed) Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).background(Button, CircleShape)
+                .padding(horizontal = 20.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("✓", color = Marker, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
+            Text("Task added", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
     HorizontalDivider(color = Rule)
     // What a phone keyboard lacks: Shift+Tab and Tab first, then the markers.
     Row(Modifier.fillMaxWidth().height(48.dp).background(Panel).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {

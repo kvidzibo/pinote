@@ -12,6 +12,7 @@ import io.github.kvidzibo.pinote.ui.App
 import io.github.kvidzibo.pinote.ui.Screen
 
 private const val TASK = "task"
+private const val NEW_TASK = "newTask"
 private const val SCREEN = "screen"
 private const val FROM = "from"
 private const val TO = "to"
@@ -27,7 +28,11 @@ class MainActivity : ComponentActivity() {
         // Every launch starts a new task; a rotation keeps the one being written, and so does a return to the app
         // after Android closed it in the background.
         if (savedInstanceState == null) launch(intent)
-        else model.reopen(savedInstanceState.getLong(TASK), Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name), TextRange(savedInstanceState.getInt(FROM), savedInstanceState.getInt(TO)))
+        else model.reopen(
+            savedInstanceState.getLong(TASK), savedInstanceState.getBoolean(NEW_TASK),
+            Screen.valueOf(savedInstanceState.getString(SCREEN) ?: Screen.EDITOR.name),
+            TextRange(savedInstanceState.getInt(FROM), savedInstanceState.getInt(TO)),
+        )
         setContent { App(model) }
         if (KeepRunning.isOn(this)) KeepRunning.start(this)
     }
@@ -42,14 +47,20 @@ class MainActivity : ComponentActivity() {
         model.pickingReminder = null
         val id = intent.getLongExtra(REMINDER_TASK, 0)
         if (id == 0L) return model.next()
+        if (id == model.id) {
+            // Return to the live editor, including an erased title that can still be undone.
+            model.screen = Screen.EDITOR
+            return
+        }
         model.save()
-        val task = model.all.find { it.id == id } ?: return model.next()
+        val task = model.reminderTask(id) ?: return model.next()
         model.open(task)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong(TASK, model.id)
+        outState.putBoolean(NEW_TASK, model.newTask)
         outState.putString(SCREEN, model.screen.name)
         outState.putInt(FROM, model.editor.selection.start)
         outState.putInt(TO, model.editor.selection.end)

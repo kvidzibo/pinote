@@ -78,6 +78,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     val written get() = !isEmptyTask(editor.text) || all.any { it.id == id }
     var saveOnEmptyLine by mutableStateOf(options.getBoolean("saveOnEmptyLine", false)); private set
 
+    var newTask = true; private set
+    var taskAdded by mutableStateOf(false); private set
     var canUndo by mutableStateOf(false); private set
     /** The database does not hold the state: shown until a write succeeds. */
     var saveFailed by mutableStateOf(false); private set
@@ -130,7 +132,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             !next.selection.collapsed -> null
             inserted == "\n" -> {
                 if (saveOnEmptyLine && was.start == was.end && lineStart(old, was.start) == was.start &&
-                    (was.start == old.length || old[was.start] == '\n') && written) return next()
+                    (was.start == old.length || old[was.start] == '\n') && written) return finishTask()
                 newline(was)
             }
             // Pasted text stays as it is.
@@ -172,14 +174,32 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     /** Saves what is in the editor and clears it for a new task with the same tag. */
     fun next() {
         save()
-        start(newId(), blank())
+        start()
         screen = Screen.EDITOR
     }
 
+    /** Only the editor's + and empty-line shortcut confirm a new task. */
+    fun finishTask() {
+        val added = newTask
+        val previous = id
+        next()
+        if (!added || all.none { it.id == previous }) return
+        val nextId = id
+        // Queue behind the write (possibly an autosave) and its result on the main thread.
+        files.execute {
+            main.post {
+                if (id != nextId || screen != Screen.EDITOR || saveFailed) return@post
+                taskAdded = true
+                main.postDelayed({ if (id == nextId) taskAdded = false }, 2000)
+            }
+        }
+    }
+
     /** The task that was in the editor when Android closed the app in the background, if it was kept. */
-    fun reopen(task: Long, on: Screen, selection: TextRange) {
+    fun reopen(task: Long, wasNew: Boolean, on: Screen, selection: TextRange) {
         if (task != id) all.find { it.id == task }?.let {
             open(it)
+            newTask = wasNew
             if (selection.max <= it.text.length) editor = editor.copy(selection = selection)
         }
         screen = on
@@ -187,7 +207,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     fun open(task: Task) {
         save()
-        start(task.id, TextFieldValue(task.text, TextRange(task.text.length)))
+        start(task)
         tag = task.tag
         screen = Screen.EDITOR
     }
@@ -197,13 +217,13 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         save()
         if (state == TaskState.DONE) cancelReminder(task)
         commit(saved?.setState(task, state, System.currentTimeMillis()))
-        if (task == id && state == TaskState.DONE) start(newId(), blank())
+        if (task == id && state == TaskState.DONE) start()
     }
 
     fun delete(task: Long) = delete(setOf(task))
 
     fun delete(ids: Set<Long>) {
-        if (id in ids) { unsaved = false; start(newId(), blank()) } else save()
+        if (id in ids) { unsaved = false; start() } else save()
         commit(saved?.copy(tasks = all.filterNot { it.id in ids }, computers = computers.map { it.copy(sent = it.sent - ids) }))
         ids.forEach(cancelReminder)
         selected -= ids
@@ -256,7 +276,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                         selected = emptySet()
                         fresh = emptySet()
                         tag = next.lastTag
-                        start(newId(), blank())
+                        start()
                     }
                     restoring = false
                     result.resume(ok)
@@ -419,10 +439,12 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     fun reminderTask(task: Long) = (all.find { it.id == task } ?: erased?.takeIf { it.id == task })
         ?.takeUnless { it.state == TaskState.DONE }
 
-    private fun start(task: Long, text: TextFieldValue) {
+    private fun start(task: Task? = null) {
         if (erased != null && all.none { it.id == id }) cancelReminder(id)
-        id = task
-        editor = text
+        newTask = task == null
+        taskAdded = false
+        id = task?.id ?: newId()
+        editor = if (task == null) blank() else TextFieldValue(task.text, TextRange(task.text.length))
         erased = null
         undone.clear()
         canUndo = false
