@@ -6,9 +6,10 @@ import { parse_reminder_time, local_reminder_time } from './reminders.ts';
 import { VERSION, discoverPaths, configureLogging, log, jsonStringify, withDisplayLock, checkCancelled, realpathUtf8, resolvePath, expandHome, checkProfileIdentity, checkedEnv, InputEncodingError, type Paths } from './runtime.ts';
 import * as markdown from './markdown.ts';
 import { validImageHash } from './images.ts';
+import { Backups, expired } from './backups.ts';
 import * as notify from './notify.ts';
 
-const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'import', 'export', 'schedule', 'reminders', 'agent']);
+const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'import', 'export', 'schedule', 'reminders', 'backup', 'agent']);
 const MUTATIONS = new Set(['add', 'edit', 'done', 'start', 'rm', 'restore', 'import', 'schedule']);
 class ArgumentError extends Error {}
 export function positive_id(value: string): bigint {
@@ -38,6 +39,7 @@ export function event_limit(value: string): number {
   return Number(limit);
 }
 export interface Arguments {
+  backup?: 'create' | 'stats' | 'list' | 'cleanup' | 'apply';
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
@@ -53,6 +55,14 @@ export function arguments_(input: string[]): Arguments {
   if (argv[0] === '--version') { args.version = true; return args; }
   if (['-h', '--help'].includes(argv[0])) { args.help = true; return args; }
   args.command = argv.shift()!;
+  if (args.command === 'backup') {
+    if (argv.length === 1 && ['-h', '--help'].includes(argv[0])) args.help = true;
+    else if (!argv.length) args.backup = 'create';
+    else if (argv.length === 1 && (argv[0] === 'stats' || argv[0] === 'list')) args.backup = argv[0];
+    else if (argv[0] === 'cleanup' && (argv.length === 1 || argv.length === 2 && ['--yes', '--dry-run'].includes(argv[1]))) args.backup = argv[1] === '--yes' ? 'apply' : 'cleanup';
+    else throw new ArgumentError('expected backup [list|stats|cleanup [--dry-run|--yes]]');
+    return args;
+  }
   // --no-notify belongs to the agent parser, not its action parser.
   while (argv[0] === '--no-notify') { args.no_notify = true; argv.shift(); }
   if (args.command === 'agent') {
@@ -287,6 +297,7 @@ function help(args: Arguments): string {
     export: 'write active notes as Markdown to stdout\n  --all  include active/in-progress/done notes',
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
+    backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
     agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG] [--cwd CWD]\n  tag ID --expected-updated-at REVISION (--tag TAG | --clear)\n  tags\n  image HASH',
   };
   return `usage: note [--version] [--no-notify] COMMAND ...\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: note lists active notes; note "some text" adds a note. Use note add "done" for text matching a command name.`;
@@ -316,6 +327,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // Only the notifier searches PATH; check it before any save.
     if (MUTATIONS.has(args.command) && !args.no_notify || args.command === 'show') checkedEnv('PATH');
     configureLogging(paths);
+    if (args.backup) {
+      const backups = new Backups(resolvePath(paths.database)), settings = await backups.settings();
+      if (args.backup === 'create') print((await backups.create(settings))!);
+      else {
+        const entries = await backups.list(settings), folder = backups.folder(settings);
+        if (args.backup === 'list') print(JSON.stringify(entries));
+        else if (args.backup === 'stats') print(JSON.stringify({ folder, settings, count: entries.length,
+          bytes: entries.reduce((n, item) => n + item.bytes, 0), latest: entries[0]?.time ?? null, oldest: entries.at(-1)?.time ?? null }));
+        else {
+          const remove = expired(entries, settings);
+          if (args.backup === 'apply') await backups.cleanup(settings, remove);
+          print(JSON.stringify({ folder, applied: args.backup === 'apply', remove, remaining: entries.length - remove.length }));
+        }
+      }
+      return 0;
+    }
     return await execute(args, paths, imported);
   }
   catch (error) {

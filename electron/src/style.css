@@ -400,4 +400,18 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .data-label, .data-size { color: #b6bfce; white-space: nowrap; }
 .data-value { grid-column: 2 / -1; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
 .data-value span { white-space: nowrap; }
-.data-path { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #1c212a; border: 1px solid #4b5563; border-radius: 4px; padding: 4px 7px; user-select: text; }
+.backup-heading, .backup-keep { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.backup-heading { justify-content: space-between; }
+.panel .backup-keep input { width: 5em; padding: 4px; }
+.backup-keep:has(:disabled) { opacity: .5; }
+.backup-list { overflow: auto; white-space: pre-wrap; user-select: text; }
+.data-grid .controls button { border-color: #4b5563; padding-inline: 8px; }
+.data-grid .controls button:first-child { background: #34445c; border-color: #7096c9; }
+.data-grid .setting-toggle input { appearance: none; width: 28px; height: 16px; padding: 2px; border: 0; border-radius: 9px; background: #505b6c; flex-shrink: 0; cursor: pointer; }
+.data-grid .setting-toggle input::before { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: #dce1ea; }
+.data-grid .setting-toggle input:checked { background: #89b4fa; }
+.data-grid .setting-toggle input:checked::before { background: #232832; transform: translateX(12px); }
+.data-grid .warning { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.data-grid .warning:empty { display: none; }
+.data-grid button.backup-path { display: block; justify-self: stretch; text-align: left; }
+.data-path, .data-grid button.backup-path { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #1c212a; border: 1px solid #4b5563; border-radius: 4px; padding: 4px 7px; user-select: text; }

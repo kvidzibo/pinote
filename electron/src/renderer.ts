@@ -957,8 +957,86 @@ const formatBytes = (bytes: number) => {
   while (value >= 999.95 && unit < units.length - 1) { value /= 1000; unit++; }
   return unit ? `${value.toFixed(1)} ${units[unit]}` : `${bytes} B`;
 };
-// The statistics are read-only and loaded once per Settings page. The export folder is saved when chosen or cleared,
-// so the tab is never dirty.
+function backupControls() {
+  const grid = el('div', undefined, 'data-grid'), heading = el('h3', 'Backups', 'backup-heading');
+  const label = (text: string) => el('span', text, 'data-label');
+  const path = textButton('', () => run('open')); path.className = 'backup-path';
+  const choose = button('folder', 'Choose backup folder', () => run('choose'));
+  const reset = button('reset', 'Reset backup folder', () => run('reset'));
+  const storage = el('span', 'Loading…', 'data-value'), latest = el('span', '—', 'data-value'), oldest = el('span', '—', 'data-value');
+  const status = el('p', '', 'warning'); status.setAttribute('role', 'status');
+  const toggle = (name: string) => {
+    const input = el('input'); input.type = 'checkbox'; input.setAttribute('aria-label', name);
+    input.onchange = () => void run('save');
+    const box = el('label', undefined, 'setting-toggle data-value'); box.append(input, el('span'));
+    return { input, box };
+  };
+  const auto = toggle('Auto backup'), cleanup = toggle('Automatic cleanup');
+  auto.box.lastChild!.textContent = 'Daily when data changes';
+  const count = (name: string) => {
+    const input = el('input'); input.type = 'number'; input.min = '1'; input.max = '365'; input.required = true;
+    input.setAttribute('aria-label', name); input.onchange = () => void run('save');
+    return input;
+  };
+  const daily = count('Daily copies'), weekly = count('Weekly copies'), keep = el('div', undefined, 'data-value backup-keep');
+  keep.append(daily, el('span', 'daily'), weekly, el('span', 'weekly'));
+  const actions = el('div', undefined, 'data-value controls');
+  const create = button('save', 'Back up now', () => run('create')), clean = button('trash', 'Clean up…', () => run('review'));
+  create.append('Back up now'); clean.append('Clean up…'); actions.append(create, clean);
+  const refresh = button('refresh', 'Refresh backup statistics', () => run('stats'));
+  heading.append(refresh);
+  grid.append(heading, label('Folder'), path, choose, reset, label('Storage'), storage, label('Latest'), latest, label('Oldest'), oldest,
+    label('Auto backup'), auto.box, label('Cleanup'), cleanup.box, label('Keep'), keep,
+    el('span', 'Manual backups are always protected.', 'data-value tag-hint'), actions, status, el('hr'));
+  let busy = false;
+  const run = async (action: import('./protocol.ts').BackupAction) => {
+    if (busy) return;
+    busy = true;
+    for (const control of grid.querySelectorAll('input, button')) control.setAttribute('disabled', '');
+    try {
+      const policy = { automatic: auto.input.checked, cleanup: cleanup.input.checked, daily: daily.valueAsNumber, weekly: weekly.valueAsNumber };
+      if (action === 'create' && statePending) await persist();
+      const info = await api.backups(action, policy);
+      const { settings, entries } = info;
+      path.textContent = info.folder; path.title = 'Open backup folder: ' + info.folder; path.setAttribute('aria-label', path.title);
+      auto.input.checked = settings.automatic; cleanup.input.checked = settings.cleanup;
+      cleanup.box.lastChild!.textContent = settings.cleanup ? 'After each backup' : 'Off · Keep all backups';
+      daily.value = String(settings.daily); weekly.value = String(settings.weekly);
+      for (const control of [path, choose, create, clean, auto.input, cleanup.input]) control.disabled = readonly;
+      reset.disabled = readonly || !settings.folder;
+      daily.disabled = weekly.disabled = readonly || !settings.cleanup;
+      storage.textContent = entries.length + (entries.length === 1 ? ' backup · ' : ' backups · ') + formatBytes(entries.reduce((n, item) => n + item.bytes, 0));
+      latest.textContent = entries.length ? new Date(entries[0].time).toLocaleString() : '—';
+      oldest.textContent = entries.length ? new Date(entries.at(-1)!.time).toLocaleString() : '—';
+      status.textContent = info.error ?? '';
+      if (info.remove && grid.isConnected && !closing) {
+        const dialog = layer('Clean up backups'), remove = new Set(info.remove);
+        const list = el('div', undefined, 'backup-list');
+        let bytes = 0;
+        for (const item of entries) {
+          const deleting = remove.has(item.name);
+          if (deleting) bytes += item.bytes;
+          const row = el('p', (deleting ? 'Delete' : item.manual ? 'Manual' : 'Keep  ') + ' · ' + new Date(item.time).toLocaleString() + ' · ' + formatBytes(item.bytes));
+          row.title = item.name; if (deleting) row.className = 'warning';
+          list.append(row);
+        }
+        dialog.panel.append(el('p', `Keep ${settings.daily} daily and ${settings.weekly} weekly. Manual backups are protected.`),
+          el('p', remove.size ? `Delete ${remove.size} · Free ${formatBytes(bytes)} · ${entries.length - remove.size} remaining` : 'No backups to delete.'), list);
+        const bar = controls(dialog.panel);
+        bar.append(textButton(remove.size ? 'Cancel' : 'Close', dialog.close));
+        if (remove.size) bar.append(textButton('Delete…', () => { dialog.close(); return run('cleanup'); }));
+      }
+    } catch (error) {
+      status.textContent = ipcMessage(error);
+      if (action !== 'stats') {
+        busy = false; await run('stats'); status.textContent = ipcMessage(error);
+      }
+    } finally { busy = false; refresh.disabled = false; }
+  };
+  void run('stats');
+  return grid;
+}
+// Changes on Data are saved immediately; the tab is never dirty.
 function configureData(modal: Pane): void {
   const grid = el('div', undefined, 'data-grid'), status = el('p', 'Loading…', 'tag-hint'); status.setAttribute('role', 'status');
   const folder = el('span', undefined, 'data-path');
@@ -975,7 +1053,8 @@ function configureData(modal: Pane): void {
   };
   grid.append(el('h3', 'Export'), el('span', 'Folder', 'data-label'), folder, choose, clear, el('hr'));
   draw(); modal.update = draw;
-  modal.panel.append(grid, status);
+  const database = el('div', undefined, 'data-grid');
+  modal.panel.append(grid, backupControls(), database, status);
   void api.dataStats().then(stats => {
     const short = (path: string) => path === stats.home || path.startsWith(`${stats.home}/`) ? `~${path.slice(stats.home.length)}` : path;
     const label = (text: string) => el('span', text, 'data-label'), value = (text: string) => el('span', text, 'data-value');
@@ -984,7 +1063,7 @@ function configureData(modal: Pane): void {
     // Lines break only between counts, after a separator.
     const counts = Object.entries({ active: stats.tasks.active, 'in progress': stats.tasks.in_progress, scheduled: stats.tasks.scheduled, done: stats.tasks.done, removed: stats.tasks.removed }), tasks = value('');
     tasks.append(...counts.flatMap(([name, count], index) => [...index ? [' '] : [], el('span', `${count} ${name}${index < counts.length - 1 ? ' ·' : ''}`)]));
-    grid.append(el('h3', 'Database'),
+    database.append(el('h3', 'Database'),
       label('Location'), path(stats.database.path), button('copy', 'Copy database path', () => api.copy(stats.database.path)), button('folder', 'Show database in folder', () => api.showDataFile('database')),
       label('Size'), value(formatBytes(stats.database.bytes)),
       label('Tasks'), tasks,

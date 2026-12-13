@@ -7,6 +7,7 @@ import { homedir, hostname, networkInterfaces } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
+import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
@@ -469,6 +470,7 @@ async function boot() {
       tasks = work.then(() => {}, () => {});
       return work;
   };
+  const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
     'phone-link': () => phoneStatus(),
     'cancel-phone-send': () => finishSend(false),
@@ -718,6 +720,11 @@ async function boot() {
       if (folder !== null) approvedFolders.add(folder);
       return folder;
     },
+    backups: async (_event, action, policy) => {
+      if (action === 'tick') throw new Error('Invalid backup action');
+      await stateWrites; await geometryWrites;
+      return backups.run(action, policy);
+    },
     'data-stats': () => dataStats(),
     'show-data-file': (_event, which: unknown) => {
       if (!dataPaths || !DATA_FILES.includes(which as DataFile)) throw new Error('Invalid data file');
@@ -773,12 +780,14 @@ async function boot() {
       if (!closing) throw new Error('Close was not requested.');
       // After a close that fails, the link stays off.
       await stopPhone();
-      await tasks; await stateWrites; await saveGeometry(); await phoneWrites.catch(() => {});
+      await tasks; await stateWrites; await backups.idle(); await saveGeometry(); await phoneWrites.catch(() => {});
       exiting = true; window?.destroy(); app.quit();
     },
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
   await window.loadURL(`${origin}/index.html`);
+  backups.tick();
+  setInterval(backups.tick, 15 * 60 * 1000).unref();
 }
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', event => {
