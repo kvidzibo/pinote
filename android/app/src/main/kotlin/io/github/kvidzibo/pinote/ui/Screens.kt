@@ -377,6 +377,9 @@ private fun ColumnScope.EditorScreen(model: Model) {
     var over by rememberSaveable(model.id) { mutableStateOf<Over?>(null) }
     val text = model.editor.text
     val written = model.written
+    val reminders = (context.applicationContext as PinoteApp).reminders
+    val due = reminders.scheduled(model.id)
+    val unfinished = model.all.none { it.id == model.id && it.state == TaskState.DONE }
     // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
     LaunchedEffect(over, model.id) {
         if (over == null) {
@@ -405,7 +408,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
             IconAction(R.drawable.ic_more, "More", written) { over = Over.MENU }
             DropdownMenu(over == Over.MENU, { over = null }) {
                 DropdownMenuItem({ Text("Complete") }, { model.setState(model.id, TaskState.DONE); over = null })
-                if (model.all.none { it.id == model.id && it.state == TaskState.DONE })
+                if (unfinished)
                     ReminderItems(model, model.id) { over = null }
                 DropdownMenuItem({ Text("Share") }, {
                     over = null
@@ -443,9 +446,36 @@ private fun ColumnScope.EditorScreen(model: Model) {
     }
     HorizontalDivider(color = Rule)
     Thumbnails(model)
+    if (due != null) {
+        val at = Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
+        val label = if (at.toLocalDate() == LocalDate.now()) "Today, ${time(due)}" else reminderTime(due)
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 6.dp).clip(CircleShape)
+                .background(Accent.copy(alpha = 0.15f)).border(1.dp, Accent.copy(alpha = 0.5f), CircleShape),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.weight(1f, fill = false).clickable(onClickLabel = "Change reminder", role = Role.Button) {
+                    model.pickReminder(model.id)
+                }.heightIn(min = 48.dp).padding(start = 14.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_clock), null, Modifier.size(20.dp), Accent)
+                Text(label, Modifier.padding(start = 10.dp), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            IconAction(R.drawable.ic_close, "Cancel reminder") { reminders.cancel(model.id) }
+        }
+    }
     // Attachments and Markdown shortcuts.
     Row(Modifier.fillMaxWidth().height(48.dp).background(Panel).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         AttachButtons(model)
+        Action(if (due == null) "Set reminder" else "Change reminder", written && unfinished, { model.pickReminder(model.id) }) {
+            if (due == null) Icon(painterResource(R.drawable.ic_bell), null)
+            else Box(Modifier.size(40.dp).background(Accent.copy(alpha = 0.2f), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_reminder), null, tint = Accent)
+            }
+        }
+        Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(Rule))
         IconAction(R.drawable.ic_outdent, "Outdent") { model.format(::outdent) }
         IconAction(R.drawable.ic_indent, "Indent") { model.format(::indent) }
         Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(Rule))

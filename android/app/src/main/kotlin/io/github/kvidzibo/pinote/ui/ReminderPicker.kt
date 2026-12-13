@@ -29,14 +29,18 @@ import java.time.format.FormatStyle
 internal fun reminderTime(due: Long): String = Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
     .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
 
+internal fun Model.pickReminder(task: Long) {
+    save()
+    if (all.any { it.id == task }) pickingReminder = task
+}
+
 @Composable
 internal fun ReminderItems(model: Model, id: Long, close: () -> Unit) {
     val reminders = (LocalContext.current.applicationContext as PinoteApp).reminders
     val due = reminders.scheduled(id)
     DropdownMenuItem({ Text(if (due == null) "Set reminder…" else "Change reminder…") }, {
         close()
-        model.save()
-        if (model.all.any { it.id == id }) model.pickingReminder = id
+        model.pickReminder(id)
     })
     if (due != null) {
         val time = reminderTime(due)

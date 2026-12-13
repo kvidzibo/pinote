@@ -43,6 +43,23 @@ class ScreensTest : AppTest() {
 
     private fun written(text: String) = assertEquals(text, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
 
+    @Test fun editorBellSavesNewTaskAndChipCancelsItsReminder() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        screen.onNodeWithContentDescription("Set reminder").assertIsNotEnabled()
+        type("Call Alex")
+        tap("Set reminder")
+        val id = app.model.id
+        screen.runOnIdle {
+            assertEquals(id, app.model.pickingReminder)
+            app.model.pickingReminder = null
+            app.reminders.schedule(id, System.currentTimeMillis() + 3_600_000)
+        }
+        screen.onNodeWithContentDescription("Change reminder").assertIsEnabled()
+        tap("Cancel reminder")
+        screen.runOnIdle { assertEquals(null, app.reminders.scheduled(id)) }
+        screen.onNodeWithContentDescription("Set reminder").assertIsEnabled()
+    }
+
     @Test fun reminderSurvivesRewritingAndRelaunchThenSnoozesAndCancelsOnCompletion() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         type("Call")
