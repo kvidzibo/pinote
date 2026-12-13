@@ -302,6 +302,7 @@ try {
     assert.equal(await page.locator('.task-row').count(),103);
     assert.equal(await page.locator('#ordinary .task-row').count(),102);
     assert.equal(await page.locator('#pinned .task-row').count(),1);
+    assert.equal(await filter.textContent(),'103');
     assert.match(await page.locator(`#pinned [data-id="${progress}"] [role="checkbox"] img`).getAttribute('src'),/task-complete-symbolic\.svg$/);
 
     // Each idle refresh writes the toolbar count, even when its value is unchanged.
@@ -1416,6 +1417,7 @@ try {
       await writeFile(faultFile,'');
       // The saved tag may hide this row under the current filter; recovery must still open it.
       if (!await page.getByRole('dialog',{name:'Recover edit drafts',exact:true}).count()) await selectNativeMenu(()=>page.getByRole('button',{name:'Menu',exact:true}).click(),'drafts');
+      await page.getByText(pendingTag === null ? 'Pending change: remove tag' : `Pending tag: ${pendingTag}`,{exact:true}).waitFor();
       await page.getByRole('button',{name:'Open revision-bound editor',exact:true}).click();
       await editDialog.getByText('Not saved — retry',{exact:true}).waitFor();
       await page.waitForTimeout(900);

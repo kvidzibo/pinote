@@ -454,7 +454,9 @@ Electron only.
 - Tag selectors and filters are searchable. Tags with the newest tasks come
   first, then unused tags. The final `#` option selects tasks without a tag
   or clears the tag in a picker. These tasks have no badge in the list.
-  A highlighted funnel means a filter is active; in-progress tasks stay visible regardless of filters.
+  A highlighted funnel means a filter is active. It shows `#` when only the
+  no-tag option is selected. The number always counts all visible tasks,
+  including in-progress tasks, which stay visible regardless of filters.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   default Kitty folder, creates tags, and deletes them after confirmation
   (keeping tasks and history). The confirmation can also move the tag's

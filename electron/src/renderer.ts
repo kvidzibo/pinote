@@ -461,7 +461,7 @@ function renderToolbar(): void {
   showTag(tagControl, tagLabel, creationTag);
   tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
   const count = active?.notes.filter(visible).length ?? 0;
-  filterCount.textContent = state.filters?.includes('') ? `# ${count}` : String(count);
+  filterCount.textContent = state.filters?.length === 1 && state.filters[0] === '' ? `# ${count}` : String(count);
   filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} visible tasks, including in-progress)`;
   filterControl.setAttribute('aria-label', filterControl.title);
   filterControl.classList.toggle('filter-active', state.filters !== null);
@@ -2165,7 +2165,7 @@ api.onPreviewClosed((token, editRequested) => {
     (source ?? composer).focus({ preventScroll: true });
   }
 });
-async function edit(task: Task): Promise<void> {
+async function edit(task: Task, afterClose?: () => void): Promise<void> {
   // A detached editor still owns its pending save; never open a second writer.
   if (closedEdits.has(task.id)) {
     await closedEdits.get(task.id);
@@ -2530,7 +2530,10 @@ async function edit(task: Task): Promise<void> {
       return;
     }
     detached = true; close(); clearTimeout(timer);
-    const done = track(flush().finally(() => { editor.destroy(); liveEditors.delete(editor); editFlushers.delete(flush); closedEdits.delete(task.id); void pruneImages(); }));
+    const done = track(flush().finally(() => {
+      editor.destroy(); liveEditors.delete(editor); editFlushers.delete(flush); closedEdits.delete(task.id); void pruneImages();
+      afterClose?.();
+    }));
     closedEdits.set(task.id, done);
   };
   modal.panel.append(warning, editorHost, fieldList, footer); modal.update = check; check(); fitWindow(); editor.view.focus();
@@ -2543,14 +2546,19 @@ function recoverDrafts(): void {
     for (const [id, draft] of Object.entries(state.edits)) {
       const row = el('article', undefined, 'aux-row');
       row.append(el('h3', `Task ${id}`), el('p', `Revision: ${draft.revision}`, 'metadata'));
-      if (draft.pendingTag !== undefined) row.append(el('p', `Pending tag: ${draft.pendingTag ?? '#'}`, 'metadata'));
+      if (draft.pendingTag !== undefined) row.append(el('p', draft.pendingTag === null ? 'Pending change: remove tag' : `Pending tag: ${draft.pendingTag}`, 'metadata'));
       if (draft.pendingTagFolder !== undefined) row.append(el('p', `New tag folder: ${draft.pendingTagFolderIfNew ?? draft.pendingTagFolder ?? 'None'}`, 'metadata'));
       for (const [name, value] of Object.entries(draft.fields ?? {})) row.append(el('p', `Pending agent field ${name}: ${(Array.isArray(value) ? value.join(' · ') : value) || '(removed)'}`, 'metadata'));
       const text = el('textarea', undefined, 'recovery-text'); text.value = draft.text; text.readOnly = true; text.setAttribute('aria-label', `Private draft for task ${id}`); row.append(text);
       const bar = controls(row);
       bar.append(button('copy', 'Copy private draft', () => api.copy(draft.text)), button('edit', 'Open revision-bound editor', () => {
         const task = active?.notes.find(t => String(t.id) === id);
-        if (task) return edit(task);
+        if (task) return edit(task, () => {
+          if (!modal.panel.isConnected) return;
+          const focused = row.contains(document.activeElement);
+          draw();
+          if (focused) modal.panel.focus();
+        });
         report('This task is not active. Copy its private draft here, or restore the task from Archive first.');
       }), button('trash', 'Discard private draft', () => confirmAction('Discard draft?', `Discard the private text for task ${id}? No task will be changed.`, async () => {
         if (closedEdits.has(Number(id))) { report('This editor is still saving. Wait for it to finish before discarding local text.'); return; }
