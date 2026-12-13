@@ -26,10 +26,16 @@ session and refuses to run outside `xvfb-run`.
 
 ### CI
 
-A pull request update runs only the jobs its changed files affect; a push to
-`main` runs all but the pull-request-only jobs before publishing the npm package and, when its
-version is new, the [Android release](#release). The `changes` job in
-`.github/workflows/tests.yml` decides, from the whole pull request diff:
+Each pull request update cancels the previous run and tests the whole PR diff.
+On `main`, `.github/workflows/publish.yml` calls the same workflow twice, in
+parallel: once for npm (backend, desktop, Pi and Electron) and once for Android.
+Each checks for an unpublished version even on unrelated pushes. A pending release
+runs all checks in its group, including any advisory Android build, before
+publishing. A failure in one group doesn't block the other. Otherwise only the
+jobs affected by the push run. An unavailable base commit means all checks for
+that group. Mondays at 03:23 UTC the full Linux suite runs without publishing.
+
+The `changes` job in `.github/workflows/tests.yml` uses these paths:
 
 | Changed path | Jobs |
 | --- | --- |
@@ -41,7 +47,8 @@ version is new, the [Android release](#release). The `changes` job in
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
-`macos` is currently [disabled](#macos) and skipped whatever changes.
+`macos` is currently [disabled](#macos). The launch benchmark and comment are
+[opt-in](#launch-time) on PRs only.
 
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
@@ -52,24 +59,22 @@ pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 | --- | --- | --- |
 | `backend` | 22.19.0, 24 | Checks, build, unit and package tests |
 | `desktop` | 24 | Real Dunst test |
-| `pi` | 22.19.0, 24 | Type checks, package dry-run, tests in two shards |
-| `electron` | 24 | E2E at 1280×900 and 800×600, in four concurrent sequences |
+| `pi` | 22.19.0, 24 | Tests in two shards per Node version; type check and package dry-run once on Node 24 |
+| `electron` | 24 | Full E2E at 1280×900, display-sensitive suites at 800×600 |
 | `macos` | 24 | [Disabled](#macos); pull requests only: backend unit tests and two smoke tests |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
 | `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
 
-To reproduce the `pi` shards (the long engine scenario, then everything else) in `pi/`:
-
-```sh
-node --test --experimental-strip-types tests/engine.test.ts
-node --test --experimental-strip-types $(ls tests/*.test.ts test-load.ts | grep -vx tests/engine.test.ts)
-```
+In `pi/`, shard 1 runs `node --test --experimental-strip-types tests/{engine,kitty-launch,kitty-autostart}.test.ts`
+in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
+and `test-load.ts`. Each Kitty scenario has its own process and temporary data.
 
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the workflow checks and `--part=3` editor
-autosave. CI runs four sequences of about equal length, one per runner CPU: part 1;
+autosave. At 800×600 CI runs parts 1 and 2 and the image suite in parallel for
+window bounds, popup placement and viewer fit. At 1280×900 CI runs four sequences: part 1;
 `tests/custom-actions-e2e.mjs` and part 2; `tests/autosave-e2e.mjs` and part 3; and `tests/images-e2e.mjs`,
 `tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs`. The flags do not include the other suites. Without
 `--part`, `tests/e2e.mjs` runs all three parts in one application. Locally,
@@ -178,7 +183,7 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
 ### Tests
 
 ```sh
-./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease   # as CI
+./gradlew --build-cache testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease   # as CI
 avdmanager create avd -n pinote -k "system-images;android-35;google_apis;x86_64" -d pixel_8   # once
 emulator -avd pinote -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect &
 adb -s emulator-5554 wait-for-device
@@ -256,7 +261,8 @@ ANDROID_SERIAL=<serial> scripts/launch-times.sh /tmp/launch debug=app/build/outp
 scripts/launch-report.sh /tmp/launch debug release
 ```
 
-- On a pull request that changes `android/`, the `android-launch` job measures
+- To opt in, apply the `android-launch` label before the next push to a PR
+  affecting Android. Adding the label alone does not start a run. The job measures
   the release builds of the base and of the pull request in turn on one
   emulator, with 200 generated tasks (`--tasks`, emulators under `adb root`
   only), and posts the table as a comment, updated on each push; a newer push
@@ -309,9 +315,10 @@ sqlite3 tasks.db "SELECT text FROM tasks WHERE deleted IS NULL"
 
 ### Release
 
-A push to `main` with a `versionName` that has no release yet makes the
-`android` job of `.github/workflows/publish.yml` build the release APK, sign it
-and attach it as `pinote-<version>.apk` to a new GitHub release tagged
+For a new `versionName` on `main`, the Android validation job uploads its
+release APK. The `android` job in `.github/workflows/publish.yml` replaces the
+debug signature with the release signature using `apksigner` and attaches
+`pinote-<version>.apk` to a new GitHub release tagged
 `android-v<version>`. To release, raise `versionName` and `versionCode` in
 `app/build.gradle.kts`: Android refuses an update with a lower `versionCode`.
 A tag of that name without a release fails the job.

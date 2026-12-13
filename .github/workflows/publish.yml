@@ -12,16 +12,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  test-npm:
     uses: ./.github/workflows/tests.yml
-    # android-launch-comment asks for pull-requests: write, which a called workflow may not exceed. It runs only on
-    # pull requests, never here.
+    with:
+      target: npm
+    # The reusable workflow also defines a PR-only benchmark comment job.
+    permissions:
+      contents: read
+      pull-requests: write
+
+  test-android:
+    uses: ./.github/workflows/tests.yml
+    with:
+      target: android
     permissions:
       contents: read
       pull-requests: write
 
   publish:
-    needs: test
+    needs: test-npm
+    if: needs.test-npm.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -39,96 +49,45 @@ jobs:
           node-version: "24"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Publish if version is new
-        run: |
-          set -euo pipefail
-          NAME=$(node -p "require('./package.json').name")
-          VERSION=$(node -p "require('./package.json').version")
-          VERSION="$VERSION" node --input-type=module <<'NODE'
-          if (!/^\d+\.\d+\.\d+$/.test(process.env.VERSION)) {
-            throw new Error('Package version must be stable: <major>.<minor>.<patch>');
-          }
-          NODE
-          # Bootstrap the package/publisher once as documented in pi/README.md.
-          # Registry/authentication failures must fail, not masquerade as a new version.
-          VERSIONS=$(npm view "$NAME" versions --json)
-          PUBLISHED=$(VERSIONS="$VERSIONS" VERSION="$VERSION" node --input-type=module <<'NODE'
-          const versions = JSON.parse(process.env.VERSIONS);
-          if (!Array.isArray(versions) || !versions.every(version => typeof version === 'string')) {
-            throw new Error('Unexpected npm versions response');
-          }
-          console.log(versions.includes(process.env.VERSION));
-          NODE
-          )
-          if [ "$PUBLISHED" = true ]; then
-            echo "Skip: $NAME@$VERSION already on npm"
-          else
-            npm ci --ignore-scripts
-            npm publish --ignore-scripts --access public --provenance
-          fi
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm publish --ignore-scripts --access public --provenance
 
-  # Releases the Android app when its version has no release yet: see "Release" in docs/development.md.
   android:
-    needs: test
+    needs: test-android
+    if: needs.test-android.outputs.version != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.test-android.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - name: Check if version is new
-        id: version
+          name: release-apk
+      # Replace the validation build's debug signature without rerunning Gradle with release secrets.
+      - name: Sign and verify
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          VERSION=$(sed -En 's/^ *versionName = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' android/app/build.gradle.kts)
-          [ -n "$VERSION" ] || { echo "versionName must be <major>.<minor>.<patch>" >&2; exit 1; }
-          # A failed request must fail, not masquerade as a new version.
-          # A draft is what an interrupted run leaves: not released.
-          TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
-          if grep -Fxq "android-v$VERSION" <<< "$TAGS"; then
-            echo "Skip: android-v$VERSION already released"
-            exit
-          fi
-          # The release creates its tag at this commit; an existing one would put the APK under other source.
-          REF=$(git ls-remote --tags origin "refs/tags/android-v$VERSION")
-          [ -z "$REF" ] || { echo "Tag android-v$VERSION exists without a release: delete it or raise the version" >&2; exit 1; }
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - if: steps.version.outputs.version
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Build and sign
-        if: steps.version.outputs.version
-        working-directory: android
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          PINOTE_KEYSTORE: ${{ runner.temp }}/release.jks
           PINOTE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          base64 -d <<< "$KEYSTORE" > "$PINOTE_KEYSTORE"
-          ./gradlew assembleRelease
-          rm "$PINOTE_KEYSTORE"
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/release.jks"
           APK=$RUNNER_TEMP/pinote-$VERSION.apk
-          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          APKSIGNER=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias pinote \
+            --ks-pass env:PINOTE_KEYSTORE_PASSWORD --key-pass env:PINOTE_KEYSTORE_PASSWORD \
+            --out "$APK" app-release.apk
           # An APK signed with any other key cannot update an installed one.
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           # The text before "certificate" differs between build-tools versions ("Signer #1", "V2 Signer:").
           CERTS=$("$APKSIGNER" verify --print-certs "$APK")
           echo "$CERTS"
           DIGESTS=$(sed -n 's/.* certificate SHA-256 digest: //p' <<< "$CERTS" | sort -u)
           [ "$DIGESTS" = 0e6ad17b806b4b957ba721b958a163f096ac43db876b0de11e0c09de0a32ee01 ]
       - name: Release
-        if: steps.version.outputs.version
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release create "android-v$VERSION" "$RUNNER_TEMP/pinote-$VERSION.apk" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Pinote for Android $VERSION" \
