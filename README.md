@@ -76,8 +76,8 @@ for desktop actions.
   when it next opens/resumes, or when a `note` command runs. There is no timer
   service or automatic Dunst notification. GUI changes do not refresh Dunst.
 - IDs and history are retained; completion and deletion are recoverable. The
-  checklist's first-launch filter is **Untagged** and later launches restore your
-  filter, so tagged tasks may be hidden until you change it.
+  checklist initially filters for tasks without a tag (`#`). Later launches restore
+  your filter, so tagged tasks may be hidden until you change it.
 - Data is saved before notification delivery. Do not repeat an add just because
   Dunst failed. Quote shell metacharacters; use `note add "done"` for reserved names.
 - Notes default to `~/.local/share/pinote/notes.db`; logs to
