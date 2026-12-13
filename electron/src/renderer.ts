@@ -1000,11 +1000,11 @@ function backupControls() {
       const { settings, entries } = info;
       path.textContent = info.folder; path.title = 'Open backup folder: ' + info.folder; path.setAttribute('aria-label', path.title);
       auto.input.checked = settings.automatic; cleanup.input.checked = settings.cleanup;
-      cleanup.box.lastChild!.textContent = settings.cleanup ? 'After each backup' : 'Off · Keep all backups';
+      cleanup.box.lastChild!.textContent = settings.cleanup ? 'After each backup' : 'Off · Manual cleanup only';
       daily.value = String(settings.daily); weekly.value = String(settings.weekly);
       for (const control of [path, choose, create, clean, auto.input, cleanup.input]) control.disabled = readonly;
       reset.disabled = readonly || !settings.folder;
-      daily.disabled = weekly.disabled = readonly || !settings.cleanup;
+      daily.disabled = weekly.disabled = readonly;
       storage.textContent = entries.length + (entries.length === 1 ? ' backup · ' : ' backups · ') + formatBytes(entries.reduce((n, item) => n + item.bytes, 0));
       latest.textContent = entries.length ? new Date(entries[0].time).toLocaleString() : '—';
       oldest.textContent = entries.length ? new Date(entries.at(-1)!.time).toLocaleString() : '—';

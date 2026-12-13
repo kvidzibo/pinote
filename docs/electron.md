@@ -115,8 +115,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   **Back up now** creates a protected manual copy. The refresh icon updates the
   count, size and oldest/latest times. Auto backup and cleanup are independent
   and both default to off. Changes save immediately. **Clean up…** previews
-  the saved retention policy even when automatic cleanup is off; only confirming
-  deletion removes copies.
+  the saved retention policy. You can edit the daily and weekly counts even
+  when automatic cleanup is off. In that mode, only confirming a manual
+  cleanup removes copies.
   The rest is read-only: where `notes.db`, `pi-note.json` and the
   backend's `app.log` are and their sizes, task counts by state, stored images
   and history events. Icons copy the database path or show a file in its folder;
