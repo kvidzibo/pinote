@@ -17,10 +17,11 @@ export type Operations = {
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
   add: { params: { text: string; tag: string | null }; result: Mutation };
-  edit: { params: Target & { text: string }; result: Mutation };
+  edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
+  checkpoint: { params: Target; result: Mutation };
   transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
   tag: { params: Target & { tag: string | null }; result: Mutation };
-  agent: { params: Target & { fields: Record<string, FieldValue | null> }; result: Mutation };
+  agent: { params: Target & { autosave?: boolean; fields: Record<string, FieldValue | null> }; result: Mutation };
   schedule: { params: Target & { when: string }; result: Mutation };
   create_tag: { params: { name: string; folder: string | null; folderIfNew?: string | null; id?: number; revision?: string }; result: Mutation };
   rename_tag: { params: { name: string; newName: string }; result: Mutation };

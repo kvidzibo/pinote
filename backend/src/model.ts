@@ -22,7 +22,11 @@ export class ReminderModel {
   private write<T>(action: (store: Store) => T): Promise<T> { return withDisplayLock(this.paths, false, () => this.read(action)); }
   async notes(): Promise<Note[]> {
     const store = new Store(this.paths.database, { timeout: 0.1 });
-    try { if (store.has_due()) await withDisplayLock(this.paths, false, () => store.activate_due()); return store.notes(); }
+    try {
+      if (store.hasAbandonedEdits()) await withDisplayLock(this.paths, false, () => store.recoverEdits());
+      if (store.has_due()) await withDisplayLock(this.paths, false, () => store.activate_due());
+      return store.notes();
+    }
     finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

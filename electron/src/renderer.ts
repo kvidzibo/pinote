@@ -2100,9 +2100,31 @@ async function edit(task: Task): Promise<void> {
   const editorHost = el('div', undefined, 'edit-text');
   const changed = () => {
     if (readonly || closing || conflict || discarded) return;
-    retain(); check(); clearTimeout(timer);
-    if (!paused && autosave()) timer = setTimeout(() => { if (autosave()) void track(save()); }, 650);
+    retain(); check();
+    if (!paused && autosave()) scheduleSave();
   };
+  let idle: ReturnType<typeof setTimeout> | undefined, maximum: ReturnType<typeof setTimeout> | undefined;
+  let pendingRevision: string | undefined;
+  function scheduleSave() {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (autosave()) void track(save()); }, 650);
+    clearTimeout(idle);
+    idle = setTimeout(() => void track(checkpoint(true)), 30_000);
+    maximum ??= setTimeout(() => void track(checkpoint(true)), 300_000);
+  }
+  async function checkpoint(deadline = false) {
+    clearTimeout(idle); clearTimeout(maximum); maximum = undefined;
+    // The five-minute deadline also covers uninterrupted typing (no debounce
+    // has fired yet). Never submit an unsaved draft after Autosave is disabled.
+    if (deadline && autosave() && !detached) await save();
+    else await work;
+    const pending = pendingRevision;
+    // A conflicting write already published the prior revision. Do not keep
+    // a stale editor in the close queue while its draft awaits recovery.
+    if (!pending || readonly || conflict) return;
+    const result = await call('checkpoint', { id: task.id, revision: pending }, draining);
+    if (result && pendingRevision === pending) pendingRevision = undefined;
+  }
   // Ctrl+Enter, from anywhere in the editor: save, then close once everything is saved.
   const finish = () => { void track(retry().then(() => { if (!paused && !conflict && !readonly && !unsaved()) modal.close(); })); };
   const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, file => storeImage(file));
@@ -2301,7 +2323,7 @@ async function edit(task: Task): Promise<void> {
     // Turning Autosave on saves what is pending; turning it off stops a pending save.
     if (mode !== autosave()) {
       mode = autosave(); clearTimeout(timer);
-      if (mode && !saving && !paused && !readonly && !closing && !conflict && dirty()) timer = setTimeout(() => { if (autosave()) void track(save()); }, 650);
+      if (mode && !saving && !paused && !readonly && !closing && !conflict && dirty()) scheduleSave();
     }
     warning.hidden = !readonly && !conflict && !paused;
     warning.textContent = readonly ? 'Saving paused. Copy your text and resolve the recovery notice before retrying.'
@@ -2322,7 +2344,7 @@ async function edit(task: Task): Promise<void> {
     const run = (async () => {
       await editor.imagesSettled();
       if (discarded || readonly || (closing && !draining) || conflict) return;
-      paused = false; await save();
+      paused = false; await save(); await checkpoint();
     })();
     if (autosave()) return run;
     requested = run.finally(() => { requested = undefined; check(); }); check();
@@ -2339,10 +2361,11 @@ async function edit(task: Task): Promise<void> {
         // One revision-bound write per pass: text, then tag, then agent fields.
         const tagChanged = !textChanged && nextTag !== undefined, fields = pendingFields(), wasRead = !unread(task);
         retain(); saving = true; check();
+        const defer = autosave();
         const result = textChanged
-          ? await call('edit', { id: task.id, revision: base, text }, draining)
+          ? await call('edit', { id: task.id, revision: base, text, autosave: defer }, draining)
           : !tagChanged
-            ? await call('agent', { id: task.id, revision: base, fields: Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, value.length ? value : null])) }, draining)
+            ? await call('agent', { id: task.id, revision: base, autosave: defer, fields: Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, value.length ? value : null])) }, draining)
           : folder !== undefined
             ? await call('create_tag', { id: task.id, revision: base, name: nextTag!, folder, ...(folderIfNew !== undefined ? { folderIfNew } : {}) }, draining)
             : await call('tag', { id: task.id, revision: base, tag: nextTag! }, draining);
@@ -2355,6 +2378,7 @@ async function edit(task: Task): Promise<void> {
           conflict = true; break;
         }
         revision = result.revision; editEpoch++;
+        if (revision !== base) pendingRevision = !tagChanged && defer ? revision : undefined;
         if (textChanged) savedText = text;
         else if (!tagChanged) for (const [name, value] of Object.entries(fields)) { if (value.length) savedFields.set(name, value); else savedFields.delete(name); }
         else {
@@ -2384,7 +2408,7 @@ async function edit(task: Task): Promise<void> {
     // A save already requested finishes first, even when quitting.
     if (requested) draining = true;
     await editor.imagesSettled();
-    if (discarded) return;
+    if (discarded) { await checkpoint(); return; }
     // A typed entry is added even while quitting locks the fields: it is saved, or kept in the draft when the editor
     // is paused or conflicting. An editor without one leaves its draft as it was.
     const typed = [...adders.values()].filter(adder => adder.typed());
@@ -2392,8 +2416,10 @@ async function edit(task: Task): Promise<void> {
       const locked = fieldsLocked; fieldsLocked = false; for (const adder of typed) adder.add(); fieldsLocked = locked; lockFields();
       if (!readonly && dirty()) retain();
     }
-    if (autosave()) { draining = true; await save(); return; }
-    if (work || requested) { draining = true; await requested; await work; }
+    draining = true;
+    if (autosave()) await save();
+    else if (work || requested) { await requested; await work; }
+    await checkpoint();
     // Every edit has already retained its draft: nothing rewrites it here.
     if (!dirty() && state.edits[id] && !paused && !conflict && !readonly) { delete state.edits[id]; saveSoon(); }
   };

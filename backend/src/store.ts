@@ -2,7 +2,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
-import * as schema from './schema.ts';
+import { migrateToEight } from './schema.ts';
+import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
 export { NoteError, markdown } from './compat.ts';
@@ -16,7 +17,7 @@ export interface PhoneTransfer {
   tasks:{id:number;text:string;tag:string|null;state:'open'|'in_progress'|'done'}[];
 }
 type Row=Record<string,any>;
-type Revision={expected_updated_at:string};
+type Revision={expected_updated_at:string; autosave?:boolean};
 const live=(state:string)=>state==='active'||state==='in_progress';
 const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
@@ -24,6 +25,7 @@ function noteFromRow(row:Row):Note { return {tag:null,remind_at:null,reminder_du
 
 export class Store {
   public connection:DatabaseSync;
+  private append:ReturnType<typeof eventWriter>;
   /** readOnly neither creates nor migrates the database: it must already be at the current schema. */
   constructor(path:string, options:{timeout?:number;readOnly?:boolean}={}) {
     if(!options.readOnly) { privateDirectory(dirname(path)); privateFile(path); }
@@ -33,16 +35,17 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(options.readOnly&&this.row('PRAGMA user_version')!.user_version!==8n) throw new NoteError('This database is not at the current version yet.');
-      if(this.row('PRAGMA user_version')!.user_version!==8n) this.transaction(()=>{
-        const version=Number(this.row('PRAGMA user_version')!.user_version);
-        if(version===8) return;
-        if(![0,1,2,3,4,5,6,7].includes(version)) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
-        if(version===0) for(const sql of schema.SCHEMA) this.connection.exec(sql);
-        if(version===1) for(const sql of schema.MIGRATION_2) this.connection.exec(sql);
-        for(let i=3;i<=8;i++) if(version<i) for(const sql of (schema as any)[`MIGRATION_${i}`]) this.connection.exec(sql);
-        this.connection.exec('PRAGMA user_version = 8');
-      });
+      if(this.row('PRAGMA user_version')!.user_version!==9n) {
+        if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
+        this.transaction(()=>{
+          const version=Number(this.row('PRAGMA user_version')!.user_version);
+          if(version===9) return;
+          if(version<0||version>8) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version<8) migrateToEight(this.connection,version);
+          migrateHistory(this.connection);
+        });
+      }
+      this.append=eventWriter(this.connection);
     } catch(e) { this.connection.close(); throw e; }
   }
   close():void { this.connection.close(); }
@@ -65,7 +68,7 @@ export class Store {
   }
   private insert(text:string,state:string,action:string,when:string,tag:string|null):Id {
     const id=this.run('INSERT INTO notes(text,state,created_at,updated_at,tag) VALUES (?,?,?,?,?)',text,state,when,when,tag).lastInsertRowid as bigint;
-    this.run('INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,tag) VALUES (?,?,NULL,?,?,?,?)',id,action,state,when,text,tag);
+    this.append({note_id:id,action,previous_state:null,state,occurred_at:when,text,tag,agent_notes:'{}',previous_agent_notes:'{}'});
     return id;
   }
   add(text:string, options:{tag?:string|null}={}):Id {
@@ -121,30 +124,38 @@ export class Store {
   private retagAll(old:string,value:string|null):void {
     for(const r of this.query('SELECT * FROM notes WHERE tag=?',old)) {
       checkCancelled();
+      this.flushPending(r.id);
       const when=timestamp(r.updated_at); this.run('UPDATE notes SET tag=?,updated_at=? WHERE id=?',value,when,r.id);
-      this.run("INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,previous_text,tag,previous_tag,remind_at,previous_remind_at,agent_notes,previous_agent_notes) VALUES (?,'tag',?,?,?,?,?,?,?,?,?,?,?)",r.id,r.state,r.state,when,r.text,r.text,value,old,r.remind_at,r.remind_at,r.agent_notes,r.agent_notes);
+      this.append({note_id:r.id,action:'tag',previous_state:r.state,state:r.state,occurred_at:when,text:r.text,previous_text:r.text,
+        tag:value,previous_tag:old,remind_at:r.remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
     }
   }
   edit(note_id:Id,text:string,options:Revision):boolean { return this.edit_with_revision(note_id,text,options)[0]; }
-  edit_with_revision(note_id:Id,text:string,options:Revision):[boolean,string] { return this.update(note_id,'edit',validate_text(text),options.expected_updated_at); }
+  edit_with_revision(note_id:Id,text:string,options:Revision):[boolean,string] { return this.update(note_id,'edit',validate_text(text),options); }
   set_tag(note_id:Id,tag:string|null,options:Revision&{folder?:string|null}):boolean { return this.set_tag_with_revision(note_id,tag,options)[0]; }
-  set_tag_with_revision(note_id:Id,tag:string|null,options:Revision&{folder?:string|null;folderIfNew?:string|null}):[boolean,string] { return this.update(note_id,'tag',validate_tag(tag),options.expected_updated_at,validate_folder(options.folder??null),validate_new_folder(options.folderIfNew??null)); }
-  private update(id:Id,action:string,value:string|null,expected:string,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
+  set_tag_with_revision(note_id:Id,tag:string|null,options:Revision&{folder?:string|null;folderIfNew?:string|null}):[boolean,string] { return this.update(note_id,'tag',validate_tag(tag),options,validate_folder(options.folder??null),validate_new_folder(options.folderIfNew??null)); }
+  private update(id:Id,action:string,value:string|null,options:Revision,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
     return this.transaction(()=>{
-      const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==expected) throw new NoteError(stale);
+      const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==options.expected_updated_at) throw new NoteError(stale);
       const text=action==='edit'?value:r.text; let tag=action==='tag'?value:r.tag;
       if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
       if(text===r.text&&tag===r.tag) return [false,r.updated_at];
+      const defer=action==='edit'&&options.autosave;
+      if(!defer) this.flushPending(id);
       const when=timestamp(r.updated_at);
       this.run('UPDATE notes SET text=?,tag=?,updated_at=? WHERE id=?',text,tag,when,id);
-      this.run('INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,previous_text,tag,previous_tag,agent_notes,previous_agent_notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)',id,action,r.state,r.state,when,text,r.text,tag,r.tag,r.agent_notes,r.agent_notes);
+      if(defer) this.markPending(id);
+      else this.append({note_id:id,action,previous_state:r.state,state:r.state,occurred_at:when,text,previous_text:r.text,
+        tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
       return [true,when];
     });
   }
   private changeState(id:Id,action:string,previous:string,target:string,remind_at:string|null=null):void {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
+    this.flushPending(id);
     this.run('UPDATE notes SET state=?,updated_at=?,remind_at=? WHERE id=?',target,when,remind_at,id);
-    this.run('INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,tag,remind_at,previous_remind_at,agent_notes,previous_agent_notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)',id,action,previous,target,when,r.text,r.tag,remind_at,r.remind_at,r.agent_notes,r.agent_notes);
+    this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
+      remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
     if(!live(target)) this.run('DELETE FROM agent_selections WHERE note_id=?',id);
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {
@@ -185,10 +196,10 @@ export class Store {
   }
   archived_notes():Note[] { return this.query("WITH archived_events AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('done','rm','import') AND state IN ('done','removed') GROUP BY note_id) SELECT notes.*,COALESCE(events.occurred_at,notes.updated_at) AS archived_at FROM notes LEFT JOIN archived_events ON archived_events.note_id=notes.id LEFT JOIN events ON events.id=archived_events.event_id WHERE notes.state IN ('done','removed') ORDER BY archived_at DESC,notes.id DESC").map(noteFromRow); }
   notes(options:{all_states?:boolean}={}):Note[] {
-    return this.query("WITH latest_reminder_event AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('schedule','remind','done','rm') GROUP BY note_id), latest_agent_event AS (SELECT note_id,MAX(id) AS agent_event_id FROM events WHERE action='agent' GROUP BY note_id) SELECT notes.*, COALESCE(agent_events.agent_event_id,0) AS agent_event_id, CASE WHEN events.action='remind' THEN events.previous_remind_at END AS reminder_due_at FROM notes LEFT JOIN latest_agent_event AS agent_events ON agent_events.note_id=notes.id LEFT JOIN latest_reminder_event ON latest_reminder_event.note_id=notes.id LEFT JOIN events ON events.id=latest_reminder_event.event_id"+(options.all_states?'':" WHERE notes.state IN ('active','in_progress')")+' ORDER BY notes.id').map(noteFromRow);
+    return this.query("WITH latest_reminder_event AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('schedule','remind','done','rm') GROUP BY note_id), latest_agent_event AS (SELECT note_id,MAX(id) AS agent_event_id FROM events WHERE action='agent' AND editor=0 GROUP BY note_id) SELECT notes.*, COALESCE(agent_events.agent_event_id,0) AS agent_event_id, CASE WHEN events.action='remind' THEN events.previous_remind_at END AS reminder_due_at FROM notes LEFT JOIN latest_agent_event AS agent_events ON agent_events.note_id=notes.id LEFT JOIN latest_reminder_event ON latest_reminder_event.note_id=notes.id LEFT JOIN events ON events.id=latest_reminder_event.event_id"+(options.all_states?'':" WHERE notes.state IN ('active','in_progress')")+' ORDER BY notes.id').map(noteFromRow);
   }
   get(note_id:Id):Note {
-    const row=this.row("SELECT notes.*, COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent'),0) AS agent_event_id FROM notes WHERE id=?",note_id);
+    const row=this.row("SELECT notes.*, COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id FROM notes WHERE id=?",note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`); return noteFromRow(row);
   }
   private saveSelection(id:Id,cwd:string):void { this.run('INSERT INTO agent_selections(cwd,note_id) VALUES (?,?) ON CONFLICT(cwd) DO UPDATE SET note_id=excluded.note_id',resolvePath(cwd),id); }
@@ -204,9 +215,39 @@ export class Store {
       const encoded=agentJSON(updated), previous=agentJSON(note.agent_notes);
       if(Object.keys(updated).length>64||Buffer.byteLength(encoded,'utf8')>32768) throw new NoteError('Agent notes cannot exceed 64 fields or 32 KiB of JSON.');
       if(encoded===previous) return note;
+      if(!options.autosave) this.flushPending(note_id);
       const when=timestamp(note.updated_at); this.run('UPDATE notes SET agent_notes=?,updated_at=? WHERE id=?',encoded,when,note_id);
-      this.run("INSERT INTO events(note_id,action,previous_state,state,occurred_at,text,previous_text,tag,previous_tag,agent_notes,previous_agent_notes) VALUES (?,'agent',?,?,?,?,?,?,?,?,?)",note_id,note.state,note.state,when,note.text,note.text,note.tag,note.tag,encoded,previous);
+      if(options.autosave) this.markPending(note_id);
+      else this.append({note_id,action:'agent',previous_state:note.state,state:note.state,occurred_at:when,text:note.text,
+        previous_text:note.text,tag:note.tag,previous_tag:note.tag,agent_notes:encoded,previous_agent_notes:previous});
       return this.get(note_id);
+    });
+  }
+  // An autosave advances the revision in notes, not the watcher cursor. The
+  // last published event is the baseline even after a crash or editor restart.
+  private markPending(id:Id) {
+    this.run('INSERT OR REPLACE INTO pending_edits VALUES (?,?)',id,Date.now());
+  }
+  private flushPending(id:Id):boolean {
+    if(!this.run('DELETE FROM pending_edits WHERE note_id=?',id).changes) return false;
+    const before=this.row('SELECT * FROM event_history WHERE note_id=? ORDER BY id DESC LIMIT 1',id)!;
+    const now=this.row('SELECT * FROM notes WHERE id=?',id)!;
+    const common={note_id:id,state:now.state,previous_state:now.state,tag:now.tag,previous_tag:now.tag,
+      occurred_at:now.updated_at,text:now.text,previous_agent_notes:before.agent_notes};
+    if(now.text!==before.text) this.append({...common,action:'edit',previous_text:before.text,agent_notes:before.agent_notes},true);
+    if(now.agent_notes!==before.agent_notes) this.append({...common,action:'agent',previous_text:now.text,agent_notes:now.agent_notes},true);
+    return now.text!==before.text||now.agent_notes!==before.agent_notes;
+  }
+  checkpoint(id:Id,revision:string):boolean {
+    return this.transaction(()=>this.row('SELECT updated_at FROM notes WHERE id=?',id)?.updated_at===revision && this.flushPending(id));
+  }
+  // A renderer that died before its timer fired cannot close the editor.
+  hasAbandonedEdits():boolean {
+    return !!this.row('SELECT 1 FROM pending_edits WHERE saved_at<=? LIMIT 1',Date.now()-300_000);
+  }
+  recoverEdits() {
+    this.transaction(()=>{
+      for(const r of this.query('SELECT note_id FROM pending_edits WHERE saved_at<=? ORDER BY saved_at',Date.now()-300_000)) this.flushPending(r.note_id);
     });
   }
   private eventPage(after:bigint|null,limit:number):{cursor:bigint;rows:Row[]} {
@@ -217,7 +258,7 @@ export class Store {
     if(tail>maximum) throw new NoteError('Event history exceeds the safe cursor range.');
     if(after===null) return {cursor:tail,rows:[]};
     if(after>tail) throw new NoteError('Cursor is ahead of current event history.');
-    const rows=this.query('SELECT * FROM events WHERE id>? AND id<=? ORDER BY id LIMIT ?',after,tail,limit);
+    const rows=this.query('SELECT * FROM event_history WHERE id>? AND id<=? ORDER BY id LIMIT ?',after,tail,limit);
     return {cursor:rows.length?rows.at(-1)!.id:after,rows};
   }
   completion_events(after:bigint|null=null,limit:number=256):{cursor:bigint;events:Row[]} {
@@ -257,9 +298,9 @@ export class Store {
   }
   history(note_id:Id|null=null):Row[] {
     if(note_id!==null&&!this.row('SELECT 1 FROM notes WHERE id=?',note_id)) throw new NoteError(`No note with ID ${note_id}.`);
-    return note_id===null?this.query('SELECT * FROM events ORDER BY id'):this.query('SELECT * FROM events WHERE note_id=? ORDER BY id',note_id);
+    return note_id===null?this.query('SELECT * FROM event_history ORDER BY id'):this.query('SELECT * FROM event_history WHERE note_id=? ORDER BY id',note_id);
   }
-  // Images live in their own table, created on first use, so earlier backends still open this schema-8 database.
+  // Images live in their own table, created on first use.
   private hasImages():boolean { return !!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'"); }
   /** Read-only counts: tasks by state, stored images and their bytes, and history events. */
   stats():{tasks:Record<NoteState,number>;images:{count:number;bytes:number};events:number} {

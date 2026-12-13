@@ -56,3 +56,10 @@ export const MIGRATION_7 = [
 export const MIGRATION_8 = [
   "ALTER TABLE notes ADD COLUMN pi_sessions TEXT NOT NULL DEFAULT '[]'"
 ];
+
+export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {
+  // SCHEMA already includes migration 2.
+  const steps = [version === 0 ? SCHEMA : MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];
+  for (const step of steps.slice(Math.max(0, version - 1))) for (const sql of step) db.exec(sql);
+  db.exec('PRAGMA user_version = 8');
+}
