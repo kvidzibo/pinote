@@ -76,7 +76,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     val written get() = !isEmptyTask(editor.text) || all.any { it.id == id }
     var saveOnEmptyLine by mutableStateOf(options.getBoolean("saveOnEmptyLine", false)); private set
 
-    private var newTask = true
+    var newTask = true; private set
     var taskAdded by mutableStateOf(false); private set
     var canUndo by mutableStateOf(false); private set
     /** The database does not hold the state: shown until a write succeeds. */
@@ -193,9 +193,10 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     /** The task that was in the editor when Android closed the app in the background, if it was kept. */
-    fun reopen(task: Long, on: Screen, selection: TextRange) {
+    fun reopen(task: Long, wasNew: Boolean, on: Screen, selection: TextRange) {
         if (task != id) all.find { it.id == task }?.let {
             open(it)
+            newTask = wasNew
             if (selection.max <= it.text.length) editor = editor.copy(selection = selection)
         }
         screen = on
