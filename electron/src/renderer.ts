@@ -3,8 +3,8 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -1107,11 +1107,39 @@ window.addEventListener('resize', fitTaskRows);
 const selectedTasks = new Set<number>();
 let anchor: number | undefined;
 const bulkBar = el('div', undefined, 'bulk-bar'), selectVisible = el('input'), countSelected = el('span');
-const editSelected = button('edit', 'Edit selected tasks', bulkEdit);
-editSelected.append('Edit');
 let sending = false;
-// A disconnected phone must not block shutdown: do not track the delivery promise.
-const sendSelected = button('export', 'Send to Phone', () => { void sendToPhone(); });
+const bulkButtons = {
+  edit: button('edit', 'Edit selected tasks', bulkEdit),
+  done: button('done', 'Complete selected tasks', () => transitionSelected('done')),
+  archive: button('remove', 'Archive selected tasks', () => transitionSelected('rm')),
+  // A disconnected phone must not block shutdown: do not track the delivery promise.
+  phone: button('export', 'Send to Phone', () => { void sendToPhone(); }),
+};
+const cancelSelection = button('close', 'Cancel selection', () => selectionMode(false));
+function bulkNodes(settings: BulkActions): HTMLElement[] {
+  return [selectVisible, countSelected, ...settings.order.filter(id => !settings.hidden.includes(id)).map(id => bulkButtons[id]), cancelSelection];
+}
+function transitionSelected(action: 'done' | 'rm'): void {
+  if (!active || readonly || !selectedTasks.size) return;
+  const tasks = active.notes.filter(task => selectedTasks.has(task.id));
+  const verb = action === 'done' ? 'Complete' : 'Archive';
+  const modal = layer(`${verb} ${tasks.length} selected task${tasks.length === 1 ? '' : 's'}?`), close = modal.close;
+  const status = el('p', 'You can restore these tasks from the archive.');
+  modal.panel.append(status);
+  modal.close = () => { if (!modal.panel.inert) close(); };
+  controls(modal.panel).append(textButton('Cancel', close), textButton(verb, async () => {
+    modal.panel.inert = true;
+    try {
+      for (const [index, task] of tasks.entries()) {
+        status.textContent = `${verb}: ${index + 1} of ${tasks.length}…`;
+        if (!await changeState(task, action)) {
+          notice.querySelector('span')?.prepend(`Stopped at task ${task.id}. Earlier changes kept. `);
+          break;
+        }
+      }
+    } finally { close(); selectionMode(false); await refresh(); }
+  }));
+}
 async function sendToPhone(): Promise<void> {
   if (!active || readonly || !selectedTasks.size || sending) return;
   const copies = active.notes.filter(t => selectedTasks.has(t.id)).map(({ id, text, tag, state }) =>
@@ -1140,15 +1168,14 @@ async function sendToPhone(): Promise<void> {
   } catch (error) { report(ipcMessage(error)); }
   finally { sending = false; syncSelection(); }
 }
-sendSelected.append('Phone');
 selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks'; selectVisible.setAttribute('aria-label', selectVisible.title);
 countSelected.setAttribute('role', 'status');
-bulkBar.append(selectVisible, countSelected, editSelected, sendSelected, button('close', 'Cancel selection', () => selectionMode(false)));
 bulkBar.hidden = true; checklist.before(bulkBar);
 function selectionMode(on: boolean, id?: number): void {
   closeTaskActions(false);
   selectedTasks.clear(); anchor = id;
   if (id !== undefined) selectedTasks.add(id);
+  if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions()));
   bulkBar.hidden = !on; $('composer').hidden = on;
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
@@ -1160,8 +1187,7 @@ function syncSelection(): void {
   selectVisible.checked = n > 0 && n === boxes.length;
   selectVisible.indeterminate = n > 0 && n < boxes.length;
   countSelected.textContent = n + ' selected';
-  editSelected.disabled = !n || readonly;
-  sendSelected.disabled = !n || readonly || sending;
+  for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || sending;
 }
 selectVisible.addEventListener('change', () => {
   anchor = undefined; selectedTasks.clear();
@@ -1390,14 +1416,19 @@ function animateDone(id: number): void {
   const check = row.querySelector('[data-row-element="done"], [data-row-element="start"]'); if (check) { check.setAttribute('aria-checked', 'true'); const image = check.querySelector('img'); if (image) image.src = `icons/${icons.done}-symbolic.svg`; }
   setTimeout(() => { if (!exiting.has(id) || rowNodes.get(id) !== row) return; exiting.delete(id); row.remove(); rowNodes.delete(id); rowKeys.delete(id); renderTasks(); }, 410);
 }
-async function transition(task: Task, action: 'start' | 'reset' | 'done' | 'rm' | 'restore'): Promise<void> {
+type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
+async function changeState(task: Task, action: Transition): Promise<boolean> {
+  const result = await call('transition', { ...target(task), action, state: task.state });
+  if (!result) return false;
+  if (action === 'done' && result.changed) animateDone(task.id);
+  marked.delete(task.id);
+  return true;
+}
+async function transition(task: Task, action: Transition): Promise<void> {
   if (busyTasks.has(task.id)) return;
   busyTasks.add(task.id); renderTasks();
   try {
-    const result = await call('transition', { ...target(task), action, state: task.state });
-    if (!result) return;
-    if (action === 'done' && result.changed) animateDone(task.id);
-    marked.delete(task.id);
+    if (!await changeState(task, action)) return;
     await refresh();
     if (action === 'restore') showSaved(task.id);
   } finally { busyTasks.delete(task.id); renderTasks(); }
@@ -1544,31 +1575,37 @@ const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolea
 /** One page: each state's row and menu, and beside or over them the editor of a custom action. */
 function configureTaskActions(modal: Pane): void {
   modal.panel.classList.add('action-settings');
-  const draft = actionSettings();
+  const draft = actionSettings(), bulk = structuredClone(state.bulkActions ?? defaultBulkActions());
+  const bulkKey = (settings = defaultBulkActions()) => JSON.stringify([settings.order, [...settings.hidden].sort()]);
   // Hidden actions are a set: their order carries no meaning.
   const key = (settings: typeof state.taskActions) => { const all = normalizeTaskActions(settings, state.customActions); return JSON.stringify(TASK_ACTION_STATES.map(state => [all[state].order, [...all[state].hidden].sort(), all[state].row])); };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
-  let edited = key(draft), editor: ActionEditor | undefined;
-  const mark = () => { const now = key(draft); editor?.sync(); modal.dirty(now !== key(state.taskActions) || !!editor?.dirty()); if (now !== edited) { edited = now; modal.edited(); } };
+  const draftKey = () => key(draft) + bulkKey(bulk);
+  let edited = draftKey(), editor: ActionEditor | undefined;
+  const mark = () => { const now = draftKey(); editor?.sync(); modal.dirty(now !== key(state.taskActions) + bulkKey(state.bulkActions) || !!editor?.dirty()); if (now !== edited) { edited = now; modal.edited(); } };
   // `saving` holds the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
   let selected: TaskActionState = 'active', saving = false, storing = false;
   const locked = () => readonly || saving;
   const tabs = el('div', undefined, 'action-state-tabs');
   tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Task state');
   const panel = el('div'); panel.id = 'task-action-state-panel'; panel.setAttribute('role', 'tabpanel');
-  const tabButtons = TASK_ACTION_STATES.map((state, index) => {
-    const tab = textButton(actionStateLabels[state], () => selectState(state));
+  const states = [...TASK_ACTION_STATES, 'bulk'] as const;
+  let multi = false;
+  const tabButtons = states.map((state, index) => {
+    const tab = textButton(state === 'bulk' ? 'Multi-select' : actionStateLabels[state], () => selectState(state));
     tab.id = `task-action-tab-${state}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', panel.id);
     tab.addEventListener('keydown', event => {
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : event.key === 'ArrowRight' ? (index + 1) % 3 : event.key === 'ArrowLeft' ? (index + 2) % 3 : undefined;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? states.length - 1 : event.key === 'ArrowRight' ? (index + 1) % states.length : event.key === 'ArrowLeft' ? (index + states.length - 1) % states.length : undefined;
       if (next === undefined) return;
-      event.preventDefault(); selectState(TASK_ACTION_STATES[next]); tabButtons[next].focus();
+      event.preventDefault(); selectState(states[next]); tabButtons[next].focus();
     });
     tabs.append(tab); return tab;
   });
-  function selectState(state: TaskActionState): void {
+  function selectState(state: typeof states[number]): void {
     if (saving) return;
-    selected = state; draw();
+    multi = state === 'bulk';
+    if (state !== 'bulk') selected = state;
+    draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply this row and menu to all states…', () => confirmAction('Apply to all states',
     `The other two states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
@@ -1584,7 +1621,9 @@ function configureTaskActions(modal: Pane): void {
   const createLine = el('div', undefined, 'controls action-create');
   createLine.append(create, el('span', 'Your own command, run in a Kitty tab or in the background.', 'settings-hint'));
   const rowHeading = el('p', undefined, 'settings-heading');
-  panel.append(rowHeading, previewRow,
+  const single = el('div'), multiple = el('div', undefined, 'bulk-preview');
+  panel.append(single, multiple);
+  single.append(rowHeading, previewRow,
     el('p', 'Tag and task text are always in the row. Buttons that do not fit a narrow row go under Actions.', 'settings-hint'), heading, items, menuLine);
   const status = el('span', undefined, 'sr-only'); status.setAttribute('aria-live', 'polite');
   const page = el('div', undefined, 'action-layout');
@@ -1628,16 +1667,48 @@ function configureTaskActions(modal: Pane): void {
     menuLine.replaceChildren(el('span'), name('actions'), inRow('actions'));
     focusHandle(items, focus);
   }
+  const bulkPreview = el('div', undefined, 'bulk-bar'), bulkList = el('div');
+  const sample = el('div'); sample.inert = true; sample.append(bulkPreview);
+  for (const [i, title] of ['Review release notes', 'Update the screenshots', 'Publish the release'].entries()) {
+    const row = el('div', undefined, 'task-row'), content = el('div', undefined, 'task-content bulk-task');
+    const box = el('input'); box.type = 'checkbox'; box.checked = i < 2;
+    content.append(box, el('span', title)); row.append(content); sample.append(row);
+  }
+  multiple.append(el('p', 'Selection toolbar · preview', 'settings-heading'), sample,
+    el('p', 'Actions · drag to reorder, check to show', 'settings-heading'), bulkList);
+  function previewBulk(): void {
+    bulkPreview.replaceChildren(...bulkNodes(bulk).map(node => node.cloneNode(true)));
+    bulkPreview.querySelector('input')!.indeterminate = true;
+    bulkPreview.querySelector('span')!.textContent = '2 selected';
+    for (const button of bulkPreview.querySelectorAll('button')) button.disabled = false;
+  }
+  function drawBulk(focus?: BulkActionId): void {
+    previewBulk();
+    const label = (id: BulkActionId) => bulkButtons[id].title.replace(' selected tasks', '');
+    orderedList(bulkList, bulk.order, label, id => {
+      const name = el('span', undefined, 'action-name');
+      name.append(bulkButtons[id].firstElementChild!.cloneNode(), el('span', label(id))); return name;
+    }, locked, (id, to) => {
+      drawBulk(id); mark(); status.textContent = `${label(id)}, position ${to + 1} of ${bulk.order.length}`;
+    }, (row, id) => row.append(check(`Show ${label(id)} in selection toolbar`, !bulk.hidden.includes(id), shown => {
+      bulk.hidden = shown ? bulk.hidden.filter(value => value !== id) : [...bulk.hidden, id]; previewBulk();
+    })));
+    focusHandle(bulkList, focus);
+  }
   function draw(): void {
     const tops = [modal.panel.scrollTop, panel.scrollTop];
+    const current = multi ? 'bulk' : selected;
+    single.hidden = applyAll.hidden = createLine.hidden = resetAll.hidden = multi;
+    multiple.hidden = !multi;
     tabButtons.forEach((tab, index) => {
-      const chosen = TASK_ACTION_STATES[index] === selected;
+      const chosen = states[index] === current;
       tab.setAttribute('aria-selected', String(chosen)); tab.tabIndex = chosen ? 0 : -1; tab.disabled = saving;
     });
-    panel.setAttribute('aria-labelledby', `task-action-tab-${selected}`);
-    reset.title = `Restore default actions for ${actionStateLabels[selected]}`; reset.setAttribute('aria-label', reset.title);
+    panel.setAttribute('aria-labelledby', `task-action-tab-${current}`);
+    reset.title = `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}`; reset.setAttribute('aria-label', reset.title);
     for (const control of [applyAll, create, reset, resetAll]) control.disabled = locked();
-    drawPreview(); drawList(); [modal.panel.scrollTop, panel.scrollTop] = tops; mark();
+    if (multi) drawBulk(); else { drawPreview(); drawList(); }
+    [modal.panel.scrollTop, panel.scrollTop] = tops; mark();
   }
   // The editor leaves the page once closed; `focus` names the action whose pencil gets the focus back. The focus moves
   // last: a question answered in the editor closes after this and gives the focus to what asked, which is gone.
@@ -1670,7 +1741,12 @@ function configureTaskActions(modal: Pane): void {
     if (editor) editor.close(open); else open();
   }
   const bar = controls(modal.panel);
-  const reset = button('reset', 'Restore default task actions', () => { if (locked()) return; draft[selected] = normalizeTaskActions(defaultTaskActions(), state.customActions)[selected]; draw(); }, readonly);
+  const reset = button('reset', 'Restore default task actions', () => {
+    if (locked()) return;
+    if (multi) Object.assign(bulk, defaultBulkActions());
+    else draft[selected] = normalizeTaskActions(defaultTaskActions(), state.customActions)[selected];
+    draw();
+  }, readonly);
   const resetAll = button({ src: customIconUrl('refresh-cw') }, 'Restore default actions for all states…', () => confirmAction('Reset all states',
     'The row and menu of every task state return to their defaults. Custom actions stay, in the menus only.',
     async () => { if (locked()) return; Object.assign(draft, normalizeTaskActions(defaultTaskActions(), state.customActions)); draw(); }, 'Reset'), readonly);
@@ -1678,13 +1754,15 @@ function configureTaskActions(modal: Pane): void {
     if (readonly || stopped() || storing || !stateLoaded) return;
     const quiet = autosave();
     storing = true; save.disabled = true; if (!quiet) saving = true; modal.busy(true); if (!quiet) draw();
-    const previous = state.taskActions;
+    const previous = state.taskActions, previousBulk = state.bulkActions;
     state.taskActions = structuredClone(draft);
+    if (bulkKey(bulk) !== bulkKey(previousBulk)) state.bulkActions = structuredClone(bulk);
     try {
       await persist(); closeTaskActions(false); renderTasks();
     } catch (error) {
-      state.taskActions = previous; renderTasks();
-      throw error;
+      state.taskActions = previous;
+      if (previousBulk) state.bulkActions = previousBulk; else delete state.bulkActions;
+      renderTasks(); throw error;
     } finally {
       storing = saving = false; save.disabled = readonly; modal.busy(false);
       if (modal.panel.isConnected) { if (quiet) mark(); else draw(); }

@@ -27,9 +27,13 @@ textarea { resize: none; line-height: 1.5; }
 .task-row.progress::after { background: rgb(102 117 139 / 28%); }
 .task-row:hover:not(.completed) { background-image: linear-gradient(rgb(255 255 255 / 4%), rgb(255 255 255 / 4%)); }
 .task-row.selected { border-color: #94a3b8; }
-.bulk-bar { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid #677b98; border-radius: 4px; background: #333e50; }
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid #677b98; border-radius: 4px; background: #333e50; }
 .bulk-bar span { flex: 1; }
-.bulk-bar input, .bulk-task input { accent-color: #89b4fa; width: 16px; height: 16px; }
+.bulk-preview .action-setting { grid-template-columns: 28px minmax(0, 1fr) 50px; }
+.bulk-preview .bulk-task { cursor: default; gap: 6px; padding: 0 6px; }
+.bulk-preview .task-row + .task-row { margin-top: 4px; }
+.bulk-preview .bulk-bar { margin-bottom: 4px; }
+.bulk-bar input[type=checkbox], .bulk-task input[type=checkbox] { accent-color: #89b4fa; width: 16px; height: 16px; }
 .bulk-task, .bulk-task .task-title { user-select: none; cursor: pointer; }
 .bulk-task { min-height: 31px; }
 .task-row:has(.bulk-task input:checked) { background: #303f56; border-color: #566b8a; }
@@ -122,8 +126,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .task-field.small { font-size: 11px; }
 .task-field.small .field-icon { width: 11px; height: 11px; margin-right: 3px; }
 .task-list-options { padding-left: 22px; }
-.action-state-tabs { display: grid; grid-template-columns: 1fr 1fr 1.5fr; flex-shrink: 0; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
-.action-state-tabs button { min-width: 0; padding: 7px 4px; font-size: 11px; line-height: 1.4; }
+.action-state-tabs { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; flex-shrink: 0; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
+.action-state-tabs button { min-width: 0; overflow-wrap: anywhere; padding: 7px 4px; font-size: 11px; line-height: 1.4; }
 .action-state-tabs [aria-selected="true"] { background: #35445b; box-shadow: inset 0 -2px #89b4fa; font-weight: bold; }
 .action-settings .settings-hint { color: #b6bfce; font-size: 11px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
