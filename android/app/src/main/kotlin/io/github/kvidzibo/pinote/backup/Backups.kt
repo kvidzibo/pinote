@@ -34,6 +34,12 @@ private const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
 
 /** The sheet and the scheduled job share one operation at a time. Only the account name is persisted, never a token. */
 internal class Backups(private val app: PinoteApp) {
+    // A confirmed operation outlives its sheet, including rotation or a fresh launcher intent.
+    private val actions = MainScope()
+    fun backupNow() { actions.launch { backup() } }
+    fun loadHistory() { actions.launch { list() } }
+    fun restoreCopy(copy: Copy) { actions.launch { restore(copy) } }
+
     private val prefs = app.getSharedPreferences("drive", Context.MODE_PRIVATE)
     private val scheduler = app.getSystemService(JobScheduler::class.java)!!
     private val client = Identity.getAuthorizationClient(app)
@@ -142,7 +148,7 @@ internal class Backups(private val app: PinoteApp) {
         if (!automatic) notice = "Backup saved."
     }
 
-    suspend fun list() = run {
+    private suspend fun list() = run {
         history = null
         val drive = drive()
         history = withContext(Dispatchers.IO) { drive.list() }
@@ -150,7 +156,7 @@ internal class Backups(private val app: PinoteApp) {
         if (history.isNullOrEmpty()) notice = "No backups in this account."
     }
 
-    suspend fun restore(selected: Copy) = run {
+    private suspend fun restore(selected: Copy) = run {
         val model = app.model
         val before = model.snapshot()
         val drive = drive()

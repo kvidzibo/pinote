@@ -69,8 +69,8 @@ internal fun BackupSheet(close: () -> Unit) {
                 Text("Back up daily when tasks change", Modifier.weight(1f))
                 Switch(backups.daily, backups::schedule, Modifier.semantics { contentDescription = "Daily backups" }, enabled = idle)
             }
-            Button({ scope.launch { backups.backup() } }, Modifier.fillMaxWidth(), enabled = idle) { Text("Back up now") }
-            OutlinedButton({ scope.launch { backups.list() } }, Modifier.fillMaxWidth(), enabled = idle) { Text("Restore…") }
+            Button(backups::backupNow, Modifier.fillMaxWidth(), enabled = idle) { Text("Back up now") }
+            OutlinedButton(backups::loadHistory, Modifier.fillMaxWidth(), enabled = idle) { Text("Restore…") }
         }
         if (!idle) LinearProgressIndicator(Modifier.fillMaxWidth())
         backups.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -87,7 +87,7 @@ internal fun BackupSheet(close: () -> Unit) {
     selected?.let { copy ->
         AlertDialog({ selected = null }, title = { Text("Replace all phone tasks?") },
             text = { Text("Restore ${date(copy.time.toEpochMilli())}? Pinote will first save your current tasks to Drive. Paired computers stay, but sent history is cleared.") },
-            confirmButton = { TextButton({ selected = null; scope.launch { backups.restore(copy) } }, enabled = idle) { Text("Restore") } },
+            confirmButton = { TextButton({ selected = null; backups.restoreCopy(copy) }, enabled = idle) { Text("Restore") } },
             dismissButton = { TextButton({ selected = null }) { Text("Cancel") } })
     }
 }
