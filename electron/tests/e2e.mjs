@@ -26,6 +26,13 @@ for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KIT
 env.PINOTE_NOTE_COMMAND=resolve('../backend/bin/note');
 env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
+const runLayout = !handoffOnly && (part === undefined || part === '2');
+if (runLayout) {
+  // Content fits can otherwise restore the startup width during a layout check.
+  const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
+  await mkdir(dataDir,{recursive:true});
+  await writeFile(join(dataDir,'window.json'),JSON.stringify({width:420,height:360}));
+}
 const faultFile=join(root,'backend-fault');
 const slowAddMarker=join(root,'slow-add-dispatched');
 const completeMarker=join(root,'completion-committed');
@@ -240,7 +247,7 @@ try {
   await page.keyboard.press('Escape');
   // CI runs these self-contained workflow checks (part 2) and the editor sequence (part 3)
   // beside the lifecycle sequence (part 1).
-  if (part === undefined || part === '2') {
+  if (runLayout) {
   // Waits for `count` observed idle refreshes (each one renders the rows, then rewrites the toolbar count),
   // so a check that polling keeps something spans real redraws, not an assumed sleep duration.
   const refreshes = async count => {
@@ -257,12 +264,14 @@ try {
     const filter = page.locator('#toolbar button').filter({has:page.locator('img[src*="view-filter-symbolic"]')});
     const draft = page.locator('#draft');
     const resize = async (width, height) => {
-      await app.evaluate(({BrowserWindow, screen}, {width,height}) => {
+      const target = await app.evaluate(({BrowserWindow, screen}, {width,height}) => {
         const win = BrowserWindow.getAllWindows()[0];
         const area = screen.getDisplayMatching(win.getBounds()).workArea;
-        win.setBounds({x:area.x,y:area.y,width,height:Math.min(height,area.height)});
+        const size = {width,height:Math.min(height,area.height)};
+        win.setBounds({x:area.x,y:area.y,...size});
+        return size;
       }, {width,height});
-      await page.waitForFunction(width => window.innerWidth === width, width);
+      await page.waitForFunction(({width,height}) => innerWidth === width && innerHeight === height, target);
     };
     await resize(580,620);
     await filter.click();
@@ -434,9 +443,7 @@ try {
       assert.equal(page.isClosed(),false);
       assert.equal(app.process().exitCode,null,'Dismissing actions must not close Pinote');
     };
-    // The previous case removed a row and requested an asynchronous window fit.
-    // Measure the action toolbar in a settled viewport, not halfway through that fit
-    // or the scroll Playwright performs to reach a partially visible title.
+    // Measure only after resizing and scrolling the title into view.
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(420,360));
     await page.waitForFunction(()=>window.innerWidth===420 && window.innerHeight===360);
     await row.scrollIntoViewIfNeeded();
