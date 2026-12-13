@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -325,10 +324,6 @@ internal fun IconAction(@DrawableRes icon: Int, name: String, enabled: Boolean =
     Action(name, enabled, onClick) { Icon(painterResource(icon), null) }
 
 @Composable
-private fun LetterAction(letter: String, name: String, style: FontStyle = FontStyle.Normal, onClick: () -> Unit) =
-    Action(name, onClick = onClick) { Text(letter, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontStyle = style) }
-
-@Composable
 private fun Bar(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).background(Panel).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
     HorizontalDivider(color = Rule)
@@ -466,25 +461,28 @@ private fun ColumnScope.EditorScreen(model: Model) {
             IconAction(R.drawable.ic_close, "Cancel reminder") { reminders.cancel(model.id) }
         }
     }
-    // Attachments and Markdown shortcuts.
-    Row(Modifier.fillMaxWidth().height(48.dp).background(Panel).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        AttachButtons(model)
-        Action(if (due == null) "Set reminder" else "Change reminder", written && unfinished, { model.pickReminder(model.id) }) {
-            if (due == null) Icon(painterResource(R.drawable.ic_bell), null)
-            else Box(Modifier.size(40.dp).background(Accent.copy(alpha = 0.2f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_reminder), null, tint = Accent)
+    val attach = rememberAttachmentAction(model)
+    BottomBar(model.barOrder) { item ->
+        val reminder = item == BarItem.REMINDER
+        val name = if (reminder && due != null) "Change reminder" else item.label
+        Action(name, !reminder || (written && unfinished), {
+            when (item) {
+                BarItem.PHOTO, BarItem.CAMERA -> attach(item)
+                BarItem.REMINDER -> model.pickReminder(model.id)
+                BarItem.OUTDENT -> model.format(::outdent)
+                BarItem.INDENT -> model.format(::indent)
+                BarItem.HEADING -> model.format(::heading)
+                BarItem.BULLET -> model.format(::bullet)
+                BarItem.BOLD -> model.format { wrap(it, "**") }
+                BarItem.ITALIC -> model.format { wrap(it, "*") }
+                BarItem.CODE -> model.format { wrap(it, "`") }
+                BarItem.LINK -> model.format(::link)
             }
+        }) {
+            if (reminder && due != null) Box(Modifier.size(40.dp).background(Accent.copy(alpha = 0.2f), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_reminder), null, tint = Accent)
+            } else item.Symbol()
         }
-        Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(Rule))
-        IconAction(R.drawable.ic_outdent, "Outdent") { model.format(::outdent) }
-        IconAction(R.drawable.ic_indent, "Indent") { model.format(::indent) }
-        Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(Rule))
-        LetterAction("#", "Heading") { model.format(::heading) }
-        IconAction(R.drawable.ic_list, "Bullet") { model.format(::bullet) }
-        LetterAction("B", "Bold") { model.format { wrap(it, "**") } }
-        LetterAction("I", "Italic", FontStyle.Italic) { model.format { wrap(it, "*") } }
-        IconAction(R.drawable.ic_code, "Code") { model.format { wrap(it, "`") } }
-        IconAction(R.drawable.ic_link, "Link") { model.format(::link) }
     }
     when (over) {
         Over.NEW_TAG -> {
@@ -505,6 +503,8 @@ private fun ColumnScope.EditorScreen(model: Model) {
 private fun TasksScreen(model: Model) {
     val selecting = model.selected.isNotEmpty()
     BackHandler { if (selecting) model.selected = emptySet() else model.screen = Screen.EDITOR }
+    var customize by rememberSaveable { mutableStateOf(false) }
+    if (customize) CustomizeBar(model) { customize = false }
     var backups by rememberSaveable { mutableStateOf(false) }
     if (backups) BackupSheet { backups = false }
     var computers by remember { mutableStateOf(false) }
@@ -558,6 +558,7 @@ private fun TasksScreen(model: Model) {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text(if (done) "Hide completed" else "Show completed") }, { done = !done; menu = false })
+                        DropdownMenuItem({ Text("Customize bottom bar") }, { menu = false; customize = true })
                         DropdownMenuItem({ Text("Enter on empty line saves") }, {
                             model.toggleSaveOnEmptyLine()
                             menu = false
