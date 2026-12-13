@@ -223,14 +223,14 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         }
         if (pairing) return done("Still saving the previous pairing.")
         val previous = computers
-        val fingerprint = UUID.nameUUIDFromBytes(code.key).toString()
-        // Older aliases were just pairing-<UUID>, without a key fingerprint.
-        val old = previous.find { it.key.startsWith("pairing-$fingerprint-") } ?: previous.find {
-            it.key.matches(Regex("pairing-[0-9a-f-]{36}")) && it.port == code.port && it.hosts == code.hosts
-        }
-        val alias = "pairing-$fingerprint-${UUID.randomUUID()}"
+        // Addresses and names can change. The key still identifies the same
+        // computer, including for a pairing saved by the single-PC app.
+        val old: Pairing?
+        val alias: String
         try {
-            KeystoreVault.put(alias, code.key)
+            old = previous.find { it.port == code.port && KeystoreVault.matches(it.key, code.key) }
+            alias = old?.key ?: "pairing-${UUID.randomUUID()}"
+            if (old == null) KeystoreVault.put(alias, code.key) else code.key.fill(0)
         } catch (_: GeneralSecurityException) {
             return done(NO_KEY)
         } catch (_: ProviderException) {
@@ -239,18 +239,15 @@ class Model(dir: File, private val pauseMs: Long = 650) {
         pairing = true
         val pc = Pairing(code.hosts, code.port, code.name, alias, old?.received, old?.sent.orEmpty())
         commit(saved?.copy(computers = previous.filterNot { it == old } + pc))
-        // Done once written, which reports its outcome before this. The key before goes only then: until the new
-        // pairing is saved, the one saved still needs it.
         files.execute {
             main.post {
                 pairing = false
                 if (saveFailed) {
                     // Back to the pairing saved, whose key stays.
                     saved = saved?.copy(computers = previous)
-                    KeystoreVault.delete(alias)
+                    if (old == null) KeystoreVault.delete(alias)
                     return@post done("This phone could not save the pairing. Scan the code again.")
                 }
-                old?.let { KeystoreVault.delete(it.key) }
                 done(null)
             }
         }

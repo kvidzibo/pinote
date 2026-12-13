@@ -19,6 +19,8 @@ import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.kvidzibo.pinote.link.KeystoreVault
+import io.github.kvidzibo.pinote.store.TaskStore
 import java.io.File
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
@@ -141,6 +143,23 @@ class ScreensTest : AppTest() {
         tap("Search")
         screen.onNode(hasContentDescription("Search") and hasSetTextAction()).performTextInput("zzz")
         await("No tasks to show.")
+    }
+
+    @Test fun rescanningALegacyPairingAfterAnAddressChangePreservesItsHistory() {
+        val alias = "pairing-5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11"
+        KeystoreVault.put(alias, KEY.copyOf())
+        SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("""INSERT INTO settings VALUES ('pairing','{"hosts":["127.0.0.2"],"port":2048,"name":"desk","key":"$alias"}')""")
+        }
+        val store = TaskStore(dir)
+        val before = store.read().computers.single().copy(sent = mapOf(1L to "receipt"))
+        store.write(store.read().put(1, "# Mine", null, 1000).copy(computers = listOf(before)))
+        launch()
+        pair("pinote://pair?v=2&h=127.0.0.1,127.0.0.2&p=2048&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+        assertEquals(listOf(before.copy(hosts = listOf("127.0.0.1", "127.0.0.2"))), TaskStore(dir).read().computers)
+        // The port alone is not a computer identity.
+        pair("pinote://pair?v=2&h=127.0.0.3&p=2048&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=desk")
+        assertEquals(2, TaskStore(dir).read().computers.size)
     }
 
     @Test fun sendsOnlySelectedTasksAndKeepsThemSelected() {
