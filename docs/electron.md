@@ -219,6 +219,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   maintain it and their instructions, **Hide from agents** (no tool, and the
   value is left out of the task agents are given), **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
+  **Show in task list** puts a read-only value after the task title, skipping
+  empty fields. **Show icon** adds the field's icon; clear **Small size** to
+  use normal text. Hover over a value to see the field name and full value.
   A **Choice** field also has its options (label and value; tasks store the
   value) and **Show in composer**; another type is saved without them. The
   icon, one of the shipped icons below, shows before the field name in the

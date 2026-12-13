@@ -35,7 +35,10 @@ const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.map(({ na
 async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   // An unreadable settings file gives none, a readable one always lists the presets: the last definitions read stay.
   const read = await api.agentFields().catch(() => []);
-  if (read.length) fieldDefinitions = read;
+  if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) {
+    fieldDefinitions = read;
+    rowKeys.clear();
+  }
   renderComposerFields();
   if (active) { renderTasks(); updatePreview(); }
   return fieldDefinitions;
@@ -1001,6 +1004,22 @@ function dueLabel(task: Task): string {
   const hours = Math.floor(Math.abs(ms) / 3600000);
   return `${ms >= 0 ? 'Due' : 'Reminder in'} ${hours ? `${hours} hour${hours === 1 ? '' : 's'}` : 'less than an hour'}${ms >= 0 ? ' ago' : ''} — ${new Date(date).toLocaleString()}`;
 }
+function appendTaskFields(content: HTMLElement, task: Task): void {
+  let fields: HTMLElement | undefined;
+  for (const field of fieldDefinitions) {
+    if (!field.taskList || !Object.hasOwn(task.agent_notes, field.name)) continue;
+    const raw = fieldText(task.agent_notes[field.name]);
+    if (!raw.trim()) continue;
+    const value = field.type === 'choice' ? optionLabel(field.options, raw) : raw;
+    const label = el('span', value, 'task-field');
+    label.title = `${field.name}: ${value}`;
+    if (field.taskListSmall !== false) label.classList.add('small');
+    if (field.taskListIcon) withFieldIcon(label, field);
+    fields ??= el('span', undefined, 'task-fields');
+    fields.append(label);
+  }
+  if (fields) content.append(fields);
+}
 function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
   const mark = marked.has(task.id);
   const title = el('span', compactTitle(task.text), 'task-title');
@@ -1049,6 +1068,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     node.dataset.rowElement = id;
     if (sample) node.tabIndex = -1;
     content.append(node);
+    if (node === title && !sample) appendTaskFields(content, task);
   }
   if (!preferences.row.includes('actions')) {
     const overflow = menuButton(); overflow.dataset.overflowMenu = ''; overflow.hidden = true;
@@ -1070,10 +1090,10 @@ function fitTaskRows(): void {
       action.hidden = true;
       if (overflow) overflow.hidden = false;
     }
-    // Inset the separator to the required text/tag fields, regardless of action order.
+    // Inset the separator to the task content, regardless of action order.
     const row = content.closest<HTMLElement>('.task-row')!;
     const bounds = row.getBoundingClientRect();
-    const fields = ['.task-title', '.badge'].map(selector => content.querySelector(selector)!.getBoundingClientRect());
+    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-fields'), node => node.getBoundingClientRect());
     row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
     row.style.setProperty('--separator-right', `${bounds.right - Math.max(...fields.map(r => r.right)) - row.clientLeft}px`);
     if (content.contains(document.activeElement) && (document.activeElement as HTMLElement).hidden) {
@@ -1164,6 +1184,7 @@ function selectableTask(task: Task): HTMLElement {
     syncSelection();
   });
   label.append(box, tagBadge(task.tag ?? 'Untagged'), el('span', compactTitle(task.text), 'task-title'));
+  appendTaskFields(label, task);
   return label;
 }
 
@@ -2958,6 +2979,11 @@ function configureFields(modal: Pane): void {
       el('span', iconSrc ? item.icon : item.icon ? `${item.icon} (not available)` : 'No icon', 'settings-hint'),
       ...item.icon ? [button('close', 'Remove icon', () => setIcon())] : []);
     iconGroup.append(el('span', 'Icon'), iconLine);
+    const taskListOptions = el('div', undefined, 'field-group task-list-options');
+    taskListOptions.hidden = !item.taskList;
+    taskListOptions.append(
+      toggle('Show icon', !!item.taskListIcon, checked => { item.taskListIcon = checked; touch(); }),
+      toggle('Small size', item.taskListSmall !== false, checked => { item.taskListSmall = checked; touch(); }));
     const label = field('Label', item.label), format = field('Format', item.format);
     label.input.addEventListener('input', () => { item.label = label.input.value; touch(); });
     format.input.spellcheck = false; format.input.addEventListener('input', () => { item.format = format.input.value; touch(); });
@@ -2985,6 +3011,8 @@ function configureFields(modal: Pane): void {
       el('p', 'Display', 'tag-editor-label'), iconGroup,
       el('p', 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.', 'tag-hint'), display,
       el('p', 'Format placeholders: <value>, <url>, <number>. Used for Pi\'s footer and for list entries in previews.', 'tag-hint'),
+      toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); }),
+      taskListOptions,
       toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
       // Without a bar the fields agents maintain are shown: the first choice made here writes that bar down.
       toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
