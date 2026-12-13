@@ -147,6 +147,8 @@ class ScreensTest : AppTest() {
         tap("First thing")
         tap("Next task")
         screen.onNode(hasContentDescription("Tag") and hasText("Work")).assertExists()
+        // Drain the file queue so a confirmation posted after the write cannot escape the check.
+        instrumentation.runOnMainSync { app.model.leave() }
         screen.onNodeWithText("Task added").assertDoesNotExist()
     }
 
