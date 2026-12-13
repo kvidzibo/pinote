@@ -19,6 +19,10 @@ const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pin
   XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
 for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE']) delete env[name];
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
+// Keep automatic content fits from undoing the settings viewport sizes.
+const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
+await mkdir(dataDir,{recursive:true});
+await writeFile(join(dataDir,'window.json'),JSON.stringify({width:760,height:640}));
 const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
 const saved = async () => JSON.parse(await readFile(settingsFile,'utf8'));
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
@@ -60,14 +64,9 @@ try {
   const dialog = page.locator('#settings-pane-watchers'), list = dialog.getByRole('group',{name:'Watchers',exact:true});
   const save = dialog.getByRole('button',{name:'Save watcher settings…',exact:true}), status = dialog.getByRole('status');
   const saveAll = async () => { await save.click(); await settingsSaved(page,'Watchers'); assert.equal(await status.textContent(),''); };
-  // An automatic height fit in flight can restore the previous width: repeat until the size holds
-  // across two observations 250 ms apart.
   const resize = async width => {
-    for (let stable=0;;) {
-      if (await page.evaluate(()=>innerWidth)===width) { if (++stable===2) return; }
-      else { stable=0; await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,640),width); }
-      await new Promise(r=>setTimeout(r,250));
-    }
+    await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,640),width);
+    await page.waitForFunction(width=>innerWidth===width && innerHeight===640,width);
   };
   const capture = async name => {
     const box = await save.boundingBox(), height = await page.evaluate(()=>innerHeight);
