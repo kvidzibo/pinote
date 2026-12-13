@@ -98,16 +98,21 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
 
 ## Reminders
 
-Tap **More → Set reminder…** in the editor or press and hold an unfinished
-task in the list. Allow notifications and pick a date and time. The task stays
-in the list. Use the same menu to change or cancel the reminder. Completing
-or deleting the task cancels it too.
+After typing a task, tap the bell next to the camera above the keyboard.
+Allow notifications and pick a date and time. The bell turns blue. Tap the
+bell or the time above it to change the reminder, or **×** to cancel it.
+
+You can also use **More → Set reminder…** in the editor or press and hold an
+unfinished task in the list. A blue bell and the scheduled date and time
+appear below the task’s tag. Use the same menu to change or cancel the
+reminder. Completing or deleting the task cancels it too.
 
 Tap the notification to open the task, or expand it to snooze without opening
 Pinote. **1 hour** and **3 hours** count from the tap. **Tomorrow** uses the
 original scheduled time on the next local calendar day, even if the notification
 arrived late. For example, snoozing a 14:30 reminder at 14:45 gives you
-14:30 tomorrow. Swipe it away to dismiss without snoozing.
+14:30 tomorrow. Each time you swipe the notification away, Pinote reminds
+you again one hour later.
 
 Reminders work without **Keep running in background**. For precise timing,
 enable **Settings → Apps → Special app access → Alarms & reminders → Pinote**.

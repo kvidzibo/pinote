@@ -43,6 +43,27 @@ class ScreensTest : AppTest() {
 
     private fun written(text: String) = assertEquals(text, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
 
+    @Test fun editorBellSavesNewTaskAndChipCancelsItsReminder() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        screen.onNodeWithContentDescription("Set reminder").assertIsNotEnabled()
+        type("Call Alex")
+        tap("Set reminder")
+        val id = app.model.id
+        screen.runOnIdle {
+            assertEquals(id, app.model.pickingReminder)
+            app.model.pickingReminder = null
+            app.reminders.schedule(id, System.currentTimeMillis() + 3_600_000)
+        }
+        screen.onNodeWithContentDescription("Change reminder").assertIsEnabled()
+        editor.performTextReplacement("# ")
+        screen.onNodeWithContentDescription("Set reminder").assertIsNotEnabled()
+        screen.onNodeWithContentDescription("Cancel reminder").assertDoesNotExist()
+        type("Call Alex")
+        tap("Cancel reminder")
+        screen.runOnIdle { assertEquals(null, app.reminders.scheduled(id)) }
+        screen.onNodeWithContentDescription("Set reminder").assertIsEnabled()
+    }
+
     @Test fun reminderSurvivesRewritingAndRelaunchThenSnoozesAndCancelsOnCompletion() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         type("Call")
@@ -64,6 +85,15 @@ class ScreensTest : AppTest() {
         val notices = app.getSystemService(NotificationManager::class.java)
         fun reminder() = notices.activeNotifications.find { it.tag == id.toString() }?.notification
         screen.waitUntil("reminder posted", 20_000) { reminder() != null }
+        val dismissed = System.currentTimeMillis()
+        reminder()!!.deleteIntent.send()
+        screen.waitUntil("dismissed", 5_000) { app.reminders.scheduled(id) != null && reminder() == null }
+        val next = app.reminders.scheduled(id)!!
+        assertTrue(next in (dismissed + 3_600_000)..(System.currentTimeMillis() + 3_600_000))
+        tap("Tasks")
+        await(io.github.kvidzibo.pinote.ui.reminderTime(next))
+        screen.runOnIdle { app.reminders.schedule(id, due.toInstant().toEpochMilli()) }
+        screen.waitUntil("reminder reposted", 20_000) { reminder() != null }
         reminder()!!.actions.single { it.title.toString() == "Tomorrow" }.actionIntent.send()
         screen.waitUntil("snoozed", 5_000) {
             val tomorrow = ZonedDateTime.now().plusDays(1).with(due.toLocalTime())

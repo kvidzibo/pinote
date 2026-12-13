@@ -105,7 +105,7 @@ class Reminders(private val app: PinoteApp, private val storage: String = CHANNE
             prefs.edit { putLong(id.toString(), -due) }
             notices.notify(id.toString(), 0, notice.build())
         } else if (entries[id] == -due) {
-            val choice = Snooze.entries.find { it.name == intent.action } ?: return cancel(id)
+            val choice = if (intent.action == DISMISS) Snooze.HOUR else Snooze.entries.find { it.name == intent.action } ?: return
             schedule(id, choice.next(Instant.ofEpochMilli(due), Instant.now(), ZoneId.systemDefault()).toEpochMilli())
         }
     }
