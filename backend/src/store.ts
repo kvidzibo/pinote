@@ -141,11 +141,10 @@ export class Store {
       if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
       if(text===r.text&&tag===r.tag) return [false,r.updated_at];
       const defer=action==='edit'&&options.autosave;
-      if(!defer) this.flushPending(id);
+      if(defer) this.markPending(id); else this.flushPending(id);
       const when=timestamp(r.updated_at);
       this.run('UPDATE notes SET text=?,tag=?,updated_at=? WHERE id=?',text,tag,when,id);
-      if(defer) this.markPending(id);
-      else this.append({note_id:id,action,previous_state:r.state,state:r.state,occurred_at:when,text,previous_text:r.text,
+      if(!defer) this.append({note_id:id,action,previous_state:r.state,state:r.state,occurred_at:when,text,previous_text:r.text,
         tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
       return [true,when];
     });
@@ -215,22 +214,23 @@ export class Store {
       const encoded=agentJSON(updated), previous=agentJSON(note.agent_notes);
       if(Object.keys(updated).length>64||Buffer.byteLength(encoded,'utf8')>32768) throw new NoteError('Agent notes cannot exceed 64 fields or 32 KiB of JSON.');
       if(encoded===previous) return note;
-      if(!options.autosave) this.flushPending(note_id);
+      if(options.autosave) this.markPending(note_id); else this.flushPending(note_id);
       const when=timestamp(note.updated_at); this.run('UPDATE notes SET agent_notes=?,updated_at=? WHERE id=?',encoded,when,note_id);
-      if(options.autosave) this.markPending(note_id);
-      else this.append({note_id,action:'agent',previous_state:note.state,state:note.state,occurred_at:when,text:note.text,
+      if(!options.autosave) this.append({note_id,action:'agent',previous_state:note.state,state:note.state,occurred_at:when,text:note.text,
         previous_text:note.text,tag:note.tag,previous_tag:note.tag,agent_notes:encoded,previous_agent_notes:previous});
       return this.get(note_id);
     });
   }
-  // An autosave advances the revision in notes, not the watcher cursor. The
-  // last published event is the baseline even after a crash or editor restart.
+  // Keep one temporary baseline from before the first autosave, even for a
+  // task whose event log was cleared. Subsequent saves only refresh its age.
   private markPending(id:Id) {
-    this.run('INSERT OR REPLACE INTO pending_edits VALUES (?,?)',id,Date.now());
+    this.run(`INSERT INTO pending_edits(note_id,saved_at,text,agent_notes)
+      SELECT id,?,text,agent_notes FROM notes WHERE id=?
+      ON CONFLICT(note_id) DO UPDATE SET saved_at=excluded.saved_at`,Date.now(),id);
   }
   private flushPending(id:Id):boolean {
-    if(!this.run('DELETE FROM pending_edits WHERE note_id=?',id).changes) return false;
-    const before=this.row('SELECT * FROM event_history WHERE note_id=? ORDER BY id DESC LIMIT 1',id)!;
+    const before=this.row('DELETE FROM pending_edits WHERE note_id=? RETURNING text,agent_notes',id);
+    if(!before) return false;
     const now=this.row('SELECT * FROM notes WHERE id=?',id)!;
     const common={note_id:id,state:now.state,previous_state:now.state,tag:now.tag,previous_tag:now.tag,
       occurred_at:now.updated_at,text:now.text,previous_agent_notes:before.agent_notes};

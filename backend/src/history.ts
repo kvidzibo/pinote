@@ -56,7 +56,8 @@ export function migrateHistory(db: DatabaseSync) {
       editor INTEGER NOT NULL
     );
     CREATE INDEX task_history ON events(note_id);
-    CREATE TABLE pending_edits(note_id INTEGER PRIMARY KEY REFERENCES notes(id), saved_at INTEGER NOT NULL);
+    CREATE TABLE pending_edits(note_id INTEGER PRIMARY KEY REFERENCES notes(id), saved_at INTEGER NOT NULL,
+      text TEXT NOT NULL, agent_notes TEXT NOT NULL);
     CREATE VIEW event_history AS
       SELECT e.id,e.note_id,e.action,e.previous_state,e.state,e.occurred_at,t.value AS text,p.value AS previous_text,
         e.tag,e.previous_tag,e.remind_at,e.previous_remind_at,f.value AS agent_notes,b.value AS previous_agent_notes

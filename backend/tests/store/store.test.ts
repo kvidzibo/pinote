@@ -147,6 +147,18 @@ test('editor autosaves publish net text and field changes only at a checkpoint',
  assert.equal(s.row('SELECT count(*) AS n FROM field_versions')!.n,4n);
 });
 
+test('recovery checkpoints a task whose event log was cleared',t=>{
+ const {store:s}=fixture(t);
+ const id=s.add('before');
+ s.connection.exec('DELETE FROM events');
+ s.edit(id,'after',{expected_updated_at:s.get(id).updated_at,autosave:true});
+ s.connection.exec('UPDATE pending_edits SET saved_at=0');
+ s.recoverEdits();
+ assert.deepEqual(s.history(id).map(e=>[e.previous_text,e.text]),[['before','after']]);
+ assert.equal(s.hasAbandonedEdits(),false);
+ assert.ok(s.transition(id,'done'));
+});
+
 test('schema9 opens and ordinary polls without acquiring a SQLite write lock',t=>{
  const {store:s,path}=fixture(t); const holder=new DatabaseSync(path); t.after(()=>holder.close()); holder.exec('BEGIN IMMEDIATE');
  const reader=new Store(path,{timeout:0}); try { assert.deepEqual(reader.notes(),[]); assert.equal(reader.activate_due(),0); assert.deepEqual(reader.history(),[]); assert.throws(()=>reader.add('blocked'),/locked/); } finally {reader.close();holder.exec('ROLLBACK');}
