@@ -97,12 +97,44 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
 
 See [Phone link](phone-link.md) for connection and retry details.
 
+## Google Drive backups
+
+Off by default. Requires Google Play services, a Google account and a build
+[registered for Drive](development.md#google-drive-setup). No computer is needed.
+
+1. Open **Tasks → More → Google Drive backups → Connect Google account**.
+   Choose an account and grant access to Pinote's private app data.
+2. Tap **Back up now**. Check **Last backup** before relying on it.
+   Turn on **Back up daily when tasks change** for automatic backups. Android
+   chooses the time when a network is available, including mobile data. Check
+   this panel for errors; force-stopping Pinote can delay the job.
+3. On this phone or a replacement, connect the same account and tap **Restore…**.
+   Pick a timestamp and confirm. This **replaces** phone tasks, not a merge.
+   Pinote first verifies the selected backup and saves the current tasks to
+   Drive. If that fails or tasks change meanwhile, it won't replace them.
+   Look for **Before restore** to undo a restore.
+
+Backups contain all tasks, including completed ones, their timestamps and
+tags, not deleted tasks, computer pairings or settings. Existing pairings on
+the phone survive a restore, but sent history is cleared. Sending a restored
+task can duplicate it on a computer. The desktop database isn't backed up.
+
+Drive encrypts the data, not with a separate password. Pinote can't see
+other Drive files. The snapshots are hidden from the Drive file list and
+separate from Android device backups. Each snapshot is limited to 8 MiB.
+Pinote keeps the latest copy for seven distinct UTC days and four earlier
+weeks, plus the previous copy if made the same day and the latest safety
+copy. Each installation cleans up only its own history on regular backups.
+**Disconnect account** stops daily backups and forgets the account locally.
+It doesn't erase backups or revoke Google's permission. Deleting Pinote's
+hidden app data in Drive removes the backups.
+
 ## Limits
 
 - Tasks reach the computer only when you send them, with the link switched on in the
   open Electron window.
 - A scheduled task on the computer is open on the phone; reminders stay on the
   computer.
-- The tasks are not in any backup or device transfer, and uninstalling the app
-  deletes them. **Share** and **Copy** take a task's text out.
+- Android system backups and device transfer exclude Pinote. Uninstalling it
+  deletes local tasks. **Share** and **Copy** take a task's text out.
 - No images, templates, reminders or agent fields.
