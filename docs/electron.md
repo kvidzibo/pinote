@@ -87,23 +87,31 @@ Rows are single-line. Click a task's play icon to start it, then its checkmark t
 complete it. The toolbar's **Menu** button holds scheduled reminders, Archive (with
 restore), draft recovery and **Quit Pinote**.
 
-The cog beside it opens **Settings** in the window, with one tab per section:
-**Tags**, **Templates**, **Actions**, **Editor**, **Fields**, **Watchers**,
-**Kitty**, **Window**, **Phone** and **Data**. It reopens on the tab used last.
+The cog beside it opens **Settings** in the window, with one tab per section
+in three groups: **Tags**, **Templates**, **Fields** and **Actions** for tasks,
+**Editor**, **Window** and **Data** for the app, and **Kitty**, **Watchers**
+and **Phone** for what Pinote connects to. A narrow window shows the name of
+the selected tab only; the others keep their icon and tooltip. It reopens on
+the tab used last.
 
+- Every tab ends in the same footer: what state its changes are in on the left,
+  **Discard** and **Save** on the right when the tab has them.
 - With **Autosave** (Settings → Editor, on by default) a tab saves a change after
-  a 650 ms pause, or at once for a checkbox or choice, and shows no Save button.
+  a 650 ms pause, or at once for a switch or choice, and shows no Save button.
   A value that cannot be saved, such as an empty Kitty tab name or an incomplete
   fixed window size, is kept, explained and saved once valid; a failed save is
   shown and tried again on the next change.
-- With Autosave off, each tab saves with its Save button or **Ctrl+S** (from
-  anywhere on the page, including the tab strip) and the page stays open. Unsaved
-  changes survive switching tabs; a dot marks their tab.
-- A save that worked shows nothing; only one that failed is reported.
+- With Autosave off, each tab saves with its **Save** button or **Ctrl+S** (from
+  anywhere on the page, including the tab strip) and the page stays open.
+  **Discard** returns the tab to what is saved. Unsaved changes survive
+  switching tabs; a dot marks their tab.
+- The footer shows whether the tab has unsaved changes and why a value cannot
+  be saved; a save that failed is reported.
 - **Watchers** always saves with its button, after a confirmation: enabled
   watchers are trusted code.
-- **Phone** always applies its switch and **New pairing code** at once. The
-  switch is not a saved setting: it is off whenever Pinote starts.
+- **Tags**, **Data** and **Phone** apply each change at once, as their footer
+  says. The **Phone** switch is not a saved setting: it is off whenever Pinote
+  starts.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
   changes first, also when Pinote quits; Pinote asks before discarding only
   changes that are not saved. Tabs save one after another, also a save asked
@@ -111,7 +119,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   refuse each other's save as stale.
 - **Data** sets the **Export** folder (see [Export](#export)), saved when chosen
   or cleared. **Backups** shares its folder and policy with [note backup](usage.md#desktop-backups).
-  Click the path to open the folder, or use the icons to choose or reset it.
+  The icons in the folder field open, choose or reset it.
   **Back up now** creates a protected manual copy. The refresh icon updates the
   count, size and oldest/latest times. Auto backup and cleanup are independent
   and both default to off. Changes save immediately. **Clean up…** previews
@@ -121,7 +129,7 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   The rest is read-only: where `notes.db`, `pi-note.json` and the
   backend's `app.log` are and their sizes, task counts by state, stored images
   and history events. Icons copy the database path or show a file in its folder;
-  reopen Settings to refresh.
+  the refresh icon beside **Database** reads them again.
 
 ### Composer and editor
 
@@ -234,6 +242,9 @@ The cog beside it opens **Settings** in the window, with one tab per section:
   maintain it and their instructions, **Hide from agents** (no tool, and the
   value is left out of the task agents are given), **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
+  **+** names a new field; the box beside it searches the list. Drag a field's
+  handle, or press **↑** / **↓** on it, to change the order; choice options and
+  the bar order move the same way. The format's chips insert its placeholders.
   **Show in task list** puts a read-only value after the task title, skipping
   empty fields. **Show icon** adds the field's icon; clear **Small size** to
   use normal text. Hover over a value to see the field name and full value.
@@ -345,7 +356,7 @@ A custom action runs your own command for a task. It appears in the task row
 and the action menu like the built-in actions, per task state, in the order
 you set.
 
-- **Settings → Actions → New custom action…** adds one; the pencil beside a
+- **Settings → Actions → Custom action** adds one; the pencil beside a
   custom action edits it. The editor opens on the same page: beside the lists
   in a window at least 760 pixels wide, in their place in a narrower one. Up
   to 32 can be saved. A deleted action leaves every row and menu.
@@ -461,7 +472,7 @@ Electron only.
   default Kitty folder, creates tags, and deletes them after confirmation
   (keeping tasks and history). The confirmation can also move the tag's
   open tasks, scheduled ones included, to the archive as removed.
-- **Base folder** prefills each new tag's folder with `<base folder>/<tag>` (`/`
+- **Defaults → Base folder**, the first entry of the list, prefills each new tag's folder with `<base folder>/<tag>` (`/`
   in the name becomes `-`). Creating the tag creates that folder; if that fails,
   the tag is not created. Existing tags and renames keep their folders.
 
@@ -508,10 +519,10 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 
 | Setting | Behavior |
 | --- | --- |
-| Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. |
+| Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. The chips under it and under the start prompt insert a placeholder at the cursor. |
 | Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
 | Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
-| Autostart | **Always**, **Never**, or when the task's title (its first line), its whole text (default) or either ends with **Ending** (default `?`, up to 100 characters). The ending and the autostart prompt are independent. |
+| Autostart | **Always**, **Never**, or when the task's title (its first line), its whole text (default) or either ends with the ending in the box beside it (default `?`, up to 100 characters), shown only for those three. The ending and the autostart prompt are independent. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 
@@ -567,8 +578,9 @@ collapsed state, scroll positions, task-action and editor preferences (including
 settings, the tag base folder, the export folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.
 
-**Settings → Window** can instead start Pinote at a fixed position and/or size (at
-least 280×120), kept on screen; **Remember last** restores the previous ones. A
+**Settings → Window** can instead start Pinote at a **Fixed** position and/or size (at
+least 280×120), kept on screen, entered in the boxes that choice shows;
+**Remember last** restores the previous ones. A
 tiling window manager may still place the window itself.
 
 | State | Location |

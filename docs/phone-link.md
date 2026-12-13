@@ -28,7 +28,7 @@ The phone side is [Pinote for Android](android.md).
    both apps open until the PC confirms delivery. No incoming phone port
    or background service is needed.
 5. The link switches off when you turn it off, when Electron closes or
-   after 10 minutes without a request. **New pairing code** replaces the
+   after 10 minutes without a request. **New code** replaces the
    key and port. Forget the old entry on Android and scan the new code.
 
 Copies carry text, tag, state and stored images referenced by the selected

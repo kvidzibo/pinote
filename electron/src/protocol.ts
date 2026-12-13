@@ -193,7 +193,7 @@ export function normalizeToolbar(value?: ToolbarSettings): ToolbarSettings {
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
-export const SETTINGS_TABS = ['tags', 'templates', 'actions', 'editor', 'fields', 'watchers', 'kitty', 'window', 'phone', 'data'] as const;
+export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;

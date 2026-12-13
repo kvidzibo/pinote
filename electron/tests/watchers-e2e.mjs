@@ -63,7 +63,7 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Watchers',exact:true}).click();
   const dialog = page.locator('#settings-pane-watchers'), list = dialog.getByRole('group',{name:'Watchers',exact:true});
   const save = dialog.getByRole('button',{name:'Save watcher settings…',exact:true}), status = dialog.getByRole('status');
-  const saveAll = async () => { await save.click(); await settingsSaved(page,'Watchers'); assert.equal(await status.textContent(),''); };
+  const saveAll = async () => { await save.click(); await settingsSaved(page,'Watchers'); assert.equal(await status.textContent(),'No unsaved changes.'); };
   const resize = async width => {
     await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,640),width);
     await page.waitForFunction(width=>innerWidth===width && innerHeight===640,width);
@@ -85,7 +85,7 @@ try {
   const directory = dialog.getByRole('textbox',{name:'Worktrees directory *',exact:true});
   assert.equal(await directory.inputValue(),'/tmp');
   await dialog.getByRole('button',{name:'Choose Worktrees directory',exact:true}).click();
-  await page.waitForFunction(value=>document.querySelector('.watcher-param input')?.value===value,worktrees);
+  await until(async()=>await directory.inputValue()===worktrees,'The chosen directory is shown');
   await dialog.getByRole('checkbox',{name:'Enabled while Pinote is open',exact:true}).check();
   await status.getByText('Unsaved changes. Saving asks for confirmation.',{exact:true}).waitFor();
   await capture('watchers-cleanup-760');
@@ -175,20 +175,20 @@ try {
   // Kitty: Pi's one-task-per-tab and completion keys, saved without touching the rest of the shared file.
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click(); await dialog.waitFor({state:'detached'});
   const kitty = page.locator('#settings-pane-kitty'), oneTask = kitty.getByRole('checkbox',{name:'One task per tab',exact:true});
-  const completion = (name) => kitty.getByRole('radio',{name,exact:true});
+  const completion = (name) => kitty.getByRole('radio',{name,exact:true}), autostart = kitty.getByRole('combobox',{name:'Autostart',exact:true});
   const kittyTab = page.getByRole('tab',{name:'Kitty',exact:true});
   const openKitty = async () => { await page.getByRole('button',{name:'Settings',exact:true}).click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load'); };
   const shared = await saved();
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await kittyTab.click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load');
   assert.equal(await oneTask.isChecked(),false,'Off by default');
   assert.equal(await completion('Close Pi').isChecked(),true,'Completion closes Pi by default');
-  assert.equal(await completion('If the task ends with the ending').isChecked(),true,'A task ending with ? autostarts by default');
+  assert.equal(await autostart.inputValue(),'text-ends-with','A task ending with ? autostarts by default');
   const ending = kitty.getByRole('textbox',{name:'Ending',exact:true});
   assert.equal(await ending.inputValue(),'?');
   const autoPrompt = kitty.getByRole('textbox',{name:'Autostart prompt',exact:true});
   assert.equal(await autoPrompt.inputValue(),'?');
   await autoPrompt.fill('Check scope\nthen wait');
-  await oneTask.check(); await completion('Close Pi and its pane').check(); await completion('If the title ends with the ending').check(); await ending.fill(' !! ');
+  await oneTask.check(); await completion('Close Pi and its pane').check(); await autostart.selectOption({label:'If the title ends with'}); await ending.fill(' !! ');
   for (const width of [280,420]) {
     await resize(width);
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
@@ -203,7 +203,9 @@ try {
   assert.equal(await autoPrompt.inputValue(),'Check scope\nthen wait');
   assert.equal(await kitty.getByRole('textbox',{name:'Start prompt',exact:true}).inputValue(),'is task clear?');
   assert.equal(await completion('Close Pi and its pane').isChecked(),true,'The saved completion loads');
-  assert.deepEqual([await completion('If the title ends with the ending').isChecked(),await ending.inputValue()],[true,'!!'],'The saved autostart loads');
+  assert.deepEqual([await autostart.inputValue(),await ending.inputValue()],['title-ends-with','!!'],'The saved autostart loads');
+  // The ending shows only for a choice that uses it.
+  await autostart.selectOption('never'); assert.equal(await ending.isHidden(),true); await autostart.selectOption('title-ends-with');
   // Both tabs write pi-note.json: a save in one leaves the other's unsaved draft saveable.
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
@@ -224,7 +226,8 @@ try {
   await save.click(); await refused.waitFor();
   await page.locator('#settings-tab-fields').click();
   const fields = page.locator('#settings-pane-fields'), fieldSave = fields.getByRole('button',{name:'Save field settings',exact:true});
-  await fields.getByRole('textbox',{name:'New field name',exact:true}).fill('Owner'); await page.keyboard.press('Enter');
+  await fields.getByRole('button',{name:'Add field',exact:true}).click();
+  await page.getByRole('dialog',{name:'New field',exact:true}).getByRole('textbox',{name:'Name',exact:true}).fill('Owner'); await page.keyboard.press('Enter');
   await fieldSave.click(); await settingsSaved(page,'Fields');
   await page.locator('#settings-tab-watchers').click();
   await until(async()=>(await dialog.locator('#watcher-field-names option').evaluateAll(nodes=>nodes.map(node=>node.value))).includes('Owner'),'A field saved in Fields is suggested');
