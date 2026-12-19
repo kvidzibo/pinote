@@ -103,8 +103,8 @@ in place because copying its root-owned SUID sandbox helper would lose ownership
 
 ### macOS
 
-The `macos` job is disabled since 2026-12-07 because it was flaky; it is due to be
-re-enabled around 2026-12-21.
+The `macos` job was disabled on 2026-12-07 because it was flaky. Around
+2026-12-21, re-enable it and check whether it runs more reliably.
 
 The `macos` job covers basic behavior only; the other suites run on Linux. It runs
 the backend unit tests (skipping non-UTF-8 file-name checks, which macOS file
