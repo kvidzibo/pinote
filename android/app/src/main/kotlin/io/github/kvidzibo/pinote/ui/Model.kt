@@ -21,6 +21,7 @@ import io.github.kvidzibo.pinote.editor.typed
 import io.github.kvidzibo.pinote.link.BadPairingCode
 import io.github.kvidzibo.pinote.link.KeystoreVault
 import io.github.kvidzibo.pinote.link.LinkClient
+import io.github.kvidzibo.pinote.link.RequestOrder
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_TASKS
 import io.github.kvidzibo.pinote.link.Outcome
@@ -28,6 +29,8 @@ import io.github.kvidzibo.pinote.link.Reply
 import io.github.kvidzibo.pinote.link.SEND_REPLY_MS
 import io.github.kvidzibo.pinote.link.parsePairingCode
 import io.github.kvidzibo.pinote.link.transferRequest
+import io.github.kvidzibo.pinote.link.liveRequest
+import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.Photo
 import io.github.kvidzibo.pinote.store.encoded
 import io.github.kvidzibo.pinote.store.hashes
@@ -51,7 +54,7 @@ import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-enum class Screen { EDITOR, TASKS, SCAN }
+enum class Screen { EDITOR, TASKS, SCAN, LIVE }
 
 private const val START = "# "
 private fun blank() = TextFieldValue(START, TextRange(START.length))
@@ -121,10 +124,13 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     var pickingReminder by mutableStateOf<Long?>(null)
     var message by mutableStateOf<String?>(null)
     var fresh by mutableStateOf(emptySet<Long>()); private set
-    private var sentAt = 0L
+    private val order = RequestOrder()
     private var visible = false
     private val polling = mutableSetOf<String>()
     private var pairing = false
+    internal val live = LiveSessions(store, files, main, { saved }, ::commit, { message = it },
+        { if (screen == Screen.LIVE) id else null }, { !restoring && !pairing },
+        { pc, request -> order.send(pc.key) { exchange(pc, request(it), 15000) } })
     private val poll = object : Runnable {
         override fun run() {
             if (!visible) return
@@ -145,6 +151,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     fun foreground(on: Boolean) {
         visible = on
+        live.foreground(on)
         main.removeCallbacks(poll)
         if (on) poll.run()
     }
@@ -254,14 +261,14 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             newTask = wasNew
             if (selection.max <= it.text.length) editor = editor.copy(selection = selection)
         }
-        screen = on
+        screen = if (on == Screen.LIVE && id !in live.links) Screen.TASKS else on
     }
 
     fun open(task: Task) {
         save()
         start(task)
         tag = task.tag
-        screen = Screen.EDITOR
+        screen = if (task.id in live.links) Screen.LIVE else Screen.EDITOR
     }
 
     /** A task completed or deleted while in the editor leaves it empty for a new one. */
@@ -384,14 +391,17 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         files.execute { if (store?.read()?.computers?.none { it.key == pc.key } == true) KeystoreVault.delete(pc.key) }
     }
 
-    private class Attempt {
+    private class Attempt(val launch: Boolean) {
         @Volatile var cancelled = false
         @Volatile var stop: (() -> Unit)? = null
     }
     private var attempt: Attempt? = null
 
     fun cancelSend() {
-        attempt?.let { it.cancelled = true; it.stop?.invoke() }
+        attempt?.let {
+            it.cancelled = true; it.stop?.invoke()
+            if (it.launch) message = "Stopped waiting. Pi may have started. Send the same live task again to reconnect."
+        }
         attempt = null
         sending = null
     }
@@ -411,17 +421,17 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             main.post {
                 if (!visible || pairing || sending?.key == pc.key || computers.none { it.key == pc.key }) { polling.remove(pc.key); return@post }
                 val existing = images
-                val request = transferRequest(timestamp(), ack = ack, attachments = true)
                 thread(isDaemon = true) {
                     // Older protocol-2 desktops reject the extra capability on an otherwise valid poll.
-                    val answer = (exchange(pc, request, 10000) as? Outcome.Answered)?.reply
+                    val answer = (order.send(pc.key) { exchange(pc, transferRequest(it, ack = ack, attachments = true), 10000) } as? Outcome.Answered)?.reply
                     val reply = if (answer == Reply.Failed("Invalid operation."))
-                        (exchange(pc, transferRequest(timestamp(), ack = ack), 10000) as? Outcome.Answered)?.reply
+                        (order.send(pc.key) { exchange(pc, transferRequest(it, ack = ack), 10000) } as? Outcome.Answered)?.reply
                     else answer
                     val missing = (reply as? Reply.Delivery)?.hashes.orEmpty() - existing.keys
                     val received = if (reply is Reply.Delivery && missing.isNotEmpty()) {
-                        val fetch = transferRequest(timestamp(), batch = reply.batch, fetch = missing)
-                        val result = (exchange(pc, fetch, SEND_REPLY_MS) as? Outcome.Answered)?.reply as? Reply.Images
+                        val result = (order.send(pc.key) {
+                            exchange(pc, transferRequest(it, batch = reply.batch, fetch = missing), SEND_REPLY_MS)
+                        } as? Outcome.Answered)?.reply as? Reply.Images
                         try { result?.data?.photos(missing) } catch (_: IllegalArgumentException) { null }
                     } else emptyMap()
                     main.post received@{
@@ -444,41 +454,58 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         }
     }
 
-    fun send(destination: Pairing) {
+    fun send(destination: Pairing, launch: Boolean = false) {
         if (sending != null) return
         val pc = computers.find { it.key == destination.key } ?: return
         val tasks = all.filter { it.id in selected }.sortedBy { it.id }
         if (tasks.isEmpty()) return
+        if (launch && (tasks.size != 1 || tasks.single().tag == null || tasks.single().state == TaskState.DONE || tasks.single().id in live.links)) {
+            message = "Choose one unfinished task with a project tag and no live session."
+            return
+        }
         val limit = "Select fewer tasks. One transfer carries up to 4 MB of text, 6 MB of images or $MAX_REQUEST_TASKS tasks."
         if (tasks.size > MAX_REQUEST_TASKS || tasks.sumOf { it.text.length.toLong() + (it.tag?.length ?: 0) } > MAX_REQUEST_BYTES) {
             message = limit
             return
         }
         if (saveFailed) { message = "The last change is not saved. Tap Retry before sending."; return }
-        val active = Attempt()
+        val active = Attempt(launch)
         attempt = active
         sending = pc
-        val ts = timestamp()
         val available = images
+        // The persisted phone ID and creation time make a retry refer to this very launch,
+        // even if the process dies after the computer accepts it but before we save the receipt.
+        val durable = if (launch) files.submit<Boolean> { tasks.single() in store?.read()?.tasks.orEmpty() } else null
         thread(isDaemon = true) {
+            if (durable != null && !durable.get()) {
+                main.post {
+                    if (attempt === active) {
+                        attempt = null; sending = null
+                        message = "Save the task on this phone before starting Pi."
+                    }
+                }
+                return@thread
+            }
             // Repeat the same batch after a lost reply. A confirmed resend
             // includes the prior receipt and deliberately creates new copies.
-            val seed = pc.key + tasks.map { pc.sent[it.id] } + transferRequest(0, tasks)
+            val seed = if (launch) "live:" + pc.key + ":" + tasks.single().let { "${it.id}:${it.created}" }
+                else pc.key + tasks.map { pc.sent[it.id] } + transferRequest(0, tasks)
             val batch = UUID.nameUUIDFromBytes(seed.toByteArray()).toString()
             val offered = tasks.hashes().intersect(available.keys).associateWith { JsonNull }
-            val request = transferRequest(ts, tasks, batch, images = if (offered.isEmpty()) null else JsonObject(offered))
-            val first = if (request.toByteArray().size + 28 > MAX_REQUEST_BYTES) null
-                else exchange(pc, request, SEND_REPLY_MS, active)
+            fun payload(at: Long, images: JsonObject?) = if (launch) liveRequest(at, batch, 0, tasks.single(), images)
+                else transferRequest(at, tasks, batch, images = images)
+            fun deliver(images: JsonObject?, limit: Int) = order.send(pc.key) {
+                val request = payload(it, images)
+                if (request.toByteArray().size + 28 > limit) null else exchange(pc, request, SEND_REPLY_MS, active)
+            }
+            val first = deliver(if (offered.isEmpty()) null else JsonObject(offered), MAX_REQUEST_BYTES)
             val missing = ((first as? Outcome.Answered)?.reply as? Reply.Missing)?.hashes
             val outcome = when {
                 missing == null || active.cancelled -> first
                 missing.isEmpty() || !offered.keys.containsAll(missing) -> Outcome.NoUsableAnswer
                 else -> try {
                     val data = available.filterKeys { it in missing }.encoded(8 * 1024 * 1024)
-                    if (data == null) null else {
-                        val full = transferRequest(timestamp(), tasks, batch, images = JsonObject(offered + data))
-                        if (full.toByteArray().size + 28 > 12 * 1024 * 1024) null else exchange(pc, full, SEND_REPLY_MS, active)
-                    }
+                    if (data == null) null else deliver(JsonObject(offered + data), 12 * 1024 * 1024)
                 } catch (_: IOException) { Outcome.NoUsableAnswer }
             }
             main.post {
@@ -488,7 +515,17 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                 val reply = (outcome as? Outcome.Answered)?.reply
                 message = when {
                     outcome == null -> limit
-                    reply == Reply.Accepted -> {
+                    launch && reply is Reply.Live && reply.run == batch -> {
+                        val task = tasks.single()
+                        if (task !in all || computers.none { it.key == pc.key }) return@post
+                        val started = saved?.setState(task.id, TaskState.IN_PROGRESS, System.currentTimeMillis())
+                        commit(started?.copy(live = live.links + (task.id to LiveLink(pc.key, batch))))
+                        selected = emptySet()
+                        live.refresh()
+                        if (screen == Screen.TASKS || id == task.id) open(all.first { it.id == task.id })
+                        null
+                    }
+                    !launch && reply == Reply.Accepted -> {
                         commit(saved?.copy(computers = computers.map {
                             if (it.key == pc.key) it.copy(sent = it.sent + tasks.associate { task -> task.id to batch }) else it
                         }))
@@ -501,16 +538,6 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                 }
             }
         }
-    }
-
-    /**
-     * The phone's clock, or just after the last request within the same second: the computer takes only requests later
-     * than the one before. A clock set back further is not covered up, so that correcting it helps.
-     */
-    @Synchronized private fun timestamp(): Long {
-        val now = System.currentTimeMillis()
-        sentAt = if (now <= sentAt && sentAt - now < 1000) sentAt + 1 else now
-        return sentAt
     }
 
     private fun newId() = store?.newId() ?: 0L
@@ -561,8 +588,12 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             change.copy(images = change.images.filterKeys { it in keep })
         }
         // Nothing new to write, but a write that failed is tried again.
-        if (next == saved) { if (saveFailed) write(); return }
-        saved = next
+        val kept = if (next.live.isEmpty()) next else {
+            val ids = next.tasks.mapTo(HashSet()) { it.id }
+            next.copy(live = next.live.filterKeys { it in ids })
+        }
+        if (kept == saved) { if (saveFailed) write(); return }
+        saved = kept
         write()
     }
 

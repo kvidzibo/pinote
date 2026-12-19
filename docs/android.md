@@ -146,7 +146,20 @@ where you set them; sending a task only sends a copy of the task.
    explicitly sent from Electron. Received rows are highlighted. **Keep
    running in background** does not enable background transfers.
 
-See [Phone link](phone-link.md) for connection and retry details.
+### Live tasks
+
+After pairing, turn on **Live tasks** in Electron's Phone settings. Use a tag
+that already has a folder on the PC. Write a task, tap **More → Send to PC**
+(or select one unfinished task in the list), enable **Live task**, choose the
+computer and tap **Start in Kitty**. This sends the text as your first Pi prompt.
+
+**Task** keeps the original text. **Output** shows the conversation; tap a
+tool row for a preview, or type at the bottom to send a follow-up. A busy Pi
+finishes its current run first. The task list shows progress and new replies.
+Reopen a live task to catch up. The phone checks while Pinote is visible.
+Completing or deleting the phone copy does not stop Pi on the PC.
+
+See [Phone link](phone-link.md#live-tasks) for setup, privacy and retry details.
 
 ## Google Drive backups
 

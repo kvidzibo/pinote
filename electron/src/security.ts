@@ -34,7 +34,7 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
   rename_tag: { name: str, newName: str }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
-  kitty: { id, revision: str, directory: str, tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
+  kitty: { id, revision: str, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
   action_command: { id, revision: str, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',

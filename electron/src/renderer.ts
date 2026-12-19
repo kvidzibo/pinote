@@ -1011,13 +1011,14 @@ function configureWindow(modal: Pane): void {
 // The link is switched and its pairing code replaced at once, so the tab is never dirty.
 function configurePhone(modal: Pane): void {
   const toggle = settingSwitch(), shown = el('span', undefined, 'tag-hint'); toggle.setAttribute('aria-label', 'Allow a paired phone to connect');
+  const live = settingSwitch(); live.setAttribute('aria-label', 'Allow live tasks');
   const code = el('div', undefined, 'phone-code'); code.setAttribute('role', 'img'); code.setAttribute('aria-label', 'Pairing QR code'); code.hidden = true;
   const address = el('span', undefined, 'data-path');
   let status: PhoneStatus | undefined, busy = false, problem = '';
-  const apply = async (enabled: boolean, renew: boolean) => {
+  const apply = async (enabled: boolean, renew: boolean, sharing = false) => {
     if (busy || stopped()) return;
     busy = true; update();
-    try { status = await api.setPhoneLink(enabled, renew); seen = JSON.stringify([status, readonly]); problem = status.problem ?? ''; }
+    try { status = sharing ? await api.setLiveTasks(enabled) : await api.setPhoneLink(enabled, renew); seen = JSON.stringify([status, readonly]); problem = status.problem ?? ''; }
     catch (error) { problem = ipcMessage(error); }
     finally { busy = false; update(); }
   };
@@ -1026,9 +1027,10 @@ function configurePhone(modal: Pane): void {
   row.classList.add('phone-address');
   const update = () => {
     renew.disabled = !status || busy || readonly; toggle.disabled = renew.disabled && !(status?.enabled && !busy);
-    if (!busy) toggle.checked = !!status?.enabled;
+    live.disabled = busy || !status?.listening || (readonly && !status.live);
+    if (!busy) { toggle.checked = !!status?.enabled; live.checked = !!status?.live; }
     modal.note(problem, true);
-    shown.textContent = status?.enabled ? 'On · switches off after 10 minutes without a request from the phone' : 'Off';
+    shown.textContent = status?.live ? 'On · stays available until switched off or Pinote quits' : status?.enabled ? 'On · switches off after 10 minutes without a request from the phone' : 'Off';
     row.hidden = pairing.hidden = !status?.enabled;
     address.textContent = status?.listening ? status.hosts.map(host => `${host}:${status!.port}`).join(', ') || `Port ${status.port}` : 'Not listening';
     code.hidden = !status?.qr;
@@ -1042,12 +1044,14 @@ function configurePhone(modal: Pane): void {
     } else code.replaceChildren();
   };
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
+  live.addEventListener('change', () => { void track(apply(live.checked, false, true)); });
   const how = el('ul', undefined, 'settings-list');
   for (const text of ['Sends selected tasks and their images as independent copies between this computer and a paired phone on the same network.',
     'Open Pinote on the phone to receive them. Edits and deletions stay local.',
     'Pinote always starts with the link off; the phone stays paired.',
     'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.']) how.append(el('li', text));
-  modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown), row, pairing), settingSection('How it works', how));
+  modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown),
+    settingRow('Live tasks', live, 'Let the phone start Pi in Kitty, see output and send prompts. Turning this off ends sharing, not Pi.'), row, pairing), settingSection('How it works', how));
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, seen = '';
   const load = () => {

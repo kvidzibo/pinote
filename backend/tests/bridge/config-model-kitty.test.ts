@@ -1,5 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { restoreEnv } from '../environment.ts';
 import { mkdtempSync, rmSync, rmdirSync, existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, renameSync, chmodSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -23,7 +24,7 @@ beforeEach(() => {
   delete process.env.DISPLAY; delete process.env.KITTY_LISTEN_ON;
   paths = discoverPaths(); model = new ReminderModel(paths);
 });
-afterEach(() => { Object.defineProperty(process, 'platform', platform); process.env = env; rmSync(root, { force: true, recursive: true }); });
+afterEach(() => { Object.defineProperty(process, 'platform', platform); restoreEnv(env); rmSync(root, { force: true, recursive: true }); });
 const store = <T>(f: (s: Store) => T): T => { const s = new Store(paths.database); try { return f(s); } finally { s.close(); } };
 const configFile = () => { const dir = join(root, 'config/pinote'); mkdirSync(dir, { recursive: true }); return join(dir, 'config.toml'); };
 test('config defaults, ignored relative XDG and precise integer/boolean types', () => {

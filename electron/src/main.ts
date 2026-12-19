@@ -7,6 +7,8 @@ import { homedir, hostname, networkInterfaces } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
+import { LiveTasks } from './live-tasks.ts';
+import { LiveStore } from '../../pi/extension/live-store.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
@@ -46,7 +48,7 @@ const stopWatchers = () => watchersStop ??= Promise.race([
 let stateWrites = Promise.resolve(); let geometryWrites = Promise.resolve(); let tasks = Promise.resolve();
 // Phone link: phone.json beside the drafts holds the pairing key, which reaches the renderer only inside the pairing QR code.
 // The pairing is kept, but the port is open only while `phoneOn`: never at startup, and no longer after PHONE_IDLE_MS
-// without a request from the phone.
+// without a request from the phone unless the user opts into live tasks.
 let phoneOn = false; let phoneStops = 0; const PHONE_IDLE_MS = 10 * 60 * 1000;
 // Switches off a link that is on but could not listen, so it does not stay on without the idle limit.
 let phoneUnheard: ReturnType<typeof idleTimer> | undefined;
@@ -197,7 +199,8 @@ async function boot() {
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
   if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(4[1-9]|[5-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.41.0+ with protocol 1.'); // Earlier backends lack editor checkpoints.
-  const hash = createHash('sha256').update(identity.database).digest('hex').slice(0,32);
+  const database = identity.database;
+  const hash = createHash('sha256').update(database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
   const profile = join(xdg('XDG_STATE_HOME', '.local/state'), 'pinote', 'electron', hash);
   await mkdir(profile, { recursive: true, mode: 0o700 });
@@ -375,8 +378,17 @@ async function boot() {
   let outbox: { delivery: { batch: string; tasks: unknown[]; hashes: string[] }; photos: Map<string, string>; finish(ok: boolean): void; reject(error: Error): void } | undefined;
   let preparing: string | undefined;
   const finishSend = (ok: boolean) => { preparing = undefined; outbox?.finish(ok); outbox = undefined; };
+  let liveTasks: LiveTasks | undefined;
+  const stopLive = () => {
+    const old = liveTasks; liveTasks = undefined;
+    try { old?.close(); } catch { log('Could not finalize live tasks.'); }
+  };
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting || closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
+    if (Object.hasOwn(request, 'live')) {
+      if (!liveTasks || readonly || state.warning || phoneSaving) return { ok: false, error: 'Enable Live tasks in Settings → Phone on the computer.' };
+      return liveTasks.handle(request.live);
+    }
     if (Array.isArray(request.tasks) && !request.tasks.length && request.attachments === true && Array.isArray(request.fetch)) {
       const pending = outbox;
       if (!pending || readonly || state.warning || request.batch !== pending.delivery.batch ||
@@ -410,13 +422,13 @@ async function boot() {
     try { phoneServer = await startPhoneLink({ port, key: () => Buffer.from(paired, 'base64url'),
       handle: request => phoneOn && phone?.key === paired ? phoneHandle(request) : Promise.resolve({ ok: false, error: 'Phone link closed.' }), latest: phone.latest,
       // Saved, so that a request captured earlier is still refused after the link or Pinote starts again.
-      onTaken: async ts => { if (phone?.key === paired) { phone = { ...phone, latest: ts }; await savePhone(); } }, idleMs: PHONE_IDLE_MS, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
+      onTaken: async ts => { if (phone?.key === paired) { phone = { ...phone, latest: ts }; await savePhone(); } }, idleMs: PHONE_IDLE_MS, keepOpen: () => !!liveTasks, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
     catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
   };
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
     finishSend(false);
-    phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
+    stopLive(); phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
     const server = phoneServer; phoneServer = undefined;
     if (server) { await server.close(); log('Phone link stopped'); }
   };
@@ -429,7 +441,7 @@ async function boot() {
       const size = code.getModuleCount();
       qr = Array.from({ length: size }, (_, row) => Array.from({ length: size }, (_, column) => code.isDark(row, column) ? '1' : '0').join(''));
     }
-    return { enabled: true, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
+    return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
   let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
   // The folder of an open task's tag, when it has one that is there.
@@ -441,7 +453,7 @@ async function boot() {
     const tag = tags.find(saved => saved.name === note.tag);
     return tag?.folder && tag.available !== false ? tag.folder : undefined;
   };
-  const callBackend = async (op: unknown, params: unknown) => {
+  const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
@@ -452,6 +464,7 @@ async function boot() {
       // Pruning only deletes unused images: an uncertain outcome needs no reconciliation.
       const journaled = mutating(op) && op !== 'image_prune';
       const work = tasks.then(async () => {
+        if (grant && (liveTasks !== grant || closing || exiting)) throw new Error('Live tasks unavailable.');
         if (mutating(op) && (readonly || state.warning)) return { protocol:1 as const,ok:false as const,error:{code:'invalid' as const,message:'Resolve the previous warning before making further changes.'} };
         // Drafts last written to disk keep their images too, sampled after any write in flight.
         if (op === 'image_prune') {
@@ -460,6 +473,10 @@ async function boot() {
           params = { keep: [...new Set([...(params as Operations['image_prune']['params']).keep, ...saved])] };
         }
         if (journaled) { uncertain = true; await persist(); }
+        if (grant && (liveTasks !== grant || closing || exiting)) {
+          if (journaled) { uncertain = false; await persist(); }
+          throw new Error('Live tasks unavailable.');
+        }
         const response = await backend.call(op,params);
         if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
         if (journaled) {
@@ -501,8 +518,29 @@ async function boot() {
       }
       return new Promise<boolean>((finish, reject) => { outbox = { delivery: { batch: delivery.batch, tasks: selected, hashes: [...photos.keys()] }, photos, finish, reject }; });
     },
-    // Opening the port needs a native confirmation, so a page cannot do it alone. A new pairing code is a new key on a
-    // new port: phones paired before stop working.
+    // The separate native confirmation lasts only for this link and pairing.
+    'set-live-tasks': async (_event, enabled: unknown) => {
+      if (typeof enabled !== 'boolean' || phoneSaving || closing || exiting) throw new Error('Phone link unavailable.');
+      if (!enabled) { stopLive(); return phoneStatus(); }
+      if (!phoneOn || !phone || !phoneServer || readonly || state.warning) throw new Error('Turn on the phone link first.');
+      if (liveTasks) return phoneStatus();
+      phoneSaving = true;
+      try {
+        const paired = phone.key, stops = phoneStops;
+        const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Let this phone run Pi on this computer?',
+          detail: 'Anyone with the pairing code can start Pi in any configured tag folder, read live conversations and tool previews, and send instructions with your Pi permissions. Only allow a trusted phone. The link will stay on without the idle timeout until switched off or Pinote quits.',
+          buttons: ['Cancel', 'Allow live tasks'], defaultId: 0, cancelId: 0 });
+        if (result.response !== 1) return phoneStatus();
+        const store = await LiveStore.open(database);
+        if (stops !== phoneStops || !phoneOn || closing || exiting) { store.close(); return phoneStatus(); }
+        const grant: LiveTasks = new LiveTasks(store, paired, (op, params) => {
+          if (liveTasks !== grant || closing || exiting || readonly || state.warning) throw new Error('Live tasks unavailable.');
+          return callBackend(op, params, grant);
+        });
+        liveTasks = grant;
+        return phoneStatus();
+      } finally { phoneSaving = false; }
+    },
     'set-phone-link': async (_event, enabled: unknown, renew: unknown) => {
       // Switching the link off stays possible in recovery: it writes nothing.
       if ((readonly || state.warning) && enabled !== false) throw new Error('Resolve the saved-state warning before changing the phone link.');
@@ -524,7 +562,7 @@ async function boot() {
           const previous = phone;
           let port = original?.port ?? 0;
           if (fresh) { do port = 49152 + randomInt(16384); while (tried.has(port)); tried.add(port); }
-          if (fresh) finishSend(false);
+          if (fresh) { stopLive(); finishSend(false); }
           phone = fresh ? { port, key } : original!;
           // An existing pairing is switched on without writing anything.
           if (fresh) try { await savePhone(); }

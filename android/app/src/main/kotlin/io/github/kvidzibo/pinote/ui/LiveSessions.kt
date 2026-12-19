@@ -1,0 +1,169 @@
+package io.github.kvidzibo.pinote.ui
+
+import android.os.Handler
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.kvidzibo.pinote.link.LiveEvent
+import io.github.kvidzibo.pinote.link.Outcome
+import io.github.kvidzibo.pinote.link.Reply
+import io.github.kvidzibo.pinote.link.liveRequest
+import io.github.kvidzibo.pinote.store.LiveLink
+import io.github.kvidzibo.pinote.store.Pairing
+import io.github.kvidzibo.pinote.store.Saved
+import io.github.kvidzibo.pinote.store.TaskStore
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.Executor
+import kotlin.concurrent.thread
+
+/** All state changes happen on main. The task writer also orders receipts and output pages. */
+internal class LiveSessions(
+    private val store: TaskStore?, private val files: Executor, private val main: Handler,
+    private val saved: () -> Saved?, private val commit: (Saved?) -> Unit, private val warn: (String) -> Unit,
+    private val current: () -> Long?, private val ready: () -> Boolean,
+    private val exchange: (Pairing, (Long) -> String) -> Outcome,
+) {
+    val links get() = saved()?.live.orEmpty()
+    private val states = mutableStateMapOf<Long, Reply.Live>()
+    private val busy = mutableSetOf<String>()
+    private val requests = mutableStateMapOf<Long, String>()
+    private var visible = false
+    private var turn = 0
+    private var loaded by mutableStateOf<String?>(null)
+    private var history by mutableStateOf(emptyList<LiveEvent>())
+    fun history(run: String) = if (loaded == run) history else emptyList()
+    var earlier by mutableStateOf(false); private set
+
+    fun state(id: Long) = states[id]
+    fun sending(id: Long) = id in requests
+    fun label(id: Long): String {
+        val link = links[id] ?: return ""
+        val update = states[id]
+        return when {
+            link.pendingId != null -> if (sending(id)) "Sending…" else "Reply not confirmed"
+            link.unread -> "New reply from Pi"
+            link.ended -> "Session ended"
+            update?.queued == true -> "Reply queued"
+            update?.status == "starting" -> "Starting Pi…"
+            update?.status == "working" -> "Pi working"
+            update?.status == "idle" -> "Live · Idle"
+            else -> "Disconnected"
+        }
+    }
+
+    private fun update(id: Long, link: LiveLink) = commit(saved()?.copy(live = links + (id to link)))
+
+    fun open(id: Long, older: Boolean = false) {
+        val link = links[id] ?: return
+        if (link.unread) update(id, link.copy(unread = false))
+        if (loaded != link.run) { loaded = link.run; history = emptyList(); earlier = false }
+        val before = if (older) history.firstOrNull()?.seq ?: return else Long.MAX_VALUE
+        files.execute {
+            val page = try { store?.history(link.run, before) } catch (_: IOException) { null }
+            main.post {
+                if (loaded != link.run || links[id]?.run != link.run) return@post
+                if (page == null) warn("Could not read saved output.") else {
+                    val loadedEvents = if (older) history else history.filter { it.seq > (page.lastOrNull()?.seq ?: 0) }
+                    history = (page + loadedEvents).distinctBy { it.seq }
+                    earlier = page.size == 100
+                }
+            }
+        }
+        if (!older) refresh()
+    }
+
+    fun foreground(on: Boolean) {
+        visible = on
+        if (!on) {
+            states.clear()
+            // Only a deliberate tap, not the next app launch, may retry an uncertain reply.
+            requests.clear()
+        }
+        refresh()
+    }
+
+    fun refresh() {
+        main.removeCallbacks(poll)
+        if (visible && links.isNotEmpty()) main.post(poll)
+    }
+
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!visible) return
+            if (ready()) {
+                val active = links.filterValues { !it.ended || it.pendingId != null }.keys.toList()
+                // A single request at a time per PC. Prioritize explicit replies, then the open thread.
+                val next = if (active.isEmpty()) null else active[(turn++ / 2) % active.size]
+                val order = if (turn % 2 == 0) listOfNotNull(current(), next) else listOfNotNull(next, current())
+                for (id in requests.keys.toList() + order) {
+                    val link = links[id] ?: continue
+                    if (link.ended && link.pendingId == null) continue
+                    val pc = saved()?.computers?.find { it.key == link.pc }
+                    if (pc == null) { states.remove(id); requests.remove(id); continue }
+                    if (busy.add(pc.key)) fetch(id, link, pc)
+                }
+            }
+            if (links.isNotEmpty()) main.postDelayed(this, if (current() != null) 1200 else 3000)
+        }
+    }
+
+    /** Persist the retry ID before sending. Never auto-submit an uncertain reply after process death. */
+    fun reply(id: Long, text: String) {
+        val link = links[id] ?: return
+        if (sending(id) || text.isBlank() || text.length > 16384) return
+        val key = link.pendingId ?: UUID.randomUUID().toString()
+        val pending = link.copy(pendingId = key, pendingText = link.pendingText ?: text)
+        update(id, pending)
+        files.execute {
+            val stored = store?.read()?.live?.get(id)?.pendingId == key
+            main.post {
+                if (!stored) warn("Reply not saved. Retry before sending.")
+                else if (visible && links[id]?.pendingId == key) { requests[id] = key; refresh() }
+            }
+        }
+    }
+
+    fun dismiss(id: Long) {
+        val link = links[id] ?: return
+        if (!sending(id)) update(id, link.copy(pendingId = null, pendingText = null))
+    }
+
+    private fun fetch(id: Long, link: LiveLink, pc: Pairing) {
+        val sending = requests[id]
+        thread(isDaemon = true) {
+            val reply = (exchange(pc) { liveRequest(it, link.run, link.cursor, replyId = sending, text = link.pendingText) } as? Outcome.Answered)?.reply
+            val page = (reply as? Reply.Live)?.takeIf { it.run == link.run && it.events.all { event -> event.seq > link.cursor } }
+            files.execute {
+                var stored = true
+                if (page != null && page.events.isNotEmpty()) try {
+                    if (store?.read()?.live?.get(id)?.run == link.run) store.append(link.run, page.events) else stored = false
+                } catch (_: IOException) { stored = false }
+                main.post apply@{
+                    busy.remove(pc.key)
+                    if (sending != null && requests[id] == sending) requests.remove(id)
+                    val now = links[id] ?: return@apply
+                    if (now.run != link.run || saved()?.computers?.none { it.key == pc.key } != false || !ready()) return@apply
+                    if (!stored || page == null) {
+                        states.remove(id)
+                        if (sending != null) warn((reply as? Reply.Failed)?.error ?: "Reply not confirmed. Retry to check or deliver it once.")
+                        return@apply
+                    }
+                    states[id] = page.copy(events = emptyList())
+                    if (loaded == link.run && page.events.isNotEmpty()) {
+                        if (current() == id) history = (history + page.events).distinctBy { it.seq }
+                        else { loaded = null; history = emptyList() }
+                    }
+                    val confirmed = sending != null && sending == now.pendingId
+                    val ended = !page.more && page.status in listOf("closed", "failed")
+                    val unread = now.unread || ((current() != id || !visible) && page.events.any { it.kind == "pi" || it.kind == "error" })
+                    val next = now.copy(cursor = page.events.lastOrNull()?.seq ?: now.cursor, unread = unread, ended = ended,
+                        pendingId = if (confirmed) null else now.pendingId, pendingText = if (confirmed) null else now.pendingText)
+                    if (next != now) update(id, next)
+                    if (page.more || id in requests) refresh()
+                }
+            }
+        }
+    }
+}

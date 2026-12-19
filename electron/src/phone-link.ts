@@ -20,7 +20,7 @@ export type PhoneConfig = { port: number; key: string; latest?: number };
 export type PhoneRequest = Record<string, unknown>;
 export type PhoneReply = { ok: true; [key: string]: unknown } | { ok: false; error: string };
 /** What Settings shows; `qr` is the pairing code as rows of `0` and `1` modules. */
-export type PhoneStatus = { enabled: boolean; listening: boolean; port?: number; hosts: string[]; qr?: string[]; problem?: string };
+export type PhoneStatus = { enabled: boolean; live?: boolean; listening: boolean; port?: number; hosts: string[]; qr?: string[]; problem?: string };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 export const newPhoneKey = () => randomBytes(32).toString('base64url');
@@ -52,7 +52,11 @@ export function unseal(key: Buffer, frame: Buffer, requestNonce?: Buffer): { pay
 export function parsePhoneRequest(payload: unknown, now: number): PhoneRequest | string {
   if (!record(payload) || payload.v !== PHONE_PROTOCOL) return 'Unsupported phone link version; update Pinote on the phone or the computer.';
   if (typeof payload.ts !== 'number' || !Number.isFinite(payload.ts) || Math.abs(now - payload.ts) > PHONE_CLOCK_SKEW_MS) return 'The phone and computer clocks differ by more than five minutes.';
-  if (payload.op !== 'transfer') return 'Update Pinote on both devices to use task transfers.';
+  if (payload.op === 'live') {
+    const { v: _v, ts: _ts, op: _op, ...live } = payload;
+    return { live };
+  }
+  if (payload.op !== 'transfer' || Object.hasOwn(payload, 'live')) return 'Update Pinote on both devices to use task transfers.';
   const { v: _v, ts: _ts, op: _op, ...params } = payload;
   return params;
 }
@@ -73,10 +77,11 @@ export const pairingUri = (config: Pick<PhoneConfig, 'port' | 'key'>, hosts: str
  * by the running time, whichever is over first: the running time stops while the computer is suspended, and the clock
  * can be set back.
  */
-export function idleTimer(ms: number, then: () => void, now: () => number = () => Date.now()) {
+export function idleTimer(ms: number, then: () => void, now: () => number = () => Date.now(), keepOpen?: () => boolean) {
   let wall = 0, run = 0, done = false;
   const again = () => { wall = now() + ms; run = performance.now() + ms; };
   const over = () => {
+    if (!done && keepOpen?.()) { again(); return false; }
     if (!done && now() < wall && performance.now() < run) return false;
     clearInterval(watch); if (!done) { done = true; then(); }
     return true;
@@ -98,7 +103,7 @@ function body(request: IncomingMessage): Promise<Buffer | undefined> {
  * replay or an attempt overtaken by its retry, is refused; `latest` is the last one taken before, and `onTaken` saves each before it is handled. `port` 0 picks a free port. `onIdle` is called once when `idleMs` have passed without a valid request; from then on
  * nothing is answered.
  */
-export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; latest?: number; onTaken?: (ts: number) => Promise<void>; now?: () => number; idleMs?: number; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
+export function startPhoneLink(options: { port: number; key: () => Buffer; handle: (request: PhoneRequest) => Promise<PhoneReply>; latest?: number; onTaken?: (ts: number) => Promise<void>; now?: () => number; idleMs?: number; keepOpen?: () => boolean; onIdle?: () => void }): Promise<{ port: number; close(): Promise<void> }> {
   const now = options.now ?? (() => Date.now());
   let pending = 0, latest = options.latest ?? -Infinity, idle: ReturnType<typeof idleTimer> | undefined;
   const server: Server = createServer((request, response) => {
@@ -125,7 +130,7 @@ export function startPhoneLink(options: { port: number; key: () => Buffer; handl
     server.once('error', reject);
     server.listen(options.port, '0.0.0.0', () => {
       server.off('error', reject); server.on('error', () => {});
-      if (options.idleMs && options.onIdle) idle = idleTimer(options.idleMs, options.onIdle, now);
+      if (options.idleMs && options.onIdle) idle = idleTimer(options.idleMs, options.onIdle, now, options.keepOpen);
       const address = server.address();
       resolve({ port: typeof address === 'object' && address ? address.port : options.port,
         close: () => new Promise<void>(done => { idle?.stop(); server.close(() => done()); server.closeAllConnections(); }) });

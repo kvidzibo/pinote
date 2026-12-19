@@ -45,6 +45,7 @@ try {
     android('./gradlew', ['-q',task]);
     installed.unshift(name);
   }
+  const live = process.argv.includes('--live') ? await (await import('./live-fixture.mjs')).liveFixture(root, env, bridge) : undefined;
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
@@ -55,6 +56,7 @@ try {
   await app.evaluate(({dialog}) => { dialog.showMessageBox = async () => ({ response:1, checkboxChecked:false }); });
   await toggle.click();
   await pane.getByText(/:\d+$|^Port \d+$/).waitFor();
+  if (live) await live(page, dataDir, '/sdcard/Android/media/io.github.kvidzibo.pinote');
   // The code's modules as the window computes them: the app reads the pairing from a picture of them as from a scan.
   const { qr } = await page.evaluate(() => window.pinote.phoneLink());
   assert.ok(qr?.length, 'This computer has no address to put in a pairing code');

@@ -42,7 +42,9 @@ existing reminders.
   Linux/X11/i3 is a validation target.
 - **Phone:** [Pinote for Android](docs/android.md) is a task editor that keeps its
   tasks on the phone and sends or receives selected copies through
-  Electron's [phone link](docs/phone-link.md). Both the link and Android’s
+  Electron's [phone link](docs/phone-link.md). With [live tasks](docs/phone-link.md#live-tasks)
+  you can start Pi in Kitty on the PC and continue the conversation on Android.
+  Both the link and Android’s
   [Google Drive backups](docs/android.md#google-drive-backups) are off by default.
 - **Pi:** `pi install npm:pi-note`, then open **`/pinote`**. The
   [pi-note extension](pi/README.md) adds task menus, footer status, suggestions

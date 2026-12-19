@@ -22,6 +22,7 @@ const api: PinoteApi = {
   windowSettings: () => ipcRenderer.invoke('window-settings'),
   saveWindowSettings: (startup, imageView) => ipcRenderer.invoke('save-window-settings', startup, imageView),
   phoneLink: () => ipcRenderer.invoke('phone-link'),
+  setLiveTasks: enabled => ipcRenderer.invoke('set-live-tasks', enabled),
   sendToPhone: tasks => ipcRenderer.invoke('send-to-phone', tasks),
   cancelPhoneSend: () => ipcRenderer.invoke('cancel-phone-send'),
   setPhoneLink: (enabled, renew) => ipcRenderer.invoke('set-phone-link', enabled, renew),

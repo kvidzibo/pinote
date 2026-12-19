@@ -3,6 +3,7 @@ package io.github.kvidzibo.pinote.store
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import io.github.kvidzibo.pinote.link.IPV4
+import io.github.kvidzibo.pinote.link.LiveEvent
 import io.github.kvidzibo.pinote.link.MAX_ID
 import io.github.kvidzibo.pinote.link.long
 import io.github.kvidzibo.pinote.link.string
@@ -48,7 +49,16 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
             }
             val used = hashes.intersect(saved.tasks.hashes())
             transaction { removeImages(hashes - used) }
-            saved.copy(images = used.associateWith { Photo(reader(it)) })
+            // Additive tables: older versions can continue reading and writing ordinary tasks.
+            db.execSQL("CREATE TABLE IF NOT EXISTS live_links (task INTEGER PRIMARY KEY, pc TEXT NOT NULL, run TEXT UNIQUE NOT NULL, cursor INTEGER NOT NULL, unread INTEGER NOT NULL, ended INTEGER NOT NULL, pending_id TEXT, pending_text TEXT)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS live_events (run TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(run,seq))")
+            val links = db.rawQuery("SELECT task, live_links.pc, run, cursor, unread, ended, pending_id, pending_text FROM live_links JOIN tasks ON tasks.id=task WHERE tasks.deleted IS NULL", null).use { rows ->
+                buildMap {
+                    while (rows.moveToNext()) put(rows.getLong(0), LiveLink(rows.getString(1), rows.getString(2), rows.getLong(3),
+                        rows.getInt(4) != 0, rows.getInt(5) != 0, rows.getString(6), rows.getString(7)))
+                }
+            }
+            saved.copy(images = used.associateWith { Photo(reader(it)) }, live = links)
         }
     } catch (error: IOException) {
         db.close()
@@ -73,6 +83,23 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         }
         for ((hash, image) in saved.images) if (image !== written.images[hash]) image.read = reader(hash)
         written = saved
+    }
+
+    /** Commit each page before advancing its cursor. Re-fetching a page after a crash is harmless. */
+    fun append(run: String, events: List<LiveEvent>) = sqlite {
+        transaction {
+            if (written.live.values.any { it.run == run }) for (e in events) db.execSQL(
+                "INSERT OR IGNORE INTO live_events VALUES (?,?,?,?,?,?)", arrayOf<Any>(run, e.seq, e.kind, e.text, e.detail, e.at))
+        }
+    }
+
+    fun history(run: String, before: Long = Long.MAX_VALUE) = sqlite {
+        db.rawQuery("SELECT seq, kind, text, detail, at FROM live_events WHERE run=? AND seq<? ORDER BY seq DESC LIMIT 100",
+            arrayOf(run, before.toString())).use { rows ->
+            buildList {
+                while (rows.moveToNext()) add(LiveEvent(rows.getLong(0), rows.getString(1), rows.getString(2), rows.getString(3), rows.getLong(4)))
+            }.asReversed()
+        }
     }
 
     // CursorWindow cannot hold a 4 MiB blob. Read bounded slices instead.
@@ -190,6 +217,15 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         for (id in before.keys - to.tasks.mapTo(HashSet()) { it.id }) db.execSQL(
             "UPDATE tasks SET text = '', tag = NULL, deleted = ?, rev = (SELECT MAX(rev) + 1 FROM tasks) WHERE id = ?", arrayOf<Any?>(now(), id),
         )
+        if (from.live != to.live) {
+            for ((id, link) in from.live) if (to.live[id]?.run != link.run) {
+                db.execSQL("DELETE FROM live_events WHERE run=?", arrayOf(link.run))
+                db.execSQL("DELETE FROM live_links WHERE task=?", arrayOf(id))
+            }
+            for ((id, link) in to.live) if (from.live[id] != link) db.execSQL(
+                "INSERT OR REPLACE INTO live_links VALUES (?,?,?,?,?,?,?,?)",
+                arrayOf<Any?>(id, link.pc, link.run, link.cursor, if (link.unread) 1 else 0, if (link.ended) 1 else 0, link.pendingId, link.pendingText))
+        }
         if (from.tags != to.tags) setSetting("tags", JsonArray(to.tags.map(::JsonPrimitive)).toString())
         if (from.lastTag != to.lastTag) setSetting("lastTag", to.lastTag)
         if (from.computers != to.computers) {

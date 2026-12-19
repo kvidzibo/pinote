@@ -76,7 +76,7 @@ export function validate(request: any): [string, Record<string, any>] {
   let allowed = fields[op];
   if ((op === 'edit' || op === 'agent') && Object.hasOwn(p, 'autosave')) allowed = [...allowed, 'autosave'];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt', 'live'].filter(key => Object.hasOwn(p, key))];
   if (op === 'action_command' && Object.hasOwn(p, 'prompt')) allowed = [...allowed, 'prompt'];
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
   if (op === 'delete_tag' && Object.hasOwn(p, 'archive')) allowed = [...allowed, 'archive'];
@@ -111,6 +111,8 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty' || op === 'action_command') validate_directory(p.directory);
   if (Object.hasOwn(p, 'tabTitle')) validate_tab_title(p.tabTitle);
   if (Object.hasOwn(p, 'prompt')) validate_start_prompt(p.prompt);
+  if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
+      !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   return [op, p];
 }
@@ -197,7 +199,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         const title = tab_title(note, p.tabTitle);
         // Expanded before anything starts: a command that cannot run for this task launches nothing.
         const directory = validate_directory(p.directory);
-        try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, expand_command(p.command, note, directory), p.handoff); }
+        try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, expand_command(p.command, note, directory), p.handoff, p.live); }
         catch (error) {
           // NoteError: nothing was launched. Otherwise a tab or window may exist.
           if (error instanceof NoteError) throw error;

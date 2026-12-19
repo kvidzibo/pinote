@@ -134,19 +134,19 @@ import java.time.format.FormatStyle
 
 // The desktop window's colours: the app has this one dark look.
 private val Ground = Color(0xFF1B1F27)
-private val Panel = Color(0xFF232832)
-private val Raised = Color(0xFF2B313C)
+internal val Panel = Color(0xFF232832)
+internal val Raised = Color(0xFF2B313C)
 private val Button = Color(0xFF343C49)
 private val Edge = Color(0xFF5B6676)
-private val Rule = Color(0xFF4B5563)
-private val Ink = Color(0xFFF3F5F8)
-private val Muted = Color(0xFFAAB4C3)
-private val Dim = Color(0xFF8B95A5)
-private val Accent = Color(0xFF89B4FA)
+internal val Rule = Color(0xFF4B5563)
+internal val Ink = Color(0xFFF3F5F8)
+internal val Muted = Color(0xFFAAB4C3)
+internal val Dim = Color(0xFF8B95A5)
+internal val Accent = Color(0xFF89B4FA)
 private val OnAccent = Color(0xFF171A21)
-private val Marker = Color(0xFFA6E3A1)
+internal val Marker = Color(0xFFA6E3A1)
 private val CodeInk = Color(0xFFF9E2AF)
-private val Danger = Color(0xFFF38BA8)
+internal val Danger = Color(0xFFF38BA8)
 private val DangerGround = Color(0xFF4A2630)
 
 private val Colors = darkColorScheme(
@@ -165,7 +165,7 @@ private val Type = Typography().let {
         labelLarge = it.labelLarge.mono(), labelMedium = it.labelMedium.mono(), labelSmall = it.labelSmall.mono(),
     )
 }
-private val Source = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp, color = Ink)
+internal val Source = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp, color = Ink)
 
 private fun Style.span() = when (this) {
     Style.MARKER -> SpanStyle(color = Marker)
@@ -177,7 +177,7 @@ private fun Style.span() = when (this) {
 }
 
 /** Show one marker per attached image, with the caret on either side of the whole reference. */
-private val Styled = VisualTransformation { text ->
+internal val Styled = VisualTransformation { text ->
     val refs = imageRef.findAll(text.text).map { it.range }.toList()
     val source = if (refs.isEmpty()) text.text else text.text.replace(imageRef, "▧")
     val mapping = if (refs.isEmpty()) OffsetMapping.Identity else object : OffsetMapping {
@@ -210,7 +210,7 @@ private val Hint: AnnotatedString = buildAnnotatedString {
     addStyle(SpanStyle(color = Color.Transparent), 0, 2)
 }
 
-private fun time(at: Long): String {
+internal fun time(at: Long): String {
     val zone = ZoneId.systemDefault()
     val then = Instant.ofEpochMilli(at).atZone(zone)
     return (if (then.toLocalDate() == LocalDate.now(zone)) DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) else DateTimeFormatter.ofPattern("d MMM")).format(then)
@@ -228,6 +228,7 @@ fun App(model: Model) {
                     model.unreadable -> Text("The tasks saved on this phone cannot be read, so Pinote shows and changes nothing. Reinstalling the app removes them.", Modifier.padding(24.dp))
                     model.screen == Screen.TASKS -> TasksScreen(model)
                     model.restoring -> CircularProgressIndicator()
+                    model.screen == Screen.LIVE -> LiveScreen(model)
                     else -> EditorScreen(model)
                 }
             }
@@ -279,18 +280,40 @@ private fun Mark(@DrawableRes icon: Int, color: Color) = Box(Modifier.size(40.dp
 @Composable
 private fun Computers(model: Model, close: () -> Unit) {
     var resend by remember { mutableStateOf<Pairing?>(null) }
+    var live by remember { mutableStateOf(false) }
+    var destination by remember { mutableStateOf(model.computers.firstOrNull()?.key) }
+    val task = model.selected.singleOrNull()?.let { id -> model.all.find { it.id == id } }
     var forget by remember { mutableStateOf<Pairing?>(null) }
     Sheet(close) {
         val send = model.selected.isNotEmpty()
         SheetHeading({ Mark(R.drawable.ic_sent, Marker) }, if (send) "Send to PC" else "Paired computers",
-            if (send) "Selected: ${model.selected.size}. Send independent copies." else "Open Pinote to receive tasks from these computers.")
-        for (pc in model.computers) {
+            if (send) if (live) "Send the task text as your Pi prompt and reply from this phone." else "Selected: ${model.selected.size}. Send independent copies."
+            else "Open Pinote to receive tasks from these computers.")
+        if (task != null && task.state != TaskState.DONE && task.id !in model.live.links && model.computers.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().toggleable(live, role = Role.Switch) { live = it }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Live task", fontWeight = FontWeight.Bold)
+                    Text(if (task.tag == null) "Choose a project tag first." else "Run in the PC folder for ${task.tag}.", color = Muted, fontSize = 13.sp)
+                }
+                androidx.compose.material3.Switch(live, null)
+            }
+        }
+        if (live && task != null) {
+            for (pc in model.computers) Row(Modifier.fillMaxWidth().clickable { destination = pc.key }, verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(destination == pc.key, { destination = pc.key })
+                Text(pc.title() + " · " + pc.hosts.first(), Modifier.weight(1f))
+            }
+            val chosen = model.computers.find { it.key == destination }
+            Button({ chosen?.let { model.send(it, launch = true); close() } }, Modifier.fillMaxWidth(), enabled = chosen != null && task.tag != null) {
+                Text("Start in Kitty")
+            }
+        } else for (pc in model.computers) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val label = pc.title() + " · " + pc.hosts.first()
                 if (!send) Text(label, Modifier.weight(1f))
                 else TextButton({
                     if (model.selected.any { it in pc.sent }) resend = pc
-                    else { close(); model.send(pc) }
+                    else { model.send(pc); close() }
                 }, Modifier.weight(1f)) { Text(label) }
                 IconAction(R.drawable.ic_delete, "Forget ${pc.title()}") { forget = pc }
             }
@@ -300,7 +323,7 @@ private fun Computers(model: Model, close: () -> Unit) {
     resend?.let { pc ->
         AlertDialog({ resend = null }, text = { Text("Already sent ${model.selected.count { it in pc.sent }} of these tasks to ${pc.title()}. Send another copy?") },
             dismissButton = { TextButton({ resend = null }) { Text("Cancel") } },
-            confirmButton = { TextButton({ close(); model.send(pc) }) { Text("Send again") } })
+            confirmButton = { TextButton({ model.send(pc); close() }) { Text("Send again") } })
     }
     forget?.let { pc ->
         AlertDialog({ forget = null }, text = { Text("Forget ${pc.title()} and its sent history? Tasks stay on this phone.") },
@@ -325,7 +348,7 @@ internal fun IconAction(@DrawableRes icon: Int, name: String, enabled: Boolean =
     Action(name, enabled, onClick) { Icon(painterResource(icon), null) }
 
 @Composable
-private fun Bar(content: @Composable RowScope.() -> Unit) {
+internal fun Bar(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).background(Panel).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
     HorizontalDivider(color = Rule)
 }
@@ -346,7 +369,7 @@ private fun Chooser(name: String, onClick: () -> Unit, content: @Composable RowS
 
 /** Shown only while the last save has failed. */
 @Composable
-private fun NotSaved(model: Model) {
+internal fun NotSaved(model: Model) {
     if (model.saveFailed) Row(Modifier.fillMaxWidth().background(DangerGround).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_warning), null, Modifier.size(18.dp), Danger)
         Text("Not saved", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium)
@@ -409,14 +432,16 @@ private fun ColumnScope.EditorScreen(model: Model) {
     val keyboard = LocalSoftwareKeyboardController.current
     // A menu or dialog belongs to the task it was opened for.
     var over by rememberSaveable(model.id) { mutableStateOf<Over?>(null) }
+    var sending by rememberSaveable(model.id) { mutableStateOf(false) }
+    if (sending) Computers(model) { sending = false; model.selected = emptySet() }
     val text = model.editor.text
     val written = model.written
     val reminders = (context.applicationContext as PinoteApp).reminders
     val due = if (written) reminders.scheduled(model.id) else null
     val unfinished = model.all.none { it.id == model.id && it.state == TaskState.DONE }
     // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
-    LaunchedEffect(over, model.id) {
-        if (over == null) {
+    LaunchedEffect(over, model.id, sending) {
+        if (over == null && !sending) {
             focus.requestFocus()
             keyboard?.show()
         }
@@ -447,6 +472,9 @@ private fun ColumnScope.EditorScreen(model: Model) {
         Box {
             IconAction(R.drawable.ic_more, "More", written) { over = Over.MENU }
             DropdownMenu(over == Over.MENU, { over = null }) {
+                DropdownMenuItem({ Text("Send to PC") }, {
+                    model.save(); model.selected = setOf(model.id); over = null; sending = true
+                })
                 DropdownMenuItem({ Text("Complete") }, { model.setState(model.id, TaskState.DONE); over = null })
                 if (unfinished)
                     ReminderItems(model, model.id) { over = null }
@@ -683,6 +711,14 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
                 if (due != null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_reminder), "Reminder", Modifier.size(14.dp), Accent)
                     Text(reminderTime(due), Modifier.padding(start = 6.dp), color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                model.live.links[task.id]?.let { link ->
+                    val label = model.live.label(task.id)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val tint = if (link.unread) Accent else if (label == "Pi working") Marker else Muted
+                        Icon(painterResource(R.drawable.ic_code), null, Modifier.size(16.dp), tint)
+                        Text(label, Modifier.padding(start = 6.dp), color = tint, fontSize = 13.sp)
+                    }
                 }
                 if (sent.isNotEmpty()) Text("Sent to $sent", color = Accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

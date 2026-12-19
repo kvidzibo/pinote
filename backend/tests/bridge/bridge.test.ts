@@ -1,5 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { restoreEnv } from '../environment.ts';
 import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync, statSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -15,7 +16,7 @@ beforeEach(() => {
   for (const name of ['DISPLAY', 'WAYLAND_DISPLAY', 'KITTY_LISTEN_ON', 'I3SOCK']) delete process.env[name];
   process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/nonexistent-bridge-test'; paths = discoverPaths();
 });
-afterEach(() => { process.env = saved; rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { restoreEnv(saved); rmSync(root, { recursive: true, force: true }); });
 const request = (operation: string, params: any = {}) => ({ protocol: 1, operation, params });
 async function call(op: string, params: any = {}): Promise<any> { const r = await respond(request(op, params), paths); assert.equal(r.ok, true, jsonStringify(r)); return r.result; }
 function target(id: bigint): any { const s = new Store(paths.database); try { return { id: Number(id), revision: s.get(id).updated_at }; } finally { s.close(); } }
@@ -86,6 +87,15 @@ test('exact fields, primitives and read-only domain validation', async () => {
   for (const r of bad) { assert.equal((await respond(r, paths)).error.code, 'invalid'); assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false); }
   const r = processRequest(JSON.stringify(request('add', { text: ' ', tag: null }))); assert.equal(JSON.parse(r.stdout).error.code, 'invalid'); assert.equal(existsSync(paths.state), false);
 });
+test('the live capability is restricted to a fixed Pi Kitty handoff', () => {
+  const live = { id: 1, revision: 'x', directory: root, command: ['pi'], handoff: true, live: '9c5efb9f-3d68-4502-ab60-c5ca85a6aae2' };
+  assert.doesNotThrow(() => validate(request('kitty', live)));
+  for (const patch of [{ command: ['pi', '--extra'] }, { handoff: false }, { prompt: 'text' }, { live: 'bad' }]) {
+    assert.throws(() => validate(request('kitty', { ...live, ...patch })));
+  }
+  assert.throws(() => validate(request('action_command', live)));
+});
+
 test('all routes, canonical tags, revision acknowledgements, schedules and metadata', async () => {
   assert.equal((await call('create_tag', { name: ' Work ', folder: root })).tag, 'Work');
   assert.equal((await call('snapshot', { view: 'active' })).tags[0].available, true);
