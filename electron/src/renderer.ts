@@ -634,8 +634,9 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
   const sidebar = el('div', undefined, 'settings-tabs');
   sidebar.setAttribute('role', 'tablist'); sidebar.setAttribute('aria-label', 'Settings sections'); sidebar.setAttribute('aria-orientation', 'vertical');
-  const back = button('back', 'Back', () => page.close()); back.append(el('span', 'Settings'));
-  page.panel.querySelector('header')!.replaceChildren(back, sidebar);
+  const title = el('div', undefined, 'settings-title');
+  title.append(button('back', 'Back', () => page.close()), el('h2', 'Settings'));
+  page.panel.querySelector('header')!.replaceChildren(title, sidebar);
   const panes = new Map<SettingsTab, Pane>(), unsaved = new Set<SettingsTab>(), saving = new Set<SettingsTab>();
   // Autosave: each tab's pending save, its Save button's visibility, and stopping them on leaving.
   const flushers = new Map<SettingsTab, () => void>(), shows: (() => void)[] = [], stops: (() => void)[] = [];
@@ -1890,10 +1891,10 @@ function configureTaskActions(modal: Pane): void {
     if (state !== 'bulk') selected = state;
     draw();
   }
-  const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply this row and menu to all states…', () => confirmAction('Apply to all states',
+  const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
     `The other two states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
     async () => { if (locked()) return; applyTaskActions(draft, selected); draw(); }, 'Apply'), readonly);
-  applyAll.append(el('span', 'Apply to all states…'));
+  applyAll.append(el('span', applyAll.title));
   const tabLine = el('div', undefined, 'action-state-line'); tabLine.append(tabs, applyAll);
   const previewRow = el('div', undefined, 'task-row layout-preview');
   previewRow.setAttribute('role', 'group'); previewRow.setAttribute('aria-label', 'Row order');

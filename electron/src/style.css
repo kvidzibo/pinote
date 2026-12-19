@@ -105,7 +105,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-state-line > button { color: #bcd4f9; gap: 7px; font-size: 12px; padding-inline: 9px; }
 .action-state-tabs { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; flex: 1; min-width: 0; gap: 1px; padding: 3px; border: 1px solid #414c5e; border-radius: 8px; background: #1a202a; }
 .action-state-tabs button { min-width: 0; min-height: 26px; overflow-wrap: anywhere; padding: 4px 2px; color: #c1c9d5; font-size: 12px; font-weight: 500; border: 0; border-radius: 5px; }
-.action-state-tabs [aria-selected="true"] { background: #3b4c64; color: white; }
+.action-state-tabs [aria-selected="true"] { background: #3b4c64; color: white; font-weight: bold; }
 /* The custom action editor can leave the list much narrower than the window. */
 @container (max-width: 610px) {
   .action-state-line { gap: 4px; }
@@ -450,7 +450,8 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .overlay.settings-page { padding: var(--notice-height, 0px) 0 0; background: #232832; align-items: stretch; font: 13px system-ui, sans-serif; }
 .settings-page > .panel { display: grid; grid-template-columns: 174px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; border-color: #4b5563; box-shadow: none; height: 100%; overflow: hidden; }
 .settings-page > .panel > header { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; background: #1d222b; border-right: 1px solid #394150; }
-.settings-page header > button { justify-content: flex-start; gap: 8px; padding-left: 10px; min-height: 32px; color: #c9d4df; font-size: 14px; font-weight: 600; }
+.settings-title { display: flex; align-items: center; gap: 2px; min-height: 32px; padding-left: 4px; }
+.settings-title h2 { color: #c9d4df; font-size: 14px; font-weight: 600; }
 .settings-tabs { display: flex; flex-direction: column; flex: 1; gap: 3px; min-height: 0; overflow-y: auto; }
 .settings-tabs button.labelled { position: relative; justify-content: flex-start; padding: 6px 12px; gap: 11px; min-height: 34px; border: 0; border-radius: 6px; color: #bac4d3; }
 .settings-tabs button img { opacity: .8; }
@@ -459,6 +460,13 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .settings-tabs .group-start { margin-top: 15px; }
 .settings-tabs .group-start::before { content: ''; position: absolute; left: 6px; right: 6px; top: -10px; border-top: 1px solid #394150; }
 .settings-tabs button.unsaved::after { content: ''; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: #c69b51; }
+@media (forced-colors: active) {
+  .settings-page [role="tab"][aria-selected="true"] { text-decoration: underline; border-left: 3px solid Highlight; }
+  .settings-tabs button.unsaved::after { background: ButtonText; }
+}
+@media (forced-colors: active) and (prefers-color-scheme: light) {
+  .settings-page header img { filter: brightness(0); }
+}
 .settings-pane { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 15px 18px 0; overflow: auto; }
 .settings-pane :is(.settings-hint, .tag-hint, .settings-list) { font-size: 12px; }
 .settings-pane :is(.template-form textarea, .watcher-path, .path-field > span, .action-prompt) { font: 12px/1.45 monospace; }
@@ -471,8 +479,9 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 @media (max-width: 759px) {
   .settings-page > .panel { grid-template-columns: 50px minmax(0, 1fr); }
   .settings-page > .panel > header { padding: 7px 5px; }
-  .settings-page header > button, .settings-tabs button.labelled { justify-content: center; padding: 5px; }
-  .settings-page header button span { display: none; }
+  .settings-title { justify-content: center; padding: 0; }
+  .settings-tabs button.labelled { justify-content: center; padding: 5px; }
+  .settings-title h2, .settings-tabs button span { display: none; }
   .settings-pane { padding: 10px 10px 0; }
   .settings-pane .tag-sidebar .tag-hint, .settings-pane .action-create .settings-hint { font-size: 11px; }
 }

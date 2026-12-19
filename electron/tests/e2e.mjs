@@ -816,7 +816,7 @@ try {
     // One state's row and menu apply to the other two, which keep their own first button; Reset all restores every state.
     await tab('Not started').click(); await add('Copy note');
     await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
-    await settings.getByRole('button',{name:'Apply this row and menu to all states…',exact:true}).click();
+    await settings.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply',exact:true}).click();
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
