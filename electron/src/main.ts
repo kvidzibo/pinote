@@ -20,7 +20,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, Template, WindowStartup } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -81,19 +81,21 @@ async function atomic(path: string, content: unknown) {
   try { await writeFile(temp, JSON.stringify(content), { mode: 0o600 }); await rename(temp, path); }
   catch (error) { await rm(temp, { force: true }).catch(() => {}); throw error; }
 }
-// `state.templates` is the list written last. A proposed list joins it only once written, so a write queued
-// meanwhile never carries a rejected list: every write reads the templates when it runs.
-function persist(proposal?: { templates: Template[] | undefined }) {
+// A proposed list joins the saved state only once written, so a write queued meanwhile
+// never carries a rejected list: every write reads the lists when it runs.
+function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
   const snapshot = structuredClone(state);
   if (uncertain) snapshot.warning = warning;
   stateWrites = stateWrites.catch(() => {}).then(() => {
-    const templates = proposal ? proposal.templates : state.templates;
+    const { templates, later } = proposal ?? state;
+    if (later === undefined) delete snapshot.later; else snapshot.later = structuredClone(later);
     if (templates === undefined) delete snapshot.templates; else snapshot.templates = structuredClone(templates);
     if (!validState(snapshot) || Buffer.byteLength(JSON.stringify(snapshot)) > MAX_STATE_FILE_BYTES) throw new Error('Draft state exceeds its storage limit');
     return atomic(join(dataDir, 'state.json'), snapshot);
   }).then(() => {
     durableState = snapshot;
     if (!proposal) return;
+    if (proposal.later === undefined) delete state.later; else state.later = proposal.later;
     if (proposal.templates === undefined) delete state.templates; else state.templates = proposal.templates;
   });
   return stateWrites;
@@ -170,7 +172,7 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
     const separator: Electron.MenuItemConstructorOptions = { type: 'separator' };
     const menu = Menu.buildFromTemplate([
       item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, separator,
-      item('scheduled', 'Scheduled reminders', 'preferences-system-notifications'), item('archive', 'Archive', 'archive'), separator,
+      item('later', 'Later', 'bookmark'), item('scheduled', 'Scheduled reminders', 'preferences-system-notifications'), item('archive', 'Archive', 'archive'), separator,
       item('drafts', 'Recover edit drafts…', 'document-revert'), separator, item('close', 'Quit Pinote', 'window-close'),
     ]);
     const content = owner.getContentBounds();
@@ -608,11 +610,12 @@ async function boot() {
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
-      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, previousActions = state.taskActions, previousBulk = state.bulkActions, templates = next.templates;
+      const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, previousActions = state.taskActions, previousBulk = state.bulkActions, { templates, later } = next;
+      if (state.later === undefined) delete next.later; else next.later = state.later;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
-      try { await persist({ templates }); } catch (error) {
+      try { await persist({ templates, later }); } catch (error) {
         if (state === next && next.tagBaseFolder !== previousBase) { if (previousBase === undefined) delete next.tagBaseFolder; else next.tagBaseFolder = previousBase; }
         if (state === next) { if (previousTop === undefined) delete next.composerAtTop; else next.composerAtTop = previousTop; }
         if (state === next) { if (previousExport === undefined) delete next.exportFolder; else next.exportFolder = previousExport; }

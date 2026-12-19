@@ -457,7 +457,7 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Export to Markdown…','Start','Complete','Remove to archive','Edit text…','Set reminder…','Change tag…','Preview','Close task actions']);
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Export to Markdown…','Start','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview','Close task actions']);
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.title===n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon, tooltip and accessible name');
     assert.equal(await title.isVisible(),true,'The task stays readable above its actions');
     const actingBox=await row.boundingBox(), barBox=await bar.boundingBox(), titleBox=await title.boundingBox();
@@ -566,7 +566,7 @@ try {
     assert.deepEqual({x:state.request.x,y:state.request.y},point);
     const bounds=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getContentBounds());
     assert.deepEqual(state.options,{x:Math.min(point.x,bounds.width-1),y:Math.min(point.y,bounds.height-1)});
-    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','scheduled','archive','drafts','close']);
+    assert.deepEqual(state.items.filter(i=>i.type!=='separator').map(i=>i.id),['select','find','later','scheduled','archive','drafts','close']);
     assert.ok(state.items.every(i=>i.type==='separator' || i.hasIcon),'Every native menu item needs a bundled icon');
     const capture=spawnSync('import',['-window','root',join(root,'native-menu-root.png')],{env,encoding:'utf8'});
     assert.ifError(capture.error); assert.equal(capture.status,0,capture.stderr);
@@ -674,7 +674,7 @@ try {
     assert.deepEqual(await rowOrder(),['task-text','task-tag','start','preview','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     await remove('Preview'); await remove('Actions');
-    for(const label of ['Copy note','Export to Markdown…','Start in Kitty…','Complete','Remove to archive','Edit text…','Set reminder…','Change tag…','Preview']) await add(label);
+    for(const label of ['Copy note','Export to Markdown…','Start in Kitty…','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview']) await add(label);
     await add('Actions');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
@@ -739,7 +739,7 @@ try {
     assert.ok(hidden.length>0);
     await checkRowDecoration(row);
     await action('actions').click();
-    const labels={kitty:'Start in Kitty…',copy:'Copy note',export:'Export to Markdown…',start:'Start',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Set reminder…',tag:'Change tag…',preview:'Preview'};
+    const labels={kitty:'Start in Kitty…',copy:'Copy note',export:'Export to Markdown…',start:'Start',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Preview'};
     for(const id of hidden) assert.equal(await bar.getByRole('button',{name:labels[id],exact:true}).count(),1,`Overflow ${id} must remain reachable`);
     await page.screenshot({path:join(root,'task-actions-row-narrow.png')});
     await page.keyboard.press('Escape');
@@ -1156,7 +1156,7 @@ try {
       await settingsSaved(page,'Editor'); await closeSettings(page);
     };
     const before = await names();
-    assert.ok(before.includes('Drag to move window') && !before.includes('Scheduled reminders'),`Default toolbar: ${before}`);
+    assert.ok(before.includes('Drag to move window') && !before.includes('Later') && !before.includes('Scheduled reminders'),`Default toolbar: ${before}`);
     await openSettingsTab(page,'editor');
     await pane.getByLabel('Template style',{exact:true}).selectOption('compact');
     assert.ok(await pane.getByLabel('Template style',{exact:true}).evaluate(node => node === document.activeElement),'A changed style keeps the keyboard');
@@ -1174,8 +1174,9 @@ try {
     assert.equal(await page.locator('#toolbar .template-control.compact').count(),1,'Template is an icon only');
     assert.equal(await page.locator('#toolbar .template-control span').first().isVisible(),false);
     await page.getByRole('button',{name:'Scheduled reminders',exact:true}).click();
-    await page.getByRole('dialog',{name:'Scheduled reminders',exact:true}).waitFor(); await page.keyboard.press('Escape');
-    await page.getByRole('dialog',{name:'Scheduled reminders',exact:true}).waitFor({state:'detached'});
+    const later = page.getByRole('dialog',{name:'Later',exact:true});
+    await later.waitFor(); assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
+    await page.keyboard.press('Escape'); await later.waitFor({state:'detached'});
     await openSettingsTab(page,'editor');
     await pane.getByRole('button',{name:'Restore default toolbar',exact:true}).click();
     await store();
@@ -1644,12 +1645,32 @@ try {
   await page.keyboard.press('Control+z');
   await page.locator(`[data-id="${added.id}"].progress:not(.undoable)`).waitFor();
   assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).state,'in_progress');
+  // No date affects only the Electron list, including pinned tasks and Find.
+  const park = async () => {
+    await selectTaskAction(page, added.id, 'Later or reminder…');
+    await page.getByRole('button',{name:'Move to Later',exact:true}).click();
+    await page.locator(`[data-id="${added.id}"]`).waitFor({state:'detached'});
+  };
+  const openLater = () => selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'later');
+  const later = page.getByRole('dialog',{name:'Later',exact:true});
+  const parked = later.getByRole('article').filter({hasText:'Edited from Electron ☘'});
+  const beforeLater = call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
+  await park();
+  assert.deepEqual(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id),beforeLater);
+  assert.ok(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'utf8')).later[added.id]);
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor(); await page.locator('#checklist .task-row').first().waitFor();
+  await page.keyboard.press('Control+f'); await find.fill('from electron');
+  assert.equal(await page.locator(`[data-id="${added.id}"]`).count(),0);
+  await page.keyboard.press('Escape'); await openLater();
+  assert.ok(await later.getByRole('radio',{name:'No date'}).isChecked());
+  await parked.getByRole('button',{name:'Bring back to checklist'}).click();
+  await page.locator(`[data-id="${added.id}"].progress`).waitFor();
   await selectTaskAction(page, added.id, 'Reset progress');
   await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"]`)?.classList.contains('progress'),added.id);
   // The picker opens on the current local minute; compare wall-clock strings, which stay valid in a repeated DST hour.
   const localMinute = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
   const minuteBefore = localMinute();
-  await selectTaskAction(page, added.id, 'Set reminder…');
+  await selectTaskAction(page, added.id, 'Later or reminder…');
   const when = page.getByLabel('When (local time)',{exact:true});
   assert.equal(await when.getAttribute('type'),'datetime-local');
   const picked = await when.inputValue(), minuteAfter = localMinute();
@@ -1659,7 +1680,17 @@ try {
   await page.locator(`[data-id="${added.id}"]`).waitFor({state:'detached'});
   assert.ok(call('snapshot',{view:'scheduled'}).notes.some(n=>n.id===added.id));
   await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'scheduled');
-  await page.getByRole('button',{name:'Release reminder now',exact:true}).click();
+  // Drop a date, then put the same task back on the schedule.
+  await parked.getByRole('button',{name:'Change reminder time'}).click();
+  await page.getByRole('button',{name:'Move to Later',exact:true}).click();
+  await page.getByRole('button',{name:'Move to Later',exact:true}).waitFor({state:'detached'});
+  await later.getByRole('radio',{name:'No date'}).check();
+  await parked.getByRole('button',{name:'Set reminder…',exact:true}).click();
+  await when.fill('2099-01-02T12:00');
+  await page.getByRole('button',{name:'Set reminder',exact:true}).click();
+  await parked.waitFor({state:'detached'});
+  await later.getByRole('radio',{name:'Scheduled'}).check();
+  await parked.getByRole('button',{name:'Release reminder now',exact:true}).click();
   await page.keyboard.press('Escape');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
@@ -2157,7 +2188,7 @@ try {
   const readonlyActions=reopened.getByRole('button',{name:`Actions for task ${added.id}`,exact:true});
   await readonlyActions.click();
   const readonlyBar=reopened.getByRole('toolbar');
-  for(const name of ['Start in Kitty…','Reset progress','Complete','Remove to archive','Change tag…','Set reminder…']) {
+  for(const name of ['Start in Kitty…','Reset progress','Complete','Remove to archive','Change tag…','Later or reminder…']) {
     assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isDisabled(),true,`${name} must be disabled during recovery`);
   }
   for(const name of ['Copy note','Export to Markdown…','Edit text…']) assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isEnabled(),true);
