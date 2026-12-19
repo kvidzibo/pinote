@@ -300,9 +300,9 @@ const STARTUP_TASK = 'pinote-startup-task';
 const TASK_IMAGE = /!\[[^\]\n]*\]\(pinote:sha256-([0-9a-f]{64})\)/g;
 type TaskImages = Record<string, { mime: string; data: string }>;
 
-/** Shows the task that startup selected, unless the selection has changed since. */
-export async function showStartupTask(pi: ExtensionAPI, ctx: ExtensionContext, session: PinoteSession, id: number): Promise<void> {
-  if (ctx.mode !== 'tui' || session.view?.state.selectedId !== id) return;
+/** Prepare the startup card now so it can be appended just before autostart. */
+export async function prepareStartupTask(pi: ExtensionAPI, ctx: ExtensionContext, session: PinoteSession, id: number): Promise<(() => void) | undefined> {
+  if (session.view?.state.selectedId !== id) return;
   const current = session.current();
   try {
     const task = await session.tool('get_current', {}) as { id?: unknown; text?: unknown } | null;
@@ -314,9 +314,7 @@ export async function showStartupTask(pi: ExtensionAPI, ctx: ExtensionContext, s
       const resized = typeof mime === 'string' && typeof data === 'string' && await resizeImage(Buffer.from(data, 'base64'), mime, { maxWidth: 1200, maxHeight: 1200 });
       if (resized) images[hash] = { mime: resized.mimeType, data: resized.data };
     } catch { /* Placeholder. */ }
-    // Discovery handlers run in load order, each awaited, and Pi signals no end: a timer appends after
-    // those of extensions loaded later, unless one of them waits for I/O.
-    setImmediate(() => { if (current() && session.view?.state.selectedId === id) pi.appendEntry(STARTUP_TASK, Object.keys(images).length ? { id, text, images } : { id, text }); });
+    return () => pi.appendEntry(STARTUP_TASK, Object.keys(images).length ? { id, text, images } : { id, text });
   } catch {
     if (current()) ctx.ui.notify('Pinote: could not display the selected task text.', 'warning');
   }

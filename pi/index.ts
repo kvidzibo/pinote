@@ -4,7 +4,7 @@ import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { CONTEXT, RULES, hasImage, latestContext, registerTools } from './extension/tools.ts';
 import { footerCatalog, parseAutostart, readConfigDocument, readFooterDocument } from './footer-config.ts';
-import { registerTaskEntries, PinoteUI, showStartupTask, taskCompletion } from './extension/ui.ts';
+import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
 import { clean, editorText } from './extension/protocol.ts';
@@ -229,10 +229,15 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('resources_discover', async (_event, ctx) => {
     const id = startupTask, run = autostart;
     startupTask = undefined; autostart = undefined;
-    if (id !== undefined && session) await showStartupTask(pi, ctx, session, id);
-    // After the context message and the card, which a timer appends. Queued behind a watcher's run.
-    const owner = session;
-    if (run !== undefined && id !== undefined) setImmediate(() => session === owner && session?.view?.state.selectedId === id && pi.sendUserMessage(run, { deliverAs: 'followUp' }));
+    if (id === undefined || !session || ctx.mode !== 'tui') return;
+    const owner = session, current = owner.current();
+    const show = await prepareStartupTask(pi, ctx, owner, id);
+    // Give late startup output a second without blocking Pi's remaining discovery handlers.
+    setTimeout(() => {
+      if (!current() || owner.view?.state.selectedId !== id) return;
+      show?.();
+      if (run !== undefined) pi.sendUserMessage(run, { deliverAs: 'followUp' });
+    }, 1000).unref();
   });
   pi.on('session_shutdown', async (event) => {
     const saved = session?.snapshot();
