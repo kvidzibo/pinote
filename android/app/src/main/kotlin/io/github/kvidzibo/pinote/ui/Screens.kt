@@ -546,6 +546,14 @@ private fun ColumnScope.EditorScreen(model: Model) {
 }
 
 @Composable
+private fun CheckboxMenuItem(label: String, checked: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem({ Text(label) }, onClick, Modifier.semantics {
+        role = Role.Checkbox
+        toggleableState = ToggleableState(checked)
+    }, trailingIcon = { Checkbox(checked, null) })
+}
+
+@Composable
 private fun TasksScreen(model: Model) {
     val selecting = model.selected.isNotEmpty()
     BackHandler { if (selecting) model.selected = emptySet() else model.screen = Screen.EDITOR }
@@ -589,7 +597,7 @@ private fun TasksScreen(model: Model) {
                         decorationBox = { field -> Box { if (search.isEmpty()) Text("Search", style = Source, color = Dim); field() } },
                     )
                 }
-                Box {
+                if (model.showTagFilter) Box {
                     Chooser("Filter by tag", { filtering = true }) {
                         Icon(painterResource(R.drawable.ic_filter), null, Modifier.size(18.dp), if (filter == null) Ink else Accent)
                         Text(shown.size.toString(), style = MaterialTheme.typography.bodyMedium)
@@ -604,14 +612,16 @@ private fun TasksScreen(model: Model) {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text(if (done) "Hide completed" else "Show completed") }, { done = !done; menu = false })
+                        CheckboxMenuItem("Show tag filter", model.showTagFilter) {
+                            model.toggleTagFilter()
+                            filter = null
+                            menu = false
+                        }
                         DropdownMenuItem({ Text("Customize bottom bar") }, { menu = false; customize = true })
-                        DropdownMenuItem({ Text("Enter on empty line saves") }, {
+                        CheckboxMenuItem("Enter on empty line saves", model.saveOnEmptyLine) {
                             model.toggleSaveOnEmptyLine()
                             menu = false
-                        }, Modifier.semantics {
-                            role = Role.Checkbox
-                            toggleableState = ToggleableState(model.saveOnEmptyLine)
-                        }, trailingIcon = { Checkbox(model.saveOnEmptyLine, null) })
+                        }
                         DropdownMenuItem({ Text(if (running) "Stop running in background" else "Keep running in background") }, {
                             running = !running
                             KeepRunning.set(context, running)

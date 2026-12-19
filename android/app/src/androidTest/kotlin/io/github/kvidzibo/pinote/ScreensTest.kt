@@ -295,6 +295,36 @@ class ScreensTest : AppTest() {
         screen.onNode(hasContentDescription("Tag") and hasText("Work")).assertExists()
     }
 
+    @Test fun hidingTheTagFilterClearsItAndSurvivesRelaunch() {
+        val option = "Show tag filter"
+        val filter = "Filter by tag"
+        tap("Tag")
+        tap("New tag…")
+        screen.onNode(hasSetTextAction() and !hasContentDescription("Task")).performTextInput("Work")
+        tap("Use")
+        type("Report")
+        tap("Tasks")
+        tap(filter)
+        tap("Untagged")
+        await("No tasks to show.")
+        tap("More")
+        screen.onNodeWithText(option).assertIsOn()
+        tap(option)
+        await("Report")
+        screen.onNodeWithContentDescription(filter).assertDoesNotExist()
+
+        launch()
+        tap("Tasks")
+        await("Report")
+        screen.onNodeWithContentDescription(filter).assertDoesNotExist()
+        tap("More")
+        screen.onNodeWithText(option).assertIsOff()
+        tap(option)
+        tap(filter)
+        tap("Untagged")
+        await("No tasks to show.")
+    }
+
     @Test fun tasksAreStartedCompletedFilteredAndDeleted() {
         type("Alpha")
         tap("Next task")
