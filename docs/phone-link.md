@@ -56,7 +56,8 @@ recall a copy already delivered. Check the destination if unsure.
    text to Pi. The command is always `pi`, not a custom desktop action.
 4. In **Output**, read replies, expand tool previews, and send more instructions.
    **Stop Pi** requests an interruption of the displayed turn only. It cannot
-   undo changes, cancel queued replies or end sharing.
+   undo changes, cancel queued phone replies or end sharing. If Kitty has
+   locally queued messages, stop the turn there instead.
    A reply is queued on the computer until Pi is idle. A delivery receipt means
    accepted by the PC, not that a model turn succeeded. Entering text in Kitty
    also shares it. Connection loss does not stop the run. Reopen the phone app

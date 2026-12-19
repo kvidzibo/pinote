@@ -49,6 +49,16 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   assert.ok(!JSON.stringify(page()).includes('secret'));
   const id = randomUUID();
   store.enqueue(peer, run, id, 'Please fix it.');
+  client.ctx.hasPendingMessages = () => true;
+  const previous = page().turn!;
+  assert.ok(store.requestStop(peer, run, previous));
+  await wait(1100);
+  assert.equal(aborts, 0, 'never dequeue local Kitty input');
+  assert.equal(page().turn, undefined);
+  assert.ok(page().queued);
+  client.ctx.hasPendingMessages = () => false;
+  await emit('message_end', { message: { role: 'user', content: 'Follow-up in Kitty' } });
+  assert.equal(store.requestStop(peer, run, previous), false);
   const turn = page().turn!;
   assert.ok(turn);
   assert.ok(store.requestStop(peer, run, turn));

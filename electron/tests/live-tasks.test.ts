@@ -74,7 +74,8 @@ test('live operations cannot be smuggled through a copy or addressed to another 
   assert.equal(page.events.length, 32);
   assert.equal(plugin.page(peer, run, Number(page.events.at(-1)!.seq))!.events.length, 8);
   assert.equal(plugin.enqueue(peer, run, randomUUID(), 'stop before delivery'), undefined);
-  assert.ok(plugin.requestStop(peer, run, plugin.page(peer, run, 0)!.turn!));
+  assert.equal(page.turn, undefined, 'no stop target while catching up on history');
+  assert.ok(plugin.requestStop(peer, run, plugin.page(peer, run, Number(page.events.at(-1)!.seq))!.turn!));
   grant.close();
   assert.equal(plugin.takeStop(token), false);
   assert.equal(plugin.take(token), undefined);

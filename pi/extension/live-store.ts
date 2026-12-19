@@ -164,11 +164,12 @@ export class LiveStore {
     }
     // Read status first: a final event committed before 'closed' must be in this or a later page.
     const status = (row.status === 'working' || row.status === 'idle') && beat < Date.now() - OFFLINE_MS ? 'offline' : row.status;
+    // Never return a newer stop target than the messages on this page.
+    const current = status === 'working' && this.db.prepare('SELECT turn,activity,stopping FROM turns WHERE token=?').get(token);
     const events = this.db.prepare(`SELECT seq,kind,text,detail,at,durationMs FROM events
       LEFT JOIN tool_times USING(seq) WHERE token=? AND seq>? ORDER BY seq LIMIT 33`).all(token, after);
-    const current = status === 'working' && this.db.prepare('SELECT turn,activity,stopping FROM turns WHERE token=?').get(token);
     const queued = !!this.db.prepare('SELECT 1 FROM inbox WHERE token=? AND taken=0 LIMIT 1').get(token);
     return { run, status, events: events.slice(0, 32), more: events.length > 32, queued, draft: row.draft,
-      ...(current ? { turn: current.turn as string, activity: current.activity as string, stopping: !!current.stopping } : {}) };
+      ...(current && events.length <= 32 ? { turn: current.turn as string, activity: current.activity as string, stopping: !!current.stopping } : {}) };
   }
 }

@@ -46,7 +46,15 @@ export function liveSession(pi: ExtensionAPI) {
         stop(); return;
       }
       if (!store.beat(token, !idle || pending ? 'working' : 'idle', draft)) { stop(); return; }
-      if (!idle && store.takeStop(token)) { ctx.abort(); return; }
+      if (!idle && store.takeStop(token)) {
+        // In Pi's TUI abort also dequeues local follow-ups into the editor. Leave those alone.
+        // Phone replies are separate: they wait in the live inbox until Pi is idle.
+        if (ctx.hasPendingMessages()) {
+          store.finishTurn(token);
+          store.append(token, 'notice', 'Pi has queued input in Kitty. Stop this turn on the computer.');
+        } else ctx.abort();
+        return;
+      }
       if (!idle || pending || ctx.hasPendingMessages?.()) return;
       // Wait in the durable inbox, not Pi's follow-up queue: selection can change while busy.
       const reply = store.take(token);
@@ -80,7 +88,11 @@ export function liveSession(pi: ExtensionAPI) {
     if (!l.store.beat(l.token, 'working', draft)) stop();
   }));
   pi.on('message_end', ({ message }) => withLink(({ store, token }) => {
-    if (message.role === 'user') store.append(token, 'you', plain(message.content));
+    if (message.role === 'user') {
+      // Local follow-ups can start another prompt inside the same agent_start / agent_end pair.
+      store.append(token, 'you', plain(message.content));
+      store.startTurn(token);
+    }
     if (message.role === 'assistant') {
       draft = '';
       if (!store.beat(token, 'working', '')) { stop(); return; }
