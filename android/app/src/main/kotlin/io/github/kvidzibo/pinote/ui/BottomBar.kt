@@ -77,7 +77,9 @@ internal enum class BarItem(val label: String, @DrawableRes val icon: Int = 0, v
     companion object {
         fun order(saved: String?): List<BarItem> {
             if (saved == null) return entries.toList()
-            val known = saved.split(',').mapNotNull { name -> entries.find { it.name == name } }
+            val known = saved.split(',').mapNotNullTo(mutableListOf()) { name -> entries.find { it.name == name } }
+            // Upgrade a custom order without moving any of the user's existing buttons.
+            if (KITTY !in known && REMINDER in known) known.add(known.indexOf(REMINDER) + 1, KITTY)
             return (known + entries).distinct()
         }
     }
