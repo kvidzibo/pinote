@@ -632,19 +632,11 @@ const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
-  const strip = el('div', undefined, 'settings-tabs'); strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Settings sections');
-  // The strip scrolls sideways without a scrollbar: a fade and a button show where tabs are hidden.
-  const hiddenTabs = () => ({ start: strip.scrollLeft > 1, end: strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 });
-  const more = button('back', 'More sections', () => { strip.scrollLeft = hiddenTabs().end ? strip.scrollLeft + strip.clientWidth - 56 : 0; });
-  more.classList.add('tabs-more');
-  const showOverflow = () => {
-    const { start, end } = hiddenTabs();
-    strip.classList.toggle('more-start', start); strip.classList.toggle('more-end', end);
-    more.hidden = !start && !end; more.classList.toggle('to-start', start && !end);
-  };
-  strip.addEventListener('scroll', showOverflow); new ResizeObserver(showOverflow).observe(strip);
-  strip.addEventListener('wheel', event => { if (event.deltaY && !event.deltaX && strip.scrollWidth > strip.clientWidth) { event.preventDefault(); strip.scrollLeft += event.deltaY; } }, { passive: false });
-  page.panel.querySelector('header')!.replaceChildren(button('back', 'Back', () => page.close()), strip, more);
+  const sidebar = el('div', undefined, 'settings-tabs');
+  sidebar.setAttribute('role', 'tablist'); sidebar.setAttribute('aria-label', 'Settings sections'); sidebar.setAttribute('aria-orientation', 'vertical');
+  const title = el('div', undefined, 'settings-title');
+  title.append(button('back', 'Back', () => page.close()), el('h2', 'Settings'));
+  page.panel.querySelector('header')!.replaceChildren(title, sidebar);
   const panes = new Map<SettingsTab, Pane>(), unsaved = new Set<SettingsTab>(), saving = new Set<SettingsTab>();
   // Autosave: each tab's pending save, its Save button's visibility, and stopping them on leaving.
   const flushers = new Map<SettingsTab, () => void>(), shows: (() => void)[] = [], stops: (() => void)[] = [];
@@ -675,17 +667,21 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     b.classList.toggle('group-start', SETTINGS_GROUPS.includes(id));
     b.addEventListener('keydown', event => {
       const count = settingsTabs.length;
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : event.key === 'ArrowRight' ? (index + 1) % count : event.key === 'ArrowLeft' ? (index + count - 1) % count : undefined;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+        : event.key === 'ArrowDown' || event.key === 'ArrowRight' ? (index + 1) % count
+        : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? (index + count - 1) % count : undefined;
       if (next === undefined) return;
       event.preventDefault(); select(settingsTabs[next][0]);
     });
-    strip.append(b); return b;
+    sidebar.append(b); return b;
   });
+  // A shorter window can put the current section below the visible part of the sidebar.
+  const reveal = () => sidebar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  const observer = new ResizeObserver(reveal); observer.observe(sidebar);
   const label = (index: number) => {
     const [id, text] = settingsTabs[index], dirty = unsaved.has(id);
     tabs[index].classList.toggle('unsaved', dirty);
     tabs[index].title = dirty ? `${text}, unsaved changes` : text; tabs[index].setAttribute('aria-label', tabs[index].title);
-    if (tabs[index].tabIndex === 0) tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   function select(id: SettingsTab): void {
     const index = Math.max(0, settingsTabs.findIndex(([value]) => value === id)), [chosen, , , build] = settingsTabs[index];
@@ -757,7 +753,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     if (fresh) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
     // A new item keeps the field its builder focused.
     if (!(opening && create && panels[index].contains(document.activeElement))) tabs[index].focus();
-    tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' }); showOverflow();
+    reveal();
     if (state.settingsTab !== chosen) { state.settingsTab = chosen; saveSoon(); }
   }
   // Autosave applies live: turning it on shows no Save button and saves the changes other tabs hold.
@@ -772,7 +768,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     event.preventDefault(); save.click();
   });
   const close = page.close, leave = () => {
-    leaving = false; waiting.clear(); for (const stop of stops) stop(); editFlushers.delete(drain); close(); for (const pane of panes.values()) pane.close();
+    observer.disconnect(); leaving = false; waiting.clear(); for (const stop of stops) stop(); editFlushers.delete(drain); close(); for (const pane of panes.values()) pane.close();
     for (const done of settled.splice(0)) done();
   };
   page.close = () => {
@@ -1895,24 +1891,25 @@ function configureTaskActions(modal: Pane): void {
     if (state !== 'bulk') selected = state;
     draw();
   }
-  const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply this row and menu to all states…', () => confirmAction('Apply to all states',
+  const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
     `The other two states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
     async () => { if (locked()) return; applyTaskActions(draft, selected); draw(); }, 'Apply'), readonly);
+  applyAll.append(el('span', applyAll.title));
   const tabLine = el('div', undefined, 'action-state-line'); tabLine.append(tabs, applyAll);
   const previewRow = el('div', undefined, 'task-row layout-preview');
   previewRow.setAttribute('role', 'group'); previewRow.setAttribute('aria-label', 'Row order');
   const heading = el('div', undefined, 'action-setting headings');
-  heading.append(el('span'), el('span', 'Actions · drag = menu order'), el('span', 'Row'), el('span', 'Menu'));
+  heading.append(el('span'), el('span', 'Actions · drag to reorder the menu'), el('span', 'Row'), el('span', 'Menu'));
   const items = el('div', undefined, 'action-settings-list'), menuLine = el('div', undefined, 'action-setting');
   items.setAttribute('role', 'group'); items.setAttribute('aria-label', 'Menu order');
   const create = labelled(button('add', 'New custom action…', () => openEditor(), readonly), 'Custom action');
   const createLine = el('div', undefined, 'controls action-create');
-  createLine.append(create, el('span', 'Your own command, run in a Kitty tab or in the background.', 'settings-hint'));
+  createLine.append(create, el('span', 'Run a command in Kitty or in the background.', 'settings-hint'));
   const rowHeading = el('p', undefined, 'settings-heading');
   const single = el('div'), multiple = el('div', undefined, 'bulk-preview');
   panel.append(single, multiple);
   single.append(rowHeading, previewRow,
-    el('p', 'Tag and task text are always in the row. Buttons that do not fit a narrow row go under Actions.', 'settings-hint'), heading, items, menuLine);
+    el('p', 'Tag and task text stay visible. Actions that don’t fit move to the menu.', 'settings-hint'), heading, items, menuLine);
   const status = el('span', undefined, 'sr-only'); status.setAttribute('aria-live', 'polite');
   const page = el('div', undefined, 'action-layout');
   page.append(tabLine, panel, createLine, status);
@@ -1935,7 +1932,8 @@ function configureTaskActions(modal: Pane): void {
     const row = draft[selected].row;
     const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
-    rowHeading.textContent = locked() ? 'Row' : 'Row · drag an element, or press ← / → on it'; previewRow.inert = locked();
+    rowHeading.textContent = 'Task row'; previewRow.inert = locked();
+    if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
     const content = taskContent(sample, draft[selected], true), wire = reorderer(row, locked, (id, to) => { drawPreview(id); position(id, to, row.length); }, true);
     for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
       const id = node.dataset.rowElement as TaskRowElementId, label = choice(id).label;

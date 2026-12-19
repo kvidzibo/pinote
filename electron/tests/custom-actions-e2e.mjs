@@ -147,6 +147,9 @@ try {
   assert.ok(await stateTab.isHidden());
   await resize(900); assert.ok(await stateTab.isVisible()); assert.ok(await editing.isVisible());
   assert.ok(await pane.evaluate(n=>n.scrollWidth<=n.clientWidth),'The two columns must not clip horizontally');
+  const footer = pane.locator('.settings-footer');
+  assert.ok(await footer.getByRole('button',{name:'Restore default actions for all states…'}).locator('span').isHidden(),'The narrow footer uses icons even in a wide window');
+  assert.ok(await footer.evaluate(n=>n.scrollWidth<=n.clientWidth && n.querySelector('p').clientWidth>60),'Leave space for the save status beside the action editor');
   await shot('action-editor-wide');
   await resize(420);
   await editing.getByRole('button',{name:'Choose icon…',exact:true}).click();

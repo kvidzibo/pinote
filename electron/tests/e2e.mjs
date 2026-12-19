@@ -816,7 +816,7 @@ try {
     // One state's row and menu apply to the other two, which keep their own first button; Reset all restores every state.
     await tab('Not started').click(); await add('Copy note');
     await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
-    await settings.getByRole('button',{name:'Apply this row and menu to all states…',exact:true}).click();
+    await settings.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply',exact:true}).click();
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
@@ -902,7 +902,22 @@ try {
     assert.equal(await sourceValue(composer),'# ','The setting and fresh starter survive reload');
     await open(); assert.equal(await settings.getByRole('checkbox',{name:'Start as Markdown',exact:true}).isChecked(),true);
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,width:280,height:300}));
+    await page.waitForFunction(()=>innerWidth===280);
     assert.ok(await settings.evaluate(n=>n.scrollWidth<=n.clientWidth),'Input settings must fit narrow windows');
+    const sidebar = page.getByRole('tablist',{name:'Settings sections'});
+    assert.equal(await sidebar.getAttribute('aria-orientation'),'vertical');
+    assert.ok(await sidebar.evaluate(n=>n.scrollHeight>n.clientHeight && n.getBoundingClientRect().right<=document.querySelector('#settings-pane-editor').getBoundingClientRect().left));
+    assert.ok(await sidebar.locator('#settings-tab-editor span').isHidden());
+    assert.equal(await page.getByRole('heading',{name:'Settings',exact:true}).count(),1,'Keep the Settings heading accessible in the icon-only sidebar');
+    await sidebar.getByRole('tab',{name:'Editor',exact:true}).press('End');
+    for (const [key,id] of [['ArrowDown','tags'],['ArrowUp','phone']]) {
+      await page.keyboard.press(key);
+      assert.ok(await sidebar.locator(`#settings-tab-${id}[aria-selected="true"]`).evaluate(tab=>{
+        const box=tab.getBoundingClientRect(), list=tab.parentElement.getBoundingClientRect();
+        return tab===document.activeElement && box.top>=list.top && box.bottom<=list.bottom;
+      }),`The ${id} tab should be focused and scrolled into view`);
+    }
+    await sidebar.getByRole('tab',{name:'Editor',exact:true}).click();
     await page.screenshot({path:join(root,'composer-settings-narrow.png')});
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setBounds({x:20,y:20,width:520,height:400}));
     await page.screenshot({path:join(root,'composer-settings.png')});
@@ -1816,6 +1831,7 @@ try {
       await page.waitForFunction(width=>innerWidth===width,width);
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       assert.equal(await manage.evaluate(n=>n.scrollWidth<=n.clientWidth),true,`No horizontal overflow at ${width}px`);
+      assert.equal(await page.locator('#settings-tab-tags span').isVisible(),width>=760,'The sidebar keeps labels only in wide windows');
       assert.equal(await list.evaluate(n=>{
         const row=n.querySelector('.chosen').getBoundingClientRect(), box=n.getBoundingClientRect();
         return row.top>=box.top-1 && row.bottom<=box.bottom+1;
