@@ -775,7 +775,7 @@ async function boot() {
       if (!valid(content) || !valid(least)) throw new Error('Invalid height');
       if (collapsed) { collapsedHeight = Math.max(COLLAPSED.least, Math.round(Math.max(content, least))); const shown = window?.getBounds(); if (shown && Math.abs(shown.height - collapsedHeight) > 1) resize(shown.width, collapsedHeight, !state.composerAtTop); return; }
       const height = Math.max(content, least); contentHeight = height > content ? Math.max(MIN_WINDOW.height, Math.round(content)) : undefined;
-      const top = fixedTop; fixedTop = undefined; if (!manualSize && !collapsed && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
+      const top = fixedTop; fixedTop = undefined; if (!manualSize && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
     },
     collapse: (_event, value: unknown) => { if (typeof value !== 'boolean') throw new Error('Invalid collapse'); if (value === collapsed) return; fixedTop = undefined; if (value && window) { const [width,height] = window.getSize(); fullSize = {width,height}; } collapsed = value; window?.setMinimumSize(280, value ? COLLAPSED.least : 120); resize(fullSize.width,value ? collapsedHeight : fullSize.height,!state.composerAtTop); },
     'cancel-close': () => { if (!exiting) closing = false; },

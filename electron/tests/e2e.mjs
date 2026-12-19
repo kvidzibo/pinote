@@ -486,6 +486,9 @@ try {
     await focusReturns(title);
     await page.keyboard.press('ContextMenu');
     await bar.getByRole('button',{name:'Close task actions',exact:true}).click(); await focusReturns(title);
+    // The Actions button closes the actions it opened.
+    await actions.click(); await bar.waitFor();
+    await actions.click(); await bar.waitFor({state:'detached'});
     await actions.click();
     await page.keyboard.press('Tab');
     assert.equal(await bar.count(),0,'Tab out must restore the row');
@@ -1618,6 +1621,20 @@ try {
   await page.waitForFunction(id=>{ const rows=[...document.querySelectorAll('#checklist .task-row')]; return rows.length===1 && rows[0].dataset.id===String(id) && rows[0].querySelector('mark')?.textContent==='from Electron'; },added.id);
   await page.keyboard.press('Escape');
   await page.waitForFunction(count=>document.querySelectorAll('#checklist .task-row').length===count,listedRows);
+  // Collapsing closes the search, as does adding a task it would hide.
+  const find = page.getByRole('textbox',{name:'Find in tasks',exact:true});
+  await page.keyboard.press('Control+f'); await find.fill('from electron');
+  await page.getByRole('button',{name:'Collapse checklist',exact:true}).click();
+  await find.waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Expand checklist',exact:true}).click();
+  await page.waitForFunction(count=>document.querySelectorAll('#checklist .task-row').length===count,listedRows);
+  await page.keyboard.press('Control+f'); await find.fill('from electron');
+  await page.locator('#draft').click(); await page.keyboard.type('Hidden by the search'); await page.keyboard.press('Enter');
+  await find.waitFor({state:'detached'});
+  await page.locator('.task-title').filter({hasText:/^Hidden by the search$/}).waitFor();
+  const hiddenBySearch = call('snapshot',{view:'active'}).notes.find(n=>n.text==='Hidden by the search');
+  call('transition',{id:hiddenBySearch.id,revision:hiddenBySearch.updated_at,state:hiddenBySearch.state,action:'rm'});
+  await page.locator(`[data-id="${hiddenBySearch.id}"]`).waitFor({state:'detached'});
   // Ctrl+Z outside a text field takes back a completion, and a task that was in progress starts again.
   await selectTaskAction(page, added.id, 'Start');
   await page.locator(`[data-id="${added.id}"].progress`).waitFor();

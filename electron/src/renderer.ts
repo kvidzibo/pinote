@@ -262,7 +262,7 @@ function matches(task: Task): boolean { return state.filters === null || state.f
 function unread(task: Task): boolean { return task.agent_event_id > (state.read[String(task.id)] ?? 0); }
 /** Shown without a search: in progress, or passing the tag filter. */
 function listed(task: Task): boolean { return isProgress(task) || matches(task); }
-function found(task: Task): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
+function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
 function visible(task: Task): boolean { return listed(task) && found(task); }
 function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
 function showSaved(id?: number): void {
@@ -296,6 +296,8 @@ async function addTask(): Promise<void> {
   try {
     const result = await call('add', { text, tag });
     if (!result) return;
+    // From what was sent: the list may not hold the task yet when a refresh was already under way.
+    if (!found({ text, tag })) closeFind(false);
     if (version === draftVersion) setComposerDraft(newComposerDraft());
     if (composerEditor.releaseImages()) void pruneImages();
     // Commit success is independent of the following read/cache operations.
