@@ -8,6 +8,9 @@ import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, vali
 test('privileged boundary rejects malformed commands, unsafe links and corrupt draft state', () => {
   assert.ok(validParams('edit', { id: 1, revision: 'rev', text: 'literal <script>☘</script>' }));
   assert.ok(!validParams('__proto__', {}));
+  assert.ok(mutating('duplicate') && validParams('duplicate', { id: 1, revision: 'rev' }));
+  assert.ok(!validParams('duplicate', { id: 1 }) && !validParams('duplicate', { id: 1, revision: 'rev', text: 'override' }));
+  assert.ok(!validEnvelope('duplicate', { protocol: 1, ok: true, result: { changed: true } }));
   assert.ok(validParams('edit', { id: 1, revision: 'rev', text: '🌱'.repeat(32768) }) && !validParams('add', { text: 'x'.repeat(65537), tag: null }));
   assert.ok(!validParams('edit', { id: 1, revision: 'rev', text: 'x', executable: '/bin/sh' }));
   assert.ok(!validParams('edit', { id: true, revision: 'rev', text: 'x' }));
@@ -119,9 +122,9 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
   }
 });
 
-// Formats saved before Preview and Export existed, and where Export joins a migrated order.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export');
-const withExport = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'export'] : [id]);
+// Formats saved before Preview, Export and Duplicate existed.
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'duplicate', 'export'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -167,6 +170,7 @@ test('task action preferences accept exact old and new formats and reject malfor
         { ...preferences, primary: 'preview' }, { ...preferences, row: ['task-tag', 'task-text'] },
         { ...preferences, order: [...preferences.order, 'preview'] }, { ...preferences, hidden: ['preview'] },
         { ...preferences, order: [...preferences.order, 'export'] }, { ...preferences, hidden: ['export'] },
+        { ...preferences, primary: 'duplicate' }, { ...preferences, order: [...preferences.order, 'duplicate'] },
       ] : [{ ...preferences, primary: 'start' }]),
     ]) assert.ok(!check(value), `${key}: ${JSON.stringify(value)}`);
     // An order saved before Export existed stays readable.
@@ -203,11 +207,11 @@ test('task row validation requires unique tag and text and allows optional reord
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','export','start','done','archive','edit','schedule','tag','preview']);
+  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
-    const ids = withExport([...legacyIds, ...(state === 'marked' ? ['unmark'] : []), 'preview']);
+    const ids = migratedOrder([...legacyIds, ...(state === 'marked' ? ['unmark'] : []), 'preview']);
     assert.deepEqual(taskActionIds(state), ids);
     assert.notStrictEqual(taskActionIds(state), taskActionIds(state));
     assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'active' ? 'start' : state === 'in_progress' ? 'done' : 'unmark', 'task-tag', 'task-text', 'preview', 'actions'] });
@@ -217,7 +221,7 @@ test('task action defaults and normalization migrate both legacy formats without
     const legacy: LegacyTaskActionSettings = { ...legacyShared(), primary };
     const migrated = normalizeTaskActions(legacy);
     for (const state of TASK_ACTION_STATES) {
-      assert.deepEqual(migrated[state].order, withExport([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
+      assert.deepEqual(migrated[state].order, migratedOrder([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
       assert.deepEqual(migrated[state].hidden, legacy.hidden);
       assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'preview', 'actions']);
     }
@@ -226,7 +230,7 @@ test('task action defaults and normalization migrate both legacy formats without
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
-    assert.deepEqual(migrated[state], { order: withExport([...old[state].order, 'preview']), hidden: old[state].hidden, row: [old[state].primary, 'task-tag', 'task-text', 'preview', 'actions'] });
+    assert.deepEqual(migrated[state], { order: migratedOrder([...old[state].order, 'preview']), hidden: old[state].hidden, row: [old[state].primary, 'task-tag', 'task-text', 'preview', 'actions'] });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
   old.in_progress.primary = 'start';
@@ -238,8 +242,10 @@ test('task action defaults and normalization migrate both legacy formats without
   defaults.marked.row = ['task-text', 'edit', 'task-tag'];
   assert.deepEqual(normalizeTaskActions(defaults), defaults);
   const before = defaultTaskActions();
-  for (const state of TASK_ACTION_STATES) before[state].order = before[state].order.filter(id => id !== 'export').reverse();
-  for (const state of TASK_ACTION_STATES) assert.deepEqual(normalizeTaskActions(before)[state].order, withExport(before[state].order));
+  for (const state of TASK_ACTION_STATES) before[state].order = before[state].order.filter(id => id !== 'duplicate').reverse();
+  assert.ok(validState({ ...initialState(), taskActions: before }));
+  for (const state of TASK_ACTION_STATES) assert.deepEqual(normalizeTaskActions(before)[state].order,
+    before[state].order.flatMap(id => id === 'copy' ? ['copy', 'duplicate'] : [id]));
   for (const input of [undefined, legacyShared(), old, defaults]) {
     const serialized = JSON.stringify(input);
     const result = normalizeTaskActions(input);

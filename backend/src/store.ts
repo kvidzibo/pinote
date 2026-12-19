@@ -66,14 +66,22 @@ export class Store {
     }
     catch(e) { this.connection.exec('ROLLBACK'); throw e; }
   }
-  private insert(text:string,state:string,action:string,when:string,tag:string|null):Id {
-    const id=this.run('INSERT INTO notes(text,state,created_at,updated_at,tag) VALUES (?,?,?,?,?)',text,state,when,when,tag).lastInsertRowid as bigint;
-    this.append({note_id:id,action,previous_state:null,state,occurred_at:when,text,tag,agent_notes:'{}',previous_agent_notes:'{}'});
+  private insert(text:string,state:string,action:string,when:string,tag:string|null,agent_notes='{}'):Id {
+    const id=this.run('INSERT INTO notes(text,state,created_at,updated_at,tag,agent_notes) VALUES (?,?,?,?,?,?)',text,state,when,when,tag,agent_notes).lastInsertRowid as bigint;
+    this.append({note_id:id,action,previous_state:null,state,occurred_at:when,text,tag,agent_notes,previous_agent_notes:'{}'});
     return id;
   }
   add(text:string, options:{tag?:string|null}={}):Id {
     text=validate_text(text); const tag=validate_tag(options.tag??null);
     return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag)));
+  }
+  duplicate(id:Id,revision:string):Id {
+    return this.transaction(()=>{
+      const source=this.get(id);
+      if(!live(source.state)||source.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its actions before duplicating it.');
+      // The text already references the stored images by hash.
+      return this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(source.agent_notes));
+    });
   }
   add_note(text:string,options:{tag?:string|null;cwd?:string|null}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
@@ -286,7 +294,7 @@ export class Store {
   /** Field changes compared and reported in text form, so storing a text value as an equal list is no event. */
   field_events(after:bigint|null=null,limit:number=256):{cursor:bigint;events:Row[]} {
     const {cursor,rows}=this.eventPage(after,limit), events:Row[]=[];
-    const actions=new Set(['agent','edit','tag','start','reset','done','rm','restore','schedule','remind']);
+    const actions=new Set(['add','agent','edit','tag','start','reset','done','rm','restore','schedule','remind']);
     for(const r of rows) {
       if(!actions.has(r.action)) continue;
       const before=agentTexts(live(r.previous_state)?JSON.parse(r.previous_agent_notes):{});

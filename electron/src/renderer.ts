@@ -90,7 +90,7 @@ for (const list of [ordinary, pinned]) list.addEventListener('scroll', () => {
 const busyTasks = new Set<number>();
 let pointerInside = false;
 const icons = {
-  add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', export: 'document-export',
+  add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
   reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
@@ -268,7 +268,7 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
 }
 function target(task: Task) { return { id: task.id, revision: task.updated_at }; }
 function isProgress(task: Task): boolean { return task.state === 'in_progress'; }
-function matches(task: Task): boolean { return state.filters === null || state.filters.includes(task.tag ?? ''); }
+function matches(task: Pick<Task, 'tag'>): boolean { return state.filters === null || state.filters.includes(task.tag ?? ''); }
 function unread(task: Task): boolean { return task.agent_event_id > (state.read[String(task.id)] ?? 0); }
 // Scheduling, completion or removal (even if restored between polls) ends a
 // deferral; edits, tag changes and live field updates don't. Older, external
@@ -284,11 +284,14 @@ function listed(task: Task): boolean { return !inLater(task) && (isProgress(task
 function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
 function visible(task: Task): boolean { return listed(task) && found(task); }
 function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
-function showSaved(id?: number): void {
+function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   scrollToId = id;
+  // A refresh already in flight may not yet include a newly created task.
   const task = active?.notes.find(t => t.id === id);
-  if (task && !found(task)) closeFind(false);
-  if (task && !visible(task)) {
+  const saved = task ?? created;
+  if (!saved) return;
+  if (!found(saved)) closeFind(false);
+  if (task ? !visible(task) : !matches(saved)) {
     report('Saved task is hidden by the tag filter.');
     notice.append(button('preview', 'Show task (select all tags)', () => { selectAll(); renderTasks(); if (!readonly || !state.warning) notice.hidden = true; }));
   }
@@ -1776,7 +1779,8 @@ function actionsVersion(): number {
 /** The custom action placed as `id`; for `kitty`, Start in Kitty as saved or as shipped. */
 const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
 const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: Icon; label: string }> = {
-  copy: { icon: 'copy', label: 'Copy note' }, export: { icon: 'export', label: 'Export to Markdown…' },
+  copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
+  export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
   schedule: { icon: 'schedule', label: 'Later or reminder…' }, tag: { icon: 'tag', label: 'Change tag…' },
@@ -2268,6 +2272,15 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
   if (!active?.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) { report('Task changed while its actions were open. Reopen them to use the latest version.'); return; }
   switch (action) {
     case 'copy': await api.copy(task.text); break;
+    case 'duplicate': {
+      if (actionBlocked(task, action)) return;
+      busyTasks.add(task.id); renderTasks();
+      try {
+        const result = await call('duplicate', target(task));
+        if (result) { await refresh(); showSaved(result.id, task); }
+      } finally { busyTasks.delete(task.id); renderTasks(); }
+      break;
+    }
     case 'export': await exportNote(task); break;
     case 'preview': await preview(task, point, source); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;

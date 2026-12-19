@@ -474,7 +474,7 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Export to Markdown…','Start','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview','Close task actions']);
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Duplicate task','Export to Markdown…','Start','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview','Close task actions']);
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.title===n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon, tooltip and accessible name');
     assert.equal(await title.isVisible(),true,'The task stays readable above its actions');
     const actingBox=await row.boundingBox(), barBox=await bar.boundingBox(), titleBox=await title.boundingBox();
@@ -552,7 +552,7 @@ try {
     call('edit',{id:first,revision:current.updated_at,text:current.text+'\nExternal update'});
     await bar.waitFor({state:'detached'});
     await focusReturns(title);
-    // Resizing an open toolbar must keep all ten controls on one line inside the row.
+    // Resizing an open toolbar must keep all default controls on one line inside the row.
     await actions.click();
     const openHeight=(await row.boundingBox()).height;
     for(const width of [280,580,420]) {
@@ -583,6 +583,14 @@ try {
     assert.ifError(capture.error); assert.equal(capture.status,0,capture.stderr);
     assert.ok((await readFile(join(root,'native-menu-root.png'))).length>1000);
     await dismissNativeMenu(); await focusReturns(bottom);
+    // An in-progress task bypasses the tag filter, but its unstarted duplicate does not.
+    await selectTaskAction(page,progress,'Duplicate task');
+    await page.getByRole('button',{name:'Show task (select all tags)',exact:true}).waitFor();
+    const duplicate=call('snapshot',{view:'active'}).notes.find(n=>n.id!==progress && n.text===reset.text);
+    assert.deepEqual([duplicate.state,duplicate.tag],['active','Work']);
+    assert.equal(await page.locator(`[data-id="${duplicate.id}"]`).count(),0);
+    await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+    call('transition',{id:duplicate.id,revision:duplicate.updated_at,state:duplicate.state,action:'rm'});
   }
   // Row and menu settings are one draft, independent for each task state.
   {
@@ -595,8 +603,8 @@ try {
     const save = async () => { await settings.getByRole('button',{name:'Save task actions',exact:true}).click(); await settingsSaved(page,'Actions'); await closeSettings(page); };
     const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
-    // Legacy orders have no Export: migration adds it after Copy.
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','copy','export',...original.slice(2)];
+    // Legacy orders have no Duplicate or Export: migration adds them after Copy.
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','copy','duplicate','export',...original.slice(2)];
     const defaultRow = primary => [primary,'task-tag','task-text','preview','actions'];
     const defaults = {
       active:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
@@ -685,17 +693,17 @@ try {
     assert.deepEqual(await rowOrder(),['task-text','task-tag','start','preview','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     await remove('Preview'); await remove('Actions');
-    for(const label of ['Copy note','Export to Markdown…','Start in Kitty…','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview']) await add(label);
+    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview']) await add(label);
     await add('Actions');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
-    const customMenu=['copy','kitty','export','start','done','archive','tag','edit','schedule','preview'];
+    const customMenu=['copy','kitty','duplicate','export','start','done','archive','tag','edit','schedule','preview'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
     const customRow=await rowOrder();
-    assert.deepEqual(customRow,['task-text','task-tag','start','copy','export','kitty','done','archive','edit','schedule','tag','preview','actions']);
+    assert.deepEqual(customRow,['task-text','task-tag','start','copy','duplicate','export','kitty','done','archive','edit','schedule','tag','preview','actions']);
     // The preview shows every element, wrapping instead of hiding what does not fit, and its buttons run nothing.
     assert.equal(await settings.locator('.layout-preview [data-row-element]:visible').count(),customRow.length);
     await settings.locator('.layout-preview [data-row-element="start"]').click();
@@ -750,7 +758,7 @@ try {
     assert.ok(hidden.length>0);
     await checkRowDecoration(row);
     await action('actions').click();
-    const labels={kitty:'Start in Kitty…',copy:'Copy note',export:'Export to Markdown…',start:'Start',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Preview'};
+    const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Preview'};
     for(const id of hidden) assert.equal(await bar.getByRole('button',{name:labels[id],exact:true}).count(),1,`Overflow ${id} must remain reachable`);
     await page.screenshot({path:join(root,'task-actions-row-narrow.png')});
     await page.keyboard.press('Escape');
@@ -2212,7 +2220,7 @@ try {
   const readonlyActions=reopened.getByRole('button',{name:`Actions for task ${added.id}`,exact:true});
   await readonlyActions.click();
   const readonlyBar=reopened.getByRole('toolbar');
-  for(const name of ['Start in Kitty…','Reset progress','Complete','Remove to archive','Change tag…','Later or reminder…']) {
+  for(const name of ['Start in Kitty…','Duplicate task','Reset progress','Complete','Remove to archive','Change tag…','Later or reminder…']) {
     assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isDisabled(),true,`${name} must be disabled during recovery`);
   }
   for(const name of ['Copy note','Export to Markdown…','Edit text…']) assert.equal(await readonlyBar.getByRole('button',{name,exact:true}).isEnabled(),true);

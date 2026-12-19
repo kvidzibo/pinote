@@ -27,7 +27,7 @@ function processRequest(data: Buffer | string, args: string[] = []) {
 }
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.41.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.42.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -130,6 +130,30 @@ test('all routes, canonical tags, revision acknowledgements, schedules and metad
   assert.notEqual(scheduled.reminder_event_at, beforeSchedule);
   await call('transition', { ...target(id), action: 'restore', state: 'scheduled' }); assert.deepEqual(await call('completions', { ids: [Number(id)] }), []);
   assert.equal((await call('snapshot', { view: 'active' })).notes[0].reminder_event_at, scheduled.reminder_event_at);
+});
+test('duplicate creates a fresh task with saved fields in a single add event, only from a current live revision', async () => {
+  const { id } = await call('add', { text: '# Task\nDetails', tag: 'Work' });
+  const stale = target(id);
+  const fields = { Owner: 'Ana', Steps: ['one','two'] };
+  await call('agent', { ...stale, fields });
+  const store = new Store(paths.database);
+  try {
+    store.transition(id, 'start', { pi_session_id: 'session-1' });
+    const source = store.get(id), before = store.history(id);
+    assert.equal((await respond(request('duplicate', stale), paths)).error.code, 'conflict');
+    const copy = await call('duplicate', target(id));
+    assert.notEqual(copy.id, id);
+    const task = store.get(copy.id);
+    assert.deepEqual([task.text, task.tag, task.agent_notes], [source.text, source.tag, fields]);
+    assert.deepEqual([task.state, task.agent_event_id, task.pi_sessions, task.remind_at], ['active', 0n, [], null]);
+    assert.deepEqual(store.history(copy.id).map(e => e.action), ['add']);
+    assert.deepEqual(store.field_events(before.at(-1)!.id).events.map(e => [e.taskId, e.event, e.field]), [[copy.id,'added','Owner'], [copy.id,'added','Steps']]);
+    assert.deepEqual(store.get(id), source);
+    assert.deepEqual(store.history(id), before);
+    store.transition(id, 'done');
+    assert.equal((await respond(request('duplicate', target(id)), paths)).error.code, 'conflict');
+    assert.equal(store.notes({ all_states: true }).length, 2);
+  } finally { store.close(); }
 });
 test('agent sets and removes handoff fields against the task revision', async () => {
   const id = (await call('add', { text: 'task', tag: null })).id, first = target(id);

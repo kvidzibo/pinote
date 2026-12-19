@@ -194,6 +194,24 @@ try {
   await until(bullets, 'The bullet task is added');
   assert.equal(bullets().text, `# Bullets\n![image](pinote:sha256-${images()[0].hash})\n- after`);
 
+  // Duplicate reuses the stored picture without touching the clipboard or the composer.
+  const source = bullets();
+  await composer.click(); await page.keyboard.type('Unsubmitted draft');
+  await app.evaluate(({clipboard}) => clipboard.writeText('keep this'));
+  await selectTaskAction(page, source.id, 'Duplicate task');
+  const copies = () => call('snapshot',{view:'active'}).notes.filter(n => n.id !== source.id && n.text === source.text);
+  await until(() => copies().length === 1, 'Duplicate creates a second task with the saved Markdown');
+  const duplicate = copies()[0];
+  assert.equal(duplicate.state, 'active');
+  assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), 'keep this');
+  assert.equal(await composer.textContent(), 'Unsubmitted draft');
+  assert.equal(images().length, 1);
+  const duplicateOpened = app.waitForEvent('window');
+  await page.locator(`[data-id="${duplicate.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  const duplicatePreview = await duplicateOpened; await duplicatePreview.waitForURL('pinote-app://ui/preview.html');
+  await until(() => duplicatePreview.locator('#body .note-image img').evaluate(img => img.naturalWidth === 2560), 'The duplicate shows the saved image');
+  const duplicateClosed = duplicatePreview.waitForEvent('close'); await duplicatePreview.keyboard.press('Escape').catch(() => {}); await duplicateClosed;
+
   // Opening a missing image in the editor shows a placeholder without changing the saved reference.
   const missingText = call('snapshot',{view:'active'}).notes.find(n => n.id === missing).text;
   await selectTaskAction(page, missing, 'Edit text…');
