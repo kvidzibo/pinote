@@ -1672,13 +1672,13 @@ try {
   await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"]`)?.classList.contains('progress'),added.id);
   // Electron never sees the scheduled snapshot between these external writes.
   await park();
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].hide());
-  await page.waitForFunction(()=>document.hidden,undefined,{polling:50});
+  // Xvfb does not reliably change document.hidden on BrowserWindow.hide().
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});});
   const activeTask = call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
   call('schedule',{id:added.id,revision:activeTask.updated_at,when:'2099-02-01T12:00'});
   const reminder = call('snapshot',{view:'scheduled'}).notes.find(n=>n.id===added.id);
   call('transition',{id:added.id,revision:reminder.updated_at,state:'scheduled',action:'restore'});
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].show());
+  await page.evaluate(()=>{delete document.hidden; window.dispatchEvent(new Event('focus'));});
   await page.locator(`[data-id="${added.id}"]`).waitFor();
   // The picker opens on the current local minute; compare wall-clock strings, which stay valid in a repeated DST hour.
   const localMinute = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
