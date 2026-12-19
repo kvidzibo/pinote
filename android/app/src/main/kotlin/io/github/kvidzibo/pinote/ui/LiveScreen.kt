@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,8 +58,6 @@ import java.util.Locale
 private val Conversation = Source.copy(fontFamily = FontFamily.SansSerif, fontSize = 16.sp)
 private val Caption = Conversation.copy(fontSize = 12.sp, lineHeight = 16.sp, color = Muted)
 
-/** Reverse layout pins new messages to the bottom only when already there.
- * Stable sequence keys keep a reader's place when earlier pages arrive. */
 @Composable
 internal fun ColumnScope.LiveScreen(model: Model) {
     val id = model.id
@@ -112,14 +112,22 @@ internal fun ColumnScope.LiveScreen(model: Model) {
 
     val events = live.history(link.run)
     val groups = remember(events) { groupEvents(events) }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), reverseLayout = true, verticalArrangement = Arrangement.Top) {
-        if (!update?.draft.isNullOrBlank()) item("draft") { Markdown(update.draft, Modifier.padding(vertical = 8.dp)) }
+    val list = rememberLazyListState()
+    val hasDraft = !update?.draft.isNullOrBlank()
+    // Before remeasurement, keep the bottom at index zero instead of anchoring to the previous message's key.
+    SideEffect(events.lastOrNull()?.seq, hasDraft) {
+        if (!list.isScrollInProgress && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) {
+            list.requestScrollToItem(0)
+        }
+    }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), state = list, reverseLayout = true, verticalArrangement = Arrangement.Top) {
+        if (hasDraft) item("draft") { Markdown(update.draft, Modifier.padding(vertical = 8.dp)) }
         items(groups.asReversed(), key = { it.first().seq }) { group ->
             val e = group.first()
             if (e.kind == "tool") ToolGroup(group) else Message(e)
         }
         if (live.earlier) item("more") { TextButton({ live.open(id, older = true) }) { Text("Earlier messages") } }
-        if (events.isEmpty() && update?.draft.isNullOrBlank()) item("empty") { Text(if (link.ended) "No output." else "Waiting for output…", Modifier.padding(vertical = 16.dp), style = Caption) }
+        if (events.isEmpty() && !hasDraft) item("empty") { Text(if (link.ended) "No output." else "Waiting for output…", Modifier.padding(vertical = 16.dp), style = Caption) }
     }
     if (working) {
         val stopping = live.stopping(id)

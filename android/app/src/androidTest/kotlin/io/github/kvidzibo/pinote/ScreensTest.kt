@@ -5,12 +5,14 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTextInputSelection
@@ -47,12 +50,17 @@ class ScreensTest : AppTest() {
 
     private fun written(text: String) = assertEquals(text, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
 
+    private fun liveTask(computer: FakeComputer, messages: Long = 0) {
+        pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+        val store = TaskStore(dir)
+        val data = store.read().put(1, "# Device check", "mobile", 1000, TaskState.IN_PROGRESS)
+        store.write(data.copy(live = mapOf(1L to LiveLink(data.computers.single().key, "run", cursor = messages))))
+        if (messages > 0) store.append("run", (1L..messages).map { LiveEvent(it, "pi", "Message $it", "", it) })
+    }
+
     @Test fun aDisconnectAndClosingPiWithoutCompletionKeepThePhoneTaskInProgress() {
         FakeComputer().use { computer ->
-            pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
-            val store = TaskStore(dir)
-            val data = store.read().put(1, "# Device check", "mobile", 1000, TaskState.IN_PROGRESS)
-            store.write(data.copy(live = mapOf(1L to LiveLink(data.computers.single().key, "run"))))
+            liveTask(computer)
             fun page(status: String) = """{"ok":true,"live":{"run":"run","status":"$status","draft":"","more":false,"queued":false,"events":[]}}"""
             computer.answer = { page("offline") }
             launch()
@@ -64,6 +72,43 @@ class ScreensTest : AppTest() {
             computer.answer = { page("closed") }
             await("Session ended. Saved output is read-only.")
             assertEquals(TaskState.IN_PROGRESS, app.model.all.single().state)
+        }
+    }
+
+    @Test fun liveOutputFollowsNewMessagesOnlyAtTheBottom() {
+        FakeComputer().use { computer ->
+            liveTask(computer, messages = 30)
+            fun output(seq: Int, draft: String = "") {
+                computer.answer = { request ->
+                    val event = if (request["after"].toString() == "${seq - 1}")
+                        """{"seq":$seq,"kind":"pi","text":"Message $seq","detail":"","at":$seq}""" else ""
+                    """{"ok":true,"live":{"run":"run","status":"working","draft":"$draft","more":false,"queued":false,"events":[$event]}}"""
+                }
+            }
+            output(30)
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            await("Message 30")
+            output(31)
+            await("Message 31")
+            screen.onNodeWithText("Message 31").assertIsDisplayed()
+
+            val list = screen.onNode(hasScrollToIndexAction())
+            list.performScrollToIndex(17)
+            val reading = screen.onNodeWithText("Message 12")
+            val position = reading.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            output(32)
+            screen.waitUntil("new message received", 10_000) { app.model.live.links[1L]?.cursor == 32L }
+            assertEquals(position, reading.fetchSemanticsNode().boundsInRoot)
+
+            list.performScrollToIndex(0)
+            output(32, "Writing now")
+            await("Writing now")
+            screen.onNodeWithText("Writing now").assertIsDisplayed()
+            output(33)
+            await("Message 33")
+            screen.onNodeWithText("Message 33").assertIsDisplayed()
         }
     }
 
