@@ -55,6 +55,14 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 pass or are skipped. `android`, `android-launch`, `android-launch-comment` and
 `macos` are advisory.
 
+When changing CI:
+- If a job starts reading files outside its paths, update both `changes` and
+  the table above. Classify new top-level paths or they trigger every job.
+- Give each new job `needs: changes` and an `if:` on a `changes` output.
+  Add it to `ci`'s `needs` only if it must block merging.
+- Never require a matrix job by name. A skipped matrix reports no
+  per-combination check, so the pull request would wait forever.
+
 | Job | Node | Runs |
 | --- | --- | --- |
 | `backend` | 22.19.0, 24 | Checks, build, unit and package tests |
@@ -135,6 +143,11 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 - Always use Xvfb and a private D-Bus session, never the actual desktop. The
   harness uses its own HOME/XDG directories and private i3 socket, and clears
   inherited i3/Kitty sockets.
+- After enabling writes, wait for `#draft[aria-readonly="false"]` before opening
+  task actions. The final task render closes any open action bar.
+- For fixed-size screenshots, write `width` and `height` to
+  `$XDG_DATA_HOME/pinote/electron/window.json` before launch. This disables
+  the content-height fit that would undo an early `setBounds`.
 - Test screenshots stay in temporary directories; do not commit them or attach
   them to PRs.
 - **Sandboxing must stay enabled.** If Ubuntu AppArmor restricts unprivileged user
