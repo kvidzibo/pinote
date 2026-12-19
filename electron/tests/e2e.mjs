@@ -452,6 +452,14 @@ try {
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(420,360));
     await page.waitForFunction(()=>window.innerWidth===420 && window.innerHeight===360);
     await row.scrollIntoViewIfNeeded();
+    // A title selection auto-copies and stays selected for an explicit Ctrl+C.
+    await title.dblclick({position:{x:12,y:9}});
+    assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),'Ship');
+    await app.evaluate(({clipboard})=>clipboard.writeText('other text'));
+    await page.keyboard.press('Control+c');
+    assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),'Ship');
+    await title.click();
+    await focusReturns(page.locator('#draft'));
     await title.click({button:'right',trial:true});
     const rowBox=await row.boundingBox();
     const serial=(await menuState()).serial;
