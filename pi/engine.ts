@@ -22,7 +22,7 @@ const CONTEXT = 'native-ui/context';
 const exec = promisify(execFile);
 const noteCommand = () => process.env.PINOTE_NOTE_COMMAND || 'note';
 export const database = () => { const dataHome = process.env.XDG_DATA_HOME; return join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db'); };
-const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'open-app', 'external-link'].map((name) => [name, readFileSync(new URL(`./icons/${name}.txt`, import.meta.url), 'utf8').trim()]));
+const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'external-link'].map((name) => [name, readFileSync(new URL(`./icons/${name}.txt`, import.meta.url), 'utf8').trim()]));
 /** The Pinote Icons font draws the desktop's field icons from U+100100, in the order listed. */
 const glyphIcons: string[] = JSON.parse(readFileSync(new URL('./fonts/icons.json', import.meta.url), 'utf8'));
 const fieldGlyph = (icon?: string) => { const index = icon ? glyphIcons.indexOf(icon) : -1; return index < 0 ? undefined : String.fromCodePoint(0x100100 + index); };
@@ -297,9 +297,9 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     for (const candidate of matches.slice(0, 200)) action(`select:${candidate.id}`, taskTitle(candidate.text), { description: `#${candidate.id} · ${candidate.tag || 'No tag'} · ${humanStatus(candidate.state)}${candidate.id === task?.id ? ' · CURRENT' : ''} · Select and start this task for this conversation` });
     if (matches.length > 200) body += '\nShowing the first 200 matches; use Filter tasks to narrow the list.';
   }
-  const footer: { text: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean } & NonNullable<FieldResult['display']>; width?: number }[] = features.footerNativeActions
-    ? [{ text: `${icons['open-app']} `, openApp: true, width: 3 }]
-    : [{ text: `${icons.note} `, width: 3 }];
+  const footer: { text: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean } & NonNullable<FieldResult['display']>; width?: number }[] = [
+    { text: `${icons.note} `, width: 3, ...(features.footerNativeActions ? { openApp: true as const } : {}) },
+  ];
   if (features.footerNativeActions) {
     if (task) footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', ...(features.footerDoubleActions ? { doubleAction: 'done' } : {}), width: config.config.titleWidth });
     else if (state.proposal) footer.push({ text: `? ${suggestion!.tag ? `[${suggestion!.tag}] ` : ''}${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerDoubleActions ? { doubleAction: 'proposal:accept' } : {}), ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });

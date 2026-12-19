@@ -55,7 +55,9 @@ committed, so read fresh state before retrying.
 
 Regular mode shows status only. In fullscreen the footer is clickable:
 
-- **▤** opens Pinote.
+- **Pinned note** opens Pinote. Local Kitty sessions use the custom icon when
+  the [Pinote Icons font](#field-icons) is installed and visible to `fc-list`.
+  Other terminals and older fonts show **📌** instead.
 - **Task title:** single-click previews; double-click completes immediately,
   without another confirmation (requires idle Pi).
 - **Suggestion title:** single-click previews; double-click accepts, starts and
@@ -84,7 +86,9 @@ Kitty finds the font by itself; this line in `kitty.conf` pins it:
 symbol_map U+100100-U+1001FF Pinote Icons
 ```
 
-Kitty draws each icon over the space after it, two cells wide.
+Kitty draws each icon over the space after it, two cells wide. Restart Kitty
+after installing or updating the font. The launcher uses the pinned note even
+when **Field icons** is off.
 
 ### Settings
 
@@ -405,8 +409,9 @@ npm --prefix pi ci --ignore-scripts && npm --prefix pi test
 Tests use the checkout's `backend/bin/note` and temporary storage. UI validation
 must use Xvfb, a private D-Bus session and temporary app data.
 
-`fonts/PinoteIcons.ttf` is built from the desktop's shipped icons. After adding
-one to `electron/icons/` and `CUSTOM_ACTION_ICONS`, rebuild it from the
+`fonts/PinoteIcons.ttf` is built from `fonts/pinned-note.svg` and the desktop's
+shipped icons. After editing the launcher or adding an icon to `electron/icons/`
+and `CUSTOM_ACTION_ICONS`, rebuild it from the
 repository root and commit the font with `fonts/icons.json`, which keeps each
 icon's code point:
 

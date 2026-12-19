@@ -7,7 +7,7 @@ import { PinoteFailure, type Peer, type PeerFactory } from '../extension/client.
 import { ENTRY_TYPE, SCOPE, PinoteSession, restoreState, type SavedState } from '../extension/session.ts';
 import { UI_CONTEXT, UI_FEATURES, ViewSchema, type NativeView } from '../extension/protocol.ts';
 import { fieldTools } from '../extension/tools.ts';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -493,22 +493,28 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   const calls: Array<string | undefined> = [];
   const current = view();
   current.controls.push({ id: 'preview', label: 'Preview', kind: 'action', revision: 'task-1' });
-  current.footer = [{ text: '▤ ', openApp: true }, { text: 'Task', action: 'preview', doubleAction: 'complete' }];
+  current.footer = [{ text: '📌 ', openApp: true, width: 3 }, { text: 'Task', action: 'preview', doubleAction: 'complete' }];
   const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text } as any;
   const footer = new NativeFooter(() => [{ uri: 'pinote://ui', view: current }], theme,
     async (_row, item, action) => { calls.push(item.openApp ? 'open' : action); return true; }, () => {});
-  footer.render(80);
+  assert.deepEqual(footer.render(80), ['📌 Task']);
+  await footer.checkLauncherFont(async () => ({ code: 0, stdout: '', stderr: '', killed: false }));
+  assert.deepEqual(footer.render(80), ['📌 Task'], 'Older fonts keep the pushpin');
+  await footer.checkLauncherFont(async () => ({ code: 0, stdout: 'Pinote Icons', stderr: '', killed: false }));
+  const icons: string[] = JSON.parse(readFileSync(new URL('../fonts/icons.json', import.meta.url), 'utf8'));
+  const pinned = String.fromCodePoint(0x100100 + icons.indexOf('pinned-note'));
+  assert.deepEqual(footer.render(80), [`${pinned}  Task`]);
   const click = (x: number, clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x, y: 0, clickCount } as any);
   click(3, 1); click(3, 2); await sleep(5);
   assert.deepEqual(calls, ['complete']);
   click(3, 1); await sleep(520);
   assert.deepEqual(calls, ['complete', 'preview']);
-  click(0, 1); await sleep(5);
-  assert.deepEqual(calls, ['complete', 'preview', 'open']);
+  for (const x of [0, 1]) { click(x, 1); await sleep(5); }
+  assert.deepEqual(calls, ['complete', 'preview', 'open', 'open']);
   // A proposal has no single-click mutation, only a separately negotiated double action.
   current.footer = [{ text: '? Proposal', doubleAction: 'complete' }]; footer.render(80);
-  click(1, 1); await sleep(520); assert.equal(calls.length, 3);
-  click(1, 1); click(1, 2); await sleep(5); assert.equal(calls.length, 4);
+  click(1, 1); await sleep(520); assert.equal(calls.length, 4);
+  click(1, 1); click(1, 2); await sleep(5); assert.equal(calls.length, 5);
   footer.dispose();
 });
 

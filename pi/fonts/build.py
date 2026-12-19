@@ -1,6 +1,6 @@
-"""Build PinoteIcons.ttf: the desktop's shipped field icons as glyphs for Pi's footer.
+"""Build PinoteIcons.ttf: the pinned note and the desktop's field icons for Pi's footer.
 
-Each name in icons.json is drawn from electron/icons/ at U+100100 plus its index.
+Each name in icons.json is drawn at U+100100 plus its index.
 Icons the desktop adds are appended, so a glyph keeps its code point. Strokes become
 outlines, sized like Hack Nerd Font's Material Design icons, which Kitty draws over
 the space that follows them.
@@ -35,12 +35,13 @@ def shipped():
     return names("CUSTOM_ACTION_ICONS"), set(names("OWN_ICONS"))
 
 
-def outline(svg_path):
+def outline(svg_path, size=SIZE):
     svg = SVG.parse(svg_path).topicosvg()
     box = svg.view_box()
-    scale = SIZE / max(box.w, box.h)
-    # SVG's y axis points down: flip it, and centre a viewBox that is not square.
-    flip = (scale, 0, 0, -scale, (SIZE - box.w * scale) / 2 - box.x * scale,
+    scale = size / max(box.w, box.h)
+    # Flip SVG's downward y axis. Centre vertically on the field icons' midline
+    # but grow rightward from the start of the cell, into the following space.
+    flip = (scale, 0, 0, -scale, (size - box.w * scale) / 2 - box.x * scale,
             BOTTOM + SIZE - (SIZE - box.h * scale) / 2 + box.y * scale)
     union = pathops.Path()
     for shape in svg.shapes():
@@ -58,11 +59,15 @@ def main():
     icons, own = shipped()
     listing = HERE / "icons.json"
     names = json.loads(listing.read_text()) if listing.exists() else []
-    names += [name for name in icons if name not in names]
+    names += [name for name in [*icons, "pinned-note"] if name not in names]
     glyphs, metrics, codes = {".notdef": TTGlyphPen(None).glyph()}, {".notdef": (ADVANCE, 0)}, {}
     for index, name in enumerate(names):
         glyph = name.replace("-", "_")
-        glyphs[glyph], left = outline(ROOT / "electron/icons" / f"{'' if name in own else 'lucide-'}{name}.svg")
+        if name == "pinned-note":
+            # The launcher gets a full em; field glyphs stay at their original size.
+            glyphs[glyph], left = outline(HERE / "pinned-note.svg", EM)
+        else:
+            glyphs[glyph], left = outline(ROOT / "electron/icons" / f"{'' if name in own else 'lucide-'}{name}.svg")
         metrics[glyph], codes[FIRST + index] = (ADVANCE, left), glyph
     font = FontBuilder(EM, isTTF=True)
     font.setupGlyphOrder(list(glyphs))
