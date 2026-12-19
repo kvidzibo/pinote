@@ -51,7 +51,7 @@ export function fieldTools(fields: readonly FooterField[]): { tools: { field: Fo
 
 /** Registers tools for the configuration read at session start. Returns the tool names for each selection state;
  * `image` joins the selected set only while the task shown to the model references an image. */
-export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, tags: readonly string[], fields: readonly FooterField[]): { unselected: string[]; selected: string[]; image: string; skipped: string[] } {
+export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[]): { unselected: string[]; selected: string[]; image: string; skipped: string[] } {
   pi.registerTool<TSchema>({
     name: 'pinote_propose', label: 'Pinote propose', namespace, defaultActive: false,
     description: 'Propose a new task. The user accepts or declines in the UI.',
@@ -59,14 +59,29 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, ta
     promptGuidelines: ['Use pinote_propose only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. Keep working meanwhile where possible.'],
     parameters: Type.Object({
       title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
-      ...(tags.length ? { tag: Type.Optional(Type.Unsafe<string>({ type: 'string', enum: [...tags], description: 'A saved Pinote tag, where one fits.' })) } : {}),
+      tag: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: 'A saved tag from pinote_list_tags, if one fits.' })),
     }, { additionalProperties: false }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async execute(_id, args, signal) {
-      const input = args as { title: string; description?: string };
+      const input = args as { title: string; description?: string; tag?: string };
       proposalText(input.title, input.description); // Storage errors are sanitized; report safe input errors here.
       const current = session();
+      // Check membership before attempting a write: a bad tag is not an uncertain proposal.
+      if (input.tag !== undefined) {
+        const tags = await current.tool('tags', {}, signal);
+        if (!Array.isArray(tags) || !tags.includes(input.tag)) throw new Error('Use a saved tag from pinote_list_tags or omit tag.');
+      }
       return result(current, JSON.stringify(await current.tool('propose', input, signal)));
+    },
+  });
+  pi.registerTool({
+    name: 'pinote_list_tags', label: 'Pinote list tags', namespace, defaultActive: false,
+    description: 'List saved tags for pinote_propose.',
+    parameters: Type.Object({}, { additionalProperties: false }),
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    async execute(_id, _args, signal) {
+      const current = session();
+      return result(current, JSON.stringify(await current.tool('tags', {}, signal)));
     },
   });
   pi.registerTool<TSchema>({
@@ -106,5 +121,5 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, ta
       },
     });
   }
-  return { unselected: ['pinote_propose'], selected: tools.map((tool) => tool.name), image: 'pinote_get_image', skipped };
+  return { unselected: ['pinote_propose', 'pinote_list_tags'], selected: tools.map((tool) => tool.name), image: 'pinote_get_image', skipped };
 }

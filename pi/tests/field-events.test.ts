@@ -104,6 +104,15 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.equal(legacy.watcherDiagnostics, undefined);
     assert.ok(legacy.footer!.every((item) => !item.style));
 
+    for (const result of [{ state: 'pending', display: { color: 'warning' } }, { state: 'passing' }]) {
+      await setMode({ ...result, recheckAfterSeconds: 10 }); forceDue(); await automation.tick();
+      assert.doesNotMatch(await agentContext(), /"checks"/);
+    }
+    await setMode({ state: 'conflict', recheckAfterSeconds: 10 }); forceDue(); await automation.tick();
+    assert.match(await agentContext(), /conflict/, 'Even without an alert');
+    await setMode({ state: 'failed', recheckAfterSeconds: 10 }); forceDue(); await automation.tick();
+    assert.match(await agentContext(), /failed/);
+
     // Invalid output and reported errors retain the last known result, marked stale.
     await setMode({ invalid: true }); forceDue(); await automation.tick();
     assert.equal(errors, 1);
@@ -131,7 +140,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       'Previously cached merged PRs use the theme accent without strikethrough');
     assert.ok(merged.footer!.some((item) => item.url === pr), 'link stays clickable');
     assert.deepEqual(merged.fieldNotifications, []);
-    assert.match(await agentContext(), /merged/);
+    assert.doesNotMatch(await agentContext(), /"checks"/, 'Routine results stay in the UI; recovery clears the failure');
     const unchanged = await note('agent', 'get', String(task.id));
     assert.equal(unchanged.updated_at, task.updated_at);
     assert.equal(unchanged.agent_notes.PR, pr);
@@ -213,7 +222,9 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.ok(labeled.every((item) => item.text.includes('Review') && !item.text.includes('https://')), 'Legacy <value> formats preserve Markdown labels');
     await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { maxFields: 2, fields: ['PR', 'Next'] } }));
     assert.ok((await view()).watcherDiagnostics?.failures.some((failure) => failure.fields.includes('PRs')), 'Partial errors remain visible in terminal-only diagnostics');
-    assert.doesNotMatch(await agentContext(), /"state":"error"/, 'Unavailable entries do not enter model observations');
+    const observations = JSON.parse(await agentContext()).checks.fields;
+    assert.deepEqual(observations.find((status: any) => status.field === 'PRs').result.items, [batchResult.items[1]],
+      'Only the actionable item enters context, not routine or unavailable observations');
     assert.equal(task.agent_notes.PR, pr, 'Legacy values are preserved without migrating task data');
     await update({ PR: urls[1] }); // Both fields now contain the same failing PR.
     await automation.tick(); forceDue();

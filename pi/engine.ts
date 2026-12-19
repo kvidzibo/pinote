@@ -418,6 +418,11 @@ function internalFields(config = readFooterDocument().config): Set<string> {
   const names = [...(config.fields ?? []), ...fields(config)].filter((field) => field.internal).map((field) => field.name);
   return new Set(names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name]));
 }
+/** Pending PRs use the warning colour even when no action is needed. */
+function needsAttention(result: FieldResult): boolean {
+  return result.state !== 'error' && (result.notification !== undefined || result.state === 'failed' || result.state === 'conflict'
+    || result.display?.color === 'error' || result.display?.color === 'warning' && result.state !== 'pending');
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<{ task: AgentTask | null; checks?: AgentChecks }> {
   const task = await selected(state, signal);
@@ -445,8 +450,8 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   const statuses = (automation?.statuses(task) ?? [])
     .filter((status) => !status.stale && status.result.state !== 'error' && !internal.has(status.field))
     .flatMap((status) => {
-      if (!status.result.items) return [status];
-      const items = status.result.items.filter((item) => item.state !== 'error');
+      if (!status.result.items) return needsAttention(status.result) ? [status] : [];
+      const items = status.result.items.filter(needsAttention);
       // Batch-level notifications can retain old failure identities through
       // outages. Only the current, available per-item observations belong here.
       const { notification: _notification, ...result } = status.result;

@@ -86,12 +86,11 @@ export default function pinote(pi: ExtensionAPI): void {
     if (id === null) applyTools(); // A task's set waits for the read that tells whether it has images.
     await sync(ctx);
   };
-  /** Tools reflect the tags and fields at session start; later changes apply at the next one. */
-  const register = async (ctx: ExtensionContext) => {
-    const tags = await session?.tool('tags', {}).catch(() => []);
+  /** Field tools reflect the configuration at session start. */
+  const register = (ctx: ExtensionContext) => {
     let fields: ReturnType<typeof footerCatalog> = [];
     try { fields = footerCatalog(readFooterDocument().config); } catch { /* Invalid settings: no field tools. */ }
-    tools = registerTools(pi, getSession, Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [], fields);
+    tools = registerTools(pi, getSession, fields);
     for (const name of [...tools.unselected, tools.image, ...tools.selected]) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
   };
@@ -229,7 +228,7 @@ export default function pinote(pi: ExtensionAPI): void {
       // Fixed strings only: CLI output is never shown.
       ctx.ui.notify(error instanceof PinoteFailure ? error.message : 'Pinote unavailable or launch task changed: check the note CLI and task revision. Use /pinote to select manually; launch requests are never retried.', 'warning');
     }
-    if (registering) await register(ctx);
+    if (registering) register(ctx);
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
@@ -270,6 +269,13 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   pi.on('agent_start', () => { watcherDispatchPending = false; });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
+  // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
+  // A deselection or UNAVAILABLE message supersedes a task just as a newer snapshot does.
+  pi.on('context_with_system', ({ messages }) => {
+    const isSnapshot = (message: typeof messages[number]) => message.role === 'custom' && message.customType === CONTEXT;
+    const snapshots = messages.filter(isSnapshot);
+    if (snapshots.length > 1) return { messages: messages.filter((message) => !isSnapshot(message) || message === snapshots.at(-1)) };
+  });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
     await sync(ctx);

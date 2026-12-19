@@ -361,8 +361,11 @@ a minute.
   delivered later.
 - Worker messages use fixed instructions plus explicitly untrusted observations.
   The worker acts only if the latest Pinote context message, refreshed before
-  its turn, still shows the task; current checks appear there under `checks`.
-  Stale and unavailable checks are excluded.
+  its turn, still shows the task. The `checks` section includes current alerts,
+  failures (`failed`), conflicts (`conflict`) and results marked with error or
+  warning colours, except ordinary amber `pending` checks. Batches are filtered
+  per item. Stale and unavailable checks are excluded. This filter does not
+  affect the footer, polling or alert delivery.
 
 **Failures.** In Pi's terminal, execution failures produce one grouped notice,
 such as `Pinote watchers failing: GitHub PR [PR], Deploy [Build, URL].`, when the

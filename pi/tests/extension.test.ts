@@ -688,7 +688,7 @@ function isolatedAgentDir(t: { after(fn: () => unknown): void }, config?: unknow
 }
 
 /** The extension against a mocked session: `selected` and `task` stand for storage, `messages` for the model context. */
-async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
+async function extensionHarness(t: any, config: unknown) {
   isolatedAgentDir(t, config);
   const state = { selected: null as number | null, available: true, failContext: false, idle: true, deferAppend: false, notices: undefined as unknown[] | undefined,
     task: { id: 7, text: 'Task <b> & more', tag: 'job', state: 'in_progress', fields: { PRs: ['https://example.com/pull/1'] } } as any, checks: undefined as unknown };
@@ -698,7 +698,7 @@ async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
     if (state.available) (this as any).apply({ ...view({ selectedId: state.selected }), fieldNotifications: state.notices });
     else { this.view = undefined; this.onChange(); }
   });
-  t.mock.method(PinoteSession.prototype, 'tool', async (name: string) => { assert.equal(name, 'tags'); return tags; });
+  const calls = t.mock.method(PinoteSession.prototype, 'tool', async () => []);
   t.mock.method(PinoteSession.prototype, 'context', async () => {
     if (state.failContext) throw new PinoteFailure();
     return state.selected === null ? { task: null } : { task: state.task, ...(state.checks ? { checks: state.checks } : {}) };
@@ -733,7 +733,7 @@ async function extensionHarness(t: any, config: unknown, tags: string[] = []) {
   // A selection change made elsewhere, seen on the next refresh.
   const select = async (id: number | null) => { state.selected = id; await session.refresh(); await settle(); };
   t.after(() => handlers.get('session_shutdown')!({ reason: 'quit' }));
-  return { state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
+  return { calls, state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
 }
 
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {
@@ -743,15 +743,17 @@ test('tool sets follow the selection; field tools come from the configuration fr
     { name: 'x'.repeat(54), instructions: rule }, { name: 'y'.repeat(53), instructions: rule },
     // Without instructions a field gets no tool and no warning, whatever its name.
     { name: 'Blank', type: 'list', instructions: ' ' }, { name: 'Plain' }, { name: '???' }, { name: 'next-step' }];
-  const h = await extensionHarness(t, { footer: { fields } }, ['job', 'home']);
+  const h = await extensionHarness(t, { footer: { fields } });
   await h.emit('session_start', { reason: 'startup' });
-  assert.deepEqual([...h.tools.keys()], ['pinote_propose', 'pinote_get_image', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`]);
+  assert.deepEqual([...h.tools.keys()], ['pinote_propose', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`]);
   assert.ok([...h.tools.values()].every((tool) => tool.defaultActive === false && tool.namespace.name === 'pinote'));
   assert.deepEqual(h.notices, ['Pinote: no agent tool for field "A b", "a-b", "!!!", "' + 'x'.repeat(54) + '". Use names that give distinct, short tool names in letters and digits.'], 'Skipped fields are reported once');
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose'], 'Unselected: only proposals, other tools kept');
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose', 'pinote_list_tags'], 'Unselected: proposal tools, other tools kept');
   const propose = h.tools.get('pinote_propose');
   assert.equal(propose.description, 'Propose a new task. The user accepts or declines in the UI.');
-  assert.deepEqual(propose.parameters.properties.tag.enum, ['job', 'home']);
+  assert.equal(h.calls.mock.callCount(), 0, 'Registering tools does not fetch saved tags');
+  assert.equal(propose.parameters.properties.tag.enum, undefined);
+  assert.equal(h.tools.get('pinote_list_tags').annotations.readOnlyHint, true);
   assert.equal(Object.hasOwn(propose.parameters.properties, 'task_id'), false);
   // The rules about task data belong to no tool: every run gets them, whichever tools are active.
   assert.equal(h.tools.get('pinote_get_image').promptGuidelines, undefined);
@@ -805,7 +807,7 @@ test('tool sets follow the selection; field tools come from the configuration fr
   // Configuration changes apply at the next session start only.
   writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Later field', instructions: rule }] } }));
   await h.select(null);
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose']);
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose', 'pinote_list_tags']);
   await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value: 'x' }, undefined, undefined, h.ctx), /No Pinote task is selected/);
   assert.equal(calls.mock.callCount(), 3);
   await h.select(7);
@@ -814,16 +816,11 @@ test('tool sets follow the selection; field tools come from the configuration fr
   h.state.available = false; await h.session.refresh();
   assert.deepEqual(h.active(), selectedSet);
   h.state.available = true; h.state.selected = null;
-  t.mock.method(PinoteSession.prototype, 'tool', async () => ['home']);
   await h.emit('session_start', { reason: 'reload' });
   assert.ok(h.tools.has('pinote_set_later_field'));
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose']);
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose', 'pinote_list_tags']);
   await h.select(7);
   assert.deepEqual(h.active(), ['read', 'bash', 'pinote_set_later_field'], 'Tools of the earlier configuration are no longer activated');
-  assert.deepEqual(h.tools.get('pinote_propose').parameters.properties.tag.enum, ['home']);
-  t.mock.method(PinoteSession.prototype, 'tool', async () => []);
-  await h.emit('session_start', { reason: 'reload' });
-  assert.equal(Object.hasOwn(h.tools.get('pinote_propose').parameters.properties, 'tag'), false, 'Without saved tags there is no tag parameter');
   assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '', instructions: rule }]).tools.map((tool) => tool.name), ['pinote_set_caf_notes']);
   assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '' }]), { tools: [], skipped: [] }, 'No instructions: no tool, no warning');
 });
@@ -866,6 +863,30 @@ test('the context budget applies to the delivered, escaped message; an oversized
   assert.match(JSON.parse(h.sent[0].message.content).error, /^UNAVAILABLE/);
 });
 
+test('model requests keep only the last Pinote snapshot without editing history or other messages', async (t) => {
+  const h = await extensionHarness(t, {});
+  await h.emit('session_start', { reason: 'startup' });
+  const system = { role: 'system', content: 'prompt' }, patch = { role: 'system', tools: [] };
+  const user = { role: 'user', content: 'PR' }, alert = { role: 'custom', customType: 'pinote-field-watcher', content: 'alert' };
+  h.messages.push(system);
+  await h.select(7);
+  h.messages.push(user, patch, alert);
+  const check = async () => {
+    const history = structuredClone(h.messages);
+    const request = await h.emit('context_with_system', { messages: h.messages });
+    assert.deepEqual(request.messages, [system, user, patch, alert, history.at(-1)]);
+    assert.deepEqual(h.messages, history);
+  };
+  h.state.task = { ...h.state.task, id: 8 };
+  await h.select(8);
+  await check();
+  await h.select(null);
+  await check();
+  h.state.failContext = true;
+  await h.emit('before_agent_start', { systemPromptOptions: {} });
+  await check();
+});
+
 test('context sync: selected task only, nothing in a fresh unselected session, task:null after deselect, deduplicated', async (t) => {
   const h = await extensionHarness(t, {});
   await h.emit('session_start', { reason: 'startup' });
@@ -886,7 +907,7 @@ test('context sync: selected task only, nothing in a fresh unselected session, t
   assert.deepEqual(event.systemPromptOptions.sections, {});
   // Changes made during a run are stored when it settles, with current checks.
   h.state.task = { ...h.state.task, fields: { PRs: ['https://example.com/pull/1', 'https://example.com/pull/2'] } };
-  h.state.checks = { fields: [{ watcherId: 'w', field: 'PRs', result: { state: 'passing' }, stale: false }], omitted: 0 };
+  h.state.checks = { fields: [{ watcherId: 'w', field: 'PRs', result: { state: 'conflict' }, stale: false }], omitted: 0 };
   await h.emit('agent_settled', { aborted: false });
   assert.equal(h.sent.length, 2);
   assert.deepEqual(JSON.parse(h.sent[1].message.content), { service: 'pinote', task: h.state.task, checks: h.state.checks });
