@@ -1636,10 +1636,13 @@ async function restoreArchived(task: Task): Promise<boolean> {
   const archive = await call('snapshot', { view: 'archive' }), archived = archive?.notes.find(t => t.id === task.id);
   if (!archived) { if (archive) report(`Task ${task.id} is no longer in the archive.`); return false; }
   if (!await changeState(archived, 'restore')) return false;
+  // A restored task is not started: one that was in progress starts again. Its revision is read here,
+  // since a refresh already under way may hold a snapshot from before the restore.
+  if (isProgress(task)) {
+    const restored = (await call('snapshot', { view: 'active' }))?.notes.find(t => t.id === task.id);
+    if (restored && !isProgress(restored)) await changeState(restored, 'start');
+  }
   await refresh();
-  // A restored task is not started: one that was in progress starts again.
-  const restored = active?.notes.find(t => t.id === task.id);
-  if (isProgress(task) && restored && !isProgress(restored) && await changeState(restored, 'start')) await refresh();
   return true;
 }
 function animateDone(id: number): void {
