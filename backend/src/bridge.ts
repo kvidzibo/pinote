@@ -15,7 +15,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], phone_transfer: ['batch', 'tasks'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], duplicate: ['id', 'revision'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], phone_transfer: ['batch', 'tasks'] };
 const MAX_PHONE_TASKS = 20000;
 const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'text', 'tag', 'state']) && safe_id(v.id) && wellFormed(v.text) &&
   (v.tag === null || wellFormed(v.tag)) && ['open', 'in_progress', 'done'].includes(v.state);
@@ -173,6 +173,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       let changed: boolean;
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
       if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag }) };
+      if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision) };
       if (op === 'phone_transfer') return store.phone_transfer(p as PhoneTransfer);
       if (op === 'image_add') { const { changed, hash, mime, width, height } = store.add_image(decodeImage(p.data)); return { changed, hash, mime, width, height }; }
       if (op === 'image_prune') { const removed = store.prune_images(p.keep); return { changed: removed.length > 0, removed }; }

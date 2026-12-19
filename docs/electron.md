@@ -322,17 +322,21 @@ the same button in the task editor exports the text as edited, saved or not.
   `pinote:sha256-…` reference. An existing picture file is reused when it is
   the same picture and never replaced; the dialog asks before replacing the
   Markdown file.
-- Export works in a read-only window too. An action order saved by an earlier
-  version gets **Export** after **Copy**.
+- Export works in a read-only window too.
 
 ### Task actions
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: **Start/Reset**, **Complete**, archive,
-  **Start in Kitty…**, **Copy**, **Export**, **Edit**, **Later or reminder…**, **Tag** and your
+  **Start in Kitty…**, **Copy note**, **Duplicate task**, **Export**, **Edit**, **Later or reminder…**, **Tag** and your
   [custom actions](#custom-actions). Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with **Close**, the Actions button, **Escape**, **Tab** or a click outside.
+- **Copy note** puts the task text on the clipboard. **Duplicate task** creates
+  a new, unstarted task with the saved text, tag, fields and pictures. It has
+  its own history and no reminders or Pi sessions. Older action menus get
+  **Duplicate task** after **Copy note**. If you use an external backend,
+  duplication requires Pinote 0.42.0+.
 - Right-click a row action (other than Preview): on an unstarted task it marks
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.

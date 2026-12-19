@@ -17,6 +17,7 @@ export type Operations = {
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
   add: { params: { text: string; tag: string | null }; result: Mutation };
+  duplicate: { params: Target; result: Mutation & { id: number } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
   transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
@@ -51,7 +52,7 @@ export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
-export const TASK_ACTION_IDS = ['kitty','copy','export','start','done','archive','edit','schedule','tag','preview'] as const;
+export const TASK_ACTION_IDS = ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -116,7 +117,7 @@ export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[] };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -145,16 +146,14 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
       hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row };
   }
 }
-// An order saved before Export existed gets it after Copy.
-const withExport = (order: TaskActionId[]): TaskActionId[] => {
-  const at = order.indexOf('copy') + 1;
-  return order.includes('export') ? order : [...order.slice(0, at), 'export', ...order.slice(at)];
-};
 // Custom actions follow the saved ones in each menu until placed; those since deleted are left out.
 export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings, custom: readonly CustomAction[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
-    const order = withExport(known(preferences.order));
+    const order = known(preferences.order);
+    // Insert missing built-ins after Copy without moving actions already placed.
+    const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
+    order.splice(order.indexOf('copy') + 1, 0, ...missing);
     return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row: known(preferences.row) };
   };
   const all = (settings: TaskActionSettings): TaskActionSettings => ({ active: current(settings.active), in_progress: current(settings.in_progress), marked: current(settings.marked) });
