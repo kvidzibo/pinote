@@ -1237,8 +1237,13 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (event.button !== 0 || nativeMenuOpen) return;
     if (event.ctrlKey || event.metaKey) { selectionMode(true, task.id); return; }
     const selection = window.getSelection()?.toString();
-    if (selection) void api.copy(selection).catch(e => report(message(e)));
-    composer.focus();
+    if (!selection) { composer.focus(); return; }
+    // A click inside a selection collapses it only after mouseup. Keep a real selection
+    // focused so Ctrl+C copies the title text, not the draft's current line.
+    setTimeout(() => {
+      if (window.getSelection()?.toString() === selection) void api.copy(selection).catch(e => report(message(e)));
+      else if (document.activeElement === title && window.getSelection()?.isCollapsed) composer.focus();
+    }, 0);
   });
   const content = el('div', undefined, 'task-content');
   const menuButton = () => button('more', `Actions for task ${task.id}`, event => { if (sample) return; if (taskActions?.task.id === task.id) closeTaskActions(); else openTaskActions(task, event.currentTarget as HTMLElement); });
@@ -3917,6 +3922,7 @@ document.documentElement.addEventListener('pointerenter', () => { pointerInside 
 document.documentElement.addEventListener('pointerleave', () => { pointerInside = false; renderTasks(); });
 window.addEventListener('blur', () => { closeTaskActions(false); });
 checklist.addEventListener('mouseup', e => {
+  if (!window.getSelection()?.isCollapsed) return; // A drag can end in the gap between lists.
   const target = e.target as HTMLElement;
   if (target === checklist || target === ordinary || target === pinned || target.classList.contains('empty')) composer.focus();
 });

@@ -452,6 +452,23 @@ try {
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(420,360));
     await page.waitForFunction(()=>window.innerWidth===420 && window.innerHeight===360);
     await row.scrollIntoViewIfNeeded();
+    const expectClipboard = async text => {
+      for(let i=0;i<100;i++) {
+        if(await app.evaluate(({clipboard})=>clipboard.readText())===text) return;
+        await page.waitForTimeout(10);
+      }
+      assert.fail('The clipboard did not receive the expected text');
+    };
+    // A title selection auto-copies and stays selected for an explicit Ctrl+C.
+    const firstWord={position:{x:12,y:9}};
+    await title.dblclick(firstWord);
+    await expectClipboard('Ship');
+    await app.evaluate(({clipboard})=>clipboard.writeText('other text'));
+    await page.keyboard.press('Control+c');
+    await expectClipboard('Ship');
+    // Clicking inside that selection deselects it and returns typing to the draft.
+    await title.click(firstWord);
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('#draft'));
     await title.click({button:'right',trial:true});
     const rowBox=await row.boundingBox();
     const serial=(await menuState()).serial;
@@ -476,13 +493,7 @@ try {
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter');
     const expectedCopy=call('snapshot',{view:'active'}).notes.find(n=>n.id===first).text;
-    let copied=false;
-    for(let i=0;i<100;i++) {
-      copied=(await app.evaluate(({clipboard})=>clipboard.readText()))===expectedCopy;
-      if(copied) break;
-      await page.waitForTimeout(10);
-    }
-    assert.ok(copied,'Keyboard activation must copy the full note');
+    await expectClipboard(expectedCopy);
     await focusReturns(title);
     await page.keyboard.press('ContextMenu');
     await bar.getByRole('button',{name:'Close task actions',exact:true}).click(); await focusReturns(title);
