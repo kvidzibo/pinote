@@ -773,7 +773,7 @@ async function boot() {
       const valid = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100000;
       const least = minimum ?? 0;
       if (!valid(content) || !valid(least)) throw new Error('Invalid height');
-      if (collapsed) { collapsedHeight = Math.max(COLLAPSED.least, Math.round(Math.max(content, least))); if (window && Math.abs(window.getBounds().height - collapsedHeight) > 1) resize(fullSize.width, collapsedHeight, !state.composerAtTop); return; }
+      if (collapsed) { collapsedHeight = Math.max(COLLAPSED.least, Math.round(Math.max(content, least))); const shown = window?.getBounds(); if (shown && Math.abs(shown.height - collapsedHeight) > 1) resize(shown.width, collapsedHeight, !state.composerAtTop); return; }
       const height = Math.max(content, least); contentHeight = height > content ? Math.max(MIN_WINDOW.height, Math.round(content)) : undefined;
       const top = fixedTop; fixedTop = undefined; if (!manualSize && !collapsed && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
     },

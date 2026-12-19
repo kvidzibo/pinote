@@ -162,7 +162,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #toolbar, .toolbar-preview { overflow-x: auto; }
 #toolbar { scrollbar-width: none; }
 #toolbar::-webkit-scrollbar { display: none; }
-.toolbar-preview { scrollbar-width: thin; }
 /* A shrunk picker group keeps room for one picker: it never lies under the next item. */
 .composer-fields:not(:empty) { min-width: 28px; }
 #toolbar > button, .toolbar-preview > button { flex-shrink: 0; }

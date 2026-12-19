@@ -386,6 +386,7 @@ try {
     // Restore the original No tag view and compact geometry for the existing workflow.
     await filter.click();
     await page.getByRole('button',{name:'Clear selection (in-progress only)',exact:true}).click();
+    await page.locator('#ordinary .empty').filter({hasText:'No other tasks match this filter'}).getByRole('button',{name:'Show all tasks',exact:true}).waitFor({state:'attached'});
     await filters.getByRole('checkbox',{name:/^No tag:/}).click();
     await page.keyboard.press('Escape');
     await resize(geometry.width,geometry.height);
@@ -1596,6 +1597,9 @@ try {
   await writeFile(faultFile,'');
   assert.ok(call('snapshot',{view:'archive'}).notes.some(n=>n.id===added.id));
   await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'archive');
+  const archiveSearch = page.getByRole('searchbox',{name:'Find in archive',exact:true});
+  await archiveSearch.fill('no such task'); await page.getByText('No archived tasks match.',{exact:true}).waitFor();
+  await archiveSearch.fill('from electron');
   await page.getByRole('article').filter({hasText:'Edited from Electron ☘'}).getByRole('button',{name:'Restore task',exact:true}).click();
   await page.keyboard.press('Escape');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
@@ -1614,6 +1618,17 @@ try {
   await page.waitForFunction(id=>{ const rows=[...document.querySelectorAll('#checklist .task-row')]; return rows.length===1 && rows[0].dataset.id===String(id) && rows[0].querySelector('mark')?.textContent==='from Electron'; },added.id);
   await page.keyboard.press('Escape');
   await page.waitForFunction(count=>document.querySelectorAll('#checklist .task-row').length===count,listedRows);
+  // Ctrl+Z outside a text field takes back a completion, and a task that was in progress starts again.
+  await selectTaskAction(page, added.id, 'Start');
+  await page.locator(`[data-id="${added.id}"].progress`).waitFor();
+  await selectTaskAction(page, added.id, 'Complete');
+  await page.locator(`[data-id="${added.id}"].undoable`).waitFor();
+  await page.evaluate(()=>document.activeElement?.blur());
+  await page.keyboard.press('Control+z');
+  await page.locator(`[data-id="${added.id}"].progress:not(.undoable)`).waitFor();
+  assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).state,'in_progress');
+  await selectTaskAction(page, added.id, 'Reset progress');
+  await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"]`)?.classList.contains('progress'),added.id);
   // The picker opens on the current local minute; compare wall-clock strings, which stay valid in a repeated DST hour.
   const localMinute = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
   const minuteBefore = localMinute();
@@ -2013,6 +2028,7 @@ try {
     await reopened.getByRole('button',{name:'Expand checklist',exact:true}).waitFor();
     await reopened.waitForTimeout(350);
     assert.equal(await reopened.locator('#checklist').isVisible(),false);
+    assert.equal(await reopened.evaluate(()=>innerHeight),await reopened.evaluate(()=>document.querySelector('#composer').offsetHeight+12),'A collapsed window fits the editor and toolbar');
     assert.equal(await sourceValue(composer()),'Restart keeps the draft and its tag');
     assert.equal(await reopened.getByRole('button',{name:'New-task tag: Work',exact:true}).count(),1);
     const restored=await reopened.evaluate(()=>window.pinote.loadState());

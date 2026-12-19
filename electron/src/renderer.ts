@@ -487,7 +487,8 @@ function choiceMenu(field: FieldDefinition): void {
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span'); filterControl.append(filterCount);
 async function toggleChecklist(): Promise<void> {
-  const next = !collapsed; await api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next;
+  const next = !collapsed; if (next) closeFind(false);
+  await api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next;
   if (!next) restoreScroll();
   saveSoon(); renderToolbar();
 }
@@ -1198,7 +1199,8 @@ function appendTaskFields(content: HTMLElement, task: Task): void {
 }
 function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
   const mark = marked.has(task.id);
-  const text = compactTitle(task.text), at = findQuery && !sample ? text.toLocaleLowerCase().indexOf(findQuery) : -1;
+  // A lower-cased title of another length has other offsets: such a title is listed without the mark.
+  const text = compactTitle(task.text), lower = text.toLocaleLowerCase(), at = findQuery && !sample && lower.length === text.length ? lower.indexOf(findQuery) : -1;
   const title = el('span', at < 0 ? text : undefined, 'task-title');
   if (at >= 0) title.append(text.slice(0, at), el('mark', text.slice(at, at + findQuery.length)), text.slice(at + findQuery.length));
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
