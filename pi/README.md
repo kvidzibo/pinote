@@ -202,9 +202,11 @@ Pi. Completion itself runs no Git commands, but an enabled watcher such as
 
 The agent sees one of two tool sets, swapped when the selection changes:
 
-- **No task selected:** only **`pinote_propose`**, which proposes a new task (a
+- **No task selected:** **`pinote_propose`** proposes a new task (a
   single-line `title` of 1–60 characters, optional `description` and a saved
   `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
+  **`pinote_list_tags`** lists saved tags on demand. A tagged proposal must
+  match a saved tag at the time of the proposal, without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
 - **Task selected:** **`pinote_get_image`** while the task text the model was
   given references a pasted image, and one tool per enabled
@@ -219,15 +221,17 @@ The agent sees one of two tool sets, swapped when the selection changes:
   context message the model has seen: if the selection changed since, it is
   refused until the model has the new context message.
 
-Tools, saved tags and field instructions are read at session start; changes
+Field tools and instructions are read at session start; changes
 apply to new, resumed or reloaded sessions. Each field's instructions become a
 rule for its tool. A tool keeps the field type it was registered with: after a
 type change, its writes are refused until Pi reloads.
 
-The selected task (text, tag, state, field values and current watcher results)
+The selected task (text, tag, state, field values and [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability))
 is stored as a hidden conversation message when a session starts, the
 selection changes, a run settles or context is compacted, and before a run's
-prompt if the model's copy is outdated. The message is at most 64,000
+prompt if the model's copy is outdated. Each model request includes only the
+latest such message; earlier snapshots remain in session history.
+The message is at most 64,000
 characters as sent, with markup characters escaped: watcher results are
 omitted first, then task text is cut from its end, with a `textTruncated` note
 naming its save time and the `note agent get` command that prints all of it. Field values too

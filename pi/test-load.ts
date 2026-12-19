@@ -58,9 +58,9 @@ test('default package loads through Pi and two sessions share real local notes',
     writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } }));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
-    assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_get_image', 'pinote_set_next']);
+    assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_list_tags', 'pinote_get_image', 'pinote_set_next']);
     assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next'], 'A selected task offers its field tools');
-    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose'], 'Unselected sessions can only propose');
+    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose', 'pinote_list_tags'], 'Unselected sessions have proposal tools');
     const call = (extension: any, name: string, args: any, context: any) => extension.tools.get(`pinote_${name}`).definition.execute(name, args, undefined, undefined, context);
     const parsed = (result: any) => JSON.parse(result.content[0].text);
     // The selected task reached the model at session start; the unselected session got nothing.
@@ -85,9 +85,16 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(image[1].type, 'image'); assert.ok(image[1].data.length > 0 && image[1].data.length < png.length);
     assert.match((await call(first, 'get_image', { hash: '0'.repeat(64) }, ctx)).content[0].text, /not found/);
     await assert.rejects(call(other, 'propose', { title: 'x'.repeat(61) }, otherCtx), /title/);
-    await call(other, 'propose', { title: 'Review task formatting', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
+    assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), []);
+    await assert.rejects(call(other, 'propose', { title: 'Task', tag: 'Later' }, otherCtx), /saved tag/);
+    execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'add', '--text=Tagged task', '--tag=Later']);
+    assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), ['Later'], 'Tags added after session start are available immediately');
+    await call(other, 'propose', { title: 'Review task formatting', tag: 'Later', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
     assert.equal(otherEntries.at(-1).data.state.proposal.text, 'Review task formatting\n\nPreserve the full description.\n\n- Keep Markdown');
-    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose'], 'A proposal selects nothing');
+    assert.equal(otherEntries.at(-1).data.state.proposal.tag, 'Later');
+    await assert.rejects(call(other, 'propose', { title: 'Replacement', tag: 'Unsaved' }, otherCtx), /saved tag/);
+    assert.equal(otherEntries.at(-1).data.state.proposal.tag, 'Later', 'Invalid tags cannot replace pending suggestions');
+    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose', 'pinote_list_tags'], 'A proposal selects nothing');
     // The context a run start adds: sent like every other sync, so Pi stores it before the prompt.
     const turnContext = async () => {
       const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } }, before = modelMessages.length;
@@ -110,6 +117,7 @@ test('default package loads through Pi and two sessions share real local notes',
     await event(first, 'agent_settled', ctx, { aborted: false });
     assert.equal(modelMessages.length, 2);
     assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere');
+    assert.deepEqual(await event(first, 'context_with_system', ctx, { messages: modelMessages }), [{ messages: [modelMessages[1]] }]);
     assert.equal(await turnContext(), undefined);
     process.env.PINOTE_NOTE_COMMAND = join(temp, 'missing-note');
     const unavailable = await turnContext();
