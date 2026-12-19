@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
+import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -168,6 +169,32 @@ class ScreensTest : AppTest() {
         tap("Save")
         launch()
         assertFalse(cameraFirst())
+    }
+
+    @Test fun kittyShortcutOpensLiveConfirmationOnlyAfterPairing() {
+        val kitty = "Start in Kitty"
+        val shortcut = screen.onNodeWithContentDescription(kitty)
+        shortcut.assertDoesNotExist()
+        pair("pinote://pair?v=2&h=127.0.0.1&p=2048&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+        shortcut.assertIsNotEnabled()
+        type("Fix reminder delays")
+        shortcut.assertIsEnabled()
+        shot("editor-kitty")
+        tap(kitty)
+        await("Choose a project tag first.")
+        screen.onNodeWithText("Live task").assertIsOn()
+        screen.onNodeWithText(kitty).assertIsNotEnabled()
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        gone("Live task")
+        assertTrue(app.model.selected.isEmpty())
+
+        screen.runOnIdle { app.model.useTag("pinote", create = true) }
+        tap("More")
+        tap("Send to PC")
+        await("Send independent copies.")
+        screen.onNodeWithText("Live task").assertIsOff()
+        tap("Live task")
+        screen.onNodeWithText(kitty).assertIsEnabled()
     }
 
     @Test fun editorBellSavesNewTaskAndChipCancelsItsReminder() {

@@ -21,12 +21,10 @@ class LiveEndToEndTest : AppTest() {
         pair(uri!!)
         instrumentation.runOnMainSync { app.model.useTag("pinote", create = true) }
         screen.onNode(hasContentDescription("Task") and hasSetTextAction()).performTextInput("Fix reminder delays")
-        tap("More")
-        tap("Send to PC")
-        tap("Live task")
+        tap("Start in Kitty", hasContentDescription("Start in Kitty"))
         app.externalMediaDirs
         shot("live-start")
-        tap("Start in Kitty")
+        tap("Start in Kitty", hasText("Start in Kitty"))
         await("Output")
         screen.waitUntil("Pi replies", 30000) { shown(hasText("Should I change anything?", substring = true)) }
         assertEquals(TaskState.IN_PROGRESS, app.model.all.single().state)
