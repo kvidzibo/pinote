@@ -104,13 +104,13 @@ Archive (with a search, a time range and restore), draft recovery and **Quit Pin
 - When the tag filter hides every task except those in progress, the list
   says so and offers **Show all tasks**.
 
-The cog beside it opens **Settings** in the window, with one tab per section
-in three groups: **Tags**, **Templates**, **Fields** and **Actions** for tasks,
+The cog beside it opens **Settings** with a sidebar in three groups:
+**Tags**, **Templates**, **Fields** and **Actions** for tasks,
 **Editor**, **Window** and **Data** for the app, and **Kitty**, **Watchers**
-and **Phone** for what Pinote connects to. A narrow window shows the name of
-the selected tab only; the others keep their icon and tooltip. Where tabs do
-not fit, the strip fades at that edge; the arrow after it or the mouse wheel
-scrolls it. It reopens on the tab used last.
+and **Phone** for what Pinote connects to. In narrow windows the sidebar
+shows icons with tooltips instead of names. Scroll the sidebar or focus a
+tab and use ↑ / ↓ to switch sections. Home and End go to the first and
+last tabs. Settings reopens on the tab used last.
 
 - Every tab ends in the same footer: what state its changes are in on the left,
   **Discard** and **Save** on the right when the tab has them.
