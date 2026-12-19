@@ -182,7 +182,7 @@ function saveSoon(): void {
 }
 // Read the latest committed lists when a queued write runs, not when it was requested:
 // a pending change to Templates or Later may still fail.
-function persist(recovery = false, templates?: Template[], laterChange?: { task: Task; hide: boolean }): Promise<void> {
+function persist(recovery = false, templates?: Template[], laterChange?: { tasks: Task[]; hide: boolean }): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
   const copy: UIState = JSON.parse(JSON.stringify({ ...state, creationTag, creationFields, collapsed }));
@@ -190,9 +190,8 @@ function persist(recovery = false, templates?: Template[], laterChange?: { task:
     const list = templates ?? state.templates;
     if (list) copy.templates = JSON.parse(JSON.stringify(list)); else delete copy.templates;
     const later = { ...state.later };
-    if (laterChange) {
-      const { task, hide } = laterChange;
-      if (hide) later[task.id] = { created: task.created_at, event: laterEvent(task) };
+    if (laterChange) for (const task of laterChange.tasks) {
+      if (laterChange.hide) later[task.id] = { created: task.created_at, event: laterEvent(task) };
       else delete later[task.id];
     }
     if (Object.keys(later).length) copy.later = later; else delete copy.later;
@@ -1323,9 +1322,10 @@ window.addEventListener('resize', fitTaskRows);
 const selectedTasks = new Set<number>();
 let anchor: number | undefined;
 const bulkBar = el('div', undefined, 'bulk-bar'), selectVisible = el('input'), countSelected = el('span');
-let sending = false;
+let bulkBusy = false;
 const bulkButtons = {
   edit: button('edit', 'Edit selected tasks', bulkEdit),
+  later: button(laterIcon, 'Move selected tasks to Later', moveSelectedToLater),
   done: button('done', 'Complete selected tasks', () => transitionSelected('done')),
   archive: button('remove', 'Archive selected tasks', () => transitionSelected('rm')),
   // A disconnected phone must not block shutdown: do not track the delivery promise.
@@ -1356,11 +1356,21 @@ function transitionSelected(action: 'done' | 'rm'): void {
     } finally { close(); selectionMode(false); await refresh(); }
   }));
 }
+async function moveSelectedToLater(): Promise<void> {
+  if (!active || readonly || !selectedTasks.size || bulkBusy) return;
+  const tasks = active.notes.filter(t => selectedTasks.has(t.id));
+  bulkBusy = true; syncSelection();
+  try {
+    if (!await setLater(tasks, true)) return;
+    selectionMode(false);
+    laterNotice(tasks);
+  } finally { bulkBusy = false; syncSelection(); }
+}
 async function sendToPhone(): Promise<void> {
-  if (!active || readonly || !selectedTasks.size || sending) return;
+  if (!active || readonly || !selectedTasks.size || bulkBusy) return;
   const copies = active.notes.filter(t => selectedTasks.has(t.id)).map(({ id, text, tag, state }) =>
     ({ id, text, tag, state: state === 'in_progress' ? state : 'open' }));
-  sending = true; syncSelection();
+  bulkBusy = true; syncSelection();
   try {
     const status = await api.setPhoneLink(true, false);
     if (!status.enabled || stopped()) return;
@@ -1382,7 +1392,7 @@ async function sendToPhone(): Promise<void> {
       }
     }
   } catch (error) { report(ipcMessage(error)); }
-  finally { sending = false; syncSelection(); }
+  finally { bulkBusy = false; syncSelection(); }
 }
 selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks'; selectVisible.setAttribute('aria-label', selectVisible.title);
 countSelected.setAttribute('role', 'status');
@@ -1403,7 +1413,8 @@ function syncSelection(): void {
   selectVisible.checked = n > 0 && n === boxes.length;
   selectVisible.indeterminate = n > 0 && n < boxes.length;
   countSelected.textContent = n + ' selected';
-  for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || sending;
+  for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
+  if ([...selectedTasks].some(id => busyTasks.has(id))) bulkButtons.later.disabled = true;
 }
 selectVisible.addEventListener('change', () => {
   anchor = undefined; selectedTasks.clear();
@@ -2754,45 +2765,55 @@ function recoverDrafts(): void {
   };
   draw();
 }
-async function setLater(task: Task, hide: boolean): Promise<boolean> {
-  if (readonly || closing || !active || busyTasks.has(task.id)) return false;
-  const scheduled = task.state === 'scheduled';
-  if (!scheduled && !active.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) {
+async function setLater(tasks: Task[], hide: boolean): Promise<boolean> {
+  if (readonly || closing || !active || !tasks.length || tasks.some(t => busyTasks.has(t.id))) return false;
+  // Only the single-task reminder picker can pass a scheduled task or an older snapshot.
+  const single = tasks.length === 1 ? tasks[0] : undefined;
+  const scheduled = single?.state === 'scheduled';
+  if (single && !scheduled && !active.notes.some(t => t.id === single.id && t.updated_at === single.updated_at)) {
     report('This task changed. Reopen it to use the latest version.'); return false;
   }
-  busyTasks.add(task.id);
+  for (const task of tasks) busyTasks.add(task.id);
   try {
     // Write the hiding preference before cancelling a real timer. If releasing
     // the reminder fails, leave it scheduled and withdraw the preference.
-    await persist(false, undefined, { task, hide });
-    if (scheduled && !await changeState(task, 'restore')) {
-      await persist(true, undefined, { task, hide: false });
+    await persist(false, undefined, { tasks, hide });
+    if (scheduled && !await changeState(single, 'restore')) {
+      await persist(true, undefined, { tasks, hide: false });
       return false;
     }
     if (scheduled) editEpoch++; // Discard a poll from before the release: it must not prune the new entry.
-    marked.delete(task.id);
-    if (!hide) showSaved(task.id);
+    for (const task of tasks) marked.delete(task.id);
+    if (!hide) showSaved(tasks[0].id);
     return true;
   } finally {
-    busyTasks.delete(task.id); renderTasks(); renderToolbar();
+    for (const task of tasks) busyTasks.delete(task.id);
+    renderTasks(); renderToolbar();
     if (scheduled) await refresh();
   }
 }
 let dismissLaterNotice: (() => void) | undefined;
-function laterNotice(task: Task): void {
-  if (!notice.hidden || closing || readonly) return;
-  const message = el('span', 'Moved to Later');
+function laterNotice(tasks: Task[]): void {
+  if (closing || readonly) return;
+  dismissLaterNotice?.();
+  const ids = new Set(tasks.map(t => t.id));
+  const message = el('span', ids.size === 1 ? 'Moved to Later' : `Moved ${ids.size} tasks to Later`);
   const dismiss = () => {
-    if (dismissLaterNotice === dismiss) dismissLaterNotice = undefined;
-    if (message.isConnected) { notice.replaceChildren(); notice.hidden = true; fitWindow(); }
+    if (dismissLaterNotice !== dismiss) return;
+    dismissLaterNotice = undefined;
+    if (message.isConnected) { notice.replaceChildren(); notice.hidden = true; }
+    else undo.remove();
+    fitWindow();
   };
   dismissLaterNotice = dismiss;
-  notice.replaceChildren(message, labelled(button(laterIcon, 'View Later', () => { dismiss(); auxiliary('later'); }), 'View'),
-    labelled(button('undo', 'Undo move to Later', async () => {
-      dismiss();
-      const current = active?.notes.find(t => t.id === task.id && inLater(t));
-      if (current) await setLater(current, false);
-    }), 'Undo'));
+  const undo = labelled(button('undo', 'Undo move to Later', async () => {
+    dismiss();
+    const current = active?.notes.filter(t => ids.has(t.id) && inLater(t));
+    if (current?.length) await setLater(current, false);
+  }), notice.hidden ? 'Undo' : 'Undo move');
+  // Keep an outstanding warning visible without losing the chance to undo.
+  if (notice.hidden) notice.replaceChildren(message, labelled(button(laterIcon, 'View Later', () => { dismiss(); auxiliary('later'); }), 'View'), undo);
+  else notice.append(undo);
   notice.hidden = false; fitWindow(); setTimeout(dismiss, 5000);
 }
 function schedule(task: Task): void {
@@ -2802,9 +2823,9 @@ function schedule(task: Task): void {
   if (!inLater(task)) {
     const later = el('div', undefined, 'reminder-footer no-date');
     later.append(el('p', 'No date · bring back manually'), labelled(button(laterIcon, 'Move to Later', async () => {
-      if (!await setLater(task, true)) return;
+      if (!await setLater([task], true)) return;
       modal.close();
-      if (task.state !== 'scheduled') laterNotice(task);
+      if (task.state !== 'scheduled') laterNotice([task]);
     }, readonly), 'Move to Later'));
     modal.panel.append(later);
   }
@@ -3813,7 +3834,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
         const undated = view === 'later';
         metadata.classList.add('later-actions');
         metadata.append(button('schedule', undated ? 'Set reminder…' : 'Change reminder time', () => schedule(task), readonly),
-          undated ? button('reset', 'Bring back to checklist', async () => { if (await setLater(task, false)) modal.close(); }, readonly)
+          undated ? button('reset', 'Bring back to checklist', async () => { if (await setLater([task], false)) modal.close(); }, readonly)
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
@@ -3981,6 +4002,8 @@ async function init(): Promise<void> {
   composerEditor.readOnly = true;
   try { state = await api.loadState(); stateLoaded = true; if (state.warning) { readonly = true; report(`Read-only draft recovery: ${state.warning}`); } }
   catch (e) { readonly = true; report(`Read-only: local drafts could not be loaded: ${message(e)}. Existing state will not be overwritten.`); }
+  const order = state.bulkActions?.order;
+  if (order && !order.includes('later')) order.splice(order.indexOf('edit') + 1, 0, 'later');
   creationTag = state.creationTag ?? null; creationFields = { ...state.creationFields }; placeToolbar(); renderComposerFields(); collapsed = state.collapsed ?? false; checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }

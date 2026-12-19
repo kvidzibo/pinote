@@ -239,8 +239,10 @@ scrolls it. It reopens on the tab used last.
   editor, not tag changes.
 - **Menu → Select tasks…** or **Ctrl/Cmd+click** a task title to select tasks.
   Click rows to toggle, **Shift+click** for a range, or use the top checkbox
-  for all tasks in the filtered list (including in-progress tasks). **Edit**
-  opens a bulk editor. Changing a value checks its row; uncheck it to leave
+  for all tasks in the filtered list (including in-progress tasks).
+  **Move to Later** puts the selection in **Later → No date** without opening
+  the reminder picker. **Undo** brings the whole batch back.
+  **Edit** opens a bulk editor. Changing a value checks its row; uncheck it to leave
   that field alone. Checking an empty mixed text or list field clears it on
   Apply. Choices such as **Model** use dropdowns. **Add field**
   adds a text field by name, not a shared definition. Lists replace all entries,
@@ -358,7 +360,7 @@ the same button in the task editor exports the text as edited, saved or not.
   all task states. Check actions to show them and drag a handle or press **↑/↓**
   on it to change their order. The preview runs nothing. Select all, the count
   and Cancel stay fixed. **Restore default actions for Multi-select** shows
-  **Edit** and **Send to Phone** only. **Complete** and **Archive** ask for
+  **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
   confirmation before changing the selected tasks. Changes stop at the first
   failure; earlier changes are kept.
 - A save applies all three task states and the selection toolbar; without Autosave, leaving Settings

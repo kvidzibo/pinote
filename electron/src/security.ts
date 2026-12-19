@@ -136,8 +136,11 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'taskActions') && !validTaskActions(value.taskActions, ((value.customActions ?? []) as CustomAction[]).map(customActionId))) return false;
   if (Object.hasOwn(value, 'bulkActions')) {
     const bulk = value.bulkActions;
-    if (!exact(bulk, ['order', 'hidden']) || !uniqueList(bulk.order, BULK_ACTIONS) ||
-        bulk.order.length !== BULK_ACTIONS.length || !uniqueList(bulk.hidden, BULK_ACTIONS)) return false;
+    if (!exact(bulk, ['order', 'hidden'])) return false;
+    const { order, hidden } = bulk;
+    // Saved selection toolbars before Move to Later still contain every other action.
+    if (!uniqueList(order, BULK_ACTIONS) || !BULK_ACTIONS.every(id => id === 'later' || order.includes(id)) ||
+        !uniqueList(hidden, order)) return false;
   }
   if (Object.hasOwn(value, 'toolbar') && !validToolbar(value.toolbar)) return false;
   if (!str(value.draft, 65536) || !str(value.warning, 4096)) return false;
