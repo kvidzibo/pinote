@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -361,7 +362,41 @@ private fun ConfirmDelete(count: Int, onDelete: () -> Unit, onClose: () -> Unit)
     text = { Text(if (count == 1) "Delete this task? It cannot be brought back." else "Delete $count selected tasks from this phone? Copies on computers stay unchanged.") },
 )
 
-private enum class Over { TAGS, NEW_TAG, MENU, DELETE }
+private enum class Over { TAGS, NEW_TAG, MANAGE_TAGS, MENU, DELETE }
+
+@Composable
+private fun ManageTags(model: Model, close: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    val saved = model.savedTags.toSet()
+    AlertDialog(
+        close,
+        title = { Text("Saved tags") },
+        text = {
+            Column {
+                Text("Unchecked tags stay on their tasks.")
+                OutlinedTextField(name, { name = it.take(64) }, Modifier.padding(vertical = 8.dp),
+                    label = { Text("New tag") }, singleLine = true,
+                    trailingIcon = {
+                        IconAction(R.drawable.ic_add, "Save tag", name.isNotBlank() && name.trim() !in saved) {
+                            model.setTagSaved(name.trim(), true)
+                            name = ""
+                        }
+                    })
+                LazyColumn {
+                    items(model.tags, { it }) { tag ->
+                        val checked = tag in saved
+                        Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) { model.setTagSaved(tag, it) }
+                            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked, null)
+                            Text(tag, Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(close) { Text("Done") } },
+    )
+}
 
 @Composable
 private fun ColumnScope.EditorScreen(model: Model) {
@@ -390,10 +425,16 @@ private fun ColumnScope.EditorScreen(model: Model) {
                 Text(model.tag ?: "Untagged", Modifier.widthIn(max = 132.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             }
             DropdownMenu(over == Over.TAGS, { over = null }) {
-                for (each in listOf(null) + model.tags)
+                val saved = model.savedTags.toSet()
+                val (kept, other) = model.tags.partition { it in saved }
+                for (each in listOf(null) + kept + other) {
+                    if (each != null && each == other.firstOrNull())
+                        Text("Other tags", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Muted, style = MaterialTheme.typography.labelSmall)
                     DropdownMenuItem({ Text(each ?: "Untagged", color = if (each == model.tag) Accent else Ink) }, { model.useTag(each); over = null })
+                }
                 HorizontalDivider(color = Rule)
                 DropdownMenuItem({ Text("New tag…") }, { over = Over.NEW_TAG })
+                DropdownMenuItem({ Text("Manage tags…") }, { over = Over.MANAGE_TAGS })
             }
         }
         Spacer(Modifier.weight(1f))
@@ -489,11 +530,12 @@ private fun ColumnScope.EditorScreen(model: Model) {
             var name by rememberSaveable { mutableStateOf("") }
             AlertDialog(
                 { over = null },
-                confirmButton = { TextButton({ model.useTag(name); over = null }, enabled = name.isNotBlank()) { Text("Use") } },
+                confirmButton = { TextButton({ model.useTag(name, create = true); over = null }, enabled = name.isNotBlank()) { Text("Use") } },
                 dismissButton = { TextButton({ over = null }) { Text("Cancel") } },
                 text = { OutlinedTextField(name, { name = it.take(64) }, label = { Text("New tag") }, singleLine = true) },
             )
         }
+        Over.MANAGE_TAGS -> ManageTags(model) { over = null }
         Over.DELETE -> ConfirmDelete(1, { model.delete(model.id) }) { over = null }
         else -> {}
     }

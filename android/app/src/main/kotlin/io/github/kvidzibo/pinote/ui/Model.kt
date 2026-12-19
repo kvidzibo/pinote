@@ -103,8 +103,15 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     /** The database does not hold the state: shown until a write succeeds. */
     var saveFailed by mutableStateOf(false); private set
 
-    /** The tags in use and the computer's, for the lists that offer them. */
-    val tags get() = (all.mapNotNull { it.tag } + saved?.tags.orEmpty() + listOfNotNull(tag)).distinct().sortedBy { it.lowercase() }
+    val savedTags get() = saved?.tags.orEmpty()
+    val tags get() = (all.mapNotNull { it.tag } + savedTags + listOfNotNull(tag)).distinct().sortedBy { it.lowercase() }
+
+    private fun tagsWith(name: String) = (savedTags + name).distinct()
+
+    fun setTagSaved(name: String, keep: Boolean) {
+        val next = if (keep) tagsWith(name) else savedTags.filterNot { it == name }
+        commit(saved?.copy(tags = next))
+    }
 
     val computers get() = saved?.computers.orEmpty()
     var selected by mutableStateOf(emptySet<Long>())
@@ -202,10 +209,11 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     /** Chooses the tag of the task in the editor and of the tasks started after it. */
-    fun useTag(next: String?) {
-        tag = next?.trim()?.ifEmpty { null }
+    fun useTag(next: String?, create: Boolean = false) {
+        val name = next?.trim()?.ifEmpty { null }
+        tag = name
         unsaved = true
-        save()
+        save(if (create && name != null) tagsWith(name) else savedTags)
     }
 
     /** Saves what is in the editor and clears it for a new task with the same tag. */
@@ -267,7 +275,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     /** Saves now what the editor holds, and its tag as the one the next launch starts with: another task takes the editor, or the app is left. */
-    fun save() {
+    fun save(tags: List<String> = savedTags) {
         if (restoring) return
         main.removeCallbacks(saveLater)
         saveWaits = false
@@ -280,7 +288,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             else -> saved?.put(id, text, tag, at, erased?.state ?: TaskState.OPEN, erased?.created ?: at)
         }
         unsaved = false
-        commit(next?.copy(lastTag = tag))
+        commit(next?.copy(lastTag = tag, tags = tags))
     }
 
     /** The app is left: saves, and waits for the write, since Android may close the app once this returns. */

@@ -154,7 +154,7 @@ versioned on its own, like `pi/`, and [released](#release) as an APK on GitHub.
 | `main/…/backup` | Optional Drive authorization, snapshot history and scheduled backup job |
 | `main/…/editor` | The editing rules and the styling of Markdown source, ported from `electron/src/markdown-editor.ts` |
 | `main/…/link` | The [phone link](phone-link.md#protocol) client: pairing code, sealed frames, requests and replies |
-| `main/…/store` | The tasks, the tag used last, the computer's tags and the pairing, in an SQLite database |
+| `main/…/store` | Tasks, the last tag, saved tags and pairings in SQLite |
 | `main/…/ui` | The screens, the scanner and their state |
 | `release/generated/baselineProfiles` | The startup profiles, generated |
 | `test` | JVM unit tests |

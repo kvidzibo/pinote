@@ -40,9 +40,14 @@ being written.
   Turn on **Tasks → More → Enter on empty line saves** to do the same by
   pressing **Enter** on an empty line. From a title, press **Enter** three
   times: start a bullet, leave the list, then save. This is off by default.
-- The **tag** button chooses, creates or clears the task's tag. A new task
-  starts with the tag of the task that was in the editor before it, also after
-  the app was closed.
+- The **tag** button chooses or clears the task's tag. **New tag…** saves
+  the tag and applies it. A new task starts with the previous task's tag,
+  even after you close the app.
+- **Tag → Manage tags…** lets you add a tag with **+** without changing the
+  current task. Checked tags stay in the list even when no task uses them.
+  Uncheck a tag to remove it from the saved list. This leaves tasks unchanged.
+  Tags still in use or selected appear under **Other tags** until you save
+  them again.
 - The text is Markdown **source**, styled as typed: headings, bold, italic,
   code and links, with their markers left visible.
 - **Enter** follows the [desktop editor](electron.md#composer-and-editor): after
@@ -159,7 +164,7 @@ Off by default. Requires Google Play services, a Google account and a build
    Look for **Before restore** to undo a restore.
 
 Backups contain all tasks, including completed ones, their attached images, timestamps and
-tags, not deleted tasks, reminders, computer pairings or settings. Restoring
+saved tags, not deleted tasks, reminders, computer pairings or settings. Restoring
 cancels reminders for the tasks it replaces. Existing pairings on
 the phone survive a restore, but sent history is cleared. Sending a restored
 task can duplicate it on a computer. The desktop database isn't backed up.
