@@ -67,6 +67,9 @@ export class PinoteUI {
           const approved = (action === 'done' || action === 'proposal:accept') && item.doubleAction === action;
           return control ? this.dispatch(ctx, view, control, undefined, approved) : false;
         }, this.repaint);
+      if (process.env.KITTY_WINDOW_ID && !process.env.SSH_CONNECTION && !process.env.SSH_TTY) {
+        void footer.checkLauncherFont((command, args, options) => this.pi.exec(command, args, options));
+      }
       return {
         render: (width: number) => this.session.view ? footer.render(width) :
           [truncateToWidth(theme.fg('warning', disconnected), width)],

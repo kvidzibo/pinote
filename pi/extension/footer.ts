@@ -1,9 +1,10 @@
 // Clickable fullscreen footer row.
-import type { Theme } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, Theme } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth, type Component, type TuiMouseEvent, type TuiMouseEventResult } from '@earendil-works/pi-tui';
 import { clean, footerText, type NativeView } from './protocol.ts';
 
 type Item = NonNullable<NativeView['footer']>[number];
+const PINNED_NOTE = 0x100145; // Stable code point in fonts/icons.json.
 type Row = { uri: string; view: NativeView };
 type Hit = Row & { item: Item; x: number; end: number; y: number };
 const line = (text: string) => clean(text).replace(/\n/g, ' ');
@@ -17,6 +18,7 @@ export class NativeFooter implements Component {
   private pending = 0;
   private queue = Promise.resolve();
   private disposed = false;
+  private pinnedNote = false;
 
   private rows: () => Row[];
   private theme: Theme;
@@ -25,6 +27,17 @@ export class NativeFooter implements Component {
   constructor(rows: () => Row[], theme: Theme,
     invoke: (hit: Row, item: Item, action?: string) => Promise<boolean>, repaint: () => void) {
     this.rows = rows; this.theme = theme; this.invoke = invoke; this.repaint = repaint;
+  }
+
+  /** Only use the custom launcher if the installed font actually includes it. Older versions don't. */
+  async checkLauncherFont(exec: ExtensionAPI['exec']): Promise<void> {
+    try {
+      const result = await exec('fc-list', [`:family=Pinote Icons:charset=${PINNED_NOTE.toString(16)}`, '-f', '%{family}'], { timeout: 1500 });
+      if (!this.disposed && result.code === 0 && result.stdout) {
+        this.pinnedNote = true;
+        this.repaint();
+      }
+    } catch { /* No fontconfig: keep the pushpin. */ }
   }
 
   private doubleKey(hit: Hit): string | undefined {
@@ -39,7 +52,10 @@ export class NativeFooter implements Component {
       let rendered = '', x = 0;
       for (const item of view.footer ?? []) {
         if (x >= width) break;
-        const text = footerText({ ...view, footer: [item] },
+        // Kitty draws the glyph over the first space. The second separates it from the title.
+        const display: Item = this.pinnedNote && item.openApp
+          ? { text: `${String.fromCodePoint(PINNED_NOTE)}  `, width: item.width, style: { color: 'accent' } } : item;
+        const text = footerText({ ...view, footer: [display] },
           (value, budget) => truncateToWidth(value, Math.max(0, Math.min(budget, width - x))),
           (value, style) => {
             const colored = style.color ? this.theme.fg(style.color, value) : value;
