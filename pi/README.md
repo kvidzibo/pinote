@@ -136,9 +136,9 @@ prompt: never tokens, and task text only where the prompt's placeholders put it.
 or stale revision fails closed. See
 [Start in Kitty](../docs/electron.md#start-in-kitty).
 
-A launched or `/new`-carried task is shown in the transcript after startup
-output that other extensions add without waiting, such as the extension
-manager's context summary. Up to eight pasted images appear inline, following
+Pinote waits one second before showing a launched or `/new`-carried task in
+the transcript to let other extensions print startup messages. Autostart
+follows the task. Up to eight pasted images appear inline, following
 Pi's image settings; otherwise `[image]` is shown. Displayed images are saved
 in the session file.
 

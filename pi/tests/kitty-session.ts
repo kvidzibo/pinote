@@ -81,17 +81,26 @@ export function kittySession(t: TestContext) {
         },
         getEditorText: () => editor.text,
         setEditorText: (text: string) => { editor.text = text; editor.writes.push(text); } } };
-    const client = { handlers, ctx, entries, notices, editor, sent,
-      cards: () => entries.filter((entry) => entry.customType === 'pinote-startup-task').map((entry) => entry.data),
+    const cards = () => entries.filter((entry) => entry.customType === 'pinote-startup-task').map((entry) => entry.data);
+    const discover = async (reason: 'startup' | 'reload') => {
+      const before = cards().length;
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      try {
+        await handlers.get('resources_discover')!({ reason }, ctx);
+        t.mock.timers.tick(999);
+        assert.equal(cards().length, before, 'The task waits one second for late startup output');
+        assert.deepEqual(sent, [], 'Autostart waits for the card');
+        entries.push({ type: 'custom', customType: 'other-startup' });
+        t.mock.timers.tick(1);
+      } finally { t.mock.timers.reset(); }
+    };
+    const client = { handlers, ctx, entries, notices, editor, sent, cards, discover,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };
     clients.push(client);
     await handlers.get('session_start')!({ reason, previousSessionFile: previous?.ctx.sessionManager.getSessionFile() }, ctx);
-    // Pi emits discovery next; a handler registered later stands for another extension's startup output.
-    await handlers.get('resources_discover')!({ reason: 'startup' }, ctx);
-    entries.push({ type: 'custom', customType: 'other-startup' });
-    await new Promise((resolve) => setImmediate(resolve));
+    await discover('startup');
     return client;
   };
   t.after(async () => {
