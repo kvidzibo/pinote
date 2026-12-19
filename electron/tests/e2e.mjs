@@ -908,6 +908,7 @@ try {
     assert.equal(await sidebar.getAttribute('aria-orientation'),'vertical');
     assert.ok(await sidebar.evaluate(n=>n.scrollHeight>n.clientHeight && n.getBoundingClientRect().right<=document.querySelector('#settings-pane-editor').getBoundingClientRect().left));
     assert.ok(await sidebar.locator('#settings-tab-editor span').isHidden());
+    assert.equal(await page.getByRole('heading',{name:'Settings',exact:true}).count(),1,'Keep the Settings heading accessible in the icon-only sidebar');
     await sidebar.getByRole('tab',{name:'Editor',exact:true}).press('End');
     for (const [key,id] of [['ArrowDown','tags'],['ArrowUp','phone']]) {
       await page.keyboard.press(key);
