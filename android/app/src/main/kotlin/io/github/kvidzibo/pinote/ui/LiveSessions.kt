@@ -22,8 +22,8 @@ import kotlin.concurrent.thread
 internal class LiveSessions(
     private val store: TaskStore?, private val files: Executor, private val main: Handler,
     private val saved: () -> Saved?, private val commit: (Saved?) -> Unit, private val warn: (String) -> Unit,
-    private val current: () -> Long?, private val ready: () -> Boolean, private val timestamp: () -> Long,
-    private val exchange: (Pairing, String) -> Outcome,
+    private val current: () -> Long?, private val ready: () -> Boolean,
+    private val exchange: (Pairing, (Long) -> String) -> Outcome,
 ) {
     val links get() = saved()?.live.orEmpty()
     private val states = mutableStateMapOf<Long, Reply.Live>()
@@ -132,9 +132,8 @@ internal class LiveSessions(
 
     private fun fetch(id: Long, link: LiveLink, pc: Pairing) {
         val sending = requests[id]
-        val request = liveRequest(timestamp(), link.run, link.cursor, replyId = sending, text = link.pendingText)
         thread(isDaemon = true) {
-            val reply = (exchange(pc, request) as? Outcome.Answered)?.reply
+            val reply = (exchange(pc) { liveRequest(it, link.run, link.cursor, replyId = sending, text = link.pendingText) } as? Outcome.Answered)?.reply
             val page = (reply as? Reply.Live)?.takeIf { it.run == link.run && it.events.all { event -> event.seq > link.cursor } }
             files.execute {
                 var stored = true

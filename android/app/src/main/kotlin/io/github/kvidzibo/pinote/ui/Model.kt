@@ -21,6 +21,7 @@ import io.github.kvidzibo.pinote.editor.typed
 import io.github.kvidzibo.pinote.link.BadPairingCode
 import io.github.kvidzibo.pinote.link.KeystoreVault
 import io.github.kvidzibo.pinote.link.LinkClient
+import io.github.kvidzibo.pinote.link.RequestOrder
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_TASKS
 import io.github.kvidzibo.pinote.link.Outcome
@@ -123,13 +124,13 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     var pickingReminder by mutableStateOf<Long?>(null)
     var message by mutableStateOf<String?>(null)
     var fresh by mutableStateOf(emptySet<Long>()); private set
-    private var sentAt = 0L
+    private val order = RequestOrder()
     private var visible = false
     private val polling = mutableSetOf<String>()
     private var pairing = false
     internal val live = LiveSessions(store, files, main, { saved }, ::commit, { message = it },
-        { if (screen == Screen.LIVE) id else null }, { !restoring && !pairing && sending == null },
-        ::timestamp, { pc, request -> exchange(pc, request, 15000) })
+        { if (screen == Screen.LIVE) id else null }, { !restoring && !pairing },
+        { pc, request -> order.send(pc.key) { exchange(pc, request(it), 15000) } })
     private val poll = object : Runnable {
         override fun run() {
             if (!visible) return
@@ -420,17 +421,17 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             main.post {
                 if (!visible || pairing || sending?.key == pc.key || computers.none { it.key == pc.key }) { polling.remove(pc.key); return@post }
                 val existing = images
-                val request = transferRequest(timestamp(), ack = ack, attachments = true)
                 thread(isDaemon = true) {
                     // Older protocol-2 desktops reject the extra capability on an otherwise valid poll.
-                    val answer = (exchange(pc, request, 10000) as? Outcome.Answered)?.reply
+                    val answer = (order.send(pc.key) { exchange(pc, transferRequest(it, ack = ack, attachments = true), 10000) } as? Outcome.Answered)?.reply
                     val reply = if (answer == Reply.Failed("Invalid operation."))
-                        (exchange(pc, transferRequest(timestamp(), ack = ack), 10000) as? Outcome.Answered)?.reply
+                        (order.send(pc.key) { exchange(pc, transferRequest(it, ack = ack), 10000) } as? Outcome.Answered)?.reply
                     else answer
                     val missing = (reply as? Reply.Delivery)?.hashes.orEmpty() - existing.keys
                     val received = if (reply is Reply.Delivery && missing.isNotEmpty()) {
-                        val fetch = transferRequest(timestamp(), batch = reply.batch, fetch = missing)
-                        val result = (exchange(pc, fetch, SEND_REPLY_MS) as? Outcome.Answered)?.reply as? Reply.Images
+                        val result = (order.send(pc.key) {
+                            exchange(pc, transferRequest(it, batch = reply.batch, fetch = missing), SEND_REPLY_MS)
+                        } as? Outcome.Answered)?.reply as? Reply.Images
                         try { result?.data?.photos(missing) } catch (_: IllegalArgumentException) { null }
                     } else emptyMap()
                     main.post received@{
@@ -493,19 +494,18 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             val offered = tasks.hashes().intersect(available.keys).associateWith { JsonNull }
             fun payload(at: Long, images: JsonObject?) = if (launch) liveRequest(at, batch, 0, tasks.single(), images)
                 else transferRequest(at, tasks, batch, images = images)
-            val request = payload(timestamp(), if (offered.isEmpty()) null else JsonObject(offered))
-            val first = if (request.toByteArray().size + 28 > MAX_REQUEST_BYTES) null
-                else exchange(pc, request, SEND_REPLY_MS, active)
+            fun deliver(images: JsonObject?, limit: Int) = order.send(pc.key) {
+                val request = payload(it, images)
+                if (request.toByteArray().size + 28 > limit) null else exchange(pc, request, SEND_REPLY_MS, active)
+            }
+            val first = deliver(if (offered.isEmpty()) null else JsonObject(offered), MAX_REQUEST_BYTES)
             val missing = ((first as? Outcome.Answered)?.reply as? Reply.Missing)?.hashes
             val outcome = when {
                 missing == null || active.cancelled -> first
                 missing.isEmpty() || !offered.keys.containsAll(missing) -> Outcome.NoUsableAnswer
                 else -> try {
                     val data = available.filterKeys { it in missing }.encoded(8 * 1024 * 1024)
-                    if (data == null) null else {
-                        val full = payload(timestamp(), JsonObject(offered + data))
-                        if (full.toByteArray().size + 28 > 12 * 1024 * 1024) null else exchange(pc, full, SEND_REPLY_MS, active)
-                    }
+                    if (data == null) null else deliver(JsonObject(offered + data), 12 * 1024 * 1024)
                 } catch (_: IOException) { Outcome.NoUsableAnswer }
             }
             main.post {
@@ -538,16 +538,6 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                 }
             }
         }
-    }
-
-    /**
-     * The phone's clock, or just after the last request within the same second: the computer takes only requests later
-     * than the one before. A clock set back further is not covered up, so that correcting it helps.
-     */
-    @Synchronized private fun timestamp(): Long {
-        val now = System.currentTimeMillis()
-        sentAt = if (now <= sentAt && sentAt - now < 1000) sentAt + 1 else now
-        return sentAt
     }
 
     private fun newId() = store?.newId() ?: 0L

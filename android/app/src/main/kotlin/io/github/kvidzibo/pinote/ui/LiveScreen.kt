@@ -89,7 +89,7 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     val events = live.history(link.run)
     val groups = remember(events) { groupEvents(events) }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), reverseLayout = true, verticalArrangement = Arrangement.Top) {
-        if (!update?.draft.isNullOrBlank()) item("draft") { Text(update!!.draft, Modifier.padding(vertical = 12.dp), style = Source) }
+        if (!update?.draft.isNullOrBlank()) item("draft") { Text(update.draft, Modifier.padding(vertical = 12.dp), style = Source) }
         items(groups.asReversed(), key = { it.first().seq }) { group ->
             val e = group.first()
             if (e.kind == "tool") ToolGroup(group) else Message(e)
