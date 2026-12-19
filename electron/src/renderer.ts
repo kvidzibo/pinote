@@ -8,6 +8,7 @@ import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Muta
 import type { PhoneStatus } from './phone-link';
 import { fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
+import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { fieldItems, fieldText, optionLabel } from '../../pi/field-values.ts';
@@ -22,6 +23,7 @@ const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
 $('draft-host').addEventListener('load', () => fitWindow(), true);
+{ const hint = el('span', 'Enter adds · Shift+Enter newline', 'composer-hint'); hint.setAttribute('aria-hidden', 'true'); $('draft-host').append(hint); }
 const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
 new ResizeObserver(() => document.documentElement.style.setProperty('--notice-height', `${notice.hidden ? 0 : notice.getBoundingClientRect().height + 6}px`)).observe(notice);
 let state: UIState = initialState();
@@ -89,11 +91,11 @@ const busyTasks = new Set<number>();
 let pointerInside = false;
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', export: 'document-export',
-  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete',
+  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
-  close: 'window-close', schedule: 'preferences-system-notifications',
+  close: 'window-close', schedule: 'preferences-system-notifications', find: 'edit-find',
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
@@ -109,9 +111,16 @@ function track<T>(promise: Promise<T>): Promise<T> {
   return promise;
 }
 function fitWindow(): void {
-  if (!active || collapsed) return;
-  const count = active.notes.filter(visible).length;
-  const height = Math.min(count, Math.max(2, active.config.maxVisibleNotes)) * 34 + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + (notice.hidden ? 0 : notice.offsetHeight + 5) + 20;
+  if (!active) return;
+  const shownNotice = notice.hidden ? 0 : notice.offsetHeight + 5;
+  // Collapsed: the composer and toolbar inside the window's padding and border; a dialog gets the height it had before.
+  if (collapsed) { void api.fit($('composer').offsetHeight + shownNotice + 12, layers.length ? 132 : undefined).catch(e => console.error(message(e))); return; }
+  // A row waiting with Undo keeps its place after its task has left the list.
+  const waiting = [...undoable.keys()].filter(id => !active!.notes.some(t => t.id === id)).length;
+  const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
+  // A search keeps the height of the unsearched list, so the window does not jump with every key.
+  const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
+  const height = list + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
   void api.fit(height, layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560 : undefined).catch(e => console.error(message(e)));
 }
 function report(message: string): void {
@@ -150,9 +159,9 @@ function button(icon: IconSource, label: string, action: (event: MouseEvent) => 
   });
   return b;
 }
-function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | null, suffix = ''): void {
+function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | null): void {
   control.querySelector('img')!.hidden = !name;
-  label.textContent = (name || '#') + suffix;
+  label.textContent = name || '#';
 }
 function tagBadge(name: string): HTMLElement {
   const badge = el('span', undefined, 'badge'); badge.title = name;
@@ -251,11 +260,15 @@ function target(task: Task) { return { id: task.id, revision: task.updated_at };
 function isProgress(task: Task): boolean { return task.state === 'in_progress'; }
 function matches(task: Task): boolean { return state.filters === null || state.filters.includes(task.tag ?? ''); }
 function unread(task: Task): boolean { return task.agent_event_id > (state.read[String(task.id)] ?? 0); }
-function visible(task: Task): boolean { return isProgress(task) || matches(task); }
+/** Shown without a search: in progress, or passing the tag filter. */
+function listed(task: Task): boolean { return isProgress(task) || matches(task); }
+function found(task: Task): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
+function visible(task: Task): boolean { return listed(task) && found(task); }
 function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
 function showSaved(id?: number): void {
   scrollToId = id;
   const task = active?.notes.find(t => t.id === id);
+  if (task && !found(task)) closeFind(false);
   if (task && !visible(task)) {
     report('Saved task is hidden by the tag filter.');
     notice.append(button('preview', 'Show task (select all tags)', () => { selectAll(); renderTasks(); if (!readonly || !state.warning) notice.hidden = true; }));
@@ -316,6 +329,7 @@ async function setCreationFields(id: number, fields: Record<string, string>): Pr
 }
 let adding = false;
 let nativeMenuOpen = false;
+let finding = false, findQuery = '';
 let taskActions: { task: Task; source: HTMLElement } | undefined;
 $('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask()); });
 
@@ -334,7 +348,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     layers.splice(index, 1); overlay.remove();
     if (prior?.isConnected) prior.focus(); else composer.focus();
     renderSelected();
-    if (kind === 'settings' || kind === 'edit' || kind === 'bulk') fitWindow();
+    if (collapsed || kind === 'settings' || kind === 'edit' || kind === 'bulk') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -345,7 +359,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) { e.preventDefault(); last?.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
   });
-  panel.focus(); renderSelected(); return item;
+  panel.focus(); renderSelected(); if (collapsed) fitWindow(); return item;
 }
 function renderSelected(): void {
   for (const [id, row] of rowNodes) row.classList.toggle('selected', taskActions?.task.id === id || openedPreview?.data.task.id === id || layers.some(l => l.taskId === id));
@@ -490,7 +504,29 @@ const toolbarItems: Record<ToolbarItemId, { icon: Icon; label: string; node: HTM
   scheduled: { icon: 'schedule', label: 'Scheduled reminders', node: button('schedule', 'Scheduled reminders', () => auxiliary('scheduled')) },
   archive: { icon: 'remove', label: 'Archive', node: button('remove', 'Archive', () => auxiliary('archive')) },
   drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
+  find: { icon: 'find', label: 'Find tasks', node: button('find', 'Find tasks (Ctrl+F)', () => openFind()) },
 };
+// Find tasks: a search field takes the place of the new-task items, and the list shows the tasks holding its text.
+const findField = el('div', undefined, 'find-field'), findInput = el('input'), findCount = el('span', undefined, 'find-count');
+findField.setAttribute('role', 'search'); findInput.type = 'text'; findInput.placeholder = 'Find in tasks…'; findInput.setAttribute('aria-label', 'Find in tasks');
+findCount.setAttribute('role', 'status');
+{ const image = el('img'); image.src = iconUrl('find'); image.alt = ''; findField.append(image, findInput, findCount, button('close', 'Close search', () => closeFind())); }
+findInput.addEventListener('input', () => { findQuery = findInput.value.trim().toLocaleLowerCase(); renderTasks(); renderToolbar(); });
+findInput.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
+  event.preventDefault(); checklist.querySelector<HTMLElement>('.task-title')?.focus();
+});
+async function openFind(): Promise<void> {
+  if (closing || !bulkBar.hidden) return;
+  if (collapsed) await toggleChecklist();
+  if (!finding) { finding = true; placeToolbar(); renderToolbar(); }
+  findInput.focus(); findInput.select();
+}
+function closeFind(focus = true): void {
+  if (!finding) return;
+  finding = false; findQuery = findInput.value = ''; placeToolbar(); renderTasks(); renderToolbar();
+  if (focus) composer.focus();
+}
 /** The shown items of `settings` in order: the toolbar's own, or copies for a preview. */
 function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
   return settings.order.filter(id => !settings.hidden.includes(id)).map(id => {
@@ -500,7 +536,10 @@ function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
     node.classList.toggle('compact', settings.compact.includes(id)); return node;
   });
 }
-function placeToolbar(): void { toolbar.replaceChildren(...toolbarNodes(normalizeToolbar(state.toolbar))); fitWindow(); }
+function placeToolbar(): void {
+  const nodes = toolbarNodes(normalizeToolbar(state.toolbar)), creating: HTMLElement[] = [tagControl, templateControl, composerFields, toolbarItems.space.node, toolbarItems.find.node];
+  toolbar.replaceChildren(...(finding ? [findField, ...nodes.filter(node => !creating.includes(node))] : nodes)); fitWindow();
+}
 function renderToolbar(): void {
   showTag(tagControl, tagLabel, creationTag);
   tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
@@ -509,6 +548,7 @@ function renderToolbar(): void {
   filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} visible tasks, including in-progress)`;
   filterControl.setAttribute('aria-label', filterControl.title);
   filterControl.classList.toggle('filter-active', state.filters !== null);
+  if (finding && active) findCount.textContent = findQuery ? `${count} of ${active.notes.filter(listed).length}` : '';
   collapseControl.title = collapsed ? 'Expand checklist' : 'Collapse checklist'; collapseControl.setAttribute('aria-label', collapseControl.title);
   collapseControl.querySelector('img')!.src = `icons/${icons[collapsed ? 'expand' : 'collapse']}-symbolic.svg`;
   refreshToolbarPreview?.(); fitWindow();
@@ -535,6 +575,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
     case 'select':
       if (collapsed) await toggleChecklist();
       selectionMode(true); break;
+    case 'find': await openFind(); break;
     case 'scheduled': auxiliary('scheduled'); break;
     case 'archive': auxiliary('archive'); break;
     case 'drafts': recoverDrafts(); break;
@@ -565,7 +606,18 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   const existing = layers.find(l => l.kind === 'settings'); if (existing) { existing.panel.focus(); return; }
   const page = layer('Settings', 'settings'); page.overlay.classList.add('settings-page');
   const strip = el('div', undefined, 'settings-tabs'); strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Settings sections');
-  page.panel.querySelector('header')!.replaceChildren(button('back', 'Back', () => page.close()), strip);
+  // The strip scrolls sideways without a scrollbar: a fade and a button show where tabs are hidden.
+  const hiddenTabs = () => ({ start: strip.scrollLeft > 1, end: strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 });
+  const more = button('back', 'More sections', () => { strip.scrollLeft = hiddenTabs().end ? strip.scrollLeft + strip.clientWidth - 56 : 0; });
+  more.classList.add('tabs-more');
+  const showOverflow = () => {
+    const { start, end } = hiddenTabs();
+    strip.classList.toggle('more-start', start); strip.classList.toggle('more-end', end);
+    more.hidden = !start && !end; more.classList.toggle('to-start', start && !end);
+  };
+  strip.addEventListener('scroll', showOverflow); new ResizeObserver(showOverflow).observe(strip);
+  strip.addEventListener('wheel', event => { if (event.deltaY && !event.deltaX && strip.scrollWidth > strip.clientWidth) { event.preventDefault(); strip.scrollLeft += event.deltaY; } }, { passive: false });
+  page.panel.querySelector('header')!.replaceChildren(button('back', 'Back', () => page.close()), strip, more);
   const panes = new Map<SettingsTab, Pane>(), unsaved = new Set<SettingsTab>(), saving = new Set<SettingsTab>();
   // Autosave: each tab's pending save, its Save button's visibility, and stopping them on leaving.
   const flushers = new Map<SettingsTab, () => void>(), shows: (() => void)[] = [], stops: (() => void)[] = [];
@@ -678,7 +730,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     if (fresh) { build(pane, opening ? item : undefined, opening && create); built(); } else fitTaskRows();
     // A new item keeps the field its builder focused.
     if (!(opening && create && panels[index].contains(document.activeElement))) tabs[index].focus();
-    tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    tabs[index].scrollIntoView({ block: 'nearest', inline: 'nearest' }); showOverflow();
     if (state.settingsTab !== chosen) { state.settingsTab = chosen; saveSoon(); }
   }
   // Autosave applies live: turning it on shows no Save button and saves the changes other tabs hold.
@@ -1146,7 +1198,9 @@ function appendTaskFields(content: HTMLElement, task: Task): void {
 }
 function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
   const mark = marked.has(task.id);
-  const title = el('span', compactTitle(task.text), 'task-title');
+  const text = compactTitle(task.text), at = findQuery && !sample ? text.toLocaleLowerCase().indexOf(findQuery) : -1;
+  const title = el('span', at < 0 ? text : undefined, 'task-title');
+  if (at >= 0) title.append(text.slice(0, at), el('mark', text.slice(at, at + findQuery.length)), text.slice(at + findQuery.length));
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
   if (!sample) title.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, title); });
   if (!sample) title.addEventListener('keydown', e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openTaskActions(task, title); } });
@@ -1158,7 +1212,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     composer.focus();
   });
   const content = el('div', undefined, 'task-content');
-  const menuButton = () => button('menu', `Actions for task ${task.id}`, event => { if (!sample) openTaskActions(task, event.currentTarget as HTMLElement); });
+  const menuButton = () => button('more', `Actions for task ${task.id}`, event => { if (sample) return; if (taskActions?.task.id === task.id) closeTaskActions(); else openTaskActions(task, event.currentTarget as HTMLElement); });
   for (const id of preferences.row) {
     const limited = customAction(id);
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
@@ -1195,7 +1249,12 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     node.dataset.rowElement = id;
     if (sample) node.tabIndex = -1;
     content.append(node);
-    if (node === title && !sample) appendTaskFields(content, task);
+    if (node === title && !sample) {
+      // The row shows the first line only: say how many more the preview holds.
+      const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
+      if (lines > 0) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
+      appendTaskFields(content, task);
+    }
   }
   if (!preferences.row.includes('actions')) {
     const overflow = menuButton(); overflow.dataset.overflowMenu = ''; overflow.hidden = true;
@@ -1240,7 +1299,7 @@ const bulkButtons = {
   done: button('done', 'Complete selected tasks', () => transitionSelected('done')),
   archive: button('remove', 'Archive selected tasks', () => transitionSelected('rm')),
   // A disconnected phone must not block shutdown: do not track the delivery promise.
-  phone: button('export', 'Send to Phone', () => { void sendToPhone(); }),
+  phone: button({ src: customIconUrl('smartphone') }, 'Send to Phone', () => { void sendToPhone(); }),
 };
 const cancelSelection = button('close', 'Cancel selection', () => selectionMode(false));
 function bulkNodes(settings: BulkActions): HTMLElement[] {
@@ -1299,7 +1358,7 @@ selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks
 countSelected.setAttribute('role', 'status');
 bulkBar.hidden = true; checklist.before(bulkBar);
 function selectionMode(on: boolean, id?: number): void {
-  closeTaskActions(false);
+  closeTaskActions(false); if (on) closeFind(false);
   selectedTasks.clear(); anchor = id;
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions()));
@@ -1474,13 +1533,14 @@ function makeRow(task: Task): HTMLElement {
   row.append(bulkBar.hidden ? taskContent(task, actionSettings()[taskActionState(task)]) : selectableTask(task));
   return row;
 }
+const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, actionsVersion(), running(task), findQuery]);
 function renderTasks(): void {
   if (!active) return;
   const opened = taskActions;
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
-    const key = task && JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, actionsVersion(), running(task)]);
+    const key = task && rowKey(task);
     if (!task || rowKeys.get(task.id) !== key || exiting.has(task.id)) {
       if (rowNodes.get(opened.task.id)?.contains(document.activeElement)) restoreActionFocus = opened.task.id;
       closeTaskActions(false);
@@ -1498,7 +1558,7 @@ function renderTasks(): void {
   for (const task of active.notes) {
     if (!visible(task)) continue;
     wanted.add(task.id);
-    const key = JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, actionsVersion(), running(task)]);
+    const key = rowKey(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
@@ -1521,9 +1581,13 @@ function renderTasks(): void {
     rows.sort((a, b) => (placement.get(Number(a.dataset.id))?.index ?? Infinity) - (placement.get(Number(b.dataset.id))?.index ?? Infinity));
   }
   reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
-  if (!wanted.size && !exiting.size) {
-    const empty = el('div', active.notes.length ? 'No tasks match this filter' : 'Add your first task', 'empty');
-    if (active.notes.length) empty.append(button('filter', 'Show all tasks', selectAll)); ordinary.append(empty);
+  // Also beside in-progress tasks, which every filter shows: a manually sized window would have a blank area there.
+  if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || active.notes.some(t => !visible(t)))) {
+    const searched = findQuery && active.notes.some(t => listed(t) && !found(t));
+    const empty = el('div', !active.notes.length ? 'Add your first task' : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
+    if (searched) empty.append(labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
+    else if (active.notes.length) empty.append(labelled(button('clear', 'Show all tasks', selectAll), 'Show all tasks'));
+    ordinary.append(empty);
   }
   checklist.classList.toggle('mixed', ordinaryRows.length > 0);
   pinned.hidden = !progressRows.length && !Array.from(pinned.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id)));
@@ -1538,20 +1602,58 @@ function renderTasks(): void {
     if (row && wanted.has(scrollToId)) { row.scrollIntoView({ block: 'nearest' }); scrollToId = undefined; }
   }
 }
+/** An exiting row plays `style` and goes. */
+function leaveRow(id: number, row: HTMLElement, style: 'completed' | 'leaving'): void {
+  const gone = () => { if (!exiting.has(id) || rowNodes.get(id) !== row) return; exiting.delete(id); row.remove(); rowNodes.delete(id); rowKeys.delete(id); renderTasks(); };
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { gone(); return; }
+  row.classList.add(style); setTimeout(gone, 410);
+}
+// A task completed or archived in this window keeps its row for UNDO_MS, with Undo, before the row leaves.
+const UNDO_MS = 5000;
+const undoable = new Map<number, { undo: () => void; cancel: () => void }>();
+function offerUndo(task: Task, action: 'done' | 'rm'): void {
+  const row = rowNodes.get(task.id);
+  // Multi-select has asked first, and a hidden list has no row to keep.
+  if (!row || exiting.has(task.id) || collapsed || document.hidden || !bulkBar.hidden) { if (action === 'done') animateDone(task.id); return; }
+  if (taskActions?.task.id === task.id) closeTaskActions();
+  exiting.add(task.id);
+  const done = action === 'done', content = el('div', undefined, 'task-content'), state = el('img', undefined, 'undo-state');
+  state.src = iconUrl(done ? 'done' : 'remove'); state.alt = '';
+  const leave = () => { undoable.delete(task.id); leaveRow(task.id, row, 'leaving'); };
+  const timer = setTimeout(leave, UNDO_MS);
+  const undo = labelled(button('undo', `Undo: restore task ${task.id}`, async () => {
+    clearTimeout(timer); undo.disabled = true;
+    // A failure has been reported: the row leaves, and the archive still holds the task.
+    if (!await restoreArchived(task)) leave();
+  }), 'Undo');
+  content.append(state, ...(task.tag ? [tagBadge(task.tag)] : []), el('span', compactTitle(task.text), 'task-title'), undo);
+  row.className = `task-row undoable${done ? '' : ' removed'}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
+  undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
+}
+async function restoreArchived(task: Task): Promise<boolean> {
+  const archive = await call('snapshot', { view: 'archive' }), archived = archive?.notes.find(t => t.id === task.id);
+  if (!archived) { if (archive) report(`Task ${task.id} is no longer in the archive.`); return false; }
+  if (!await changeState(archived, 'restore')) return false;
+  await refresh();
+  // A restored task is not started: one that was in progress starts again.
+  const restored = active?.notes.find(t => t.id === task.id);
+  if (isProgress(task) && restored && !isProgress(restored) && await changeState(restored, 'start')) await refresh();
+  return true;
+}
 function animateDone(id: number): void {
   const row = rowNodes.get(id);
   if (!row || exiting.has(id) || collapsed || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   if (taskActions?.task.id === id) closeTaskActions();
-  exiting.add(id); row.classList.add('completed'); row.setAttribute('aria-label', 'Completed');
+  exiting.add(id); row.setAttribute('aria-label', 'Completed');
   for (const b of row.querySelectorAll('button')) b.disabled = true;
   const check = row.querySelector('[data-row-element="done"], [data-row-element="start"]'); if (check) { check.setAttribute('aria-checked', 'true'); const image = check.querySelector('img'); if (image) image.src = `icons/${icons.done}-symbolic.svg`; }
-  setTimeout(() => { if (!exiting.has(id) || rowNodes.get(id) !== row) return; exiting.delete(id); row.remove(); rowNodes.delete(id); rowKeys.delete(id); renderTasks(); }, 410);
+  leaveRow(id, row, 'completed');
 }
 type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
 async function changeState(task: Task, action: Transition): Promise<boolean> {
   const result = await call('transition', { ...target(task), action, state: task.state });
   if (!result) return false;
-  if (action === 'done' && result.changed) animateDone(task.id);
+  if ((action === 'done' || action === 'rm') && result.changed) offerUndo(task, action);
   marked.delete(task.id);
   return true;
 }
@@ -1569,10 +1671,9 @@ function closeTaskActions(restoreFocus = true): void {
   if (!opened) return;
   taskActions = undefined;
   const row = rowNodes.get(opened.task.id);
-  row?.querySelector('.task-actions')?.remove();
-  const content = row?.querySelector<HTMLElement>('.task-content');
-  if (content) content.hidden = false;
-  fitTaskRows(); renderSelected();
+  row?.querySelector('.task-actions')?.remove(); row?.classList.remove('acting');
+  for (const opener of row?.querySelectorAll('[aria-expanded]') ?? []) opener.removeAttribute('aria-expanded');
+  renderSelected(); fitWindow();
   if (restoreFocus && !closing) {
     const source = opened.source.isConnected && !opened.source.hidden ? opened.source : row?.querySelector<HTMLElement>('.task-title') ?? composer;
     source.focus({ preventScroll: true });
@@ -1605,8 +1706,10 @@ function openTaskActions(task: Task, source: HTMLElement): void {
     if (next !== undefined) { e.preventDefault(); enabled[next].focus(); }
   });
   bar.addEventListener('contextmenu', e => e.preventDefault());
-  row.querySelector<HTMLElement>('.task-content')!.hidden = true;
-  row.append(bar); renderSelected(); enabled[0].focus({ preventScroll: true });
+  // Under the task, which stays readable; its Actions button closes them again.
+  for (const opener of row.querySelectorAll('[data-row-element="actions"], [data-overflow-menu]')) opener.setAttribute('aria-expanded', 'true');
+  row.classList.add('acting'); row.append(bar); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
+  row.scrollIntoView({ block: 'nearest' });
 }
 type TaskAction = TaskActionId | 'reset';
 // Background actions still running, as "<placement id>:<task id>": their buttons wait for the command to end.
@@ -1898,7 +2001,7 @@ function configureTaskActions(modal: Pane): void {
       if (modal.panel.isConnected) { if (quiet) mark(); else draw(); }
     }
   }, readonly);
-  modal.footer.append(reset, resetAll);
+  modal.footer.append(labelled(reset, 'Reset'), labelled(resetAll, 'Reset all…'));
   modal.saveWith(save, false, button('undo', 'Discard unsaved task action changes', () => {
     if (locked()) return;
     Object.assign(draft, actionSettings()); Object.assign(bulk, structuredClone(state.bulkActions ?? defaultBulkActions())); draw();
@@ -2619,13 +2722,20 @@ function recoverDrafts(): void {
 }
 function schedule(task: Task): void {
   const modal = layer(`Reminder for task ${task.id}`, 'schedule', task.id);
-  const when = field('When (local time)', localInput(task.remind_at ?? new Date())); when.input.type = 'datetime-local'; modal.panel.append(when.wrapper);
-  const bar = controls(modal.panel);
-  bar.append(button('save', 'Set reminder', async () => {
+  const when = field('When (local time)', localInput(task.remind_at ?? new Date())); when.input.type = 'datetime-local';
+  // Quick times fill the field, which stays editable; the footer says how far away its time is.
+  const presets = el('div', undefined, 'reminder-presets'), delay = el('p'), bar = el('div', undefined, 'reminder-footer');
+  presets.setAttribute('role', 'group'); presets.setAttribute('aria-label', 'Quick times');
+  const describe = () => { delay.textContent = reminderDelay(new Date(), new Date(when.input.value)); };
+  for (const [label, date] of reminderPresets(new Date())) presets.append(textButton(label, () => { when.input.value = localInput(date); describe(); when.input.focus(); }));
+  when.input.addEventListener('input', describe); describe();
+  modal.panel.append(presets, when.wrapper, bar);
+  const set = labelled(button('schedule', 'Set reminder', async () => {
     const result = await call('schedule', { ...target(task), when: when.input.value });
     if (result) { modal.close(); await refresh(); }
-  }, readonly));
-  if (task.state === 'scheduled') bar.append(button('reset', 'Release reminder now', async () => { const result = await call('transition', { ...target(task), action: 'restore', state: task.state }); if (result) { modal.close(); await refresh(); } }, readonly));
+  }, readonly), 'Set reminder');
+  set.classList.add('primary'); bar.append(delay, set);
+  if (task.state === 'scheduled') set.before(button('reset', 'Release reminder now', async () => { const result = await call('transition', { ...target(task), action: 'restore', state: task.state }); if (result) { modal.close(); await refresh(); } }, readonly));
   when.input.focus();
 }
 function localInput(value: string | Date): string {
@@ -2634,10 +2744,6 @@ function localInput(value: string | Date): string {
 }
 
 type TagMode = 'creation' | 'filter' | 'task';
-function counts(name: string): string {
-  const tasks = active?.notes.filter(t => (t.tag ?? '') === name) ?? [];
-  return `(${tasks.length})${tasks.some(isProgress) ? ` ▶ ${tasks.filter(isProgress).length}` : ''}`;
-}
 function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, folder?: string | null, folderIfNew?: string) => Promise<boolean>): void {
   const menu = layer(mode === 'filter' ? 'Filter by tag' : mode === 'creation' ? 'New-task tag' : 'Task tag', 'tags', task?.id);
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search or create tag…'; search.setAttribute('aria-label', 'Search tags');
@@ -2668,15 +2774,16 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     for (const name of names) {
       if (lower && !(name || '# No tag').toLocaleLowerCase().includes(lower)) continue;
       const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? (creationTag ?? '') === name : (task?.tag ?? '') === name;
-      const count = active?.notes.filter(t => (t.tag ?? '') === name).length ?? 0;
+      const tasks = active?.notes.filter(t => (t.tag ?? '') === name) ?? [], count = tasks.length, progress = tasks.filter(isProgress).length;
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
-      const suffix = ' ' + counts(name);
-      const b = button('tag', (name || 'No tag') + suffix, () => choose(name), mode === 'task' && readonly);
+      const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name), mode === 'task' && readonly);
       b.className = `tag-choice${selected ? ' chosen' : ''}`; b.dataset.tag = name;
-      const label = el('span');
-      showTag(b, label, name, suffix);
-      b.append(label);
-      if (mode === 'filter') { b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', String(selected)); b.prepend(el('span', selected ? '☑' : '☐')); }
+      // The toolbar shows no tag as "#": the list keeps the sign and adds the words.
+      if (!name) b.querySelector('img')!.replaceWith(el('span', '#', 'no-tag'));
+      b.append(el('span', name || 'No tag', 'tag-name'));
+      if (progress) b.append(el('span', `${progress} in progress`, 'tag-active'));
+      b.append(el('span', String(count), 'tag-count'));
+      if (mode === 'filter') { b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', String(selected)); b.prepend(el('span', undefined, 'check')); }
       b.addEventListener('contextmenu', e => { e.preventDefault(); openSettings('tags', name || undefined); });
       list.append(b);
     }
@@ -2692,7 +2799,9 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   }
   menu.update = draw;
   if (mode === 'filter') {
-    const bar = controls(menu.panel); bar.append(button('all', 'Select all tags', () => { selectAll(); draw(); }), button('clear', 'Clear selection (in-progress only)', () => { state.filters = []; saveSoon(); renderTasks(); renderToolbar(); draw(); }));
+    const bar = controls(menu.panel); bar.classList.add('filter-footer');
+    bar.append(labelled(button('all', 'Select all tags', () => { selectAll(); draw(); }), 'All'),
+      labelled(button('clear', 'Clear selection (in-progress only)', () => { state.filters = []; saveSoon(); renderTasks(); renderToolbar(); draw(); }), 'None'), el('p', 'In-progress tasks always show'));
   }
   search.addEventListener('input', draw);
   search.addEventListener('keydown', e => {
@@ -3562,16 +3671,21 @@ function auxiliary(view: 'archive' | 'scheduled'): void {
   const modal = layer(view === 'archive' ? 'Archive' : 'Scheduled reminders', view);
   let snapshot: Snapshot | null = null, days = 0, loading = false, signature = '';
   const expanded = new Set<number>();
-  const list = el('div', undefined, 'aux-list scroll');
+  const list = el('div', undefined, 'aux-list scroll'), search = el('input');
   if (view === 'archive') {
-    const bar = controls(modal.panel);
-    for (const [label, value] of [['All', 0], ['1d', 1], ['7d', 7]] as const) bar.append(textButton(label, () => { days = value; signature = ''; draw(); }));
+    const bar = el('div', undefined, 'aux-tools'), range = segmented('Archived within', 'archive-range', [['0', 'All'], ['1', '1d'], ['7', '7d']]);
+    search.type = 'search'; search.placeholder = 'Find in archive…'; search.setAttribute('aria-label', 'Find in archive');
+    search.addEventListener('input', () => draw());
+    range.inputs[0].checked = true; range.box.addEventListener('change', () => { days = Number(range.chosen()); draw(); });
+    bar.append(search, range.box); modal.panel.append(bar);
   }
   modal.panel.append(list);
   function draw(): void {
     if (!snapshot) return;
-    const notes = snapshot.notes.filter(t => !days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000));
-    const nextKey = JSON.stringify([notes, [...expanded], days]); if (signature === nextKey) return; signature = nextKey;
+    const query = search.value.trim().toLocaleLowerCase();
+    const notes = snapshot.notes.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
+      && (!query || t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query)));
+    const nextKey = JSON.stringify([notes, [...expanded], days, query]); if (signature === nextKey) return; signature = nextKey;
     const top = list.scrollTop; list.replaceChildren();
     for (const task of notes) {
       const row = el('article', undefined, 'aux-row');
@@ -3585,7 +3699,8 @@ function auxiliary(view: 'archive' | 'scheduled'): void {
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
-    if (!notes.length) list.append(el('p', 'No tasks here.', 'empty')); list.scrollTop = top;
+    if (!notes.length) list.append(el('p', view === 'scheduled' ? 'No scheduled reminders. Set one with Set reminder… in a task\'s actions.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
+    list.scrollTop = top;
   }
   const update = async () => {
     if (loading || !layers.includes(modal)) return; loading = true;
@@ -3619,7 +3734,7 @@ async function refresh(): Promise<void> {
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation.
-    for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
+    for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
     renderTasks(); renderToolbar();
     if (!scrollReady) { restoreScroll(); scrollReady = true; }
     for (const modal of [...layers]) modal.update?.();
@@ -3628,10 +3743,15 @@ async function refresh(): Promise<void> {
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
 document.addEventListener('keydown', e => {
   if (closing) { e.preventDefault(); return; }
+  if (!nativeMenuOpen && !layers.length && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); void openFind(); return; }
+  // Outside a text field Ctrl+Z takes back the last completion or archiving that still shows Undo.
+  if (!nativeMenuOpen && !layers.length && undoable.size && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z'
+    && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
   if (nativeMenuOpen || e.key !== 'Escape') return;
   e.preventDefault(); e.stopPropagation();
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
+  if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }
   window.close();

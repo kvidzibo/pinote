@@ -83,16 +83,34 @@ Upgrading from older versions:
 
 ## Controls
 
-Rows are single-line. Click a task's play icon to start it, then its checkmark to
-complete it. The toolbar's **Menu** button holds scheduled reminders, Archive (with
-restore), draft recovery and **Quit Pinote**.
+Rows are single-line: **+N** after a title counts the task's further lines. Click
+a task's play icon to start it, then its checkmark to complete it. The toolbar's
+**Menu** button holds **Select tasks…**, **Find tasks…**, scheduled reminders,
+Archive (with a search, a time range and restore), draft recovery and **Quit Pinote**.
+
+- **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
+  place of the toolbar's new-task items. The list keeps the tasks whose text or
+  tag holds the typed text, within the tag filter, and marks the match in each
+  title; the field counts them. **↓** or **Enter** moves to the first task;
+  **Escape** or the field's close button brings the list back. The search is
+  not kept across restarts, and a fitted window keeps its height while it is open.
+- **Undo:** a task completed or archived from its row stays about five seconds
+  with an **Undo** button, then leaves. **Ctrl+Z** outside a text field takes
+  back the latest one. Undo restores the task from the archive and starts it
+  again if it was in progress. Tasks changed elsewhere or through Multi-select,
+  which asks first, leave without it.
+- **Collapsed**, the window is as tall as the editor and toolbar; a dialog
+  opened from the toolbar makes room for itself.
+- When the tag filter hides every task except those in progress, the list
+  says so and offers **Show all tasks**.
 
 The cog beside it opens **Settings** in the window, with one tab per section
 in three groups: **Tags**, **Templates**, **Fields** and **Actions** for tasks,
 **Editor**, **Window** and **Data** for the app, and **Kitty**, **Watchers**
 and **Phone** for what Pinote connects to. A narrow window shows the name of
-the selected tab only; the others keep their icon and tooltip. It reopens on
-the tab used last.
+the selected tab only; the others keep their icon and tooltip. Where tabs do
+not fit, the strip fades at that edge; the arrow after it or the mouse wheel
+scrolls it. It reopens on the tab used last.
 
 - Every tab ends in the same footer: what state its changes are in on the left,
   **Discard** and **Save** on the right when the tab has them.
@@ -164,8 +182,8 @@ the tab used last.
   reorder it: top to bottom is left to right, and items after **Flexible space**
   sit at the right edge. **Show** hides or shows an item; **Settings** always
   stays. **Style** shows the new-task tag, **Template** and the filter with or
-  without their text. **Scheduled reminders**, **Archive** and **Recover edit
-  drafts** are hidden by default and stay in **Menu** when shown as buttons. A
+  without their text. **Scheduled reminders**, **Archive**, **Recover edit
+  drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
   hidden tag or field picker keeps its value for new tasks, and without **Move
   window** the window moves only through the window manager. The reset button
   beside the heading restores the default. The layout is saved on this device.
@@ -308,16 +326,17 @@ the same button in the task editor exports the text as edited, saved or not.
 ### Task actions
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
-  **Menu** key to open an inline toolbar: **Start/Reset**, **Complete**, archive,
+  **Menu** key to open an inline toolbar under the task: **Start/Reset**, **Complete**, archive,
   **Start in Kitty…**, **Copy**, **Export**, **Edit**, **Reminder**, **Tag** and your
   [custom actions](#custom-actions). Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
-  with **Close**, **Escape**, **Tab** or a click outside.
+  with **Close**, the Actions button, **Escape**, **Tab** or a click outside.
 - Right-click a row action (other than Preview): on an unstarted task it marks
   the task for deletion, on an in-progress task it resets progress, and on a
   marked task it deletes (archives) the task.
 - While the pointer is inside the window, rows keep their order and section even
-  after a state change. Completed, archived and filtered-out tasks still disappear.
+  after a state change. Completed, archived and filtered-out tasks still
+  disappear, the first two after their [Undo](#controls) row.
 - **Settings → Actions** configures the row and the action menu separately
   for **Not started**, **In progress** and **Marked for deletion** tasks, on
   one page:
@@ -346,7 +365,9 @@ the same button in the task editor exports the text as edited, saved or not.
   without saving discards changes. **Restore default actions** resets only
   the selected state, **Restore default actions for all states…** every one.
   Editing settings never runs an action. These preferences affect Electron only.
-- **Set reminder…** opens a local date-time picker. Skipped or repeated
+- **Set reminder…** opens a local date-time picker with quick times (**+1 h**,
+  **Today 18:00** until then, **Tomorrow 09:00** and the next **Mon 09:00**) and
+  says how far away the chosen time is. Skipped or repeated
   daylight-saving times are rejected; choose another time or use `note schedule`
   with an explicit offset. See [scheduled reminders](usage.md#scheduled-reminders).
 
@@ -463,8 +484,10 @@ Electron only.
 ### Tags and filters
 
 - Tag selectors and filters are searchable. Tags with the newest tasks come
-  first, then unused tags. The final `#` option selects tasks without a tag
+  first, then unused tags. Each shows its number of tasks and how many are in
+  progress. The final **No tag** option (`#`) selects tasks without a tag
   or clears the tag in a picker. These tasks have no badge in the list.
+  In the filter, **All** and **None** check or clear every tag.
   A highlighted funnel means a filter is active. It shows `#` when only the
   no-tag option is selected. The number always counts all visible tasks,
   including in-progress tasks, which stay visible regardless of filters.

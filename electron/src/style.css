@@ -1,5 +1,5 @@
 :root { color-scheme: dark; font-family: 'Hack Nerd Font Mono', 'Hack', monospace; font-size: 12px; color: #f3f5f8; background: #232832; }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #566173 transparent; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 body { border: 1px solid #4b5563; border-radius: 6px; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -33,7 +33,7 @@ textarea { resize: none; line-height: 1.5; }
 .bulk-preview .bulk-task { cursor: default; gap: 6px; padding: 0 6px; }
 .bulk-preview .task-row + .task-row { margin-top: 4px; }
 .bulk-preview .bulk-bar { margin-bottom: 4px; }
-.bulk-bar input[type=checkbox], .bulk-task input[type=checkbox] { accent-color: #89b4fa; width: 16px; height: 16px; }
+.bulk-bar input[type=checkbox], .bulk-task input[type=checkbox] { accent-color: #89b4fa; width: 16px; height: 16px; flex-shrink: 0; }
 .bulk-task, .bulk-task .task-title { user-select: none; cursor: pointer; }
 .bulk-task { min-height: 31px; }
 .task-row:has(.bulk-task input:checked) { background: #303f56; border-color: #566b8a; }
@@ -48,8 +48,16 @@ textarea { resize: none; line-height: 1.5; }
 .task-actions { background: #343c49; overflow-x: auto; scrollbar-width: none; }
 .task-actions::-webkit-scrollbar { display: none; }
 .task-actions button { flex: 1; }
+/* Open actions sit under their task, which stays readable. */
+.task-row.acting { flex-wrap: wrap; row-gap: 0; background: #2b313c; }
+.task-row.acting::after { display: none; }
+.task-row.acting > .task-content, .task-row.acting > .task-actions { flex: 1 0 100%; }
+/* The task's line keeps the height of a closed row, so its text does not move. */
+.task-row.acting > .task-content { min-height: 31px; }
+.task-row.acting > .task-actions { border-top: 1px solid #4b5563; }
+.task-row.acting [aria-expanded="true"] { background: #35445b; border-color: #66758b; }
 .action-setting { display: grid; grid-template-columns: 28px minmax(0, 1fr) 50px 50px; gap: 4px; align-items: center; min-height: 36px; border-top: 2px solid transparent; border-bottom: 2px solid transparent; }
-.action-setting.headings { min-height: 24px; color: #b6bfce; font-size: 10px; }
+.action-setting.headings { min-height: 24px; color: #b6bfce; font-size: 11px; }
 .action-setting.headings span:nth-last-child(-n+2) { text-align: center; }
 .action-setting input { width: 16px; height: 16px; margin: auto; accent-color: #89b4fa; }
 .action-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -123,10 +131,13 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
 .task-field.small { font-size: 11px; }
 .task-field.small .field-icon { width: 11px; height: 11px; margin-right: 3px; }
+.more-lines { flex-shrink: 0; margin: 0 2px; color: #8f9bb0; font-size: 11px; }
 .task-list-options { padding-left: 22px; }
 .action-state-tabs { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; flex-shrink: 0; border: 1px solid #4b5563; border-radius: 4px; background: #1c212a; }
 .action-state-tabs button { min-width: 0; overflow-wrap: anywhere; padding: 7px 4px; font-size: 11px; line-height: 1.4; }
 .action-state-tabs [aria-selected="true"] { background: #35445b; box-shadow: inset 0 -2px #89b4fa; font-weight: bold; }
+/* Four columns would break the names inside words. */
+@media (max-width: 419px) { .action-state-tabs { grid-template-columns: 1fr 1fr; } .action-state-tabs button { overflow-wrap: normal; } }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .task-row.progress { background: #30333a; }
 .task-row.progress .checkbox { background: #594624; }
@@ -139,6 +150,10 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #composer { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; gap: 3px; }
 #draft-host .cm-editor { width: 100%; min-height: 46px; max-height: min(144px, 35vh); overflow-y: auto; }
 #draft-host .cm-content { padding: 12px 0; }
+/* The keys of the empty, focused composer. */
+#draft-host { position: relative; }
+.composer-hint { display: none; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: #8f9bb0; font-size: 11px; pointer-events: none; }
+@media (min-width: 381px) { #draft-host:has(.cm-focused .cm-placeholder) .composer-hint { display: block; } }
 #toolbar, .toolbar-preview { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .toolbar-space { flex: 1 1 0; min-width: 0; }
 /* Settings → Editor: an item shown as its icon only. */
@@ -155,6 +170,13 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .move-handle { -webkit-app-region: drag; app-region: drag; cursor: move; }
 .recovery-text { width: 100%; height: 90px; }
 .filter-active { background: #35445b; border-color: #66758b; }
+.find-field { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 90px; min-height: 28px; background: #1c212a; border: 1px solid #4b5563; border-radius: 4px; padding-left: 7px; }
+.find-field:focus-within { outline: 2px solid #89b4fa; outline-offset: -2px; }
+.find-field > img { width: 14px; height: 14px; opacity: .8; }
+.find-field input { flex: 1; border: 0; background: transparent; padding: 0; outline: 0; }
+.find-field button { min-width: 26px; min-height: 26px; }
+.find-count { color: #b6bfce; font-size: 11px; white-space: nowrap; }
+.task-title mark { background: #6a5524; color: inherit; border-radius: 2px; }
 .creation-tag { min-width: 28px; max-width: 50%; flex-shrink: 1; justify-content: flex-start; }
 .composer-fields { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .composer-field { min-width: 28px; flex-shrink: 1; }
@@ -167,8 +189,12 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 body:has(#checklist[hidden]) .composer-field span { display: none; }
 /* There the pickers never wrap: a crowded toolbar scrolls sideways instead. */
 body:has(#checklist[hidden]) #toolbar > .composer-fields { flex-wrap: nowrap; flex-shrink: 0; }
+/* Its height follows the composer and a notice, so neither may depend on the window's height. */
+body:has(#checklist[hidden]) #draft-host .cm-editor { max-height: 144px; }
+body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .creation-tag span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty { padding: 13px 6px; color: #b7c0ce; text-align: center; }
+.empty button { margin-left: 8px; vertical-align: middle; }
 .overlay { position: fixed; inset: 0; padding: calc(var(--notice-height, 0px) + 7px) 7px 7px; display: flex; align-items: center; justify-content: center; background: #10151c99; z-index: 10; }
 .panel { display: flex; flex-direction: column; gap: 8px; padding: 9px; border: 1px solid #718096; border-radius: 6px; background: #232832; box-shadow: 0 5px 18px #0008; width: 100%; max-height: 100%; min-height: 0; overflow: auto; }
 .panel header { display: flex; align-items: center; justify-content: space-between; gap: 5px; flex-shrink: 0; }
@@ -187,6 +213,22 @@ body:has(#checklist[hidden]) #toolbar > .composer-fields { flex-wrap: nowrap; fl
 .tag-choice { display: flex; width: 100%; justify-content: flex-start; text-align: left; }
 .tag-choice span { overflow-wrap: anywhere; }
 .tag-choice.chosen { background: #35445b; }
+.tag-choice .tag-name { flex: 1; min-width: 0; }
+.tag-choice .no-tag { width: 16px; flex-shrink: 0; text-align: center; }
+.tag-count, .tag-active { font-size: 11px; white-space: nowrap; }
+.tag-count { min-width: 2ch; color: #b6bfce; text-align: right; }
+.tag-active { color: #e8bc78; }
+/* The box of a filter choice, drawn like the checkboxes of multi-select. */
+.tag-choice .check { position: relative; width: 16px; height: 16px; flex-shrink: 0; border: 1px solid #8a94a6; border-radius: 3px; background: #1c212a; }
+.tag-choice[aria-checked="true"] .check { border-color: #89b4fa; background: #89b4fa; }
+.tag-choice[aria-checked="true"] .check::after { content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #1c212a; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.filter-footer { align-items: center; }
+.filter-footer p { flex: 1 1 22ch; min-width: 0; margin: 0; color: #b6bfce; font-size: 11px; text-align: right; }
+.reminder-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.reminder-presets button { padding: 4px 9px; border-color: #4b5563; background: #303845; }
+.reminder-presets button:hover { background: #374151; border-color: #66758b; }
+.reminder-footer { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.reminder-footer p { flex: 1; min-width: 0; margin: 0; color: #b6bfce; font-size: 11px; }
 .folder-path { overflow-wrap: anywhere; }
 .tag-layout { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 16px; flex-shrink: 0; }
 .tag-search, .tag-danger { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -255,7 +297,7 @@ body:has(#checklist[hidden]) #toolbar > .composer-fields { flex-wrap: nowrap; fl
 .edit-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .edit-feedback { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .edit-status { font-size: 12px; }
-.edit-hint { color: #b6bfce; font-size: 10px; }
+.edit-hint { color: #b6bfce; font-size: 11px; }
 .edit-footer .controls { margin-left: auto; }
 .edit-footer button { min-width: 32px; min-height: 32px; }
 @media (max-width: 360px) {
@@ -271,6 +313,7 @@ body:has(#checklist[hidden]) #toolbar > .composer-fields { flex-wrap: nowrap; fl
 }
 .warning { color: #e8bc78; }
 .preview-window > .panel { border: 0; border-radius: 0; }
+.preview-window header .controls { flex-wrap: nowrap; }
 .preview { overflow-wrap: anywhere; line-height: 1.55; user-select: text; }
 .preview h1 { font-size: 1.3em; margin: .3em 0 .8em; }
 .preview h2 { font-size: 1.2em; margin: .8em 0 .3em; }
@@ -297,12 +340,26 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .agent h3, .agent h4 { margin: 2px 0; }
 .agent p { margin: 2px 0; }
 .aux-list { max-height: 70vh; }
+.aux-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.aux-tools > input { flex: 1; min-width: 0; }
+.aux-tools .segmented { flex-wrap: nowrap; flex-shrink: 0; }
 .aux-row { border-bottom: 1px solid #4b5563; padding: 5px 0; }
 .aux-heading { display: flex; align-items: center; gap: 3px; }
-.metadata { display: flex; align-items: center; gap: 5px; color: #bac4d3; font-size: 10px; flex-wrap: wrap; }
+.metadata { display: flex; align-items: center; gap: 5px; color: #bac4d3; font-size: 11px; flex-wrap: wrap; }
 .completed { pointer-events: none; animation: completion .4s ease forwards; background: #31513b !important; }
 @keyframes completion { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; color: #a7f3b4; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
 @media (prefers-reduced-motion: reduce) { .completed { animation: none; } }
+/* A task just completed or archived stays a few seconds with Undo, then leaves. */
+.task-row.undoable { background: #31513b; color: #a7f3b4; }
+.task-row.undoable.removed { background: #333e50; color: #c9d4e6; }
+.task-row.undoable::after { display: none; }
+.undo-state { width: 16px; height: 16px; margin: 0 6px; flex-shrink: 0; }
+.undoable .task-title { text-decoration: line-through; text-decoration-color: rgb(255 255 255 / 35%); cursor: default; user-select: none; }
+.undoable .badge { color: inherit; opacity: .8; }
+.task-row.undoable button.labelled, .task-row.undoable button.labelled:hover { margin-right: 3px; border-color: rgb(255 255 255 / 30%); background: rgb(0 0 0 / 22%); color: #f3f5f8; }
+.task-row.undoable button.labelled:hover { background: rgb(0 0 0 / 38%); }
+.leaving { pointer-events: none; animation: leaving .4s ease forwards; }
+@keyframes leaving { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
 @media (max-width: 310px) { .composer-fields:not(:empty), .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .task-actions button { min-width: 22px; padding: 2px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
 @media (max-height: 400px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
 @media (max-height: 260px) { .panel { gap: 4px; padding: 5px; } .edit-text { min-height: 40px; } #notice { max-height: 27vh; } #draft-host .cm-editor { max-height: 25vh; } }
@@ -352,12 +409,17 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .settings-tabs button img { opacity: .8; }
 .settings-tabs button[aria-selected="true"] { background: #343c49; border-bottom-color: #89b4fa; color: #f3f5f8; font-weight: bold; }
 .settings-tabs button[aria-selected="true"] img { opacity: 1; }
+/* Where tabs are hidden the strip fades, and a button after it scrolls. */
+.settings-tabs.more-end { mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); }
+.settings-tabs.more-start { mask-image: linear-gradient(to left, #000 calc(100% - 30px), transparent); }
+.settings-tabs.more-start.more-end { mask-image: linear-gradient(to right, transparent, #000 30px, #000 calc(100% - 30px), transparent); }
+.tabs-more:not(.to-start) img { transform: scaleX(-1); }
 /* Three groups of tabs, each after a divider. */
 .settings-tabs .group-start { margin-left: 11px; }
 .settings-tabs .group-start::before { content: ''; position: absolute; left: -8px; top: 5px; bottom: 5px; border-left: 1px solid #4b5563; }
 .settings-tabs button.unsaved::after { content: ''; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: #c69b51; }
 /* With less room only the selected tab keeps its name. */
-@media (max-width: 959px) { .settings-tabs button:not([aria-selected="true"]) span { display: none; } }
+@media (max-width: 959px) { .settings-tabs button:not([aria-selected="true"]) { padding: 5px 6px; } .settings-tabs button:not([aria-selected="true"]) span { display: none; } }
 .settings-pane { display: flex; flex-direction: column; gap: 10px; flex: 1 1 0; min-height: 0; max-width: none; padding: 0; overflow: auto; }
 /* Forms keep a readable width; the footer spans the page. */
 .settings-pane > :not(.settings-footer) { max-width: 760px; }
