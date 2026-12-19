@@ -158,8 +158,10 @@ Pi prompt.
 one unfinished task in the list, tap **Send to PC** and turn on **Live task**.
 
 **Task** shows the original task. **Output** renders the conversation as
-Markdown. Tap a tool row for previews; the time is the sum of reported tool
-durations, including parallel calls. Type at the bottom to queue a follow-up.
+Markdown. New output scrolls into view automatically. Scroll up to pause
+and return to the bottom to resume. Tap a tool row for previews; the time is
+the sum of reported tool durations, including parallel calls. Type at the
+bottom to queue a follow-up.
 While Pi works, **Stop Pi** interrupts only the current turn, not queued
 replies. It does not undo completed work. Update Electron and the Pi extension
 if the button is missing. The task list shows progress and new replies.
