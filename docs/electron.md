@@ -370,7 +370,9 @@ the same button in the task editor exports the text as edited, saved or not.
   lists these tasks regardless of the tag filter. Use the return arrow to bring one
   back, or the bell to set a reminder. The brief **Undo** after a move also brings it back.
   Electron saves the choice in `electron/state.json`, not in the task. The task keeps
-  its progress, tag and fields and stays visible to the CLI and Pi.
+  its progress, tag and fields and stays visible to the CLI and Pi. Scheduling,
+  completing or archiving it elsewhere also takes it out of **No date**, even
+  if it is restored before Electron next opens.
 - **Later → Scheduled** (also **Menu → Scheduled reminders**) shows dated reminders.
   Changing a reminder to **No date** cancels its timer. To schedule a task, choose
   **Later or reminder…** and use the local date-time picker with quick times (**+1 h**,

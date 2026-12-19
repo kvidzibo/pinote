@@ -143,7 +143,7 @@ export function validState(value: unknown): value is UIState {
   if (!str(value.draft, 65536) || !str(value.warning, 4096)) return false;
   if (value.filters !== null && (!Array.isArray(value.filters) || value.filters.length > 10000 || !value.filters.every(v => str(v, 256)))) return false;
   if (Object.hasOwn(value, 'later') && (!record(value.later) || !Object.entries(value.later).every(([key, entry]) =>
-    /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(entry, ['created','due']) && str(entry.created,128) && (entry.due === null || str(entry.due,128))))) return false;
+    /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(entry, ['created','event']) && str(entry.created,128) && (entry.event === null || str(entry.event,128))))) return false;
   if (!record(value.read) || !Object.entries(value.read).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) return false;
   return record(value.edits) && Object.keys(value.edits).length <= 1000 && Object.entries(value.edits).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && record(v) && Object.keys(v).every(x => ['text','revision','pendingTag','pendingTagFolder','pendingTagFolderIfNew','fields'].includes(x)) && (!Object.hasOwn(v, 'fields') || agentFields(v.fields)) && str(v.text,65536) && str(v.revision,128) && (!Object.hasOwn(v, 'pendingTag') || v.pendingTag === null || str(v.pendingTag,256)) && (!Object.hasOwn(v, 'pendingTagFolder') || typeof v.pendingTag === 'string' && (v.pendingTagFolder === null || str(v.pendingTagFolder))) && (!Object.hasOwn(v, 'pendingTagFolderIfNew') || typeof v.pendingTag === 'string' && str(v.pendingTagFolderIfNew))) && Buffer.byteLength(JSON.stringify({ ...value, warning: '' })) <= MAX_STATE_PAYLOAD_BYTES;
 }
@@ -154,6 +154,7 @@ export function safeLink(value: unknown): value is string {
 function validTask(value: unknown): boolean {
   if (!record(value) || !id(value.id) || !taskText(value.text) || !['active','in_progress','scheduled','done','removed'].includes(String(value.state))) return false;
   if (!str(value.created_at,128) || !str(value.updated_at,128) || !value.updated_at || !nullable(value.tag)) return false;
+  if (value.reminder_event_at !== undefined && value.reminder_event_at !== null && !str(value.reminder_event_at,128)) return false;
   if (!['remind_at','reminder_due_at','archived_at'].every(k => nullable(value[k]))) return false;
   if (!Array.isArray(value.pi_sessions) ||
     ![...value.pi_sessions].every(session => str(session,256) && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(session as string))) return false;

@@ -1176,6 +1176,9 @@ try {
     await page.getByRole('button',{name:'Scheduled reminders',exact:true}).click();
     const later = page.getByRole('dialog',{name:'Later',exact:true});
     await later.waitFor(); assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
+    await later.getByRole('radio',{name:'No date'}).check();
+    await page.getByRole('button',{name:'Scheduled reminders',exact:true}).evaluate(button=>button.click());
+    assert.ok(await later.getByRole('radio',{name:'Scheduled'}).isChecked());
     await page.keyboard.press('Escape'); await later.waitFor({state:'detached'});
     await openSettingsTab(page,'editor');
     await pane.getByRole('button',{name:'Restore default toolbar',exact:true}).click();
@@ -1667,6 +1670,16 @@ try {
   await page.locator(`[data-id="${added.id}"].progress`).waitFor();
   await selectTaskAction(page, added.id, 'Reset progress');
   await page.waitForFunction(id=>!document.querySelector(`[data-id="${id}"]`)?.classList.contains('progress'),added.id);
+  // Electron never sees the scheduled snapshot between these external writes.
+  await park();
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].hide());
+  await page.waitForFunction(()=>document.hidden,undefined,{polling:50});
+  const activeTask = call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id);
+  call('schedule',{id:added.id,revision:activeTask.updated_at,when:'2099-02-01T12:00'});
+  const reminder = call('snapshot',{view:'scheduled'}).notes.find(n=>n.id===added.id);
+  call('transition',{id:added.id,revision:reminder.updated_at,state:'scheduled',action:'restore'});
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].show());
+  await page.locator(`[data-id="${added.id}"]`).waitFor();
   // The picker opens on the current local minute; compare wall-clock strings, which stay valid in a repeated DST hour.
   const localMinute = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
   const minuteBefore = localMinute();

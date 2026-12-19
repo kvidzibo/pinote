@@ -6,7 +6,7 @@ export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
 export type Task = {
   id: number; text: string; state: string; created_at: string; updated_at: string;
-  tag: string | null; remind_at: string | null; reminder_due_at: string | null;
+  tag: string | null; remind_at: string | null; reminder_due_at: string | null; reminder_event_at?: string | null;
   archived_at: string | null; agent_notes: Record<string, FieldValue>; agent_event_id: number; pi_sessions: string[];
 };
 export type Tag = { name: string; folder: string | null; available?: boolean };
@@ -197,8 +197,8 @@ export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;
-  /** Desktop-only: a new reminder coming due must not inherit an earlier deferral. */
-  later?: Record<string, { created: string; due: string | null }>;
+  /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
+  later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
   /** The value last picked beside the new-task input for each choice field shown there. */
   creationFields?: Record<string, string>;

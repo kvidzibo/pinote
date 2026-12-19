@@ -192,7 +192,7 @@ function persist(recovery = false, templates?: Template[], laterChange?: { task:
     const later = { ...state.later };
     if (laterChange) {
       const { task, hide } = laterChange;
-      if (hide) later[task.id] = { created: task.created_at, due: task.reminder_due_at };
+      if (hide) later[task.id] = { created: task.created_at, event: laterEvent(task) };
       else delete later[task.id];
     }
     if (Object.keys(later).length) copy.later = later; else delete copy.later;
@@ -271,11 +271,15 @@ function target(task: Task) { return { id: task.id, revision: task.updated_at };
 function isProgress(task: Task): boolean { return task.state === 'in_progress'; }
 function matches(task: Task): boolean { return state.filters === null || state.filters.includes(task.tag ?? ''); }
 function unread(task: Task): boolean { return task.agent_event_id > (state.read[String(task.id)] ?? 0); }
-// Keep the original task (including progress and live field updates). A reused ID
-// or a new reminder coming due while Electron was closed must still surface.
+// Scheduling, completion or removal (even if restored between polls) ends a
+// deferral; edits, tag changes and live field updates don't. Older, external
+// bridges only expose a due time when a reminder fires.
+function laterEvent(task: Task): string | null {
+  return task.reminder_event_at === undefined ? task.reminder_due_at : task.reminder_event_at;
+}
 function inLater(task: Task): boolean {
   const entry = state.later?.[task.id];
-  return task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.due === task.reminder_due_at;
+  return task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
 function listed(task: Task): boolean { return !inLater(task) && (isProgress(task) || matches(task)); }
 function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
@@ -3765,7 +3769,11 @@ function configureWatchers(modal: Pane): void {
 function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
   dismissLaterNotice?.();
   const kind = view === 'archive' ? 'archive' : 'later';
-  const existing = layers.find(l => l.kind === kind); if (existing) { existing.panel.focus(); return; }
+  const existing = layers.find(l => l.kind === kind);
+  if (existing) {
+    existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
+    existing.panel.focus(); return;
+  }
   const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
   let snapshot: Snapshot | null = null, days = 0, loading = false, signature = '';
   const expanded = new Set<number>();

@@ -61,9 +61,9 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   ]) assert.ok(!validPreviewRequest(value));
   assert.ok(validState(initialState())); // Legacy state without working-state fields remains readable.
   assert.ok(validState({ ...initialState(), creationTag: 'Work', collapsed: true, scroll: { ordinary: 42, pinned: 0 } }));
-  const entry = { created: '2026-01-01T00:00:00Z', due: null };
-  assert.ok(validState({ ...initialState(), later: { 1: entry, 2: { ...entry, due: entry.created } } }));
-  for (const later of [null, [], { 0: entry }, { '1e3': entry }, { 1: {} }, { 1: { ...entry, due: 1 } }, { 1: { ...entry, text: 'copy' } }])
+  const entry = { created: '2026-01-01T00:00:00Z', event: null };
+  assert.ok(validState({ ...initialState(), later: { 1: entry, 2: { ...entry, event: entry.created } } }));
+  for (const later of [null, [], { 0: entry }, { '1e3': entry }, { 1: {} }, { 1: { ...entry, event: 1 } }, { 1: { ...entry, text: 'copy' } }])
     assert.ok(!validState({ ...initialState(), later }));
   assert.ok(validState({ ...initialState(), creationTag: null, collapsed: false }));
   assert.ok(validState({ ...initialState(), creationFields: { Model: 'opus:high' } }));
