@@ -171,7 +171,7 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
   });
   return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
-export const BULK_ACTIONS = ['edit', 'done', 'archive', 'phone'] as const;
+export const BULK_ACTIONS = ['edit', 'later', 'done', 'archive', 'phone'] as const;
 export type BulkActionId = typeof BULK_ACTIONS[number];
 export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });

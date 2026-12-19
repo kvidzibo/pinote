@@ -374,6 +374,16 @@ test('one state\'s row and menu apply to the others, which keep their own first 
   assert.deepEqual(settings.marked.row, ['unmark', 'task-tag', 'task-text']); assert.deepEqual(settings.in_progress.row, ['task-tag', 'task-text']);
 });
 
+test('selection toolbars accept saved orders from before Move to Later, but not missing or duplicate actions', () => {
+  const accepts = (order: string[], hidden: string[] = []) => validState({ ...initialState(), bulkActions: { order, hidden } });
+  const old = ['phone', 'edit', 'archive', 'done'];
+  assert.ok(accepts(old, ['edit']));
+  assert.ok(accepts(['later', ...old], ['later']));
+  assert.ok(!accepts(['later', ...old.slice(1)]));
+  assert.ok(!accepts([...old, 'edit']));
+  assert.ok(!accepts(old, ['later']));
+});
+
 test('toolbar settings keep Settings shown and take items added since they were saved', () => {
   const accepts = (toolbar: unknown) => validState({ ...initialState(), toolbar });
   const defaults = defaultToolbar();

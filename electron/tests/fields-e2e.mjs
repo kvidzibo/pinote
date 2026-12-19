@@ -292,6 +292,19 @@ try {
   await page.locator('.bulk-task',{hasText:other.text}).click({modifiers:['Shift']});
   await page.getByText('2 selected',{exact:true}).waitFor();
   await page.screenshot({path:join(root,'bulk-selection.png')});
+  // Move the selection in one step. Undo restores both rows, not just the last one.
+  const laterIds = async () => Object.keys(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),'utf8')).later ?? {}).map(Number);
+  await page.getByRole('button',{name:'Move selected tasks to Later'}).click();
+  const undoLater = page.getByRole('button',{name:'Undo move to Later'});
+  await undoLater.waitFor();
+  assert.deepEqual(await laterIds(), [chosen, other.id]);
+  assert.deepEqual(await page.locator('.task-row').evaluateAll(rows=>rows.map(r=>Number(r.dataset.id))), [task.id]);
+  await page.screenshot({path:join(root,'bulk-later.png')});
+  await undoLater.click();
+  await row.waitFor(); await page.locator('.task-row',{hasText:other.text}).waitFor();
+  assert.deepEqual(await laterIds(), []);
+  await row.locator('.task-title').click({modifiers:['Control']});
+  await page.locator('.bulk-task',{hasText:other.text}).click();
   await page.getByRole('button',{name:'Edit selected tasks'}).click();
   const bulk = page.getByRole('dialog',{name:'Edit 2 tasks'}), engine = bulk.getByRole('combobox',{name:'Agent field Engine'});
   assert.equal(await engine.locator('option:checked').textContent(),'Mixed values');
@@ -353,6 +366,8 @@ try {
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
   await page.getByRole('tab',{name:'Multi-select'}).click();
   const actions = page.locator('#settings-pane-actions');
+  await actions.getByRole('checkbox',{name:'Show Move to Later in selection toolbar'}).uncheck();
+  await actions.getByRole('button',{name:'Reorder Move to Later',exact:true}).press('ArrowDown');
   await actions.getByRole('checkbox',{name:'Show Complete in selection toolbar'}).check();
   await actions.getByRole('checkbox',{name:'Show Archive in selection toolbar'}).check();
   await actions.getByRole('checkbox',{name:'Show Send to Phone in selection toolbar'}).uncheck();
