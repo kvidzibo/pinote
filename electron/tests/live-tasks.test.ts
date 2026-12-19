@@ -83,6 +83,36 @@ test('live operations cannot be smuggled through a copy or addressed to another 
   assert.equal(plugin.page(peer, run, 0)?.status, 'closed');
 });
 
+test('only the last closed page checks whether the imported desktop task is done', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'live-completion-'));
+  mkdirSync(join(root, 'electron'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = await LiveStore.open(join(root, 'notes.db'));
+  const key = randomUUID(), peer = createHash('sha256').update(key).digest('hex'), run = randomUUID();
+  const token = store.reserve(peer, run, 'signature', 45, 'a', 'Task');
+  store.claim(token, 45, 'a', 'session');
+  let completed: number[] | undefined, checks = 0;
+  const grant = new LiveTasks(store, key, async (op, params) => {
+    assert.equal(op, 'completions');
+    assert.deepEqual(params, { ids: [45] });
+    checks++;
+    return { result: completed };
+  });
+  t.after(() => grant.close());
+  for (let i = 0; i < 33; i++) store.append(token, 'pi', String(i));
+  const after = Number(store.page(peer, run, 0)!.events.at(-1)!.seq);
+  assert.equal((await grant.handle({ run, after })).ok, true);
+  store.end(token);
+  assert.equal((await grant.handle({ run, after: 0 })).ok, true);
+  assert.equal(checks, 0);
+  assert.equal((await grant.handle({ run, after })).ok, false, 'retry a failed check before ending phone polling');
+  const last = store.page(peer, run, after)!;
+  completed = [];
+  assert.deepEqual(await grant.handle({ run, after }), { ok: true, live: { ...last, taskDone: false } });
+  completed = [45];
+  assert.deepEqual(await grant.handle({ run, after }), { ok: true, live: { ...last, taskDone: true } });
+});
+
 test('live permission holds the port open; the normal idle limit resumes when revoked', () => {
   let now = 0, expired = false, allowed = true;
   const timer = idleTimer(1000, () => { expired = true; }, () => now, () => allowed);

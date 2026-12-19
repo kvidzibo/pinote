@@ -37,7 +37,7 @@ sealed interface Reply {
     data object Accepted : Reply
     data class Live(val run: String, val status: String, val events: List<LiveEvent>, val more: Boolean,
         val queued: Boolean, val draft: String, val turn: String? = null, val activity: String? = null,
-        val stopping: Boolean = false) : Reply
+        val stopping: Boolean = false, val taskDone: Boolean = false) : Reply
     data class Delivery(val batch: String, val tasks: List<Task>, val hashes: Set<String> = emptySet()) : Reply
     data class Missing(val hashes: Set<String>) : Reply
     data class Images(val data: JsonObject) : Reply

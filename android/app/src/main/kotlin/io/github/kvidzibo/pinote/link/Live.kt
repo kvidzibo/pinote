@@ -40,5 +40,6 @@ internal fun parseLive(body: JsonObject): Reply.Live? {
     return Reply.Live(run, state, events, body["more"].boolean() ?: return null, body["queued"].boolean() ?: return null,
         body["draft"].string()?.takeIf { it.length <= 16384 } ?: return null,
         body["turn"].string()?.takeIf { state == "working" && it.length == 36 },
-        body["activity"].string()?.takeIf { it.length in 1..180 }, body["stopping"].boolean() == true)
+        body["activity"].string()?.takeIf { it.length in 1..180 }, body["stopping"].boolean() == true,
+        body["taskDone"].boolean() == true)
 }

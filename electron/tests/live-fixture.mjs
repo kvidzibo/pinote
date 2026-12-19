@@ -18,6 +18,10 @@ export async function liveFixture(root, env, bridge) {
     for await (const chunk of req) body += chunk;
     const last = JSON.parse(body).messages.at(-1);
     prompts.push(typeof last.content === 'string' ? last.content : last.content[0].text);
+    if (prompts.at(-1) === 'Finish on the PC') {
+      const task = bridge('snapshot', { view:'active' }).notes.find(t => t.text === '# Fix reminder delays');
+      assert.ok(bridge('transition', { id:task.id, state:task.state, revision:task.updated_at, action:'done' }).changed);
+    }
     const event = (delta, finish_reason = null) => 'data: ' + JSON.stringify({
       id: 'chatcmpl-test', object: 'chat.completion.chunk', created: 1000, model: 'demo',
       choices: [{index:0, delta, finish_reason}],
@@ -72,7 +76,7 @@ exec env -i PATH="$PATH" HOME="$HOME" TERM="$TERM" LANG=C.UTF-8 PI_OFFLINE=1 \\
     server.close();
     kitty.kill();
     assert.match(stdout, /^OK \(1 test\)$/m, stdout);
-    assert.deepEqual(prompts, ['# Fix reminder delays', 'Check again', 'Keep the fallback']);
+    assert.deepEqual(prompts, ['# Fix reminder delays', 'Check again', 'Keep the fallback', 'Finish on the PC']);
     for (const name of ['start', 'list', 'output', 'working', 'reply']) {
       await promisify(execFile)('adb', ['pull', destination + '/live-' + name + '.png', join(root, 'live-' + name + '.png')]);
     }

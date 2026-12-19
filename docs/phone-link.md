@@ -199,3 +199,6 @@ The draft is temporary streaming text. Save up to 32 ordered
 `{seq,kind,text,detail,at}` events (kinds: `you`, `pi`, `tool`, `notice`,
 `error`; times in Unix milliseconds) before advancing the cursor. If `more`
 is true, poll again immediately, even if the session has ended.
+On the last `closed` page, `taskDone:true` means the imported PC task is
+marked done. Only then does Android complete the linked in-progress task.
+Older desktops omit this flag; closing a session alone is not completion.
