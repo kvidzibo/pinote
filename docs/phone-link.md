@@ -3,7 +3,8 @@
 [Quickstart](../README.md) · [CLI and data](usage.md) · [Electron](electron.md) · [Development](development.md)
 
 Send selected tasks as **independent copies** between [Android](android.md)
-and one or more Electron instances on the same network. There is no sync.
+and one or more Electron instances on the same network. Optionally start a
+[live Pi conversation](#live-tasks) from the phone. Ordinary copies never sync.
 Update both apps to transfer images; existing pairings and tasks stay in place.
 Text transfers still work with earlier protocol-2 apps. Older desktops send
 only image references. If the receiving app is too old for image transfers,
@@ -28,7 +29,7 @@ The phone side is [Pinote for Android](android.md).
    both apps open until the PC confirms delivery. No incoming phone port
    or background service is needed.
 5. The link switches off when you turn it off, when Electron closes or
-   after 10 minutes without a request. **New code** replaces the
+   after 10 minutes without a request unless **Live tasks** is on. **New code** replaces the
    key and port. Forget the old entry on Android and scan the new code.
 
 Copies carry text, tag, state and stored images referenced by the selected
@@ -37,6 +38,44 @@ unavailable images remain text. Existing tag spelling wins on the PC.
 Reminders, agent fields, Pi sessions and history stay behind. Later edits,
 completion and deletion never propagate. Cancel stops waiting but cannot
 recall a copy already delivered. Check the destination if unsure.
+
+## Live tasks
+
+1. Update Android, Electron, its backend and the Pinote Pi extension. Make sure
+   `pi` is on Electron's PATH, Kitty works and Pi can start in the project's
+   folder without interactive setup. The folder must be assigned to an existing
+   desktop tag. No folder or command supplied by Android is run.
+2. Pair normally. On the PC enable **Settings → Phone → Live tasks** and
+   confirm the separate warning. **Anyone with the pairing code can now run Pi
+   with your permissions in any configured project, read live output and send
+   prompts.** Trust the phone and everyone with the code. This permission keeps
+   the listener open until disabled or Electron quits. It is off at startup.
+3. On Android, write a task with that exact tag. Tap **More → Send to PC**,
+   enable **Live task**, choose the computer and tap **Start in Kitty**. The PC
+   imports an in-progress task, opens a new Kitty tab or window and sends your
+   text to Pi. The command is always `pi`, not a custom desktop action.
+4. In **Output**, read replies, expand tool previews, and send more instructions.
+   A reply is queued on the computer until Pi is idle. A delivery receipt means
+   accepted by the PC, not that a model turn succeeded. Entering text in Kitty
+   also shares it. Connection loss does not stop the run. Reopen the phone app
+   to catch up. No phone background service is required.
+5. Stop sharing by disabling live tasks or the link, changing the pairing,
+   quitting Electron, or leaving this task/session in Pi. This does not undo
+   instructions already delivered. The phone can still read cached output.
+   A closed session cannot be restarted from its history.
+
+If a launch response is lost, send the **same unchanged live task** to the
+same computer. Pinote reuses its launch ID. If interrupted between import and
+launch, it will not risk starting twice; check the task and Kitty on the PC.
+**Retry reply** uses the same reply ID. Dismissing an uncertain reply does not
+cancel delivery. Check Kitty if a run appears stuck (including Pi setup prompts).
+
+Only live sessions publish visible user and assistant text and tool previews,
+not hidden reasoning, system prompts or the saved Pi session file. Output may
+include secrets. It is stored unencrypted in `electron/live.db` beside the
+desktop task database and cached in Android app storage. The cache is not
+included in Drive backups. Delete a phone task to remove its local history;
+the PC and Pi keep their own records.
 
 ## Limits
 
@@ -111,7 +150,7 @@ the computer's clock by more than five minutes is refused, and so is one whose
 carry a later `ts`, so that an earlier one arriving after it changes nothing. A failure is
 `{"ok":false,"error":"<message for the user>"}`.
 
-The only operation is `transfer`. An explicit phone send includes a batch
+The copy operation is `transfer`. An explicit phone send includes a batch
 UUID and a nonempty list of tasks with distinct positive safe integer IDs:
 
 ```json
@@ -139,3 +178,21 @@ pending delivery. The phone verifies them before saving. The PC
 holds one batch in memory until acknowledged, cancelled or disconnected.
 It repeats the same batch until acknowledged. The phone saves a batch only
 once, then acknowledges it in a subsequent check.
+
+### Live requests
+
+Use `op:"live"`, a stable `run` UUID for this task and pairing, and `after`
+(the last saved event sequence, initially 0). Include one of:
+
+- `start:{id,text,tag}` for a launch, optionally with the same top-level image
+  manifest and missing-image exchange as a transfer;
+- `reply:{id,text}` for a follow-up (fresh UUID per message, reused on retry,
+  at most 16,384 UTF-16 code units);
+- neither for a poll.
+
+A successful page is `{ok:true,live:{run,status,queued,draft,events,more}}`.
+Status is `starting`, `working`, `idle`, `offline`, `closed` or `failed`.
+The draft is temporary streaming text. Save up to 32 ordered
+`{seq,kind,text,detail,at}` events (kinds: `you`, `pi`, `tool`, `notice`,
+`error`; times in Unix milliseconds) before advancing the cursor. If `more`
+is true, poll again immediately, even if the session has ended.

@@ -35,6 +35,8 @@ fun transferRequest(ts: Long, tasks: List<Task> = emptyList(), batch: String? = 
 sealed interface Reply {
     data class Failed(val error: String) : Reply
     data object Accepted : Reply
+    data class Live(val run: String, val status: String, val events: List<LiveEvent>, val more: Boolean,
+        val queued: Boolean, val draft: String) : Reply
     data class Delivery(val batch: String, val tasks: List<Task>, val hashes: Set<String> = emptySet()) : Reply
     data class Missing(val hashes: Set<String>) : Reply
     data class Images(val data: JsonObject) : Reply
@@ -54,6 +56,7 @@ fun parseReply(text: String): Reply? {
     fun hashes(value: JsonArray): Set<String>? = value.map { it.string() ?: return null }.toSet()
     if ("missing" in body) return Reply.Missing(hashes(body["missing"] as? JsonArray ?: return null) ?: return null)
     if ("images" in body) return Reply.Images(body["images"] as? JsonObject ?: return null)
+    if ("live" in body) return parseLive(body["live"] as? JsonObject ?: return null)
     val delivery = body["delivery"] as? JsonObject ?: return null
     val batch = delivery["batch"].string()?.takeIf { it.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) } ?: return null
     val rows = delivery["tasks"] as? JsonArray ?: return null

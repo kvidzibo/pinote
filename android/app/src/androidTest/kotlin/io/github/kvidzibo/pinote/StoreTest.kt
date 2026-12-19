@@ -5,6 +5,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kvidzibo.pinote.link.LiveEvent
+import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.Pairing
 import io.github.kvidzibo.pinote.store.Photo
 import io.github.kvidzibo.pinote.store.digest
@@ -46,6 +48,23 @@ class StoreTest {
     @After fun end() { dir.deleteRecursively() }
 
     private fun <T> database(read: (SQLiteDatabase) -> T) = SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READWRITE).use(read)
+
+    @Test fun liveHistoryIsPagedByRunAndRetriesAreIdempotent() {
+        val store = TaskStore(dir)
+        val linked = two.copy(live = mapOf(1L to LiveLink("pc", "run", pendingId = "sent", pendingText = "reply")))
+        store.write(linked)
+        val page = (1L..130L).map { LiveEvent(it, "pi", "message $it", "", it) }
+        store.append("run", page)
+        store.append("run", page)
+        val reopened = TaskStore(dir)
+        assertEquals(linked, reopened.read())
+        assertEquals(page.takeLast(100), reopened.history("run"))
+        assertEquals(page.take(30), reopened.history("run", 31))
+        assertTrue(reopened.history("other").isEmpty())
+        reopened.write(two.delete(1))
+        assertTrue(reopened.history("run").isEmpty())
+        assertTrue(TaskStore(dir).read().live.isEmpty())
+    }
 
     @Test fun restoreReplacesOnlyTheBackedUpStateAndKeepsLocalPairings() = runBlocking(Dispatchers.Main) {
         val pc = Pairing(listOf("192.168.0.1"), 1234, "Work", "alias", "received", mapOf(1L to "sent"))

@@ -132,7 +132,7 @@ Electron's **Start in Kitty…** opens a named tab with the task selected and
 prefills an empty editor with its **Start prompt**, or sends the separate
 [**Autostart prompt**](#autostart) as your first message. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
-prompt: never tokens, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, and a missing
+prompt: no pairing key, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, and a missing
 or stale revision fails closed. See
 [Start in Kitty](../docs/electron.md#start-in-kitty).
 
@@ -141,6 +141,12 @@ the transcript to let other extensions print startup messages. Autostart
 follows the task. Up to eight pasted images appear inline, following
 Pi's image settings; otherwise `[image]` is shown. Displayed images are saved
 in the session file.
+
+For [live tasks](../docs/phone-link.md#live-tasks) the handoff has a one-use
+local session identifier instead of a draft. Only the matching new TUI session
+can claim it. The phone's explicit start submits the initial prompt even when
+ordinary Kitty autostart is off. Changing the task, branch or session, reloading
+or quitting ends sharing. A carried or resumed selection never reattaches.
 
 ### Sessions
 
@@ -153,7 +159,7 @@ in the session file.
 - Completion requires idle Pi and a current revision; a failure keeps the session open.
 - Selecting a task appends the Pi session ID to its persistent `pi-sessions`
   array. Reads, previews, reload/resume and carried selections do not. IDs are
-  metadata only, not agent context: transcripts are not uploaded.
+  metadata only, not agent context. Selecting a task never enables live sharing.
 
 ### Autostart
 

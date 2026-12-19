@@ -1,0 +1,137 @@
+// Shared by the Electron main process and the Pi extension. This is not a task field:
+// a transcript must never be interpolated into another agent's context, export or transfer.
+import { closeSync, lstatSync, openSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+
+type Kind = 'you' | 'pi' | 'tool' | 'error' | 'notice';
+type Status = 'starting' | 'working' | 'idle' | 'closed' | 'failed';
+type Run = { token: string; task: number; signature: string; status: Status; beat: number; draft: string };
+export const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+const active = "status IN ('working','idle')";
+const START_MS = 120_000, OFFLINE_MS = 20_000;
+const closed = 'Pi is no longer connected. Check the Kitty tab.';
+
+export class LiveStore {
+  private db: DatabaseSync;
+  private constructor(db: DatabaseSync) {
+    this.db = db;
+    db.exec(`PRAGMA busy_timeout=2000;
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS runs (
+        token TEXT PRIMARY KEY, peer TEXT NOT NULL, run TEXT NOT NULL, signature TEXT NOT NULL,
+        task INTEGER NOT NULL, revision TEXT NOT NULL, prompt TEXT NOT NULL, session TEXT,
+        status TEXT NOT NULL, beat INTEGER NOT NULL, draft TEXT NOT NULL DEFAULT '', UNIQUE(peer,run));
+      CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY, token TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+        detail TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS timeline ON events(token,seq);
+      CREATE TABLE IF NOT EXISTS inbox (
+        token TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, taken INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(token,id));`);
+  }
+
+  static async open(database: string) {
+    const path = join(dirname(database), 'electron', 'live.db');
+    try { closeSync(openSync(path, 'wx', 0o600)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) throw new Error('Unsafe live database');
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(path);
+    try { return new LiveStore(db); } catch (e) { db.close(); throw e; }
+  }
+  close() { this.db.close(); }
+
+  private write<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try { const result = fn(); this.db.exec('COMMIT'); return result; }
+    catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  find(peer: string, run: string) {
+    return this.db.prepare('SELECT token,task,signature,status,beat,draft FROM runs WHERE peer=? AND run=?').get(peer, run) as Run | undefined;
+  }
+
+  // Commit the receipt BEFORE starting Kitty. An uncertain launch is never automatically replayed.
+  reserve(peer: string, run: string, signature: string, task: number, revision: string, prompt: string) {
+    const token = randomUUID();
+    this.db.prepare("INSERT INTO runs(token,peer,run,signature,task,revision,prompt,status,beat) VALUES(?,?,?,?,?,?,?,'starting',?)")
+      .run(token, peer, run, signature, task, revision, prompt, Date.now());
+    return token;
+  }
+
+  claim(token: string, task: number, revision: string, session: string) {
+    const row = this.db.prepare(`UPDATE runs SET session=?, status='working', beat=? WHERE token=? AND task=?
+      AND revision=? AND status='starting' AND beat>=? RETURNING prompt`)
+      .get(session, Date.now(), token, task, revision, Date.now() - START_MS);
+    return row?.prompt as string | undefined;
+  }
+
+  beat(token: string, status: 'working' | 'idle', draft: string) {
+    return !!this.db.prepare(`UPDATE runs SET beat=?,status=?,draft=? WHERE token=? AND ${active}`)
+      .run(Date.now(), status, draft.slice(-16384), token).changes;
+  }
+
+  append(token: string, kind: Kind, text: string, detail = '') {
+    // Bound both an individual Android text layout and the largest response frame.
+    const insert = this.db.prepare(`INSERT INTO events(token,kind,text,detail,at)
+      SELECT token,?,?,?,? FROM runs WHERE token=? AND ${active}`);
+    for (let i = 0; i < text.length;) {
+      let end = Math.min(text.length, i + 8192);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      insert.run(kind, text.slice(i, end), detail.slice(0, 4096), Date.now(), token);
+      i = end;
+    }
+  }
+
+  end(token: string, error?: string) {
+    this.write(() => {
+      const changed = this.db.prepare(`UPDATE runs SET status=?,draft='',prompt='' WHERE token=? AND status ${error ? "= 'starting'" : "IN ('working','idle','starting')"}`)
+        .run(error ? 'failed' : 'closed', token).changes;
+      if (!changed) return;
+      const pending = this.db.prepare('UPDATE inbox SET taken=-1 WHERE token=? AND taken=0').run(token).changes;
+      if (error || pending) this.db.prepare("INSERT INTO events(token,kind,text,detail,at) VALUES(?,'error',?,'',?)")
+        .run(token, error ?? 'Session ended before all queued replies were delivered.', Date.now());
+    });
+  }
+
+  revoke(peer: string) {
+    for (const row of this.db.prepare("SELECT token FROM runs WHERE peer=? AND status NOT IN ('failed','closed')").all(peer)) this.end(String(row.token));
+  }
+
+  enqueue(peer: string, run: string, id: string, body: string) {
+    return this.write(() => {
+      const target = this.find(peer, run);
+      if (!target) return closed;
+      const { token, status, beat } = target;
+      const existing = this.db.prepare('SELECT body,taken FROM inbox WHERE token=? AND id=?').get(token, id);
+      if (existing) return existing.body !== body ? 'Reply ID already used.' : existing.taken === -1 ? closed : undefined;
+      if (!(status === 'working' || status === 'idle') || beat < Date.now() - OFFLINE_MS) return closed;
+      this.db.prepare('INSERT INTO inbox(token,id,body) VALUES(?,?,?)').run(token, id, body);
+      return undefined;
+    });
+  }
+
+  // Hand off at most once. A crash after the claim must not repeat an instruction.
+  take(token: string) {
+    return this.db.prepare(`UPDATE inbox SET taken=1 WHERE rowid=(
+      SELECT rowid FROM inbox WHERE token=? AND taken=0 ORDER BY rowid LIMIT 1)
+      AND EXISTS(SELECT 1 FROM runs WHERE token=? AND ${active}) RETURNING body`).get(token, token)?.body as string | undefined;
+  }
+
+  page(peer: string, run: string, after: number) {
+    let row = this.find(peer, run);
+    if (!row) return;
+    const { token, beat } = row;
+    if (row.status === 'starting' && beat < Date.now() - START_MS) {
+      this.end(token, 'No live session connected. Check Kitty and update the Pinote Pi extension.');
+      row = this.find(peer, run)!;
+    }
+    // Read status first: a final event committed before 'closed' must be in this or a later page.
+    const status = (row.status === 'working' || row.status === 'idle') && beat < Date.now() - OFFLINE_MS ? 'offline' : row.status;
+    const events = this.db.prepare('SELECT seq,kind,text,detail,at FROM events WHERE token=? AND seq>? ORDER BY seq LIMIT 33').all(token, after);
+    const queued = !!this.db.prepare('SELECT 1 FROM inbox WHERE token=? AND taken=0 LIMIT 1').get(token);
+    return { run, status, events: events.slice(0, 32), more: events.length > 32, queued, draft: row.draft };
+  }
+}

@@ -91,6 +91,18 @@ try {
   assert.equal(await pane.locator('.phone-code path').count(), status.hosts.length ? 1 : 0);
   if (status.hosts.length) await page.screenshot({ path: join(root,'phone-link.png') });
 
+  // Pairing alone grants no access to Pi. Only a second, native consent enables it.
+  const live = pane.getByRole('checkbox', {name:'Allow live tasks'});
+  const action = {op:'live',run:'2955e788-a81b-4a7e-9889-ed40b79beab2',after:0};
+  assert.match((await phone(pairing,action)).error, /Enable Live tasks/);
+  await answer(app, 0); await live.click();
+  await live.and(page.locator(':enabled:not(:checked)')).waitFor();
+  assert.equal((await page.evaluate(() => window.pinote.phoneLink())).live, false);
+  await answer(app, 1); await live.click();
+  await live.and(page.locator(':enabled:checked')).waitFor();
+  assert.match((await phone(pairing,action)).error, /Unknown live task/);
+  await live.click(); await live.and(page.locator(':enabled:not(:checked)')).waitFor();
+  assert.match((await phone(pairing,action)).error, /Enable Live tasks/);
   const poll = (at = pairing) => phone(at,{op:'transfer',tasks:[]});
   assert.deepEqual(await poll(), {ok:true});
   assert.equal((await phone(pairing,{op:'sync',tasks:[]})).ok,false);

@@ -86,6 +86,15 @@ test('exact fields, primitives and read-only domain validation', async () => {
   for (const r of bad) { assert.equal((await respond(r, paths)).error.code, 'invalid'); assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false); }
   const r = processRequest(JSON.stringify(request('add', { text: ' ', tag: null }))); assert.equal(JSON.parse(r.stdout).error.code, 'invalid'); assert.equal(existsSync(paths.state), false);
 });
+test('the live capability is restricted to a fixed Pi Kitty handoff', () => {
+  const live = { id: 1, revision: 'x', directory: root, command: ['pi'], handoff: true, live: '9c5efb9f-3d68-4502-ab60-c5ca85a6aae2' };
+  assert.doesNotThrow(() => validate(request('kitty', live)));
+  for (const patch of [{ command: ['pi', '--extra'] }, { handoff: false }, { prompt: 'text' }, { live: 'bad' }]) {
+    assert.throws(() => validate(request('kitty', { ...live, ...patch })));
+  }
+  assert.throws(() => validate(request('action_command', live)));
+});
+
 test('all routes, canonical tags, revision acknowledgements, schedules and metadata', async () => {
   assert.equal((await call('create_tag', { name: ' Work ', folder: root })).tag, 'Work');
   assert.equal((await call('snapshot', { view: 'active' })).tags[0].available, true);

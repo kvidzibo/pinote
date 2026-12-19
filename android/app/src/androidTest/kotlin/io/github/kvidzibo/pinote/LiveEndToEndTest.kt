@@ -1,0 +1,50 @@
+package io.github.kvidzibo.pinote
+
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kvidzibo.pinote.store.TaskState
+import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** A paired PC with an isolated Kitty, Pi and local model; skipped for the normal emulator suite. */
+@RunWith(AndroidJUnit4::class)
+class LiveEndToEndTest : AppTest() {
+    @Test fun launchAndReply() {
+        val uri = InstrumentationRegistry.getArguments().getString("livePairing")
+        assumeNotNull(uri)
+        pair(uri!!)
+        instrumentation.runOnMainSync { app.model.useTag("pinote", create = true) }
+        screen.onNode(hasContentDescription("Task") and hasSetTextAction()).performTextInput("Fix reminder delays")
+        tap("More")
+        tap("Send to PC")
+        tap("Live task")
+        app.externalMediaDirs
+        shot("live-start")
+        tap("Start in Kitty")
+        await("Output")
+        screen.waitUntil("Pi replies", 30000) { shown(hasText("Should I change anything?", substring = true)) }
+        assertEquals(TaskState.IN_PROGRESS, app.model.all.single().state)
+        shot("live-output")
+        tap("Task")
+        await("Fix reminder delays")
+        tap("Output")
+        screen.onNode(hasSetTextAction()).performTextInput("Keep the fallback")
+        tap("Send reply")
+        await("received the follow-up")
+        shot("live-reply")
+        tap("Tasks")
+        await("Live · Idle")
+        shot("live-list")
+        launch()
+        tap("Tasks")
+        tap("Fix reminder delays")
+        await("received the follow-up")
+        assertEquals("# Fix reminder delays", app.model.all.single().text)
+    }
+}

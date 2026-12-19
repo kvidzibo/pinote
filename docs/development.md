@@ -211,6 +211,8 @@ ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest
   ```sh
   npm run build
   ANDROID_SERIAL=emulator-5554 xvfb-run -a dbus-run-session -- node tests/android-e2e.mjs
+  # Include live launch and reply (requires Kitty on PATH). Real Pi with an isolated loopback model.
+  ANDROID_SERIAL=emulator-5554 xvfb-run -a dbus-run-session -- node tests/android-e2e.mjs --live
   ```
 
 - `electron/tests/phone-vectors.json` holds fixed frames that the desktop tests

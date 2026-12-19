@@ -9,6 +9,8 @@ import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
+import { liveSession } from './extension/live.ts';
+import { uuid } from './extension/live-store.ts';
 import { agentMessage, database } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
@@ -27,6 +29,8 @@ export default function pinote(pi: ExtensionAPI): void {
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
+  const live = liveSession(pi);
+  let phone: { token: string; revision: string } | undefined;
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
@@ -73,6 +77,7 @@ export default function pinote(pi: ExtensionAPI): void {
   }).catch(() => {});
   /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
+    live.check();
     const view = session?.view;
     if (!ready || !view) return;
     const id = typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
@@ -109,6 +114,7 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   pi.registerCommand('pinote', { description: 'Open Pinote tasks and settings', handler: open });
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
+    live.stop(); phone = undefined;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
@@ -142,7 +148,7 @@ export default function pinote(pi: ExtensionAPI): void {
       const branch = ctx.sessionManager.getBranch();
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
       let launch: { task_id: number; updated_at: string } | undefined;
-      let prompt: string | undefined;
+      let prompt: string | undefined, liveToken: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
@@ -150,6 +156,10 @@ export default function pinote(pi: ExtensionAPI): void {
           const parsed = JSON.parse(request);
           if (!parsed || !Number.isSafeInteger(parsed.task_id) || parsed.task_id < 1 ||
               typeof parsed.updated_at !== 'string' || !parsed.updated_at.length || parsed.updated_at.length > 128) throw new Error('Invalid launch request');
+          if (parsed.live !== undefined) {
+            if (!uuid(parsed.live) || parsed.prompt !== undefined) throw new Error('Invalid live launch');
+            liveToken = parsed.live;
+          }
           if (parsed.prompt !== undefined) {
             if (typeof parsed.prompt !== 'string' || [...parsed.prompt].length > 4000) throw new Error('Invalid launch prompt');
             prompt = editorText(parsed.prompt);
@@ -187,6 +197,7 @@ export default function pinote(pi: ExtensionAPI): void {
           if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
           else {
             await kitty.claim(launch.task_id, session.signal);
+            if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
             // A handoff without a prompt only selects the task. An empty draft doesn't disable autostart.
             let settings;
             try { settings = parseAutostart(readConfigDocument().value); } catch { /* Draft. */ }
@@ -227,7 +238,8 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('session_tree', (_event, ctx) => start(ctx));
   // Follows session_start, so the card lands below other extensions' startup output.
   pi.on('resources_discover', async (_event, ctx) => {
-    const id = startupTask, run = autostart;
+    const id = startupTask, run = autostart, remote = phone;
+    phone = undefined;
     startupTask = undefined; autostart = undefined;
     if (id === undefined || !session || ctx.mode !== 'tui') return;
     const owner = session, current = owner.current();
@@ -236,10 +248,16 @@ export default function pinote(pi: ExtensionAPI): void {
     setTimeout(() => {
       if (!current() || owner.view?.state.selectedId !== id) return;
       show?.();
-      if (run !== undefined) pi.sendUserMessage(run, { deliverAs: 'followUp' });
+      if (remote) {
+        void live.start(database(), id, remote.revision, remote.token, ctx,
+          () => current() && owner.view?.state.selectedId === id).catch(() => {
+            if (current()) ctx.ui.notify('Pinote live task could not connect. No prompt was sent.', 'warning');
+          });
+      } else if (run !== undefined) pi.sendUserMessage(run, { deliverAs: 'followUp' });
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event) => {
+    live.stop(); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
       if (transfers.size >= 32) transfers.delete(transfers.keys().next().value!);
