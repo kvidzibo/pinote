@@ -92,7 +92,9 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
   and **Delete**. For unfinished tasks, the menu also lets you set, change
   or cancel a [reminder](#reminders).
 - The filter button shows how many tasks are listed and limits them to one tag
-  or to untagged ones. **Search** finds text anywhere in a task.
+  or to untagged ones. Turn off **More → Show tag filter** to hide the button
+  and clear the tag filter. The app remembers this setting on this phone.
+- **Search** finds text anywhere in a task.
 - **More → Show completed** lists completed tasks too.
 - **More → Keep running in background** keeps the app open after you leave it,
   so that it is back at once from the launcher. After the phone restarts or the

@@ -95,6 +95,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         }
     }
 
+    var showTagFilter by mutableStateOf(options.getBoolean("showTagFilter", true)); private set
     var saveOnEmptyLine by mutableStateOf(options.getBoolean("saveOnEmptyLine", false)); private set
 
     var newTask = true; private set
@@ -130,6 +131,11 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             if (!pairing) for (pc in computers) if (pc.key != sending?.key && polling.add(pc.key)) receive(pc)
             main.postDelayed(this, 4000)
         }
+    }
+
+    fun toggleTagFilter() {
+        showTagFilter = !showTagFilter
+        options.edit { putBoolean("showTagFilter", showTagFilter) }
     }
 
     fun toggleSaveOnEmptyLine() {
