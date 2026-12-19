@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { ENTRY_TYPE, SCOPE } from './extension/session.ts';
-import { createEventBus } from '@earendil-works/pi-coding-agent';
+import { createEventBus, ExtensionRunner } from '@earendil-works/pi-coding-agent';
 
 const root = dirname(fileURLToPath(import.meta.url));
 test('default package loads through Pi and two sessions share real local notes', async () => {
@@ -52,9 +52,10 @@ test('default package loads through Pi and two sessions share real local notes',
       // Pi appends an idle message at once.
       loaded.runtime.sendMessage = (message: any) => { (branch === entries ? modelMessages : otherMessages).push({ role: 'custom', ...message }); };
       activeTools.set(branch, () => active);
-      const extension = loaded.extensions[0]; extensions.push(extension); buses.set(extension, bus); return extension;
+      const extension = loaded.extensions[0]; extensions.push(extension); buses.set(extension, bus);
+      return { extension, runner: new ExtensionRunner(loaded.extensions, loaded.runtime, temp, {} as any, {} as any) };
     };
-    const first = await load(entries), other = await load(otherEntries);
+    const { extension: first, runner } = await load(entries), { extension: other } = await load(otherEntries);
     writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } }));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
@@ -117,7 +118,8 @@ test('default package loads through Pi and two sessions share real local notes',
     await event(first, 'agent_settled', ctx, { aborted: false });
     assert.equal(modelMessages.length, 2);
     assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere');
-    assert.deepEqual(await event(first, 'context_with_system', ctx, { messages: modelMessages }), [{ messages: [modelMessages[1]] }]);
+    assert.deepEqual(await runner.emitContext(modelMessages), [modelMessages[1]], 'Pi sends only the latest snapshot');
+    assert.equal(modelMessages.length, 2, 'Both snapshots remain in session history');
     assert.equal(await turnContext(), undefined);
     process.env.PINOTE_NOTE_COMMAND = join(temp, 'missing-note');
     const unavailable = await turnContext();
