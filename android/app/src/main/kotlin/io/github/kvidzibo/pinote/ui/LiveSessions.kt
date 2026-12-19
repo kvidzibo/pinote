@@ -29,6 +29,7 @@ internal class LiveSessions(
     private val states = mutableStateMapOf<Long, Reply.Live>()
     private val busy = mutableSetOf<String>()
     private val requests = mutableStateMapOf<Long, String>()
+    private val stops = mutableStateMapOf<Long, String>()
     private var visible = false
     private var turn = 0
     private var loaded by mutableStateOf<String?>(null)
@@ -38,6 +39,15 @@ internal class LiveSessions(
 
     fun state(id: Long) = states[id]
     fun sending(id: Long) = id in requests
+    fun stopping(id: Long) = id in stops || states[id]?.stopping == true
+
+    // Never persist or replay a stop. The PC only accepts it for this exact turn.
+    fun stop(id: Long, turn: String) {
+        if (!visible || stopping(id) || states[id]?.turn != turn) return
+        stops[id] = turn
+        refresh()
+    }
+
     fun label(id: Long): String {
         val link = links[id] ?: return ""
         val update = states[id]
@@ -80,6 +90,7 @@ internal class LiveSessions(
             states.clear()
             // Only a deliberate tap, not the next app launch, may retry an uncertain reply.
             requests.clear()
+            stops.clear()
         }
         refresh()
     }
@@ -97,11 +108,12 @@ internal class LiveSessions(
                 // A single request at a time per PC. Prioritize explicit replies, then the open thread.
                 val next = if (active.isEmpty()) null else active[(turn++ / 2) % active.size]
                 val order = if (turn % 2 == 0) listOfNotNull(current(), next) else listOfNotNull(next, current())
-                for (id in requests.keys.toList() + order) {
+                for (id in stops.keys.toList() + requests.keys.toList() + order) {
                     val link = links[id] ?: continue
+                    if (link.ended || states[id]?.turn != stops[id]) stops.remove(id)
                     if (link.ended && link.pendingId == null) continue
                     val pc = saved()?.computers?.find { it.key == link.pc }
-                    if (pc == null) { states.remove(id); requests.remove(id); continue }
+                    if (pc == null) { states.remove(id); requests.remove(id); stops.remove(id); continue }
                     if (busy.add(pc.key)) fetch(id, link, pc)
                 }
             }
@@ -131,9 +143,10 @@ internal class LiveSessions(
     }
 
     private fun fetch(id: Long, link: LiveLink, pc: Pairing) {
-        val sending = requests[id]
+        val stop = stops[id]
+        val sending = requests[id].takeIf { stop == null }
         thread(isDaemon = true) {
-            val reply = (exchange(pc) { liveRequest(it, link.run, link.cursor, replyId = sending, text = link.pendingText) } as? Outcome.Answered)?.reply
+            val reply = (exchange(pc) { liveRequest(it, link.run, link.cursor, replyId = sending, text = link.pendingText, stop = stop) } as? Outcome.Answered)?.reply
             val page = (reply as? Reply.Live)?.takeIf { it.run == link.run && it.events.all { event -> event.seq > link.cursor } }
             files.execute {
                 var stored = true
@@ -142,11 +155,13 @@ internal class LiveSessions(
                 } catch (_: IOException) { stored = false }
                 main.post apply@{
                     busy.remove(pc.key)
+                    if (stop != null && stops[id] == stop) stops.remove(id)
                     if (sending != null && requests[id] == sending) requests.remove(id)
                     val now = links[id] ?: return@apply
                     if (now.run != link.run || saved()?.computers?.none { it.key == pc.key } != false || !ready()) return@apply
                     if (!stored || page == null) {
                         states.remove(id)
+                        if (stop != null) warn((reply as? Reply.Failed)?.error ?: "Stop not confirmed. Check Pi before retrying.")
                         if (sending != null) warn((reply as? Reply.Failed)?.error ?: "Reply not confirmed. Retry to check or deliver it once.")
                         return@apply
                     }
@@ -161,7 +176,7 @@ internal class LiveSessions(
                     val next = now.copy(cursor = page.events.lastOrNull()?.seq ?: now.cursor, unread = unread, ended = ended,
                         pendingId = if (confirmed) null else now.pendingId, pendingText = if (confirmed) null else now.pendingText)
                     if (next != now) update(id, next)
-                    if (page.more || id in requests) refresh()
+                    if (page.more || id in requests || id in stops) refresh()
                 }
             }
         }

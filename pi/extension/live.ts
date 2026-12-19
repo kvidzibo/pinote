@@ -14,10 +14,11 @@ export function liveSession(pi: ExtensionAPI) {
   let link: Link | undefined, timer: ReturnType<typeof setInterval> | undefined;
   let draft = '', pending = 0, lastWrite = 0;
   const tools = new Map<string, string>();
+  const running = new Map<string, string>();
   function stop() {
     clearInterval(timer);
     const previous = link;
-    link = undefined; draft = ''; pending = 0; tools.clear();
+    link = undefined; draft = ''; pending = 0; tools.clear(); running.clear();
     if (!previous) return;
     try { previous.store.end(previous.token); } catch { /* A missing heartbeat also blocks replies. */ }
     previous.store.close();
@@ -45,6 +46,7 @@ export function liveSession(pi: ExtensionAPI) {
         stop(); return;
       }
       if (!store.beat(token, !idle || pending ? 'working' : 'idle', draft)) { stop(); return; }
+      if (!idle && store.takeStop(token)) { ctx.abort(); return; }
       if (!idle || pending || ctx.hasPendingMessages?.()) return;
       // Wait in the durable inbox, not Pi's follow-up queue: selection can change while busy.
       const reply = store.take(token);
@@ -52,7 +54,24 @@ export function liveSession(pi: ExtensionAPI) {
     });
   }
 
-  pi.on('agent_start', () => { pending = 0; });
+  pi.on('agent_start', () => withLink(({ store, token }) => {
+    pending = 0;
+    store.startTurn(token);
+  }));
+  pi.on('agent_end', () => withLink(({ store, token }) => {
+    store.finishTurn(token);
+    tools.clear(); running.clear();
+  }));
+  // Only publish names already visible in the transcript, never arguments or nested tool calls.
+  pi.on('tool_execution_start', event => withLink(({ store, token }) => {
+    const name = tools.get(event.toolCallId);
+    if (!name || event.parentToolCallId) return;
+    running.set(event.toolCallId, name);
+    store.activity(token, name);
+  }));
+  pi.on('tool_execution_end', event => withLink(({ store, token }) => {
+    if (running.delete(event.toolCallId)) store.activity(token, [...running.values()].at(-1) ?? '');
+  }));
   pi.on('message_update', event => withLink(l => {
     if (event.message.role !== 'assistant' || event.assistantMessageEvent.type !== 'text_delta') return;
     draft = (draft + cleanMarkdown(event.assistantMessageEvent.delta)).slice(-16384);
@@ -66,9 +85,8 @@ export function liveSession(pi: ExtensionAPI) {
       draft = '';
       if (!store.beat(token, 'working', '')) { stop(); return; }
       store.append(token, 'pi', plain(message.content));
-      if (message.stopReason === 'error' || message.stopReason === 'aborted') {
-        store.append(token, 'error', message.stopReason === 'aborted' ? 'Run interrupted.' : 'Pi reported an error. Check Kitty.');
-      }
+      if (message.stopReason === 'aborted') store.append(token, 'notice', 'Run interrupted.');
+      if (message.stopReason === 'error') store.append(token, 'error', 'Pi reported an error. Check Kitty.');
       for (const part of message.content) if (part.type === 'toolCall') {
         const path = part.arguments?.path;
         const summary = typeof path === 'string' ? ' ' + path.split('/').at(-1) : '';
@@ -80,7 +98,7 @@ export function liveSession(pi: ExtensionAPI) {
       tools.delete(message.toolCallId);
       const result = plain(message.content);
       store.append(token, 'tool', (message.isError ? 'Failed: ' : '') + name,
-        result.length > 2000 ? result.slice(0, 2000) + '\n… (preview)' : result);
+        result.length > 2000 ? result.slice(0, 2000) + '\n… (preview)' : result, message.durationMs);
     }
   }));
 
@@ -94,7 +112,7 @@ export function liveSession(pi: ExtensionAPI) {
         if (!prompt) throw new Error('No pending live task');
         link = { store, token, ctx, current };
         timer = setInterval(tick, 1000); timer.unref();
-        ctx.ui.notify('Live task: the paired phone can see this conversation and send prompts.', 'info');
+        ctx.ui.notify('Live task: the paired phone can see this conversation, send prompts and stop active turns.', 'info');
         withLink(l => submit(l, prompt));
       } catch (error) {
         if (link?.store === store) stop(); else store.close();

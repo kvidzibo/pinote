@@ -153,9 +153,12 @@ that already has a folder on the PC. Write a task, tap **More → Send to PC**
 (or select one unfinished task in the list), enable **Live task**, choose the
 computer and tap **Start in Kitty**. This sends the text as your first Pi prompt.
 
-**Task** keeps the original text. **Output** shows the conversation; tap a
-tool row for a preview, or type at the bottom to send a follow-up. A busy Pi
-finishes its current run first. The task list shows progress and new replies.
+**Task** shows the original task. **Output** renders the conversation as
+Markdown. Tap a tool row for previews; the time is the sum of reported tool
+durations, including parallel calls. Type at the bottom to queue a follow-up.
+While Pi works, **Stop Pi** interrupts only the current turn, not queued
+replies. It does not undo completed work. Update Electron and the Pi extension
+if the button is missing. The task list shows progress and new replies.
 Reopen a live task to catch up. The phone checks while Pinote is visible.
 Completing or deleting the phone copy does not stop Pi on the PC.
 

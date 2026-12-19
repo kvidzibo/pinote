@@ -15,6 +15,7 @@ profileinstaller = "1.4.1"
 auth = "22.0.0"
 
 [libraries]
+commonmark = { module = "org.commonmark:commonmark", version = "0.26.0" }
 play-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "auth" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }

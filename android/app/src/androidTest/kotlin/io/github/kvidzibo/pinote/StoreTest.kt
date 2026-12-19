@@ -53,7 +53,7 @@ class StoreTest {
         val store = TaskStore(dir)
         val linked = two.copy(live = mapOf(1L to LiveLink("pc", "run", pendingId = "sent", pendingText = "reply")))
         store.write(linked)
-        val page = (1L..130L).map { LiveEvent(it, "pi", "message $it", "", it) }
+        val page = (1L..130L).map { if (it == 100L) LiveEvent(it, "tool", "read", "preview", it, 145) else LiveEvent(it, "pi", "message $it", "", it) }
         store.append("run", page)
         store.append("run", page)
         val reopened = TaskStore(dir)

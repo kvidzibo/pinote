@@ -24,7 +24,12 @@ export async function liveFixture(root, env, bridge) {
     }) + '\n\n';
     res.writeHead(200, { 'Content-Type':'text/event-stream' });
     res.write(event({ role:'assistant', content:'Pinote ' }));
-    const content = prompts.length === 1 ? 'checked reminders. Should I change anything?' : 'received the follow-up.';
+    if (prompts.length === 2) {
+      // Keep streaming until the phone interrupts this turn. The queued reply must still run.
+      res.write(event({ content:'is checking **reminders**…' }));
+      return;
+    }
+    const content = prompts.length === 1 ? 'checked **reminders** in `Reminder.kt`. Should I change anything?' : 'received the follow-up.';
     res.end(event({ content }) + event({}, 'stop') + 'data: [DONE]\n\n');
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -67,8 +72,8 @@ exec env -i PATH="$PATH" HOME="$HOME" TERM="$TERM" LANG=C.UTF-8 PI_OFFLINE=1 \\
     server.close();
     kitty.kill();
     assert.match(stdout, /^OK \(1 test\)$/m, stdout);
-    assert.deepEqual(prompts, ['# Fix reminder delays', 'Keep the fallback']);
-    for (const name of ['start', 'list', 'output', 'reply']) {
+    assert.deepEqual(prompts, ['# Fix reminder delays', 'Check again', 'Keep the fallback']);
+    for (const name of ['start', 'list', 'output', 'working', 'reply']) {
       await promisify(execFile)('adb', ['pull', destination + '/live-' + name + '.png', join(root, 'live-' + name + '.png')]);
     }
     await toggle.click(); await toggle.and(page.locator(':enabled:not(:checked)')).waitFor();

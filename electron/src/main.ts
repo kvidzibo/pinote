@@ -528,7 +528,7 @@ async function boot() {
       try {
         const paired = phone.key, stops = phoneStops;
         const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Let this phone run Pi on this computer?',
-          detail: 'Anyone with the pairing code can start Pi in any configured tag folder, read live conversations and tool previews, and send instructions with your Pi permissions. Only allow a trusted phone. The link will stay on without the idle timeout until switched off or Pinote quits.',
+          detail: 'Anyone with the pairing code can start Pi in any configured tag folder, read live conversations and tool previews, stop active turns, and send instructions with your Pi permissions. Only allow a trusted phone. The link will stay on without the idle timeout until switched off or Pinote quits.',
           buttons: ['Cancel', 'Allow live tasks'], defaultId: 0, cancelId: 0 });
         if (result.response !== 1) return phoneStatus();
         const store = await LiveStore.open(database);

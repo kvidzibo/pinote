@@ -25,6 +25,9 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.kvidzibo.pinote.link.KeystoreVault
+import io.github.kvidzibo.pinote.link.LiveEvent
+import io.github.kvidzibo.pinote.store.LiveLink
+import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.store.TaskStore
 import java.io.File
@@ -43,6 +46,33 @@ class ScreensTest : AppTest() {
     private fun type(text: String) = editor.performTextInput(text)
 
     private fun written(text: String) = assertEquals(text, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
+    @Test fun savedConversationRendersMarkdownAndExpandsTimedTools() {
+        val store = TaskStore(dir)
+        val now = System.currentTimeMillis()
+        val saved = Saved().put(1, "# Device check", "mobile", now)
+        store.write(saved.copy(live = mapOf(1L to LiveLink("pc", "run", cursor = 6, ended = true))))
+        store.append("run", listOf(
+            LiveEvent(1, "you", "# Device check", "", now),
+            LiveEvent(2, "pi", "Hi! What can I help you with?", "", now),
+            LiveEvent(3, "you", "Can you see my phone connected?", "", now),
+            LiveEvent(4, "tool", "bash", "USB devices", now, 100),
+            LiveEvent(5, "tool", "bash", "Wireless devices", now, 500),
+            LiveEvent(6, "pi", "I see a **Fire 7** connected wirelessly via `ADB`.\n\nNo phone is connected via USB.", "", now)
+        ))
+        launch()
+        tap("Tasks")
+        tap("Device check")
+        await("I see a Fire 7 connected wirelessly via ADB.")
+        val row = hasText("2 tool calls · 0.6s", substring = true)
+        assertTrue(shown(row and hasStateDescription("Collapsed")))
+        assertFalse(shown(hasContentDescription("Stop Pi")))
+        shot("live-history")
+        tap("tool calls", row)
+        await("Wireless devices")
+        tap("tool calls", row)
+        gone("Wireless devices")
+    }
 
     @Test fun bottomBarOrderSurvivesRelaunchUntilResetIsSaved() {
         fun customize() {

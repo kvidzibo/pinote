@@ -1051,7 +1051,7 @@ function configurePhone(modal: Pane): void {
     'Pinote always starts with the link off; the phone stays paired.',
     'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.']) how.append(el('li', text));
   modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown),
-    settingRow('Live tasks', live, 'Let the phone start Pi in Kitty, see output and send prompts. Turning this off ends sharing, not Pi.'), row, pairing), settingSection('How it works', how));
+    settingRow('Live tasks', live, 'Let the phone start Pi in Kitty, see output, send prompts and stop active turns. Turning this off ends sharing, not Pi.'), row, pairing), settingSection('How it works', how));
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, seen = '';
   const load = () => {

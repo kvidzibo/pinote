@@ -80,6 +80,7 @@ baselineProfile {
 
 dependencies {
     implementation(libs.serialization.json)
+    implementation(libs.commonmark)
     implementation(libs.play.auth)
     implementation(libs.profileinstaller)
     baselineProfile(project(":baselineprofile"))
