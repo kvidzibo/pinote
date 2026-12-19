@@ -498,6 +498,10 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   const footer = new NativeFooter(() => [{ uri: 'pinote://ui', view: current }], theme,
     async (_row, item, action) => { calls.push(item.openApp ? 'open' : action); return true; }, () => {});
   assert.deepEqual(footer.render(80), ['📌 Task']);
+  footer.handleMouse({ type: 'move', x: 0, y: 0 } as any);
+  assert.deepEqual(footer.render(80), ['📌 Task · Open Pinote']);
+  footer.handleMouse({ type: 'move', x: 3, y: 0 } as any);
+  assert.deepEqual(footer.render(80), ['📌 Task'], 'Hovering the title shows no click instructions');
   await footer.checkLauncherFont(async () => ({ code: 0, stdout: '', stderr: '', killed: false }));
   assert.deepEqual(footer.render(80), ['📌 Task'], 'Older fonts keep the pushpin');
   await footer.checkLauncherFont(async () => ({ code: 0, stdout: 'Pinote Icons', stderr: '', killed: false }));

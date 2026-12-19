@@ -71,10 +71,7 @@ export class NativeFooter implements Component {
       }
       const hovered = this.hits.find((hit) => hit.uri === uri && hit.uri === this.hover?.uri && hit.item === this.hover.item);
       if (hovered || this.pending) {
-        const label = (id: string) => line(view.controls.find((control) => control.id === id)?.label ?? id);
-        const hint = this.pending ? 'Working…' : hovered!.item.openApp ? `Open ${line(view.title)}`
-          : [hovered!.item.action ? `Click: ${label(hovered!.item.action)}` : '',
-            hovered!.item.doubleAction ? `Double-click: ${label(hovered!.item.doubleAction)}` : ''].filter(Boolean).join(' · ');
+        const hint = this.pending ? 'Working…' : `Open ${line(view.title)}`;
         const remaining = width - x - 3;
         if (remaining >= 12) rendered += this.theme.fg('muted', ` · ${truncateToWidth(hint, remaining)}`);
       }
@@ -103,8 +100,9 @@ export class NativeFooter implements Component {
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const hit = this.hits.find((item) => item.y === event.y && event.x >= item.x && event.x < item.end);
     if (event.type === 'move') {
-      const changed = hit?.item !== this.hover?.item;
-      this.hover = hit;
+      const launcher = hit?.item.openApp ? hit : undefined;
+      const changed = launcher?.item !== this.hover?.item;
+      this.hover = launcher;
       return changed ? { handled: true, render: true } : undefined;
     }
     if (!hit || event.ctrl || event.alt || event.shift || event.type === 'wheel' || event.type === 'drag') return;
