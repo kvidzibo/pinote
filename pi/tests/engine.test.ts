@@ -68,7 +68,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(view.state.selectedId, null);
     const idleFooter = view.footer;
     native = true;
-    assert.deepEqual((await read()).footer, [{ text: '▤ ', openApp: true, width: 3 }, { text: 'Pinote · No task', width: 60 }]);
+    assert.deepEqual((await read()).footer, [{ text: '📌 ', openApp: true, width: 3 }, { text: 'Pinote · No task', width: 60 }]);
     native = false;
     assert.deepEqual((await read()).footer, idleFooter, 'Regular host footer is unchanged');
     view = (await act(view, 'add', '# MCP task\n\nDetails')).view;
@@ -143,7 +143,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal((await read()).footer?.[1].doubleAction, undefined, 'Double-click completion requires host support');
     double = true;
     const compact = await read();
-    assert.deepEqual(compact.footer?.[0], { text: '▤ ', openApp: true, width: 3 });
+    assert.deepEqual(compact.footer?.[0], { text: '📌 ', openApp: true, width: 3 });
     assert.equal(compact.footer?.[1].action, 'preview');
     assert.equal(compact.footer?.[1].text, 'MCP task');
     assert.equal(compact.footer?.[1].doubleAction, 'done', 'Double-click opens the existing completion action');

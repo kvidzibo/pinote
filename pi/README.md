@@ -55,7 +55,7 @@ committed, so read fresh state before retrying.
 
 Regular mode shows status only. In fullscreen the footer is clickable:
 
-- **▤** opens Pinote.
+- **📌** opens Pinote.
 - **Task title:** single-click previews; double-click completes immediately,
   without another confirmation (requires idle Pi).
 - **Suggestion title:** single-click previews; double-click accepts, starts and

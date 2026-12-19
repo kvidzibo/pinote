@@ -493,7 +493,7 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   const calls: Array<string | undefined> = [];
   const current = view();
   current.controls.push({ id: 'preview', label: 'Preview', kind: 'action', revision: 'task-1' });
-  current.footer = [{ text: '▤ ', openApp: true }, { text: 'Task', action: 'preview', doubleAction: 'complete' }];
+  current.footer = [{ text: '📌 ', openApp: true, width: 3 }, { text: 'Task', action: 'preview', doubleAction: 'complete' }];
   const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text } as any;
   const footer = new NativeFooter(() => [{ uri: 'pinote://ui', view: current }], theme,
     async (_row, item, action) => { calls.push(item.openApp ? 'open' : action); return true; }, () => {});
@@ -503,12 +503,12 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   assert.deepEqual(calls, ['complete']);
   click(3, 1); await sleep(520);
   assert.deepEqual(calls, ['complete', 'preview']);
-  click(0, 1); await sleep(5);
-  assert.deepEqual(calls, ['complete', 'preview', 'open']);
+  for (const x of [0, 1]) { click(x, 1); await sleep(5); }
+  assert.deepEqual(calls, ['complete', 'preview', 'open', 'open']);
   // A proposal has no single-click mutation, only a separately negotiated double action.
   current.footer = [{ text: '? Proposal', doubleAction: 'complete' }]; footer.render(80);
-  click(1, 1); await sleep(520); assert.equal(calls.length, 3);
-  click(1, 1); click(1, 2); await sleep(5); assert.equal(calls.length, 4);
+  click(1, 1); await sleep(520); assert.equal(calls.length, 4);
+  click(1, 1); click(1, 2); await sleep(5); assert.equal(calls.length, 5);
   footer.dispose();
 });
 
