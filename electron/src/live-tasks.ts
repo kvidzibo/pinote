@@ -34,11 +34,14 @@ export class LiveTasks {
 
   async handle(request: unknown): Promise<PhoneReply> {
     if (!this.active || !record(request)) return failure(invalid);
-    const { run, after, start, reply, images } = request;
+    const { run, after, start, reply, images, stop } = request;
     if (!uuid(run) || typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0 ||
-        Object.keys(request).some(k => !['run','after','start','reply','images'].includes(k))) return failure(invalid);
+        Object.keys(request).some(k => !['run','after','start','reply','images','stop'].includes(k))) return failure(invalid);
 
-    if (start !== undefined) {
+    if (stop !== undefined) {
+      if (!uuid(stop) || start !== undefined || reply !== undefined || images !== undefined) return failure(invalid);
+      if (!this.store.requestStop(this.peer, run, stop)) return failure('This turn is no longer available to stop.');
+    } else if (start !== undefined) {
       if (after !== 0 || reply !== undefined || !record(start) || Object.keys(start).length !== 3 ||
           typeof start.id !== 'number' || !Number.isSafeInteger(start.id) || start.id < 1 ||
           !text(start.tag, 128) || !text(start.text, 65536) || images !== undefined && !record(images)) return failure(invalid);

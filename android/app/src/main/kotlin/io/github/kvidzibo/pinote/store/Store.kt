@@ -52,6 +52,8 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
             // Additive tables: older versions can continue reading and writing ordinary tasks.
             db.execSQL("CREATE TABLE IF NOT EXISTS live_links (task INTEGER PRIMARY KEY, pc TEXT NOT NULL, run TEXT UNIQUE NOT NULL, cursor INTEGER NOT NULL, unread INTEGER NOT NULL, ended INTEGER NOT NULL, pending_id TEXT, pending_text TEXT)")
             db.execSQL("CREATE TABLE IF NOT EXISTS live_events (run TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(run,seq))")
+            // Keep the six-column event layout writable by older clients.
+            db.execSQL("CREATE TABLE IF NOT EXISTS live_times (run TEXT NOT NULL, seq INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY(run,seq))")
             val links = db.rawQuery("SELECT task, live_links.pc, run, cursor, unread, ended, pending_id, pending_text FROM live_links JOIN tasks ON tasks.id=task WHERE tasks.deleted IS NULL", null).use { rows ->
                 buildMap {
                     while (rows.moveToNext()) put(rows.getLong(0), LiveLink(rows.getString(1), rows.getString(2), rows.getLong(3),
@@ -88,16 +90,19 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
     /** Commit each page before advancing its cursor. Re-fetching a page after a crash is harmless. */
     fun append(run: String, events: List<LiveEvent>) = sqlite {
         transaction {
-            if (written.live.values.any { it.run == run }) for (e in events) db.execSQL(
-                "INSERT OR IGNORE INTO live_events VALUES (?,?,?,?,?,?)", arrayOf<Any>(run, e.seq, e.kind, e.text, e.detail, e.at))
+            if (written.live.values.any { it.run == run }) for (e in events) {
+                db.execSQL("INSERT OR IGNORE INTO live_events VALUES (?,?,?,?,?,?)", arrayOf<Any>(run, e.seq, e.kind, e.text, e.detail, e.at))
+                if (e.durationMs != null) db.execSQL("INSERT OR IGNORE INTO live_times VALUES (?,?,?)", arrayOf<Any>(run, e.seq, e.durationMs))
+            }
         }
     }
 
     fun history(run: String, before: Long = Long.MAX_VALUE) = sqlite {
-        db.rawQuery("SELECT seq, kind, text, detail, at FROM live_events WHERE run=? AND seq<? ORDER BY seq DESC LIMIT 100",
+        db.rawQuery("SELECT seq, kind, text, detail, at, ms FROM live_events LEFT JOIN live_times USING(run,seq) WHERE run=? AND seq<? ORDER BY seq DESC LIMIT 100",
             arrayOf(run, before.toString())).use { rows ->
             buildList {
-                while (rows.moveToNext()) add(LiveEvent(rows.getLong(0), rows.getString(1), rows.getString(2), rows.getString(3), rows.getLong(4)))
+                while (rows.moveToNext()) add(LiveEvent(rows.getLong(0), rows.getString(1), rows.getString(2), rows.getString(3), rows.getLong(4),
+                    if (rows.isNull(5)) null else rows.getLong(5)))
             }.asReversed()
         }
     }
@@ -219,6 +224,7 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
         )
         if (from.live != to.live) {
             for ((id, link) in from.live) if (to.live[id]?.run != link.run) {
+                db.execSQL("DELETE FROM live_times WHERE run=?", arrayOf(link.run))
                 db.execSQL("DELETE FROM live_events WHERE run=?", arrayOf(link.run))
                 db.execSQL("DELETE FROM live_links WHERE task=?", arrayOf(id))
             }

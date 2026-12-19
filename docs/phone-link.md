@@ -47,14 +47,17 @@ recall a copy already delivered. Check the destination if unsure.
    desktop tag. No folder or command supplied by Android is run.
 2. Pair normally. On the PC enable **Settings → Phone → Live tasks** and
    confirm the separate warning. **Anyone with the pairing code can now run Pi
-   with your permissions in any configured project, read live output and send
-   prompts.** Trust the phone and everyone with the code. This permission keeps
+   with your permissions in any configured project, read live output, send
+   prompts and interrupt active turns.** Trust the phone and everyone with the code. This permission keeps
    the listener open until disabled or Electron quits. It is off at startup.
 3. On Android, write a task with that exact tag. Tap **More → Send to PC**,
    enable **Live task**, choose the computer and tap **Start in Kitty**. The PC
    imports an in-progress task, opens a new Kitty tab or window and sends your
    text to Pi. The command is always `pi`, not a custom desktop action.
 4. In **Output**, read replies, expand tool previews, and send more instructions.
+   **Stop Pi** requests an interruption of the displayed turn only. It cannot
+   undo changes, cancel queued phone replies or end sharing. If Kitty has
+   locally queued messages, stop the turn there instead.
    A reply is queued on the computer until Pi is idle. A delivery receipt means
    accepted by the PC, not that a model turn succeeded. Entering text in Kitty
    also shares it. Connection loss does not stop the run. Reopen the phone app

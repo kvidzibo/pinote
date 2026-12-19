@@ -3,6 +3,7 @@ package io.github.kvidzibo.pinote.link
 import io.github.kvidzibo.pinote.store.Task
 import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.ui.groupEvents
+import io.github.kvidzibo.pinote.ui.toolSummary
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit.SECONDS
@@ -47,6 +48,23 @@ class LiveTest {
         assertNull(reply["start"])
     }
 
+    @Test fun stopTargetsOnlyTheReportedTurnAndTimingIsOptional() {
+        val turn = "56b3903b-883f-4abd-8d1c-f9da5a7d1966"
+        val page = parseReply("""{"ok":true,"live":{"run":"id","status":"working","draft":"","more":false,"queued":false,
+            "turn":"$turn","activity":"read file.kt","stopping":true,
+            "events":[{"seq":1,"kind":"tool","text":"read","detail":"preview","at":50,"durationMs":300}]}}""") as Reply.Live
+        assertEquals(turn, page.turn)
+        assertEquals(true, page.stopping)
+        assertEquals("read file.kt", page.activity)
+        val stop = Json.parseToJsonElement(liveRequest(10, "id", 1, stop = page.turn)).jsonObject
+        assertEquals(turn, stop["stop"].string())
+        assertNull(stop["reply"])
+        val event = page.events.single()
+        assertEquals("read · 0.3s", toolSummary(listOf(event)))
+        assertEquals("2 tool calls · 0.6s", toolSummary(listOf(event, event)))
+        assertEquals("2 tool calls", toolSummary(listOf(event, event.copy(durationMs = null))))
+    }
+
     @Test fun orderedPagesAndBoundedToolGroups() {
         fun page(vararg seq: Int) = parseReply("""{"ok":true,"live":{"run":"id","status":"idle","draft":"","more":false,"queued":true,
             "events":[${seq.joinToString { """{"seq":$it,"kind":"tool","text":"read","detail":"preview","at":50}""" }}]}}""")
@@ -54,6 +72,7 @@ class LiveTest {
         assertNull(page(4, 4))
         assertNull(page(*(1..33).toList().toIntArray()))
         val result = page(*(1..27).toList().toIntArray()) as Reply.Live
+        assertNull(result.turn)
         assertEquals(true, result.queued)
         assertEquals(listOf(12, 12, 3), groupEvents(result.events).map { it.size })
     }

@@ -25,6 +25,8 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   assert.deepEqual(client.sent, [text + ' after pinote-startup-task']);
   client.setIdle(false);
   const emit = (name: string, event = {}) => client.handlers.get(name)!(event, client.ctx);
+  let aborts = 0;
+  client.ctx.abort = () => { aborts++; };
   await emit('agent_start');
   await emit('message_update', { message: { role: 'assistant' }, assistantMessageEvent: { type: 'text_delta', delta: 'Checking…' } });
   const page = () => store.page(peer, run, 0)!;
@@ -34,17 +36,40 @@ test('live startup consumes one handoff, publishes visible output only, and wait
     { type: 'thinking', thinking: 'secret reasoning' }, { type: 'text', text: 'Found it' },
     { type: 'toolCall', name: 'read', id: 'one', arguments: { path: '/secret/file.kt' } },
   ] } });
-  await emit('message_end', { message: { role: 'toolResult', toolCallId: 'one', toolName: 'read',
+  await emit('tool_execution_start', { toolCallId: 'one', toolName: 'read' });
+  assert.equal(page().activity, 'read file.kt');
+  await emit('tool_execution_end', { toolCallId: 'one' });
+  assert.equal(page().activity, '');
+  await emit('message_end', { message: { role: 'toolResult', toolCallId: 'one', toolName: 'read', durationMs: 230,
     content: [{ type: 'image', data: 'secret' }, { type: 'text', text: 'preview' }] } });
   assert.equal(page().draft, '');
   assert.deepEqual(page().events.map(e => e.text), ['Found it', 'read file.kt']);
   assert.equal(page().events[1].detail, 'preview');
+  assert.equal(page().events[1].durationMs, 230);
   assert.ok(!JSON.stringify(page()).includes('secret'));
   const id = randomUUID();
   store.enqueue(peer, run, id, 'Please fix it.');
+  client.ctx.hasPendingMessages = () => true;
+  const previous = page().turn!;
+  assert.ok(store.requestStop(peer, run, previous));
+  await wait(1100);
+  assert.equal(aborts, 0, 'never dequeue local Kitty input');
+  assert.equal(page().turn, undefined);
+  assert.ok(page().queued);
+  client.ctx.hasPendingMessages = () => false;
+  await emit('message_end', { message: { role: 'user', content: 'Follow-up in Kitty' } });
+  assert.equal(store.requestStop(peer, run, previous), false);
+  const turn = page().turn!;
+  assert.ok(turn);
+  assert.ok(store.requestStop(peer, run, turn));
+  assert.ok(page().stopping);
   await wait(1100);
   assert.equal(client.sent.length, 1);
   assert.ok(page().queued);
+  assert.equal(aborts, 1);
+  await emit('agent_end');
+  assert.equal(page().turn, undefined);
+  assert.equal(store.requestStop(peer, run, turn), false);
   client.setIdle(true);
   await wait(1100);
   assert.equal(client.sent.length, 2);

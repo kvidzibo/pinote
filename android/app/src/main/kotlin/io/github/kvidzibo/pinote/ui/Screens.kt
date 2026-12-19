@@ -145,7 +145,7 @@ internal val Dim = Color(0xFF8B95A5)
 internal val Accent = Color(0xFF89B4FA)
 private val OnAccent = Color(0xFF171A21)
 internal val Marker = Color(0xFFA6E3A1)
-private val CodeInk = Color(0xFFF9E2AF)
+internal val CodeInk = Color(0xFFF9E2AF)
 internal val Danger = Color(0xFFF38BA8)
 private val DangerGround = Color(0xFF4A2630)
 
@@ -335,7 +335,7 @@ private fun Computers(model: Model, close: () -> Unit) {
 /** Names a control by a tooltip on a long press. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Named(name: String, content: @Composable () -> Unit) =
+internal fun Named(name: String, content: @Composable () -> Unit) =
     TooltipBox(TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above), { PlainTooltip { Text(name) } }, rememberTooltipState(), content = content)
 
 /** An action as an icon or a letter, named for screen readers and by its tooltip. */
@@ -348,8 +348,8 @@ internal fun IconAction(@DrawableRes icon: Int, name: String, enabled: Boolean =
     Action(name, enabled, onClick) { Icon(painterResource(icon), null) }
 
 @Composable
-internal fun Bar(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().height(56.dp).background(Panel).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+internal fun Bar(compact: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().height(if (compact) 48.dp else 56.dp).background(Panel).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
     HorizontalDivider(color = Rule)
 }
 

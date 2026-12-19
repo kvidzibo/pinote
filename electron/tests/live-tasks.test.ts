@@ -50,6 +50,17 @@ test('live operations cannot be smuggled through a copy or addressed to another 
   assert.equal(plugin.claim(token, 45, 'a', 'other-session'), undefined);
   assert.equal(plugin.page('another pairing', run, 0), undefined);
   const reply = { id: randomUUID(), text: 'Go ahead' };
+  plugin.startTurn(token);
+  const stop = plugin.page(peer, run, 0)!.turn!;
+  assert.equal(plugin.requestStop('another pairing', run, stop), false);
+  for (const invalid of [{ ...req, stop }, { run, after: 0, stop, reply }, { run, after: 0, stop: true }])
+    assert.equal((await grant.handle(invalid)).ok, false);
+  assert.equal(plugin.takeStop(token), false);
+  assert.equal((await grant.handle({ run, after: 0, stop })).ok, true);
+  plugin.finishTurn(token);
+  plugin.startTurn(token);
+  assert.equal((await grant.handle({ run, after: 0, stop })).ok, false, 'late stop cannot interrupt the next turn');
+  assert.equal(plugin.takeStop(token), false);
   const send = () => grant.handle({ run, after: 0, reply });
   assert.equal((await send()).ok, true);
   assert.equal((await send()).ok, true);
@@ -63,7 +74,10 @@ test('live operations cannot be smuggled through a copy or addressed to another 
   assert.equal(page.events.length, 32);
   assert.equal(plugin.page(peer, run, Number(page.events.at(-1)!.seq))!.events.length, 8);
   assert.equal(plugin.enqueue(peer, run, randomUUID(), 'stop before delivery'), undefined);
+  assert.equal(page.turn, undefined, 'no stop target while catching up on history');
+  assert.ok(plugin.requestStop(peer, run, plugin.page(peer, run, Number(page.events.at(-1)!.seq))!.turn!));
   grant.close();
+  assert.equal(plugin.takeStop(token), false);
   assert.equal(plugin.take(token), undefined);
   assert.equal(plugin.beat(token, 'idle', ''), false);
   assert.equal(plugin.page(peer, run, 0)?.status, 'closed');

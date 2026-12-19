@@ -27,6 +27,9 @@ export class LiveStore {
         seq INTEGER PRIMARY KEY, token TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
         detail TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS timeline ON events(token,seq);
+      CREATE TABLE IF NOT EXISTS tool_times (seq INTEGER PRIMARY KEY, durationMs INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS turns (
+        token TEXT PRIMARY KEY, turn TEXT NOT NULL, activity TEXT NOT NULL DEFAULT '', stopping INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS inbox (
         token TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, taken INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(token,id));`);
@@ -73,14 +76,44 @@ export class LiveStore {
       .run(Date.now(), status, draft.slice(-16384), token).changes;
   }
 
-  append(token: string, kind: Kind, text: string, detail = '') {
+  // A stop must never reach the next prompt, even if it was already queued when the phone tapped.
+  startTurn(token: string) {
+    this.db.prepare('INSERT OR REPLACE INTO turns(token,turn) VALUES(?,?)').run(token, randomUUID());
+  }
+
+  activity(token: string, name: string) {
+    this.db.prepare('UPDATE turns SET activity=? WHERE token=?').run(name, token);
+  }
+
+  finishTurn(token: string) {
+    this.db.prepare('DELETE FROM turns WHERE token=?').run(token);
+  }
+
+  requestStop(peer: string, run: string, turn: string) {
+    return !!this.db.prepare(`UPDATE turns SET stopping=1 WHERE turn=? AND stopping=0 AND token=(
+      SELECT token FROM runs WHERE peer=? AND run=? AND status='working' AND beat>=?)`)
+      .run(turn, peer, run, Date.now() - OFFLINE_MS).changes;
+  }
+
+  takeStop(token: string) {
+    return !!this.db.prepare(`UPDATE turns SET stopping=2 WHERE token=? AND stopping=1
+      AND EXISTS(SELECT 1 FROM runs WHERE token=? AND status='working')`).run(token, token).changes;
+  }
+
+  append(token: string, kind: Kind, text: string, detail = '', durationMs?: number) {
     // Bound both an individual Android text layout and the largest response frame.
     const insert = this.db.prepare(`INSERT INTO events(token,kind,text,detail,at)
       SELECT token,?,?,?,? FROM runs WHERE token=? AND ${active}`);
     for (let i = 0; i < text.length;) {
       let end = Math.min(text.length, i + 8192);
       if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
-      insert.run(kind, text.slice(i, end), detail.slice(0, 4096), Date.now(), token);
+      const add = () => insert.run(kind, text.slice(i, end), detail.slice(0, 4096), Date.now(), token);
+      // A phone can advance its cursor as soon as the event is visible.
+      if (durationMs === undefined || i > 0) add();
+      else this.write(() => {
+        const result = add();
+        if (result.changes) this.db.prepare('INSERT INTO tool_times VALUES(?,?)').run(result.lastInsertRowid, Math.round(durationMs));
+      });
       i = end;
     }
   }
@@ -90,6 +123,7 @@ export class LiveStore {
       const changed = this.db.prepare(`UPDATE runs SET status=?,draft='',prompt='' WHERE token=? AND status ${error ? "= 'starting'" : "IN ('working','idle','starting')"}`)
         .run(error ? 'failed' : 'closed', token).changes;
       if (!changed) return;
+      this.finishTurn(token);
       const pending = this.db.prepare('UPDATE inbox SET taken=-1 WHERE token=? AND taken=0').run(token).changes;
       if (error || pending) this.db.prepare("INSERT INTO events(token,kind,text,detail,at) VALUES(?,'error',?,'',?)")
         .run(token, error ?? 'Session ended before all queued replies were delivered.', Date.now());
@@ -130,8 +164,12 @@ export class LiveStore {
     }
     // Read status first: a final event committed before 'closed' must be in this or a later page.
     const status = (row.status === 'working' || row.status === 'idle') && beat < Date.now() - OFFLINE_MS ? 'offline' : row.status;
-    const events = this.db.prepare('SELECT seq,kind,text,detail,at FROM events WHERE token=? AND seq>? ORDER BY seq LIMIT 33').all(token, after);
+    // Never return a newer stop target than the messages on this page.
+    const current = status === 'working' && this.db.prepare('SELECT turn,activity,stopping FROM turns WHERE token=?').get(token);
+    const events = this.db.prepare(`SELECT seq,kind,text,detail,at,durationMs FROM events
+      LEFT JOIN tool_times USING(seq) WHERE token=? AND seq>? ORDER BY seq LIMIT 33`).all(token, after);
     const queued = !!this.db.prepare('SELECT 1 FROM inbox WHERE token=? AND taken=0 LIMIT 1').get(token);
-    return { run, status, events: events.slice(0, 32), more: events.length > 32, queued, draft: row.draft };
+    return { run, status, events: events.slice(0, 32), more: events.length > 32, queued, draft: row.draft,
+      ...(current && events.length <= 32 ? { turn: current.turn as string, activity: current.activity as string, stopping: !!current.stopping } : {}) };
   }
 }

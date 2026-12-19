@@ -1,19 +1,29 @@
 package io.github.kvidzibo.pinote.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -27,7 +37,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,6 +51,10 @@ import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.title
 import io.github.kvidzibo.pinote.link.LiveEvent
 import io.github.kvidzibo.pinote.store.TaskState
+import java.util.Locale
+
+private val Conversation = Source.copy(fontFamily = FontFamily.SansSerif, fontSize = 16.sp)
+private val Caption = Conversation.copy(fontSize = 12.sp, lineHeight = 16.sp, color = Muted)
 
 /** Reverse layout pins new messages to the bottom only when already there.
  * Stable sequence keys keep a reader's place when earlier pages arrive. */
@@ -55,20 +74,25 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     var output by rememberSaveable(link.run) { mutableStateOf(true) }
     var draft by rememberSaveable(link.run) { mutableStateOf("") }
     val update = live.state(id)
+    val working = update?.status == "working" && !link.ended && pc != null
     val status = live.label(id)
     LaunchedEffect(link.run, output, link.unread) { if (output) live.open(id) }
-    Bar {
+    Bar(compact = true) {
         IconAction(R.drawable.ic_back, "Tasks", onClick = ::back)
         Column(Modifier.weight(1f)) {
-            Text(title(task.text), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$status · ${pc?.name ?: "Unpaired"} · ${task.tag}", color = if (update == null || update.status == "offline" || link.ended) Muted else Marker,
-                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title(task.text), style = Conversation, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (working) Pulse()
+                Text(status, style = Caption, color = if (update == null || update.status == "offline" || link.ended) Muted else Marker, maxLines = 1)
+                Text("· ${pc?.name ?: "Unpaired"} · ${task.tag}", style = Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
     Row(Modifier.fillMaxWidth().background(Panel)) {
         for (tab in listOf(false, true)) Tab(selected = tab == output, onClick = { output = tab }, modifier = Modifier.weight(1f),
             selectedContentColor = Accent, unselectedContentColor = Muted) {
-            Text(if (tab) "Output" else "Task", Modifier.padding(vertical = 12.dp))
+            Text(if (tab) "Output" else "Task", Modifier.padding(vertical = 8.dp), fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
             HorizontalDivider(color = if (tab == output) Accent else Rule, thickness = 2.dp)
         }
     }
@@ -76,7 +100,7 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     if (!output) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             item { Markdown(task.text, Modifier.padding(16.dp)) }
-            item { Text("This is the task sent to the PC. Add instructions in Output.", Modifier.padding(16.dp), color = Muted, fontSize = 13.sp) }
+            item { Text("This is the task sent to the PC. Add instructions in Output.", Modifier.padding(16.dp), style = Caption) }
             item {
                 TextButton({ model.setState(id, if (task.state == TaskState.DONE) TaskState.OPEN else TaskState.DONE); back() }) {
                     Text(if (task.state == TaskState.DONE) "Reopen on phone" else "Complete on phone")
@@ -89,35 +113,55 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     val events = live.history(link.run)
     val groups = remember(events) { groupEvents(events) }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), reverseLayout = true, verticalArrangement = Arrangement.Top) {
-        if (!update?.draft.isNullOrBlank()) item("draft") { Text(update.draft, Modifier.padding(vertical = 12.dp), style = Source) }
+        if (!update?.draft.isNullOrBlank()) item("draft") { Markdown(update.draft, Modifier.padding(vertical = 8.dp)) }
         items(groups.asReversed(), key = { it.first().seq }) { group ->
             val e = group.first()
             if (e.kind == "tool") ToolGroup(group) else Message(e)
         }
         if (live.earlier) item("more") { TextButton({ live.open(id, older = true) }) { Text("Earlier messages") } }
-        if (events.isEmpty() && update?.draft.isNullOrBlank()) item("empty") { Text(if (link.ended) "No output." else "Waiting for output…", Modifier.padding(vertical = 16.dp), color = Muted) }
+        if (events.isEmpty() && update?.draft.isNullOrBlank()) item("empty") { Text(if (link.ended) "No output." else "Waiting for output…", Modifier.padding(vertical = 16.dp), style = Caption) }
+    }
+    if (working) {
+        val stopping = live.stopping(id)
+        val activity = when {
+            stopping -> "Stopping Pi…"
+            update.activity != null -> "Running ${update.activity}…"
+            update.draft.isNotBlank() -> "Writing a reply…"
+            else -> "Pi is working…"
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(activity, Modifier.weight(1f).padding(vertical = 8.dp), style = Caption, color = Marker, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (update.turn != null) IconAction(R.drawable.ic_stop, "Stop Pi", !stopping) { live.stop(id, update.turn) }
+        }
     }
     HorizontalDivider(color = Rule)
     when {
         link.pendingText != null -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(link.pendingText, color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(link.pendingText, style = Conversation, color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (!live.sending(id)) Row {
                 TextButton({ live.reply(id, link.pendingText) }, enabled = pc != null) { Text("Retry reply") }
                 TextButton({ live.dismiss(id) }) { Text("Dismiss") }
             }
         }
-        link.ended -> Text("Session ended. Saved output is read-only.", Modifier.padding(16.dp), color = Muted, fontSize = 13.sp)
-        update?.status == "offline" || pc == null -> Text("Pi is disconnected. Check Kitty and the PC phone link.", Modifier.padding(16.dp), color = Muted, fontSize = 13.sp)
-        else -> Row(Modifier.background(Panel).padding(start = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        link.ended -> Text("Session ended. Saved output is read-only.", Modifier.padding(16.dp), style = Caption)
+        update?.status == "offline" || pc == null -> Text("Pi is disconnected. Check Kitty and the PC phone link.", Modifier.padding(16.dp), style = Caption)
+        else -> Row(Modifier.background(Panel).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(draft, { if (it.length <= 16384) draft = it }, Modifier.weight(1f), maxLines = 5,
-                placeholder = { Text("Reply to Pi…", color = Muted) }, shape = RoundedCornerShape(18.dp), textStyle = Source)
-            IconAction(R.drawable.ic_sent, "Send reply", draft.isNotBlank() && !model.saveFailed && pc != null &&
-                update?.status in listOf("idle", "working")) {
-                live.reply(id, draft)
-                draft = ""
+                placeholder = { Text("Reply to Pi…", style = Conversation, color = Muted) }, shape = RoundedCornerShape(18.dp), textStyle = Conversation)
+            val canSend = draft.isNotBlank() && !model.saveFailed && update?.status in listOf("idle", "working")
+            Named("Send reply") {
+                FilledIconButton(onClick = { live.reply(id, draft); draft = "" }, enabled = canSend) {
+                    Icon(painterResource(R.drawable.ic_sent), "Send reply")
+                }
             }
         }
     }
+}
+
+@Composable
+private fun Pulse() {
+    val opacity = rememberInfiniteTransition().animateFloat(0.4f, 1f, infiniteRepeatable(tween(850), RepeatMode.Reverse))
+    Box(Modifier.size(7.dp).graphicsLayer { alpha = opacity.value }.background(Marker, CircleShape))
 }
 
 internal fun groupEvents(events: List<LiveEvent>): List<List<LiveEvent>> {
@@ -131,40 +175,53 @@ internal fun groupEvents(events: List<LiveEvent>): List<List<LiveEvent>> {
 }
 
 @Composable
-private fun Markdown(text: String, modifier: Modifier = Modifier) {
-    val styled = remember(text) { Styled.filter(AnnotatedString(text)).text }
-    SelectionContainer { Text(styled, modifier, style = Source) }
+private fun Markdown(text: String, modifier: Modifier = Modifier, mine: Boolean = false) {
+    val styled = remember(text) { liveMarkdown(text) }
+    val label = if (mine) modifier.semantics { contentDescription = "You: ${styled.text}" } else modifier
+    SelectionContainer { Text(styled, label, style = Conversation) }
 }
 
 @Composable
 private fun Message(e: LiveEvent) {
-    val (name, tint) = when (e.kind) {
-        "you" -> "You" to Accent
-        "pi" -> "Pi" to Marker
-        "error" -> "Error" to Danger
-        else -> "Pinote" to Muted
-    }
-    val surface = if (e.kind == "you") Modifier.background(Raised, RoundedCornerShape(10.dp)).padding(12.dp) else Modifier
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp).then(surface), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(name, color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(time(e.at), color = Dim, fontSize = 12.sp)
+    val mine = e.kind == "you"
+    val surface = if (mine) Modifier.background(Raised, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp) else Modifier
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).then(surface), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (mine) {
+            Markdown(e.text, mine = true)
+            Text(time(e.at), Modifier.align(Alignment.End), style = Caption, color = Dim, fontSize = 11.sp)
+        } else {
+            val (name, tint) = when (e.kind) {
+                "pi" -> "Pi" to Marker
+                "error" -> "Error" to Danger
+                else -> "Pinote" to Muted
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, style = Caption, color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(time(e.at), style = Caption, color = Dim, fontSize = 11.sp)
+            }
+            Markdown(e.text)
         }
-        Markdown(e.text)
     }
+}
+
+internal fun toolSummary(group: List<LiveEvent>): String {
+    val name = if (group.size == 1) group.first().text else "${group.size} tool calls"
+    val ms = group.sumOf { it.durationMs ?: return name }
+    return name + " · " + if (ms < 100) "${ms}ms" else String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
 }
 
 @Composable
 private fun ToolGroup(group: List<LiveEvent>) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Panel, RoundedCornerShape(10.dp))) {
-        val summary = if (group.size == 1) group.first().text else "${group.size} tool calls"
-        Text((if (open) "▾ " else "▸ ") + summary, Modifier.fillMaxWidth().clickable { open = !open }.padding(12.dp),
-            fontSize = 13.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth()) {
+        Text((if (open) "▾  " else "▸  ") + toolSummary(group), Modifier.fillMaxWidth().clickable { open = !open }
+            .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.padding(vertical = 11.dp),
+            style = Caption, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (open) for (e in group) {
             HorizontalDivider(color = Rule)
             SelectionContainer {
-                Text(listOf(e.text, e.detail).filter { it.isNotEmpty() }.joinToString("\n"), Modifier.padding(12.dp), fontSize = 12.sp, color = Muted)
+                Text(listOf(toolSummary(listOf(e)), e.detail).filter { it.isNotEmpty() }.joinToString("\n"), Modifier.padding(vertical = 8.dp),
+                    style = Source, fontSize = 12.sp, lineHeight = 17.sp, color = Muted)
             }
         }
     }
