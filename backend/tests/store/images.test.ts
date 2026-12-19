@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { restoreEnv } from '../environment.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,7 +56,7 @@ test('images are stored once and pruned only when no task text or kept draft ref
 
 test('bridge stores, reads and prunes images with strict parameters', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'pinote-images-bridge-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const saved = { ...process.env }; t.after(() => { process.env = saved; });
+  const saved = { ...process.env }; t.after(() => { restoreEnv(saved); });
   for (const [name, folder] of Object.entries({ HOME: 'home', XDG_DATA_HOME: 'data', XDG_STATE_HOME: 'state', XDG_CONFIG_HOME: 'config', XDG_CACHE_HOME: 'cache', XDG_RUNTIME_DIR: 'runtime' })) process.env[name] = join(dir, folder);
   const paths = discoverPaths(), call = (operation: string, params: any) => respond({ protocol: 1, operation, params }, paths);
   const data = webpLossless(8, 8).toString('base64');
