@@ -54,7 +54,9 @@ let phone: PhoneConfig | undefined; let phoneServer: Awaited<ReturnType<typeof s
 let phoneProblem = ''; let phoneSaving = false; let phoneWrites = Promise.resolve();
 // Set while a page such as Settings holds a fitted window taller than its content.
 let contentHeight: number | undefined;
-let manualSize = false; let changingSize = false; let geometryReady = false; let collapsed = false; let fullSize = { width: 420, height: 360 };
+// Collapsed, the window fits the composer and toolbar: `height` until the page has measured them.
+const COLLAPSED = { height: 89, least: 80 };
+let manualSize = false; let changingSize = false; let geometryReady = false; let collapsed = false; let collapsedHeight = COLLAPSED.height; let fullSize = { width: 420, height: 360 };
 // Window settings: fixed start-up position/size, kept in window.json beside the last geometry.
 let startup: WindowStartup = {};
 // Window settings: where a clicked image opens.
@@ -131,7 +133,7 @@ function resize(width: number, height: number, anchored = true, top?: number) {
   if (!window) return;
   const area = bounds(); const old = window.getBounds();
   const w = Math.max(280, Math.min(Math.round(width), area.width));
-  const h = Math.max(120, Math.min(Math.round(height), area.height));
+  const h = Math.max(collapsed ? COLLAPSED.least : 120, Math.min(Math.round(height), area.height));
   const x = Math.max(area.x, Math.min(old.x, area.x + area.width - w));
   const y = Math.max(area.y, Math.min(top ?? (anchored ? old.y + old.height - h : old.y), area.y + area.height - h));
   changingSize = true; window.setBounds({ x, y, width: w, height: h });
@@ -165,7 +167,7 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
       icon: nativeImage.createFromPath(join(__dirname, 'icons', 'menu', `${icon}-symbolic.png`)), click: () => { selected = id; } });
     const separator: Electron.MenuItemConstructorOptions = { type: 'separator' };
     const menu = Menu.buildFromTemplate([
-      item('select', 'Select tasks…', 'edit-select-all'), separator,
+      item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, separator,
       item('scheduled', 'Scheduled reminders', 'preferences-system-notifications'), item('archive', 'Archive', 'archive'), separator,
       item('drafts', 'Recover edit drafts…', 'document-revert'), separator, item('close', 'Quit Pinote', 'window-close'),
     ]);
@@ -309,11 +311,11 @@ async function boot() {
   } catch { /* Missing/invalid geometry never damages drafts or task data. */ }
   const x = Math.max(area.x, Math.min(position?.x ?? area.x + 25, area.x + area.width - fullSize.width));
   collapsed = state.collapsed ?? false;
-  const height = collapsed ? 132 : fullSize.height;
+  const height = collapsed ? collapsedHeight : fullSize.height;
   const y = Math.max(area.y, Math.min(position?.y ?? area.y + area.height - height - 25, area.y + area.height - height));
   const bottom = y + height, keepTop = fixedTop;
   window = new BrowserWindow({ width: fullSize.width, height, x, y,
-    minWidth: 280, minHeight: 120, type: 'utility', frame: false, show: false, title: 'Pinote Electron', backgroundColor: '#232832', alwaysOnTop: true,
+    minWidth: 280, minHeight: collapsed ? COLLAPSED.least : 120, type: 'utility', frame: false, show: false, title: 'Pinote Electron', backgroundColor: '#232832', alwaysOnTop: true,
     webPreferences: { preload: join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false, devTools: !app.isPackaged },
   });
   const viewer = imageViewer(window, loadImage, () => imageView);
@@ -771,10 +773,11 @@ async function boot() {
       const valid = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100000;
       const least = minimum ?? 0;
       if (!valid(content) || !valid(least)) throw new Error('Invalid height');
+      if (collapsed) { collapsedHeight = Math.max(COLLAPSED.least, Math.round(Math.max(content, least))); const shown = window?.getBounds(); if (shown && Math.abs(shown.height - collapsedHeight) > 1) resize(shown.width, collapsedHeight, !state.composerAtTop); return; }
       const height = Math.max(content, least); contentHeight = height > content ? Math.max(MIN_WINDOW.height, Math.round(content)) : undefined;
-      const top = fixedTop; fixedTop = undefined; if (!manualSize && !collapsed && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
+      const top = fixedTop; fixedTop = undefined; if (!manualSize && window && Math.abs(window.getBounds().height - height) > 1) resize(fullSize.width,height,!state.composerAtTop,top);
     },
-    collapse: (_event, value: unknown) => { if (typeof value !== 'boolean') throw new Error('Invalid collapse'); if (value === collapsed) return; fixedTop = undefined; if (value && window) { const [width,height] = window.getSize(); fullSize = {width,height}; } collapsed = value; resize(fullSize.width,value ? 132 : fullSize.height,!state.composerAtTop); },
+    collapse: (_event, value: unknown) => { if (typeof value !== 'boolean') throw new Error('Invalid collapse'); if (value === collapsed) return; fixedTop = undefined; if (value && window) { const [width,height] = window.getSize(); fullSize = {width,height}; } collapsed = value; window?.setMinimumSize(280, value ? COLLAPSED.least : 120); resize(fullSize.width,value ? collapsedHeight : fullSize.height,!state.composerAtTop); },
     'cancel-close': () => { if (!exiting) closing = false; },
     'finish-close': async () => {
       if (!closing) throw new Error('Close was not requested.');
