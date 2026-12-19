@@ -61,6 +61,10 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   ]) assert.ok(!validPreviewRequest(value));
   assert.ok(validState(initialState())); // Legacy state without working-state fields remains readable.
   assert.ok(validState({ ...initialState(), creationTag: 'Work', collapsed: true, scroll: { ordinary: 42, pinned: 0 } }));
+  const entry = { created: '2026-01-01T00:00:00Z', event: null };
+  assert.ok(validState({ ...initialState(), later: { 1: entry, 2: { ...entry, event: entry.created } } }));
+  for (const later of [null, [], { 0: entry }, { '1e3': entry }, { 1: {} }, { 1: { ...entry, event: 1 } }, { 1: { ...entry, text: 'copy' } }])
+    assert.ok(!validState({ ...initialState(), later }));
   assert.ok(validState({ ...initialState(), creationTag: null, collapsed: false }));
   assert.ok(validState({ ...initialState(), creationFields: { Model: 'opus:high' } }));
   for (const creationFields of [null, [], { Model: 1 }, { Model: 'x'.repeat(1025) }]) assert.ok(!validState({ ...initialState(), creationFields }));
@@ -378,7 +382,7 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'fields', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'fields', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
   assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));

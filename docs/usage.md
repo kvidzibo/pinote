@@ -112,7 +112,7 @@ completion; a stale revision fails without changing anything.
   64-character hash in its `![image](pinote:sha256-HASH)` reference.
 
 Fields are kept as history snapshots and shown under `## Agent` in terminal
-listings and in Electron's preview, Archive and Scheduled reminders. Editing
+listings and in Electron's preview, Archive and Later. Editing
 task text leaves them intact. `list --json` does not include them; use `agent get`.
 
 Two field names have meaning in the Pi footer: `PRs` (one GitHub or Forgejo URL
@@ -140,7 +140,7 @@ wake-up alarm, or automatic Dunst notification** for timers.
 - **CLI:** `note schedule ID "YYYY-MM-DD HH:MM"`, `note reminders`, and
   `note restore ID` to bring one back early. `note rm ID` archives a scheduled
   note and cancels its timer.
-- **Electron:** **Set reminder…** in a task's actions; **Menu → Scheduled
+- **Electron:** **Later or reminder… → Set reminder** in a task's actions; **Menu → Scheduled
   reminders** lists, reschedules and releases them. The tag filter still applies
   when a reminder returns.
 - **Time zones:** times are stored in UTC. Input without an offset uses the system

@@ -114,14 +114,17 @@ function fitWindow(): void {
   if (!active) return;
   const shownNotice = notice.hidden ? 0 : notice.offsetHeight + 5;
   // Collapsed: the composer and toolbar inside the window's padding and border; a dialog gets the height it had before.
-  if (collapsed) { void api.fit($('composer').offsetHeight + shownNotice + 12, layers.length ? 132 : undefined).catch(e => console.error(message(e))); return; }
+  const laterOpen = layers.some(l => l.kind === 'later' || l.kind === 'schedule');
+  if (collapsed) { void api.fit($('composer').offsetHeight + shownNotice + 12, laterOpen ? 320 : layers.length ? 132 : undefined).catch(e => console.error(message(e))); return; }
   // A row waiting with Undo keeps its place after its task has left the list.
   const waiting = [...undoable.keys()].filter(id => !active!.notes.some(t => t.id === id)).length;
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
-  void api.fit(height, layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560 : undefined).catch(e => console.error(message(e)));
+  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560
+    : laterOpen ? 320 : undefined;
+  void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
 function report(message: string): void {
   notice.replaceChildren(el('span', message));
@@ -177,16 +180,24 @@ function saveSoon(): void {
   clearTimeout(persistTimer); statePending = true;
   persistTimer = setTimeout(() => { void persist().catch(() => undefined); }, 180);
 }
-// Every write carries the template list saved last, read when the write runs: a snapshot queued while a
-// template save is pending holds neither a rejected list nor a stale one. `templates` saves a new list.
-function persist(recovery = false, templates?: Template[]): Promise<void> {
+// Read the latest committed lists when a queued write runs, not when it was requested:
+// a pending change to Templates or Later may still fail.
+function persist(recovery = false, templates?: Template[], laterChange?: { task: Task; hide: boolean }): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
   const copy: UIState = JSON.parse(JSON.stringify({ ...state, creationTag, creationFields, collapsed }));
   const work = persistChain.then(async () => {
     const list = templates ?? state.templates;
     if (list) copy.templates = JSON.parse(JSON.stringify(list)); else delete copy.templates;
+    const later = { ...state.later };
+    if (laterChange) {
+      const { task, hide } = laterChange;
+      if (hide) later[task.id] = { created: task.created_at, event: laterEvent(task) };
+      else delete later[task.id];
+    }
+    if (Object.keys(later).length) copy.later = later; else delete copy.later;
     await api.saveState(copy);
+    if (laterChange) state.later = copy.later;
     if (templates) state.templates = templates;
   });
   persistChain = work.then(() => { draftSaveFailed = false; }, e => { draftSaveFailed = true; report(`Draft cache could not be saved: ${message(e)}. Keep this window open or copy your draft.`); });
@@ -260,8 +271,17 @@ function target(task: Task) { return { id: task.id, revision: task.updated_at };
 function isProgress(task: Task): boolean { return task.state === 'in_progress'; }
 function matches(task: Task): boolean { return state.filters === null || state.filters.includes(task.tag ?? ''); }
 function unread(task: Task): boolean { return task.agent_event_id > (state.read[String(task.id)] ?? 0); }
-/** Shown without a search: in progress, or passing the tag filter. */
-function listed(task: Task): boolean { return isProgress(task) || matches(task); }
+// Scheduling, completion or removal (even if restored between polls) ends a
+// deferral; edits, tag changes and live field updates don't. Older, external
+// bridges only expose a due time when a reminder fires.
+function laterEvent(task: Task): string | null {
+  return task.reminder_event_at === undefined ? task.reminder_due_at : task.reminder_event_at;
+}
+function inLater(task: Task): boolean {
+  const entry = state.later?.[task.id];
+  return task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
+}
+function listed(task: Task): boolean { return !inLater(task) && (isProgress(task) || matches(task)); }
 function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
 function visible(task: Task): boolean { return listed(task) && found(task); }
 function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
@@ -350,7 +370,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     layers.splice(index, 1); overlay.remove();
     if (prior?.isConnected) prior.focus(); else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'settings' || kind === 'edit' || kind === 'bulk') fitWindow();
+    if (collapsed || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'later' || kind === 'schedule') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -498,12 +518,14 @@ const collapseControl = button('collapse', 'Collapse checklist', toggleChecklist
 const moveControl = button('move', 'Drag to move window', () => undefined); moveControl.className = 'move-handle';
 const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('aria-haspopup', 'menu');
 // Settings → Editor chooses which of these the toolbar shows, their order and which drop their text.
-const toolbarItems: Record<ToolbarItemId, { icon: Icon; label: string; node: HTMLElement }> = {
+const laterIcon = { src: 'icons/lucide-bookmark.svg' };
+const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   fields: { icon: 'list', label: 'Field pickers', node: composerFields }, space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
   settings: { icon: 'settings', label: 'Settings', node: button('settings', 'Settings', () => openSettings()) },
+  later: { icon: laterIcon, label: 'Later', node: button(laterIcon, 'Later', () => auxiliary('later')) },
   scheduled: { icon: 'schedule', label: 'Scheduled reminders', node: button('schedule', 'Scheduled reminders', () => auxiliary('scheduled')) },
   archive: { icon: 'remove', label: 'Archive', node: button('remove', 'Archive', () => auxiliary('archive')) },
   drafts: { icon: 'reset', label: 'Recover edit drafts', node: button('reset', 'Recover edit drafts…', () => recoverDrafts()) },
@@ -579,7 +601,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
       if (collapsed) await toggleChecklist();
       selectionMode(true); break;
     case 'find': await openFind(); break;
-    case 'scheduled': auxiliary('scheduled'); break;
+    case 'later': case 'scheduled': auxiliary(action); break;
     case 'archive': auxiliary('archive'); break;
     case 'drafts': recoverDrafts(); break;
     case 'close': window.close(); break;
@@ -819,7 +841,7 @@ function configureComposer(modal: Pane): void {
   }
   const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; Object.assign(draft, defaultToolbar()); draw(); changed(); }, readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
@@ -1589,12 +1611,13 @@ function renderTasks(): void {
     rows.sort((a, b) => (placement.get(Number(a.dataset.id))?.index ?? Infinity) - (placement.get(Number(b.dataset.id))?.index ?? Infinity));
   }
   reconcile(ordinary, ordinaryRows); reconcile(pinned, progressRows);
-  // Also beside in-progress tasks, which every filter shows: a manually sized window would have a blank area there.
-  if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || active.notes.some(t => !visible(t)))) {
-    const searched = findQuery && active.notes.some(t => listed(t) && !found(t));
-    const empty = el('div', !active.notes.length ? 'Add your first task' : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
+  // The tag filter and Find apply only to the checklist, never to Later.
+  const current = ordinaryRows.length ? [] : active.notes.filter(t => !inLater(t));
+  if (!ordinaryRows.length && !Array.from(ordinary.children).some(n => exiting.has(Number((n as HTMLElement).dataset.id))) && (!wanted.size && !exiting.size || current.some(t => !visible(t)))) {
+    const searched = findQuery && current.some(t => listed(t) && !found(t));
+    const empty = el('div', !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
     if (searched) empty.append(labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
-    else if (active.notes.length) empty.append(labelled(button('clear', 'Show all tasks', selectAll), 'Show all tasks'));
+    else if (current.length) empty.append(labelled(button('clear', 'Show all tasks', selectAll), 'Show all tasks'));
     ordinary.append(empty);
   }
   checklist.classList.toggle('mixed', ordinaryRows.length > 0);
@@ -1740,7 +1763,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: Icon;
   copy: { icon: 'copy', label: 'Copy note' }, export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
   archive: { icon: 'remove', label: 'Remove to archive' }, edit: { icon: 'edit', label: 'Edit text…' },
-  schedule: { icon: 'schedule', label: 'Set reminder…' }, tag: { icon: 'tag', label: 'Change tag…' },
+  schedule: { icon: 'schedule', label: 'Later or reminder…' }, tag: { icon: 'tag', label: 'Change tag…' },
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
@@ -2731,8 +2754,60 @@ function recoverDrafts(): void {
   };
   draw();
 }
+async function setLater(task: Task, hide: boolean): Promise<boolean> {
+  if (readonly || closing || !active || busyTasks.has(task.id)) return false;
+  const scheduled = task.state === 'scheduled';
+  if (!scheduled && !active.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) {
+    report('This task changed. Reopen it to use the latest version.'); return false;
+  }
+  busyTasks.add(task.id);
+  try {
+    // Write the hiding preference before cancelling a real timer. If releasing
+    // the reminder fails, leave it scheduled and withdraw the preference.
+    await persist(false, undefined, { task, hide });
+    if (scheduled && !await changeState(task, 'restore')) {
+      await persist(true, undefined, { task, hide: false });
+      return false;
+    }
+    if (scheduled) editEpoch++; // Discard a poll from before the release: it must not prune the new entry.
+    marked.delete(task.id);
+    if (!hide) showSaved(task.id);
+    return true;
+  } finally {
+    busyTasks.delete(task.id); renderTasks(); renderToolbar();
+    if (scheduled) await refresh();
+  }
+}
+let dismissLaterNotice: (() => void) | undefined;
+function laterNotice(task: Task): void {
+  if (!notice.hidden || closing || readonly) return;
+  const message = el('span', 'Moved to Later');
+  const dismiss = () => {
+    if (dismissLaterNotice === dismiss) dismissLaterNotice = undefined;
+    if (message.isConnected) { notice.replaceChildren(); notice.hidden = true; fitWindow(); }
+  };
+  dismissLaterNotice = dismiss;
+  notice.replaceChildren(message, labelled(button(laterIcon, 'View Later', () => { dismiss(); auxiliary('later'); }), 'View'),
+    labelled(button('undo', 'Undo move to Later', async () => {
+      dismiss();
+      const current = active?.notes.find(t => t.id === task.id && inLater(t));
+      if (current) await setLater(current, false);
+    }), 'Undo'));
+  notice.hidden = false; fitWindow(); setTimeout(dismiss, 5000);
+}
 function schedule(task: Task): void {
-  const modal = layer(`Reminder for task ${task.id}`, 'schedule', task.id);
+  dismissLaterNotice?.();
+  const modal = layer(`Later or reminder for task ${task.id}`, 'schedule', task.id);
+  const title = modal.panel.querySelector('h2')!; title.className = 'task-title'; title.textContent = compactTitle(task.text);
+  if (!inLater(task)) {
+    const later = el('div', undefined, 'reminder-footer no-date');
+    later.append(el('p', 'No date · bring back manually'), labelled(button(laterIcon, 'Move to Later', async () => {
+      if (!await setLater(task, true)) return;
+      modal.close();
+      if (task.state !== 'scheduled') laterNotice(task);
+    }, readonly), 'Move to Later'));
+    modal.panel.append(later);
+  }
   const when = field('When (local time)', localInput(task.remind_at ?? new Date())); when.input.type = 'datetime-local';
   // Quick times fill the field, which stays editable; the footer says how far away its time is.
   const presets = el('div', undefined, 'reminder-presets'), delay = el('p'), bar = el('div', undefined, 'reminder-footer');
@@ -2742,12 +2817,26 @@ function schedule(task: Task): void {
   when.input.addEventListener('input', describe); describe();
   modal.panel.append(presets, when.wrapper, bar);
   const set = labelled(button('schedule', 'Set reminder', async () => {
-    const result = await call('schedule', { ...target(task), when: when.input.value });
-    if (result) { modal.close(); await refresh(); }
+    if (busyTasks.has(task.id)) return;
+    busyTasks.add(task.id);
+    try {
+      const result = await call('schedule', { ...target(task), when: when.input.value });
+      if (!result) return;
+      modal.close();
+    } finally { busyTasks.delete(task.id); }
+    await refresh();
   }, readonly), 'Set reminder');
   set.classList.add('primary'); bar.append(delay, set);
-  if (task.state === 'scheduled') set.before(button('reset', 'Release reminder now', async () => { const result = await call('transition', { ...target(task), action: 'restore', state: task.state }); if (result) { modal.close(); await refresh(); } }, readonly));
-  when.input.focus();
+  if (task.state === 'scheduled') set.before(button('reset', 'Release reminder now', async () => {
+    if (busyTasks.has(task.id)) return;
+    busyTasks.add(task.id);
+    try { if (await changeState(task, 'restore')) { modal.close(); await refresh(); } }
+    finally { busyTasks.delete(task.id); }
+  }, readonly));
+  fitWindow();
+  // Chromium scrolls a focused date control into view even with preventScroll.
+  // Keep the no-date action visible when the picker needs to scroll.
+  if (modal.panel.scrollHeight <= modal.panel.clientHeight) when.input.focus();
 }
 function localInput(value: string | Date): string {
   const date = new Date(value); const pad = (n: number) => String(n).padStart(2, '0');
@@ -2772,7 +2861,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   let lastDraw = '';
   function draw(): void {
     const query = search.value.trim(), lower = query.toLocaleLowerCase();
-    const key = JSON.stringify([query, active?.tags, active?.notes.map(t => [t.tag, t.state]), state.filters, creationTag]);
+    const key = JSON.stringify([query, active?.tags, active?.notes.map(t => [t.tag, t.state, inLater(t)]), state.filters, creationTag]);
     if (lastDraw === key) return; lastDraw = key;
     const top = list.scrollTop;
     const focusedTag = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.tag : undefined;
@@ -2785,7 +2874,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     for (const name of names) {
       if (lower && !(name || '# No tag').toLocaleLowerCase().includes(lower)) continue;
       const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? (creationTag ?? '') === name : (task?.tag ?? '') === name;
-      const tasks = active?.notes.filter(t => (t.tag ?? '') === name) ?? [], count = tasks.length, progress = tasks.filter(isProgress).length;
+      const tasks = active?.notes.filter(t => !inLater(t) && (t.tag ?? '') === name) ?? [], count = tasks.length, progress = tasks.filter(isProgress).length;
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
       const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name), mode === 'task' && readonly);
       b.className = `tag-choice${selected ? ' chosen' : ''}`; b.dataset.tag = name;
@@ -3677,9 +3766,15 @@ function configureWatchers(modal: Pane): void {
   });
   draw(); search.focus(); fitWindow(); void load();
 }
-function auxiliary(view: 'archive' | 'scheduled'): void {
-  const existing = layers.find(l => l.kind === view); if (existing) { existing.panel.focus(); return; }
-  const modal = layer(view === 'archive' ? 'Archive' : 'Scheduled reminders', view);
+function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
+  dismissLaterNotice?.();
+  const kind = view === 'archive' ? 'archive' : 'later';
+  const existing = layers.find(l => l.kind === kind);
+  if (existing) {
+    existing.panel.querySelector<HTMLInputElement>(`input[name="later-view"][value="${view}"]`)?.click();
+    existing.panel.focus(); return;
+  }
+  const modal = layer(kind === 'archive' ? 'Archive' : 'Later', kind);
   let snapshot: Snapshot | null = null, days = 0, loading = false, signature = '';
   const expanded = new Set<number>();
   const list = el('div', undefined, 'aux-list scroll'), search = el('input');
@@ -3689,31 +3784,47 @@ function auxiliary(view: 'archive' | 'scheduled'): void {
     search.addEventListener('input', () => draw());
     range.inputs[0].checked = true; range.box.addEventListener('change', () => { days = Number(range.chosen()); draw(); });
     bar.append(search, range.box); modal.panel.append(bar);
+  } else {
+    list.classList.add('later-list');
+    const tabs = segmented('Later views', 'later-view', [['later', 'No date'], ['scheduled', 'Scheduled']]);
+    tabs.inputs[view === 'later' ? 0 : 1].checked = true;
+    tabs.box.addEventListener('change', () => { view = tabs.chosen()!; snapshot = null; list.scrollTop = 0; draw(); void track(update()); });
+    const bar = el('div', undefined, 'aux-tools'); bar.append(tabs.box); modal.panel.append(bar);
+    fitWindow();
   }
   modal.panel.append(list);
   function draw(): void {
-    if (!snapshot) return;
+    const source = view === 'later' ? active?.notes.filter(inLater) : snapshot?.notes;
+    if (!source) { list.replaceChildren(); signature = ''; return; }
     const query = search.value.trim().toLocaleLowerCase();
-    const notes = snapshot.notes.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
+    const notes = source.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
       && (!query || t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query)));
-    const nextKey = JSON.stringify([notes, [...expanded], days, query]); if (signature === nextKey) return; signature = nextKey;
+    const nextKey = JSON.stringify([view, notes, [...expanded], days, query, readonly]); if (signature === nextKey) return; signature = nextKey;
     const top = list.scrollTop; list.replaceChildren();
     for (const task of notes) {
       const row = el('article', undefined, 'aux-row');
       const heading = el('div', undefined, 'aux-heading'); heading.append(el('span', compactTitle(task.text), 'task-title'), button(expanded.has(task.id) ? 'collapse' : 'expand', 'Expand/collapse full text', () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); }));
       row.append(heading);
-      const metadata = el('div', undefined, 'metadata'); metadata.append(el('span', view === 'archive' ? `${task.state === 'done' ? 'Completed' : 'Deleted'} · ${task.archived_at ? new Date(task.archived_at).toLocaleString() : ''}` : `${task.remind_at ? new Date(task.remind_at).toLocaleString() : ''}`));
+      const metadata = el('div', undefined, 'metadata');
+      if (view !== 'later') metadata.append(el('span', view === 'archive' ? `${task.state === 'done' ? 'Completed' : 'Deleted'} · ${task.archived_at ? new Date(task.archived_at).toLocaleString() : ''}` : `${task.remind_at ? new Date(task.remind_at).toLocaleString() : ''}`));
       if (task.tag) metadata.append(tagBadge(task.tag));
       if (view === 'archive') metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), readonly || busyTasks.has(task.id)));
-      else metadata.append(button('schedule', 'Change reminder time', () => schedule(task), readonly), button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
+      else {
+        const undated = view === 'later';
+        metadata.classList.add('later-actions');
+        metadata.append(button('schedule', undated ? 'Set reminder…' : 'Change reminder time', () => schedule(task), readonly),
+          undated ? button('reset', 'Bring back to checklist', async () => { if (await setLater(task, false)) modal.close(); }, readonly)
+            : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
+      }
       row.append(metadata);
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
-    if (!notes.length) list.append(el('p', view === 'scheduled' ? 'No scheduled reminders. Set one with Set reminder… in a task\'s actions.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
+    if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
     list.scrollTop = top;
   }
   const update = async () => {
+    if (view === 'later') { draw(); return; }
     if (loading || !layers.includes(modal)) return; loading = true;
     try { const result = await call('snapshot', { view }); if (result && layers.includes(modal)) { snapshot = result; draw(); } } finally { loading = false; }
   };
@@ -3740,6 +3851,13 @@ async function refresh(): Promise<void> {
     }
     const missing = baseline && !document.hidden && !collapsed && old ? old.notes.filter(t => visible(t) && !next.notes.some(n => n.id === t.id)).map(t => t.id) : [];
     active = next;
+    // Forget tasks that left the active list (archive, completion, dated reminder).
+    if (state.later) {
+      const kept = new Set(next.notes.filter(inLater).map(t => t.id));
+      for (const key of Object.keys(state.later)) {
+        if (!kept.has(Number(key)) && !busyTasks.has(Number(key))) { delete state.later[key]; saveSoon(); }
+      }
+    }
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }); for (const id of done ?? []) animateDone(id); }

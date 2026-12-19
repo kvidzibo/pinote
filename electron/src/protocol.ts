@@ -6,7 +6,7 @@ export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
 export type Task = {
   id: number; text: string; state: string; created_at: string; updated_at: string;
-  tag: string | null; remind_at: string | null; reminder_due_at: string | null;
+  tag: string | null; remind_at: string | null; reminder_due_at: string | null; reminder_event_at?: string | null;
   archived_at: string | null; agent_notes: Record<string, FieldValue>; agent_event_id: number; pi_sessions: string[];
 };
 export type Tag = { name: string; folder: string | null; available?: boolean };
@@ -177,14 +177,14 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'fields', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'fields', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Items with text beside their icon; `compact` lists those shown without it. */
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'filter'];
 export type ToolbarSettings = { order: ToolbarItemId[]; hidden: ToolbarItemId[]; compact: ToolbarItemId[] };
-export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: ['scheduled', 'archive', 'drafts', 'find'], compact: [] });
+export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later'], compact: [] });
 // An item a saved order lacks follows the saved ones, shown or hidden as by default.
 export function normalizeToolbar(value?: ToolbarSettings): ToolbarSettings {
   if (!value) return defaultToolbar();
@@ -197,6 +197,8 @@ export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor'
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type UIState = {
   draft: string; filters: string[] | null; read: Record<string, number>;
+  /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
+  later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
   /** The value last picked beside the new-task input for each choice field shown there. */
   creationFields?: Record<string, string>;
@@ -233,7 +235,7 @@ export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stat
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
-export type MenuAction = 'select' | 'find' | 'archive' | 'scheduled' | 'drafts' | 'close';
+export type MenuAction = 'select' | 'find' | 'archive' | 'later' | 'scheduled' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
 export const APP_EVENTS = ['startup'] as const;

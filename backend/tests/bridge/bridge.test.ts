@@ -122,10 +122,14 @@ test('all routes, canonical tags, revision acknowledgements, schedules and metad
   assert.deepEqual(await call('completions', { ids: [Number(id), 9999] }), [id]);
   assert.ok((await call('snapshot', { view: 'archive' })).notes[0].archived_at);
   for (const [action, state] of [['restore', 'done'], ['rm', 'active'], ['restore', 'removed']]) assert.equal((await call('transition', { ...target(id), action, state })).changed, true);
+  const beforeSchedule = (await call('snapshot', { view: 'active' })).notes[0].reminder_event_at;
   assert.equal((await call('schedule', { ...target(id), when: '2099-01-01T00:00:00.123456Z' })).changed, true);
   assert.deepEqual((await call('snapshot', { view: 'active' })).notes, []);
-  assert.equal((await call('snapshot', { view: 'scheduled' })).notes[0].remind_at, '2099-01-01T00:00:00.123456+00:00');
+  const scheduled = (await call('snapshot', { view: 'scheduled' })).notes[0];
+  assert.equal(scheduled.remind_at, '2099-01-01T00:00:00.123456+00:00');
+  assert.notEqual(scheduled.reminder_event_at, beforeSchedule);
   await call('transition', { ...target(id), action: 'restore', state: 'scheduled' }); assert.deepEqual(await call('completions', { ids: [Number(id)] }), []);
+  assert.equal((await call('snapshot', { view: 'active' })).notes[0].reminder_event_at, scheduled.reminder_event_at);
 });
 test('agent sets and removes handoff fields against the task revision', async () => {
   const id = (await call('add', { text: 'task', tag: null })).id, first = target(id);
@@ -220,6 +224,9 @@ test('snapshots match the reference for schema8 metadata, config and ordering', 
   const expected = JSON.parse(reference('bridge-snapshots.json'));
   // The start prompt has since moved to Electron's own settings; snapshots keep the default for older releases.
   for (const view of Object.values(expected) as any[]) view.result.config.kittyStartPrompt = 'is task clear?';
+  // Later also carries the latest scheduling/completion/removal event (event 6 for note 3).
+  for (const task of expected.active.result.notes) task.reminder_event_at = null;
+  expected.scheduled.result.notes[0].reminder_event_at = '2026-11-22T00:28:57.236337+00:00';
   for (const view of ['active', 'archive', 'scheduled']) {
     assert.deepEqual(JSON.parse(jsonStringify(await respond(request('snapshot', { view }), paths))), expected[view]);
   }

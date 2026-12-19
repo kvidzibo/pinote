@@ -85,7 +85,7 @@ Upgrading from older versions:
 
 Rows are single-line: **+N** after a title counts the task's further lines. Click
 a task's play icon to start it, then its checkmark to complete it. The toolbar's
-**Menu** button holds **Select tasks…**, **Find tasks…**, scheduled reminders,
+**Menu** button holds **Select tasks…**, **Find tasks…**, **Later**, scheduled reminders,
 Archive (with a search, a time range and restore), draft recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
@@ -182,7 +182,7 @@ scrolls it. It reopens on the tab used last.
   reorder it: top to bottom is left to right, and items after **Flexible space**
   sit at the right edge. **Show** hides or shows an item; **Settings** always
   stays. **Style** shows the new-task tag, **Template** and the filter with or
-  without their text. **Scheduled reminders**, **Archive**, **Recover edit
+  without their text. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
   drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
   hidden tag or field picker keeps its value for new tasks, and without **Move
   window** the window moves only through the window manager. The reset button
@@ -327,7 +327,7 @@ the same button in the task editor exports the text as edited, saved or not.
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: **Start/Reset**, **Complete**, archive,
-  **Start in Kitty…**, **Copy**, **Export**, **Edit**, **Reminder**, **Tag** and your
+  **Start in Kitty…**, **Copy**, **Export**, **Edit**, **Later or reminder…**, **Tag** and your
   [custom actions](#custom-actions). Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with **Close**, the Actions button, **Escape**, **Tab** or a click outside.
@@ -365,7 +365,17 @@ the same button in the task editor exports the text as edited, saved or not.
   without saving discards changes. **Restore default actions** resets only
   the selected state, **Restore default actions for all states…** every one.
   Editing settings never runs an action. These preferences affect Electron only.
-- **Set reminder…** opens a local date-time picker with quick times (**+1 h**,
+- **Later or reminder… → Move to Later** hides the task from the Electron checklist,
+  including Find, tag counts and the in-progress section. **Menu → Later → No date**
+  lists these tasks regardless of the tag filter. Use the return arrow to bring one
+  back, or the bell to set a reminder. The brief **Undo** after a move also brings it back.
+  Electron saves the choice in `electron/state.json`, not in the task. The task keeps
+  its progress, tag and fields and stays visible to the CLI and Pi. Scheduling,
+  completing or archiving it elsewhere also takes it out of **No date**, even
+  if it is restored before Electron next opens.
+- **Later → Scheduled** (also **Menu → Scheduled reminders**) shows dated reminders.
+  Changing a reminder to **No date** cancels its timer. To schedule a task, choose
+  **Later or reminder…** and use the local date-time picker with quick times (**+1 h**,
   **Today 18:00** until then, **Tomorrow 09:00** and the next **Mon 09:00**) and
   says how far away the chosen time is. Skipped or repeated
   daylight-saving times are rejected; choose another time or use `note schedule`
@@ -592,7 +602,7 @@ markdown_preview = true
   checklist's automatic height, at no fewer than two rows. It does not hide tasks or override
   a manually sized window.
 - `markdown_preview = false` shows task text and agent field values literally in
-  the preview and expanded Archive and Scheduled reminders entries.
+  the preview and expanded Archive and Later entries.
 
 Invalid configuration reports an error; Pinote never creates or overwrites the file.
 
