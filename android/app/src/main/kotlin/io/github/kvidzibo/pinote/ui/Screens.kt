@@ -368,6 +368,8 @@ private enum class Over { TAGS, NEW_TAG, MANAGE_TAGS, MENU, DELETE }
 private fun ManageTags(model: Model, close: () -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     val saved = model.savedTags.toSet()
+    // Keep even an unused tag available to recheck until the dialog closes.
+    var removed by remember { mutableStateOf(emptySet<String>()) }
     AlertDialog(
         close,
         title = { Text("Saved tags") },
@@ -383,10 +385,12 @@ private fun ManageTags(model: Model, close: () -> Unit) {
                         }
                     })
                 LazyColumn {
-                    items(model.tags, { it }) { tag ->
+                    items(model.tags(removed), { it }) { tag ->
                         val checked = tag in saved
-                        Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) { model.setTagSaved(tag, it) }
-                            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) {
+                            if (!it) removed += tag
+                            model.setTagSaved(tag, it)
+                        }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked, null)
                             Text(tag, Modifier.padding(start = 12.dp))
                         }
@@ -426,7 +430,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
             }
             DropdownMenu(over == Over.TAGS, { over = null }) {
                 val saved = model.savedTags.toSet()
-                val (kept, other) = model.tags.partition { it in saved }
+                val (kept, other) = model.tags().partition { it in saved }
                 for (each in listOf(null) + kept + other) {
                     if (each != null && each == other.firstOrNull())
                         Text("Other tags", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -591,7 +595,7 @@ private fun TasksScreen(model: Model) {
                         Text(shown.size.toString(), style = MaterialTheme.typography.bodyMedium)
                     }
                     DropdownMenu(filtering, { filtering = false }) {
-                        for ((value, label) in listOf(null to "All tags", "" to "Untagged") + model.tags.map { it to it })
+                        for ((value, label) in listOf(null to "All tags", "" to "Untagged") + model.tags().map { it to it })
                             DropdownMenuItem({ Text(label, color = if (value == filter) Accent else Ink) }, { filter = value; filtering = false })
                     }
                 }

@@ -104,7 +104,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     var saveFailed by mutableStateOf(false); private set
 
     val savedTags get() = saved?.tags.orEmpty()
-    val tags get() = (all.mapNotNull { it.tag } + savedTags + listOfNotNull(tag)).distinct().sortedBy { it.lowercase() }
+    fun tags(including: Set<String> = emptySet()) =
+        (all.mapNotNull { it.tag } + savedTags + listOfNotNull(tag) + including).distinct().sortedBy { it.lowercase() }
 
     private fun tagsWith(name: String) = (savedTags + name).distinct()
 

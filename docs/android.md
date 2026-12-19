@@ -45,9 +45,9 @@ being written.
   even after you close the app.
 - **Tag → Manage tags…** lets you add a tag with **+** without changing the
   current task. Checked tags stay in the list even when no task uses them.
-  Uncheck a tag to remove it from the saved list. This leaves tasks unchanged.
-  Tags still in use or selected appear under **Other tags** until you save
-  them again.
+  Uncheck a tag to remove it without changing any tasks. You can check it
+  again before closing the dialog. Unsaved tags still in use or selected
+  appear under **Other tags**.
 - The text is Markdown **source**, styled as typed: headings, bold, italic,
   code and links, with their markers left visible.
 - **Enter** follows the [desktop editor](electron.md#composer-and-editor): after
