@@ -55,5 +55,22 @@ class LiveEndToEndTest : AppTest() {
         tap("Fix reminder delays")
         await("received the follow-up")
         assertEquals("# Fix reminder delays", app.model.all.single().text)
+        await("Live · Idle")
+        val task = app.model.all.single()
+        assertEquals(TaskState.IN_PROGRESS, task.state)
+        screen.runOnIdle { app.reminders.schedule(task.id, System.currentTimeMillis() + 3600000) }
+        screen.onNode(hasSetTextAction()).performTextInput("Finish on the PC")
+        tap("Send reply")
+        await("Session ended. Saved output is read-only.")
+        await("received the follow-up")
+        assertEquals(null, app.reminders.scheduled(task.id))
+        launch()
+        assertEquals(TaskState.DONE, app.model.all.single().state)
+        tap("Tasks")
+        tap("More")
+        tap("Show completed")
+        tap("Fix reminder delays")
+        await("Session ended. Saved output is read-only.")
+        await("received the follow-up")
     }
 }

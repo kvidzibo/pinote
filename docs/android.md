@@ -160,6 +160,10 @@ While Pi works, **Stop Pi** interrupts only the current turn, not queued
 replies. It does not undo completed work. Update Electron and the Pi extension
 if the button is missing. The task list shows progress and new replies.
 Reopen a live task to catch up. The phone checks while Pinote is visible.
+When a live session ends, a task marked done on the PC also moves from
+**In Progress** to **Completed** on the phone. Just quitting Pi or losing
+the connection doesn't complete it. Use **Tasks → More → Show completed**
+to read the saved output of a completed task.
 Completing or deleting the phone copy does not stop Pi on the PC.
 
 See [Phone link](phone-link.md#live-tasks) for setup, privacy and retry details.

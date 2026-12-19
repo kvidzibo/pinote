@@ -7,7 +7,7 @@ const invalid = 'Invalid live task request.';
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (s: unknown, limit: number): s is string => typeof s === 'string' && s.length <= limit && !!s.trim() &&
   !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/u.test(s);
-type Call = (op: 'snapshot' | 'phone_transfer' | 'kitty', params: unknown) => Promise<{
+type Call = (op: 'snapshot' | 'phone_transfer' | 'kitty' | 'completions', params: unknown) => Promise<{
   result?: unknown; error?: { message: string };
 }>;
 const failure = (error: string): PhoneReply => ({ ok: false, error });
@@ -59,7 +59,16 @@ export class LiveTasks {
     }
     if (!this.active) return failure('Live tasks were switched off.');
     const live = this.store.page(this.peer, run, after);
-    return live ? { ok: true, live } : failure('Unknown live task for this pairing.');
+    if (!live) return failure('Unknown live task for this pairing.');
+    if (live.status !== 'closed' || live.more) return { ok: true, live };
+
+    // Leaving Pi also closes a session. Only the imported task's state proves completion.
+    const { task } = this.store.find(this.peer, run)!;
+    const { result } = await this.call('completions', { ids: [task] });
+    if (!this.active) return failure('Live tasks were switched off.');
+    // Android stops polling on the final page. Let it retry a failed lookup.
+    if (!Array.isArray(result)) return failure('Could not check task completion.');
+    return { ok: true, live: { ...live, taskDone: result.includes(task) } };
   }
 
   private async launch(run: string, id: number, tag: string, prompt: string, images: unknown) {

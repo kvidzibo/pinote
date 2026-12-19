@@ -47,6 +47,26 @@ class ScreensTest : AppTest() {
 
     private fun written(text: String) = assertEquals(text, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
 
+    @Test fun aDisconnectAndClosingPiWithoutCompletionKeepThePhoneTaskInProgress() {
+        FakeComputer().use { computer ->
+            pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+            val store = TaskStore(dir)
+            val data = store.read().put(1, "# Device check", "mobile", 1000, TaskState.IN_PROGRESS)
+            store.write(data.copy(live = mapOf(1L to LiveLink(data.computers.single().key, "run"))))
+            fun page(status: String) = """{"ok":true,"live":{"run":"run","status":"$status","draft":"","more":false,"queued":false,"events":[]}}"""
+            computer.answer = { page("offline") }
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            await("Pi is disconnected")
+            assertEquals(TaskState.IN_PROGRESS, app.model.all.single().state)
+            // An older desktop does not send a completion flag at all.
+            computer.answer = { page("closed") }
+            await("Session ended. Saved output is read-only.")
+            assertEquals(TaskState.IN_PROGRESS, app.model.all.single().state)
+        }
+    }
+
     @Test fun savedConversationRendersMarkdownAndExpandsTimedTools() {
         val store = TaskStore(dir)
         val now = System.currentTimeMillis()

@@ -12,6 +12,7 @@ import io.github.kvidzibo.pinote.link.liveRequest
 import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.Pairing
 import io.github.kvidzibo.pinote.store.Saved
+import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.store.TaskStore
 import java.io.IOException
 import java.util.UUID
@@ -21,7 +22,8 @@ import kotlin.concurrent.thread
 /** All state changes happen on main. The task writer also orders receipts and output pages. */
 internal class LiveSessions(
     private val store: TaskStore?, private val files: Executor, private val main: Handler,
-    private val saved: () -> Saved?, private val commit: (Saved?) -> Unit, private val warn: (String) -> Unit,
+    private val saved: () -> Saved?, private val commit: (Saved?) -> Unit,
+    private val cancelReminder: (Long) -> Unit, private val warn: (String) -> Unit,
     private val current: () -> Long?, private val ready: () -> Boolean,
     private val exchange: (Pairing, (Long) -> String) -> Outcome,
 ) {
@@ -63,7 +65,14 @@ internal class LiveSessions(
         }
     }
 
-    private fun update(id: Long, link: LiveLink) = commit(saved()?.copy(live = links + (id to link)))
+    private fun update(id: Long, link: LiveLink, complete: Boolean = false) {
+        val data = saved() ?: return
+        val next = if (complete && data.tasks.any { it.id == id && it.state == TaskState.IN_PROGRESS }) {
+            cancelReminder(id)
+            data.setState(id, TaskState.DONE, System.currentTimeMillis())
+        } else data
+        commit(next.copy(live = next.live + (id to link)))
+    }
 
     fun open(id: Long, older: Boolean = false) {
         val link = links[id] ?: return
@@ -175,7 +184,8 @@ internal class LiveSessions(
                     val unread = now.unread || ((current() != id || !visible) && page.events.any { it.kind == "pi" || it.kind == "error" })
                     val next = now.copy(cursor = page.events.lastOrNull()?.seq ?: now.cursor, unread = unread, ended = ended,
                         pendingId = if (confirmed) null else now.pendingId, pendingText = if (confirmed) null else now.pendingText)
-                    if (next != now) update(id, next)
+                    // Apply completion once with the last saved page, without leaving the open conversation.
+                    if (next != now) update(id, next, complete = !now.ended && ended && page.status == "closed" && page.taskDone)
                     if (page.more || id in requests || id in stops) refresh()
                 }
             }

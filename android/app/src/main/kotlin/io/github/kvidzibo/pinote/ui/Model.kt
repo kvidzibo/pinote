@@ -128,7 +128,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     private var visible = false
     private val polling = mutableSetOf<String>()
     private var pairing = false
-    internal val live = LiveSessions(store, files, main, { saved }, ::commit, { message = it },
+    internal val live = LiveSessions(store, files, main, { saved }, ::commit, cancelReminder, { message = it },
         { if (screen == Screen.LIVE) id else null }, { !restoring && !pairing },
         { pc, request -> order.send(pc.key) { exchange(pc, request(it), 15000) } })
     private val poll = object : Runnable {
