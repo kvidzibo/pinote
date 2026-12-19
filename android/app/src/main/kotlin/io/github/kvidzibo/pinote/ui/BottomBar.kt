@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -63,6 +64,7 @@ internal enum class BarItem(val label: String, @DrawableRes val icon: Int = 0, v
     PHOTO("Attach image", R.drawable.ic_photo),
     CAMERA("Take photo", R.drawable.ic_camera),
     REMINDER("Set reminder", R.drawable.ic_bell),
+    KITTY("Start in Kitty", R.drawable.ic_kitty),
     OUTDENT("Outdent", R.drawable.ic_outdent),
     INDENT("Indent", R.drawable.ic_indent),
     HEADING("Heading", letter = "#"),
@@ -87,10 +89,13 @@ internal enum class BarItem(val label: String, @DrawableRes val icon: Int = 0, v
     }
 }
 
+internal fun Model.visibleBarItems(order: List<BarItem> = barOrder) =
+    if (computers.isEmpty()) order - BarItem.KITTY else order
+
 @Composable
 internal fun BottomBar(order: List<BarItem>, button: @Composable (BarItem) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val grouped = order == BarItem.entries
+    val grouped = order == BarItem.entries || order == BarItem.entries - BarItem.KITTY
     Row(Modifier.fillMaxWidth().height(48.dp).background(colors.surfaceContainerLow).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         for (item in order) {
             if (grouped && (item == BarItem.OUTDENT || item == BarItem.HEADING))
@@ -115,12 +120,16 @@ internal fun CustomizeBar(model: Model, close: () -> Unit) {
         }
         Text("Drag a handle to change the order.", Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        BottomBar(order) { item ->
+        // A drag can move the same item several times before the next recomposition.
+        val visible by remember { derivedStateOf { model.visibleBarItems(order) } }
+        BottomBar(visible) { item ->
             Box(Modifier.size(48.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) { item.Symbol() }
         }
-        ReorderItems(order, Modifier.weight(1f, fill = false)) { item, to ->
+        ReorderItems(visible, Modifier.weight(1f, fill = false)) { item, to ->
+            // Keep the hidden Kitty action in the saved order while unpaired.
             val from = order.indexOf(item)
-            if (from != to) order = order.toMutableList().apply { add(to, removeAt(from)) }
+            val target = order.indexOf(visible[to])
+            if (from != target) order = order.toMutableList().apply { add(target, removeAt(from)) }
         }
         HorizontalDivider()
         Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically) {

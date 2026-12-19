@@ -50,8 +50,8 @@ recall a copy already delivered. Check the destination if unsure.
    with your permissions in any configured project, read live output, send
    prompts and interrupt active turns.** Trust the phone and everyone with the code. This permission keeps
    the listener open until disabled or Electron quits. It is off at startup.
-3. On Android, write a task with that exact tag. Tap **More → Send to PC**,
-   enable **Live task**, choose the computer and tap **Start in Kitty**. The PC
+3. On Android, write a task with that exact tag. Tap the cat icon above the
+   keyboard, choose the computer and tap **Start in Kitty**. The PC
    imports an in-progress task, opens a new Kitty tab or window and sends your
    text to Pi. The command is always `pi`, not a custom desktop action.
 4. In **Output**, read replies, expand tool previews, and send more instructions.

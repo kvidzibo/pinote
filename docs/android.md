@@ -149,9 +149,13 @@ where you set them; sending a task only sends a copy of the task.
 ### Live tasks
 
 After pairing, turn on **Live tasks** in Electron's Phone settings. Use a tag
-that already has a folder on the PC. Write a task, tap **More → Send to PC**
-(or select one unfinished task in the list), enable **Live task**, choose the
-computer and tap **Start in Kitty**. This sends the text as your first Pi prompt.
+that already has a folder on the PC. Write a task and tap the cat icon next to
+the bell above the keyboard. This opens **Send to PC** with **Live task** on.
+Choose the computer and tap **Start in Kitty** to send the text as your first
+Pi prompt.
+
+**More → Send to PC** still defaults to sending a copy. You can also select
+one unfinished task in the list, tap **Send to PC** and turn on **Live task**.
 
 **Task** shows the original task. **Output** renders the conversation as
 Markdown. Tap a tool row for previews; the time is the sum of reported tool

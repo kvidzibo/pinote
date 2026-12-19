@@ -278,18 +278,19 @@ private fun Mark(@DrawableRes icon: Int, color: Color) = Box(Modifier.size(40.dp
 }
 
 @Composable
-private fun Computers(model: Model, close: () -> Unit) {
+private fun Computers(model: Model, startLive: Boolean = false, close: () -> Unit) {
     var resend by remember { mutableStateOf<Pairing?>(null) }
-    var live by remember { mutableStateOf(false) }
-    var destination by remember { mutableStateOf(model.computers.firstOrNull()?.key) }
+    var destination by rememberSaveable { mutableStateOf(model.computers.firstOrNull()?.key) }
     val task = model.selected.singleOrNull()?.let { id -> model.all.find { it.id == id } }
+    val canLaunch = task != null && task.state != TaskState.DONE && task.id !in model.live.links && model.computers.isNotEmpty()
+    var live by rememberSaveable { mutableStateOf(startLive) }
     var forget by remember { mutableStateOf<Pairing?>(null) }
     Sheet(close) {
         val send = model.selected.isNotEmpty()
         SheetHeading({ Mark(R.drawable.ic_sent, Marker) }, if (send) "Send to PC" else "Paired computers",
-            if (send) if (live) "Send the task text as your Pi prompt and reply from this phone." else "Selected: ${model.selected.size}. Send independent copies."
+            if (send) if (live && canLaunch) "Send the task text as your Pi prompt and reply from this phone." else "Selected: ${model.selected.size}. Send independent copies."
             else "Open Pinote to receive tasks from these computers.")
-        if (task != null && task.state != TaskState.DONE && task.id !in model.live.links && model.computers.isNotEmpty()) {
+        if (canLaunch) {
             Row(Modifier.fillMaxWidth().toggleable(live, role = Role.Switch) { live = it }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Live task", fontWeight = FontWeight.Bold)
@@ -298,7 +299,7 @@ private fun Computers(model: Model, close: () -> Unit) {
                 androidx.compose.material3.Switch(live, null)
             }
         }
-        if (live && task != null) {
+        if (live && canLaunch) {
             for (pc in model.computers) Row(Modifier.fillMaxWidth().clickable { destination = pc.key }, verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.RadioButton(destination == pc.key, { destination = pc.key })
                 Text(pc.title() + " · " + pc.hosts.first(), Modifier.weight(1f))
@@ -385,7 +386,7 @@ private fun ConfirmDelete(count: Int, onDelete: () -> Unit, onClose: () -> Unit)
     text = { Text(if (count == 1) "Delete this task? It cannot be brought back." else "Delete $count selected tasks from this phone? Copies on computers stay unchanged.") },
 )
 
-private enum class Over { TAGS, NEW_TAG, MANAGE_TAGS, MENU, DELETE }
+private enum class Over { TAGS, NEW_TAG, MANAGE_TAGS, MENU, DELETE, SEND, LIVE }
 
 @Composable
 private fun ManageTags(model: Model, close: () -> Unit) {
@@ -432,16 +433,19 @@ private fun ColumnScope.EditorScreen(model: Model) {
     val keyboard = LocalSoftwareKeyboardController.current
     // A menu or dialog belongs to the task it was opened for.
     var over by rememberSaveable(model.id) { mutableStateOf<Over?>(null) }
-    var sending by rememberSaveable(model.id) { mutableStateOf(false) }
-    if (sending) Computers(model) { sending = false; model.selected = emptySet() }
+    fun sendToPc(sheet: Over) {
+        model.save()
+        model.selected = setOf(model.id)
+        over = sheet
+    }
     val text = model.editor.text
     val written = model.written
     val reminders = (context.applicationContext as PinoteApp).reminders
     val due = if (written) reminders.scheduled(model.id) else null
     val unfinished = model.all.none { it.id == model.id && it.state == TaskState.DONE }
     // The editor has the keyboard from the start, for each new task, and again after a menu or a dialog has closed.
-    LaunchedEffect(over, model.id, sending) {
-        if (over == null && !sending) {
+    LaunchedEffect(over, model.id) {
+        if (over == null) {
             focus.requestFocus()
             keyboard?.show()
         }
@@ -472,9 +476,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
         Box {
             IconAction(R.drawable.ic_more, "More", written) { over = Over.MENU }
             DropdownMenu(over == Over.MENU, { over = null }) {
-                DropdownMenuItem({ Text("Send to PC") }, {
-                    model.save(); model.selected = setOf(model.id); over = null; sending = true
-                })
+                DropdownMenuItem({ Text("Send to PC") }, { sendToPc(Over.SEND) })
                 DropdownMenuItem({ Text("Complete") }, { model.setState(model.id, TaskState.DONE); over = null })
                 if (unfinished)
                     ReminderItems(model, model.id) { over = null }
@@ -535,13 +537,19 @@ private fun ColumnScope.EditorScreen(model: Model) {
         }
     }
     val attach = rememberAttachmentAction(model)
-    BottomBar(model.barOrder) { item ->
+    BottomBar(model.visibleBarItems()) { item ->
         val reminder = item == BarItem.REMINDER
         val name = if (reminder && due != null) "Change reminder" else item.label
-        Action(name, !reminder || (written && unfinished), {
+        val enabled = when (item) {
+            BarItem.REMINDER -> written && unfinished
+            BarItem.KITTY -> written && unfinished && model.id !in model.live.links
+            else -> true
+        }
+        Action(name, enabled, {
             when (item) {
                 BarItem.PHOTO, BarItem.CAMERA -> attach(item)
                 BarItem.REMINDER -> model.pickReminder(model.id)
+                BarItem.KITTY -> sendToPc(Over.LIVE)
                 BarItem.OUTDENT -> model.format(::outdent)
                 BarItem.INDENT -> model.format(::indent)
                 BarItem.HEADING -> model.format(::heading)
@@ -568,6 +576,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
             )
         }
         Over.MANAGE_TAGS -> ManageTags(model) { over = null }
+        Over.SEND, Over.LIVE -> Computers(model, startLive = over == Over.LIVE) { over = null; model.selected = emptySet() }
         Over.DELETE -> ConfirmDelete(1, { model.delete(model.id) }) { over = null }
         else -> {}
     }
