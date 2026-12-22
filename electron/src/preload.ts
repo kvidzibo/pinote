@@ -29,6 +29,7 @@ const api: PinoteApi = {
   backups: (action, policy) => ipcRenderer.invoke('backups', action, policy),
   dataStats: () => ipcRenderer.invoke('data-stats'),
   showDataFile: which => ipcRenderer.invoke('show-data-file', which),
+  tagFolderStatus: (tag, path) => ipcRenderer.invoke('tag-folder-status', tag, path),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   copy: text => ipcRenderer.invoke('copy', text),
   saveCustomActions: actions => ipcRenderer.invoke('save-custom-actions', actions),

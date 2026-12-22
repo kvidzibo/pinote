@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell } from 'electron';
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
-import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, constants, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { homedir, hostname, networkInterfaces } from 'node:os';
@@ -20,7 +20,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, KITTY_ACTION, TASK_COMPLETION_ACTIONS, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TaskCompletionAction, WindowStartup } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TagFolderStatus, TaskCompletionAction, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -758,6 +758,26 @@ async function boot() {
       const write = geometryWrites.then(async () => { await writeGeometry(content, next, view as ImageView); startup = next; imageView = view as ImageView; });
       geometryWrites = write.catch(() => {});
       try { await write; } catch { throw new Error('Cannot save window settings.'); }
+    },
+    'tag-folder-status': async (_event, tag: unknown, path: unknown): Promise<TagFolderStatus> => {
+      // Only inspect a directory from the picker or the exact candidate under the saved base.
+      const base = state.tagBaseFolder;
+      if (typeof path !== 'string') return 'unknown';
+      if (tag === null) {
+        if (!approvedFolders.has(path)) return 'unknown';
+      } else if (typeof tag !== 'string' || !base || tagFolderPath(base, tag) !== path) return 'unknown';
+      try {
+        // A dangling symlink occupies the name too. Only a missing entry can be created.
+        const missing = (error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; };
+        const entry = await lstat(path).catch(missing);
+        if (!entry) {
+          if (tag === null || !base) return 'unknown';
+          await access(base, constants.W_OK | constants.X_OK);
+          return 'new';
+        }
+        const target = entry.isSymbolicLink() ? await stat(path).catch(missing) : entry;
+        return target?.isDirectory() ? 'exists' : 'blocked';
+      } catch { return 'unknown'; }
     },
     'choose-folder': async () => {
       const result = await dialog.showOpenDialog(window!, { properties: ['openDirectory'] }), folder = result.canceled ? null : result.filePaths[0] ?? null;

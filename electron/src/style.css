@@ -277,6 +277,12 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .manage-tags .tag-choice { min-height: 34px; padding: 7px; gap: 8px; }
 .manage-tags .tag-choice.chosen { box-shadow: inset 3px 0 #89b4fa; }
 .tag-hint, .settings-hint { color: #b6bfce; font-size: 11px; }
+.folder-status { display: flex; align-items: center; gap: 5px; text-wrap: balance; }
+.folder-status[data-status=exists] { color: #95dbb2; }
+.folder-status[data-status=new] { color: #a6caff; }
+.folder-status:is([data-status=blocked], [data-status=unknown]) { color: #e8bc78; }
+.folder-status:is([data-status=exists], [data-status=new])::before { content: ''; flex: none; width: 14px; height: 14px; background: currentColor; mask: url(icons/task-complete-symbolic.svg) center/contain no-repeat; }
+.folder-status[data-status=new]::before { mask-image: url(icons/list-add-symbolic.svg); }
 .tag-editor { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .tag-editor > h3, .template-form > h3, .watcher-title h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .watcher-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

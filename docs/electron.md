@@ -512,8 +512,10 @@ Electron only.
   (keeping tasks and history). The confirmation can also move the tag's
   open tasks, scheduled ones included, to the archive as removed.
 - **Defaults → Base folder**, the first entry of the list, prefills each new tag's folder with `<base folder>/<tag>` (`/`
-  in the name becomes `-`). Creating the tag creates that folder; if that fails,
-  the tag is not created. Existing tags and renames keep their folders.
+  in the name becomes `-`). The New tag dialog shows whether the folder already
+  exists, will be created with the tag, or is blocked by a file. Typing a name
+  creates nothing. If folder creation fails, the tag is not created. Existing
+  tags and renames keep their folders.
 
 ### Preview
 
