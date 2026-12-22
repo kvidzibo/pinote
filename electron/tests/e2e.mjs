@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -1524,6 +1524,7 @@ try {
     await page.getByRole('button',{name:'Create tag “Editor tag”…',exact:true}).click();
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},root);
     await page.getByRole('button',{name:'Choose default Kitty folder',exact:true}).click();
+    await page.getByText('Folder already exists',{exact:true}).waitFor();
     await writeFile(faultFile,'busy-create-tag');
     await page.getByRole('button',{name:'Create tag',exact:true}).click();
     await editDialog.getByText('Not saved — retry',{exact:true}).waitFor();
@@ -1890,7 +1891,20 @@ try {
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     await tagName.fill('web/app');
     assert.equal(await tagFolder.textContent(),join(base,'web-app'),'"/" in a tag name cannot nest folders');
+    const status=create.getByRole('status'), willCreate=status.filter({hasText:'Folder will be created with the tag'});
+    await willCreate.waitFor();
+    assert.deepEqual(await readdir(base),['blocked'],'Previewing a new folder must not create it');
+    assert.equal(await page.evaluate(path=>window.pinote.tagFolderStatus('web/app',path),root),'unknown','A different path must not be probed');
+    assert.equal(await page.evaluate(path=>window.pinote.tagFolderStatus(' '.repeat(20000)+'web/app',path),join(base,'web-app')),'unknown');
     await page.screenshot({path:join(root,'new-tag-base-folder.png')});
+    await chmod(base,0o500);
+    try { await status.filter({hasText:'Couldn’t check this folder'}).waitFor(); }
+    finally { await chmod(base,0o700); }
+    // The folder can appear or disappear while the dialog remains open.
+    await mkdir(join(base,'web-app'));
+    await status.filter({hasText:'Folder already exists'}).waitFor();
+    await rmdir(join(base,'web-app'));
+    await willCreate.waitFor();
     await create.getByRole('button',{name:'Create tag',exact:true}).click();
     await create.waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='web/app').folder,join(base,'web-app'));
@@ -1900,6 +1914,7 @@ try {
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     await tagName.fill('Web/App');
     assert.equal(await tagFolder.textContent(),root);
+    assert.equal(await status.isVisible(),false,'An existing tag keeps its saved folder');
     await create.getByRole('button',{name:'Create tag',exact:true}).click();
     await create.waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='web/app').folder,root);
@@ -1913,10 +1928,15 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     // Full case folding, and a tag created elsewhere while the dialog is open, keep the existing folder.
     call('create_tag',{name:'Straße',folder:root});
-    for (const typed of ['STRAẞE','race']) {
+    await list.getByRole('button',{name:'Straße',exact:true}).waitFor({state:'attached'});
+    for (const typed of ['STRASSE','race']) {
       await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
       await tagName.fill(typed);
       if (typed==='race') call('create_tag',{name:'race',folder:root});
+      else {
+        assert.equal(await tagFolder.textContent(),root,'A full case-fold match keeps its saved path');
+        assert.equal(await status.isVisible(),false);
+      }
       await create.getByRole('button',{name:'Create tag',exact:true}).click();
       await create.waitFor({state:'detached'});
     }
@@ -1924,11 +1944,13 @@ try {
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='race').folder,root);
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     await tagName.fill('blocked');
+    await status.filter({hasText:'A file is using this name'}).waitFor();
     await create.getByRole('button',{name:'Create tag',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#notice')?.textContent.includes('exists but is not a folder'));
     assert.equal(call('snapshot',{view:'active'}).tags.some(t=>t.name==='blocked'),false,'A failed folder must not create the tag');
     await create.getByRole('button',{name:'Clear default folder',exact:true}).click();
     await tagFolder.filter({hasText:'No default folder'}).waitFor();
+    assert.equal(await status.isVisible(),false,'Clearing the path clears its status');
     await create.getByRole('button',{name:'Create tag',exact:true}).click();
     await create.waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).tags.find(t=>t.name==='blocked').folder,null);

@@ -9,6 +9,7 @@ export type Task = {
   tag: string | null; remind_at: string | null; reminder_due_at: string | null; reminder_event_at?: string | null;
   archived_at: string | null; agent_notes: Record<string, FieldValue>; agent_event_id: number; pi_sessions: string[];
 };
+export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
 export type Snapshot = { notes: Task[]; tags: Tag[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
@@ -339,6 +340,7 @@ export type PinoteApi = BackendApi & {
   setPhoneLink(enabled: boolean, renew: boolean): Promise<PhoneStatus>;
   backups(action: BackupAction, policy?: BackupPolicy): Promise<BackupInfo>;
   dataStats(): Promise<DataStats>; showDataFile(which: DataFile): Promise<void>;
+  tagFolderStatus(tag: string | null, path: string): Promise<TagFolderStatus>;
   chooseFolder(): Promise<string | null>; copy(text: string): Promise<void>;
   /** Replaces the custom actions. A new or changed command is confirmed in a native dialog first; false when declined. */
   saveCustomActions(actions: CustomAction[]): Promise<boolean>;

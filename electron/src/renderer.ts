@@ -2,7 +2,8 @@ import { MarkdownEditor, compactTitle } from './markdown-editor';
 import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
-import type { Task, Tag, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import { matchingTag } from './tag-match';
+import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -2956,15 +2957,34 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
 function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Task, create?: (name: string, folder: string | null, folderIfNew?: string) => Promise<boolean>): void {
   const modal = layer('New tag'); const name = field('Name', prefill); modal.panel.append(name.wrapper);
   // With a base folder, a new tag's folder follows its name until one is chosen or cleared.
-  // The backend creates and saves it only if the tag is new, so an existing tag keeps its folder;
-  // the preview's existing-tag match is approximate (the backend uses full case folding).
   let folder: string | null = null, follow = state.tagBaseFolder !== undefined;
-  const existing = (tag: string) => { const lower = savedTagName(tag)?.toLowerCase(); return active?.tags.find(t => t.name.toLowerCase() === lower); };
-  const autoFolder = (tag: string) => state.tagBaseFolder === undefined || existing(tag) ? null : tagFolderPath(state.tagBaseFolder, tag);
-  const folderLabel = el('span', undefined, 'folder-path'), folderHint = el('p', 'Created if missing when you create the tag.', 'tag-hint');
+  const folderLabel = el('span', undefined, 'folder-path'), folderHint = el('p', undefined, 'tag-hint folder-status');
+  folderHint.setAttribute('role', 'status');
+  const hints = {
+    exists: 'Folder already exists', new: 'Folder will be created with the tag',
+    blocked: 'A file is using this name', unknown: 'Couldn’t check this folder', checking: 'Checking folder…',
+  };
+  const hint = (status: TagFolderStatus | 'checking') => {
+    if (folderHint.dataset.status === status) return;
+    folderHint.dataset.status = status; folderHint.textContent = hints[status];
+  };
+  let preview: { path: string; tag: string | null; pending: boolean } | undefined;
   const showFolder = () => {
-    const match = follow ? existing(name.input.value) : undefined, shown = match ? match.folder : follow ? autoFolder(name.input.value) : folder;
-    folderLabel.textContent = shown ?? 'No default folder'; folderLabel.title = shown ?? ''; folderHint.hidden = !follow || !!match || !shown;
+    const tag = follow ? savedTagName(name.input.value) : null, match = tag && active ? matchingTag(active.tags, tag) : undefined;
+    const shown = match ? match.folder : tag && state.tagBaseFolder ? tagFolderPath(state.tagBaseFolder, tag) : folder;
+    folderLabel.textContent = shown ?? 'No default folder'; folderLabel.title = shown ?? ''; folderHint.hidden = !!match || !shown;
+    if (match || !shown) { preview = undefined; return; }
+    // Refresh rechecks the same path without flashing the hint or overlapping a slow check.
+    if (preview?.path !== shown || preview.tag !== tag) {
+      preview = { path: shown, tag, pending: false }; hint('checking');
+    }
+    if (preview.pending) return;
+    const current = preview; current.pending = true;
+    window.setTimeout(async () => {
+      if (preview !== current || !folderHint.isConnected) return;
+      const status = await api.tagFolderStatus(tag, shown).catch(() => 'unknown' as const);
+      if (preview === current) { current.pending = false; hint(status); }
+    }, 120);
   };
   name.input.addEventListener('input', showFolder);
   modal.panel.append(pathField(folderLabel,
