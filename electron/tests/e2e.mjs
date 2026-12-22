@@ -1895,6 +1895,7 @@ try {
     await willCreate.waitFor();
     assert.deepEqual(await readdir(base),['blocked'],'Previewing a new folder must not create it');
     assert.equal(await page.evaluate(path=>window.pinote.tagFolderStatus('web/app',path),root),'unknown','A different path must not be probed');
+    assert.equal(await page.evaluate(path=>window.pinote.tagFolderStatus(' '.repeat(20000)+'web/app',path),join(base,'web-app')),'unknown');
     await page.screenshot({path:join(root,'new-tag-base-folder.png')});
     await chmod(base,0o500);
     try { await status.filter({hasText:'Couldn’t check this folder'}).waitFor(); }
@@ -1927,10 +1928,15 @@ try {
     await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
     // Full case folding, and a tag created elsewhere while the dialog is open, keep the existing folder.
     call('create_tag',{name:'Straße',folder:root});
-    for (const typed of ['STRAẞE','race']) {
+    await list.getByRole('button',{name:'Straße',exact:true}).waitFor({state:'attached'});
+    for (const typed of ['STRASSE','race']) {
       await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
       await tagName.fill(typed);
       if (typed==='race') call('create_tag',{name:'race',folder:root});
+      else {
+        assert.equal(await tagFolder.textContent(),root,'A full case-fold match keeps its saved path');
+        assert.equal(await status.isVisible(),false);
+      }
       await create.getByRole('button',{name:'Create tag',exact:true}).click();
       await create.waitFor({state:'detached'});
     }

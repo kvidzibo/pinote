@@ -4,7 +4,7 @@ import { access, chmod, constants, lstat, mkdir, open, readdir, readFile, rename
 import { spawn } from 'node:child_process';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { homedir, hostname, networkInterfaces } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
@@ -762,10 +762,13 @@ async function boot() {
     'tag-folder-status': async (_event, tag: unknown, path: unknown): Promise<TagFolderStatus> => {
       // Only inspect a directory from the picker or the exact candidate under the saved base.
       const base = state.tagBaseFolder;
-      if (typeof path !== 'string') return 'unknown';
+      if (typeof path !== 'string' || path.length > 16384) return 'unknown';
       if (tag === null) {
         if (!approvedFolders.has(path)) return 'unknown';
-      } else if (typeof tag !== 'string' || !base || tagFolderPath(base, tag) !== path) return 'unknown';
+      } else {
+        // The renderer sends the saved name (at most 64 code points), not the raw input.
+        if (typeof tag !== 'string' || tag.length > 128 || !base || tagFolderPath(base, tag) !== path || normalize(path) !== path) return 'unknown';
+      }
       try {
         // A dangling symlink occupies the name too. Only a missing entry can be created.
         const missing = (error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; };
