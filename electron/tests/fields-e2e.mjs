@@ -257,11 +257,21 @@ try {
   assert.match(await iconOf(list.getByRole('button',{name:/^Engine:/})),/icons\/lucide-brain-circuit\.svg$/);
   assert.match(await iconOf(list.getByRole('button',{name:/^Model:/})),/icons\/lucide-sparkles\.svg$/);
   assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow with options');
+  // An already open Actions pane picks up the field as soon as its definition saves.
+  await page.getByRole('tab',{name:'Actions',exact:true}).click();
+  const actions = page.locator('#settings-pane-actions'), previewRow = actions.getByRole('group',{name:'Row order'});
+  const engineStyle = actions.getByRole('combobox',{name:'Engine field style'});
+  assert.equal(await engineStyle.count(),0);
+  await page.getByRole('tab',{name:'Fields',exact:true}).click();
   await dialog.getByRole('checkbox',{name:'Show in task list',exact:true}).check();
   assert.ok(await dialog.getByRole('checkbox',{name:'Small size',exact:true}).isChecked());
   await dialog.getByRole('checkbox',{name:'Show icon',exact:true}).check();
   await until(async () => (await model())?.taskListIcon === true,'Task list settings save');
   await page.screenshot({path:join(root,'fields-choice-760.png')});
+  await page.getByRole('tab',{name:'Actions',exact:true}).click();
+  const rowEngine = previewRow.getByRole('button',{name:'Reorder Engine in row'});
+  await rowEngine.waitFor();
+  await until(async () => (await engineStyle.inputValue()) === 'both','Actions inherits Show icon');
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
   // The picker sets the value on each new task and remembers it.
   await page.getByRole('button',{name:'Engine for the new task: Not set',exact:true}).click();
@@ -375,11 +385,24 @@ try {
   await page.waitForTimeout(900);
   assert.equal(Object.hasOwn(chosenNotes(),'Engine'),false,'A removed option is not written');
   await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
-  // A saved selection toolbar survives reload and only acts on the confirmed selection.
+  // Place the field before the title and show only icons, independently for this state.
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
+  await engineStyle.selectOption({label:'Text only'});
+  assert.equal(await rowEngine.locator('img').count(),0);
+  await engineStyle.selectOption({label:'Icon only'});
+  await actions.getByRole('combobox',{name:'Tag style'}).selectOption({label:'Icon only'});
+  await rowEngine.dragTo(previewRow.locator('[data-row-element="task-tag"]'),{targetPosition:{x:2,y:10}});
+  await rowEngine.press('ArrowRight');
+  assert.deepEqual(await previewRow.locator('[data-row-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.rowElement)),
+    ['start','task-tag','field:Engine','task-text','preview','actions']);
+  await settingsSaved(page,'Actions');
+  await resize(420);
+  await page.screenshot({path:join(root,'task-row-styles.png')});
+  await page.getByRole('tab',{name:'In progress'}).click();
+  assert.equal(await engineStyle.inputValue(),'both','Other states keep their own styles');
+  // A saved selection toolbar survives reload and only acts on the confirmed selection.
   await page.getByRole('tab',{name:'Multi-select'}).click();
-  const actions = page.locator('#settings-pane-actions');
   await actions.getByRole('checkbox',{name:'Show Move to Later in selection toolbar'}).uncheck();
   await actions.getByRole('button',{name:'Reorder Move to Later',exact:true}).press('ArrowDown');
   await actions.getByRole('checkbox',{name:'Show Complete in selection toolbar'}).check();
@@ -390,6 +413,16 @@ try {
   await resize(420);
   await page.screenshot({path:join(root,'multi-select-settings.png')});
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  const styled = page.locator('.task-row',{hasText:other.text});
+  const fieldIcon = styled.locator('.badge + .task-field:has(+ .task-title)');
+  await fieldIcon.waitFor();
+  assert.equal(await fieldIcon.textContent(),'');
+  assert.match(await iconOf(fieldIcon),/icons\/lucide-brain-circuit\.svg$/);
+  assert.equal(await fieldIcon.getAttribute('title'),'Engine: opus:high','Removed option still has a tooltip');
+  assert.equal(await styled.locator('.badge').textContent(),'');
+  assert.equal(await styled.getByRole('img',{name:'Pinote',exact:true}).getAttribute('title'),'Pinote');
+  assert.equal(await row.locator('.task-field').count(),0,'An unset field shows no icon');
+  await page.screenshot({path:join(root,'icon-only-row.png')});
   await row.locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:other.text}).click();
   assert.deepEqual(await page.locator('.bulk-bar button').evaluateAll(nodes=>nodes.map(b=>b.title)),

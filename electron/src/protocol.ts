@@ -113,10 +113,18 @@ export function customActionProblem(actions: readonly CustomAction[]): string | 
 }
 /** A background custom action that could not start or did not exit with status 0; `output` is the end of its error output. */
 export type ActionFailure = { summary: string; output: string };
-export type TaskRowElementId = TaskActionId | 'task-tag' | 'task-text' | 'actions';
+// Both layout editors identify fields by name, independently of their label or icon.
+export type LayoutFieldId = `field:${string}`;
+export const layoutFieldId = (name: string): LayoutFieldId => `field:${name}`;
+export const isLayoutField = (id: string): id is LayoutFieldId => id.startsWith('field:');
+// Allow inactive slots as well as the 64 saved fields and presets.
+export const MAX_LAYOUT_FIELDS = 128;
+export type TaskRowLabelId = LayoutFieldId | 'task-tag';
+export type TaskRowStyle = 'text' | 'both' | 'icon';
+export type TaskRowElementId = TaskActionId | TaskRowLabelId | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[] };
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
@@ -144,18 +152,30 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     // An action only this state has stays in its row, where it was.
     for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
     settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
-      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row };
+      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...(source.styles && { styles: { ...source.styles } }) };
   }
 }
 // Custom actions follow the saved ones in each menu until placed; those since deleted are left out.
-export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings, custom: readonly CustomAction[] = []): TaskActionSettings {
+export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
     const order = known(preferences.order);
     // Insert missing built-ins after Copy without moving actions already placed.
     const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
-    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row: known(preferences.row) };
+    // New fields join the last visible field, initially just after the title. Keep disabled
+    // fields in their saved slots, including when the definitions are temporarily unreadable.
+    const keep = new Set(fields);
+    const row = known(preferences.row).filter(id => {
+      if (!isLayoutField(id) || keep.has(id)) return true;
+      if (keep.size >= MAX_LAYOUT_FIELDS) return false;
+      keep.add(id); return true;
+    });
+    let at = row.indexOf('task-text') + 1;
+    row.forEach((id, index) => { if (isLayoutField(id) && fields.includes(id)) at = index + 1; });
+    row.splice(at, 0, ...fields.filter(id => !row.includes(id)));
+    const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));
+    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row, ...(Object.keys(styles).length && { styles }) };
   };
   const all = (settings: TaskActionSettings): TaskActionSettings => ({ active: current(settings.active), in_progress: current(settings.in_progress), marked: current(settings.marked) });
   if (!value) return all(defaultTaskActions());
@@ -164,11 +184,9 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
     in_progress: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary === 'start' ? 'done' : value.primary) },
     marked: { order: [...value.order, 'unmark', 'preview'], hidden: [...value.hidden], row: defaultTaskRow('unmark') },
   });
-  const clone = (preferences: TaskActionPreferences | LegacyTaskActionPreferences): TaskActionPreferences => ({
-    order: 'row' in preferences ? [...preferences.order] : [...preferences.order, 'preview'],
-    hidden: [...preferences.hidden],
-    row: 'row' in preferences ? [...preferences.row] : defaultTaskRow(preferences.primary),
-  });
+  const clone = (preferences: TaskActionPreferences | LegacyTaskActionPreferences): TaskActionPreferences => 'row' in preferences ? preferences : {
+    order: [...preferences.order, 'preview'], hidden: preferences.hidden, row: defaultTaskRow(preferences.primary),
+  };
   return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
 export const BULK_ACTIONS = ['edit', 'later', 'done', 'archive', 'phone'] as const;
@@ -178,11 +196,8 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
 export const TOOLBAR_ITEMS = ['tag', 'template', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
-// Leave room for inactive pickers as well as the 64 saved fields and presets.
-export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 128;
-export type ToolbarFieldId = `field:${string}`;
-export const toolbarFieldId = (name: string): ToolbarFieldId => `field:${name}`;
-export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | ToolbarFieldId;
+export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
+export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Items with text beside their icon; `compact` lists those shown without it. */
@@ -191,7 +206,7 @@ export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; c
 // Older layouts have a single movable, hideable slot for all the pickers.
 type SavedToolbar = ToolbarSettings<ToolbarItemId | 'fields'>;
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later'], compact: [] });
-export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields: ToolbarFieldId[] = []): ToolbarSettings {
+export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields: LayoutFieldId[] = []): ToolbarSettings {
   const available = new Set<ToolbarItemId>([...TOOLBAR_ITEMS, ...fields]);
   const current = (id: ToolbarItemId | 'fields'): id is ToolbarItemId => id !== 'fields' && available.has(id);
   const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current));

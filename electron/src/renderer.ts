@@ -4,8 +4,8 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, toolbarFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -32,6 +32,8 @@ let active: Snapshot | null = null;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [];
+let rowFields = new Map<LayoutFieldId, FieldDefinition>();
+let refreshTaskRow: (() => void) | undefined;
 /** How a task's fields are shown. A choice carries only the option the task holds, for its label. */
 const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, options, icon }) => ({ name, type, link, format, ...(icon ? { icon } : {}),
   ...(type === 'choice' && Object.hasOwn(task.agent_notes, name) ? { options: (options ?? []).filter(option => option.value === fieldText(task.agent_notes[name])) } : {}) }));
@@ -40,6 +42,8 @@ async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   const read = await api.agentFields().catch(() => []);
   if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) {
     fieldDefinitions = read;
+    rowFields = new Map(read.filter(field => field.taskList).map(field => [layoutFieldId(field.name), field]));
+    refreshTaskRow?.();
     rowKeys.clear();
   }
   renderComposerFields();
@@ -167,10 +171,15 @@ function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | 
   control.querySelector('img')!.hidden = !name;
   label.textContent = name || '#';
 }
-function tagBadge(name: string): HTMLElement {
+function tagBadge(name: string, style: TaskRowStyle = 'both'): HTMLElement {
   const badge = el('span', undefined, 'badge'); badge.title = name;
-  const image = el('img'); image.src = `icons/${icons.tag}-symbolic.svg`; image.alt = ''; image.setAttribute('aria-hidden', 'true');
-  badge.append(image, el('span', name)); return badge;
+  if (style !== 'text') {
+    const image = el('img'); image.src = `icons/${icons.tag}-symbolic.svg`; image.alt = ''; image.setAttribute('aria-hidden', 'true');
+    badge.append(image);
+  }
+  if (style !== 'icon') badge.append(el('span', name));
+  else iconOnly(badge);
+  return badge;
 }
 function textButton(text: string, action: () => unknown): HTMLButtonElement {
   const b = button('save', text, action); b.replaceChildren(document.createTextNode(text)); return b;
@@ -459,7 +468,7 @@ templateControl.className = 'template-control'; templateControl.setAttribute('ar
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
 // Composer choices and checkboxes, including the unsaved Model preset. A new task gets the selected values.
 let creationFields: Record<string, string> = {};
-let toolbarFields: ToolbarFieldId[] = [];
+let toolbarFields: LayoutFieldId[] = [];
 const toolbarLayout = (value?: UIState['toolbar']) => normalizeToolbar(value, toolbarFields);
 const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.composer && (field.type === 'choice' || field.type === 'checkbox'));
 /** The remembered pick, while the field still offers it. */
@@ -483,7 +492,7 @@ function renderComposerFields(): void {
   composerFieldsKey = key;
   for (const id of toolbarFields) delete toolbarItems[id];
   toolbarFields = fields.map(field => {
-    const id = toolbarFieldId(field.name), src = fieldIconUrl(field);
+    const id = layoutFieldId(field.name), src = fieldIconUrl(field);
     const icon: IconSource = src ? { src } : field.type === 'checkbox' ? { src: customIconUrl('list-checks') } : 'list';
     const name = field.label || field.name, label = name === field.name ? name : `${name} (${field.name})`;
     toolbarItems[id] = { icon, label, node: picker(field, name, icon) };
@@ -599,7 +608,7 @@ function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
 }
 function pickerHidden(name: string): boolean {
   const hidden = state.toolbar?.hidden;
-  return !!hidden && (hidden.includes('fields') || hidden.includes(toolbarFieldId(name)));
+  return !!hidden && (hidden.includes('fields') || hidden.includes(layoutFieldId(name)));
 }
 function placeToolbar(): void {
   const focused = document.activeElement;
@@ -1261,23 +1270,33 @@ function dueLabel(task: Task): string {
   const hours = Math.floor(Math.abs(ms) / 3600000);
   return `${ms >= 0 ? 'Due' : 'Reminder in'} ${hours ? `${hours} hour${hours === 1 ? '' : 's'}` : 'less than an hour'}${ms >= 0 ? ' ago' : ''} — ${new Date(date).toLocaleString()}`;
 }
-function appendTaskFields(content: HTMLElement, task: Task): void {
-  let fields: HTMLElement | undefined;
-  for (const field of fieldDefinitions) {
-    if (!field.taskList || !Object.hasOwn(task.agent_notes, field.name)) continue;
-    const raw = fieldText(task.agent_notes[field.name]);
-    if (!raw.trim()) continue;
-    const checkbox = field.type === 'checkbox';
-    const value = checkbox ? field.label.trim() || field.name
-      : field.type === 'choice' ? optionLabel(field.options, raw) : raw;
-    const label = el('span', value, 'task-field');
-    label.title = checkbox ? value : `${field.name}: ${value}`;
-    if (field.taskListSmall !== false) label.classList.add('small');
-    if (field.taskListIcon) withFieldIcon(label, field);
-    fields ??= el('span', undefined, 'task-fields');
-    fields.append(label);
-  }
-  if (fields) content.append(fields);
+function iconOnly(label: HTMLElement): void {
+  label.classList.add('icon-only');
+  label.setAttribute('role', 'img'); label.setAttribute('aria-label', label.title);
+}
+function rowStyle(preferences: TaskActionPreferences, id: TaskRowLabelId): TaskRowStyle {
+  const style = preferences.styles?.[id];
+  if (id === 'task-tag') return style ?? 'both';
+  const field = rowFields.get(id);
+  if (!field || !fieldIconUrl(field)) return 'text';
+  return style ?? (field.taskListIcon ? 'both' : 'text');
+}
+function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: TaskActionPreferences, sample = false): HTMLElement | undefined {
+  const style = rowStyle(preferences, id);
+  if (id === 'task-tag') return task.tag ? tagBadge(task.tag, style) : undefined;
+  const field = rowFields.get(id);
+  if (!field) return;
+  const raw = Object.hasOwn(task.agent_notes, field.name) ? fieldText(task.agent_notes[field.name]) : '';
+  if (!sample && !raw.trim()) return;
+  const checkbox = field.type === 'checkbox';
+  const value = sample ? field.name : checkbox ? field.label.trim() || field.name
+    : field.type === 'choice' ? optionLabel(field.options, raw) : raw;
+  const label = el('span', style === 'icon' ? undefined : value, 'task-field');
+  label.title = checkbox ? value : `${field.name}: ${value}`;
+  if (field.taskListSmall !== false) label.classList.add('small');
+  if (style !== 'text') withFieldIcon(label, field);
+  if (style === 'icon') iconOnly(label);
+  return label;
 }
 function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
   const mark = marked.has(task.id);
@@ -1307,9 +1326,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
-    else if (id === 'task-tag') {
-      if (!task.tag) continue;
-      node = tagBadge(task.tag);
+    else if (id === 'task-tag' || isLayoutField(id)) {
+      const label = taskRowLabel(task, id, preferences, sample);
+      if (!label) continue;
+      node = label;
     }
     else if (id === 'actions') node = menuButton();
     else {
@@ -1342,7 +1362,6 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       // The row shows the first line only: say how many more the preview holds.
       const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
       if (lines > 0) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
-      appendTaskFields(content, task);
     }
   }
   if (!preferences.row.includes('actions')) {
@@ -1357,18 +1376,24 @@ function fitTaskRows(): void {
   for (const content of document.querySelectorAll<HTMLElement>('.task-content')) {
     if (!content.getClientRects().length) continue;
     const actions = Array.from(content.querySelectorAll<HTMLElement>('.row-action'));
+    const labels = Array.from(content.querySelectorAll<HTMLElement>('.task-field'));
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
-    for (const action of actions) action.hidden = false;
+    for (const item of [...actions, ...labels]) item.hidden = false;
     if (overflow) overflow.hidden = true;
     for (const action of actions.reverse()) {
       if (content.scrollWidth <= content.clientWidth) break;
       action.hidden = true;
       if (overflow) overflow.hidden = false;
     }
+    // Many icon-only fields can still crowd out the title and menu after every action moved.
+    for (const label of labels.reverse()) {
+      if (content.scrollWidth <= content.clientWidth) break;
+      label.hidden = true;
+    }
     // Inset the separator to the task content, regardless of action order.
     const row = content.closest<HTMLElement>('.task-row')!;
     const bounds = row.getBoundingClientRect();
-    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-fields'), node => node.getBoundingClientRect());
+    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-field:not([hidden])'), node => node.getBoundingClientRect());
     row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
     row.style.setProperty('--separator-right', `${bounds.right - Math.max(...fields.map(r => r.right)) - row.clientLeft}px`);
     if (content.contains(document.activeElement) && (document.activeElement as HTMLElement).hidden) {
@@ -1481,7 +1506,7 @@ selectVisible.addEventListener('change', () => {
   if (selectVisible.checked) for (const box of checklist.querySelectorAll<HTMLInputElement>('.bulk-task input')) selectedTasks.add(Number(box.value));
   syncSelection();
 });
-function selectableTask(task: Task): HTMLElement {
+function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const label = el('label', undefined, 'task-content bulk-task'), box = el('input');
   box.type = 'checkbox'; box.value = String(task.id); box.setAttribute('aria-label', 'Select task ' + task.id);
   label.title = 'Shift-click to select a range';
@@ -1497,9 +1522,13 @@ function selectableTask(task: Task): HTMLElement {
     syncSelection();
   });
   label.append(box);
-  if (task.tag) label.append(tagBadge(task.tag));
-  label.append(el('span', compactTitle(task.text), 'task-title'));
-  appendTaskFields(label, task);
+  for (const id of preferences.row) {
+    if (id === 'task-text') label.append(el('span', compactTitle(task.text), 'task-title'));
+    else if (id === 'task-tag' || isLayoutField(id)) {
+      const item = taskRowLabel(task, id, preferences);
+      if (item) label.append(item);
+    }
+  }
   return label;
 }
 
@@ -1635,16 +1664,16 @@ function bulkEdit(): void {
   update(); fitWindow();
 }
 
-function makeRow(task: Task): HTMLElement {
+function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
-  row.append(bulkBar.hidden ? taskContent(task, actionSettings()[taskActionState(task)]) : selectableTask(task));
+  row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
   return row;
 }
-const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, actionsVersion(), running(task), findQuery]);
 function renderTasks(): void {
   if (!active) return;
-  const opened = taskActions;
+  const opened = taskActions, settings = actionSettings(), version = actionsVersion();
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -1669,7 +1698,7 @@ function renderTasks(): void {
     const key = rowKey(task);
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
-    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
+    if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     const parent = placement.get(task.id)?.parent ?? (isProgress(task) ? pinned : ordinary);
     (parent === pinned ? progressRows : ordinaryRows).push(row);
   }
@@ -1827,7 +1856,7 @@ type TaskAction = TaskActionId | 'reset';
 // Background actions still running, as "<placement id>:<task id>": their buttons wait for the command to end.
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
-const actionSettings = () => normalizeTaskActions(state.taskActions, state.customActions);
+const actionSettings = (settings = state.taskActions) => normalizeTaskActions(settings, state.customActions, [...rowFields.keys()]);
 // Row keys carry a number for the action settings in use, not the settings: commands can be long.
 let actionsSeen = '', actionsCount = 0;
 function actionsVersion(): number {
@@ -1925,11 +1954,22 @@ function configureTaskActions(modal: Pane): void {
   const draft = actionSettings(), bulk = structuredClone(state.bulkActions ?? defaultBulkActions());
   const bulkKey = (settings = defaultBulkActions()) => JSON.stringify([settings.order, [...settings.hidden].sort()]);
   // Hidden actions are a set: their order carries no meaning.
-  const key = (settings: typeof state.taskActions) => { const all = normalizeTaskActions(settings, state.customActions); return JSON.stringify(TASK_ACTION_STATES.map(state => [all[state].order, [...all[state].hidden].sort(), all[state].row])); };
+  const key = (settings: typeof state.taskActions) => {
+    const all = actionSettings(settings);
+    return JSON.stringify(TASK_ACTION_STATES.map(state => {
+      const { order, hidden, row, styles } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort()];
+    }));
+  };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
   const draftKey = () => key(draft) + bulkKey(bulk);
-  let edited = draftKey(), editor: ActionEditor | undefined;
-  const mark = () => { const now = draftKey(); editor?.sync(); modal.dirty(now !== key(state.taskActions) + bulkKey(state.bulkActions) || !!editor?.dirty()); if (now !== edited) { edited = now; modal.edited(); } };
+  let edited = draftKey(), changed = false, editor: ActionEditor | undefined;
+  const mark = () => {
+    const now = draftKey(); editor?.sync();
+    changed = now !== key(state.taskActions) + bulkKey(state.bulkActions);
+    modal.dirty(changed || !!editor?.dirty());
+    if (now !== edited) { edited = now; modal.edited(); }
+  };
   // `saving` holds the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
   let selected: TaskActionState = 'active', saving = false, storing = false;
   const locked = () => readonly || saving;
@@ -1971,14 +2011,16 @@ function configureTaskActions(modal: Pane): void {
   const rowHeading = el('p', undefined, 'settings-heading');
   const single = el('div'), multiple = el('div', undefined, 'bulk-preview');
   panel.append(single, multiple);
+  const styles = el('div', undefined, 'row-styles');
   single.append(rowHeading, previewRow,
-    el('p', 'Tag and task text stay visible. Actions that don’t fit move to the menu.', 'settings-hint'), heading, items, menuLine);
+    el('p', 'Tag and task text stay visible. Actions that don’t fit move to the menu.', 'settings-hint'), styles, heading, items, menuLine);
   const status = el('span', undefined, 'sr-only'); status.setAttribute('aria-live', 'polite');
   const page = el('div', undefined, 'action-layout');
   page.append(tabLine, panel, createLine, status);
   modal.panel.append(page);
   const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
-    : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' } : actionChoice(id, selected);
+    : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
+    : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
   const name = (id: TaskRowElementId) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
     image.src = iconUrl(choice(id).icon); image.alt = '';
@@ -1990,21 +2032,52 @@ function configureTaskActions(modal: Pane): void {
     input.addEventListener('change', () => { changed(input.checked); mark(); }); return input;
   };
   const inRow = (id: TaskRowElementId) => check(`Show ${choice(id).label} in row`, draft[selected].row.includes(id), shown => { placeInRow(draft[selected].row, id, shown); drawPreview(); });
+  function drawStyles(): void {
+    const preferences = draft[selected];
+    styles.replaceChildren();
+    for (const id of ['task-tag', ...rowFields.keys()] as const) {
+      const field = id === 'task-tag' ? undefined : rowFields.get(id);
+      const label = el('label'), select = el('select');
+      const title = field ? `${field.name} field` : 'Tag';
+      select.setAttribute('aria-label', `${title} style`);
+      select.append(new Option('Text only', 'text'), new Option('Icon + text', 'both'), new Option('Icon only', 'icon'));
+      select.value = rowStyle(preferences, id);
+      const missing = field && !fieldIconUrl(field);
+      select.disabled = locked() || !!missing;
+      label.title = missing ? 'Choose an icon in Fields to enable icon styles.' : `${title} style`;
+      select.onchange = () => {
+        const style = select.value as TaskRowStyle;
+        const overrides = preferences.styles ??= {};
+        delete overrides[id];
+        if (style !== rowStyle(preferences, id)) overrides[id] = style;
+        else if (!Object.keys(overrides).length) delete preferences.styles;
+        drawPreview(); mark();
+      };
+      label.append(field ? withFieldIcon(el('span', field.name, 'action-name'), field) : name(id), select);
+      styles.append(label);
+    }
+  }
   // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
   function drawPreview(focus?: TaskRowElementId): void {
-    const row = draft[selected].row;
+    const visible = (id: TaskRowElementId) => !isLayoutField(id) || rowFields.has(id);
+    const preferences = draft[selected], row = preferences.row.filter(visible);
     const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
-    const content = taskContent(sample, draft[selected], true), wire = reorderer(row, locked, (id, to) => { drawPreview(id); position(id, to, row.length); }, true);
+    const content = taskContent(sample, preferences, true), wire = reorderer(row, locked, (id, to) => {
+      // Move only visible items, leaving disabled fields in their saved slots.
+      let index = 0;
+      preferences.row = preferences.row.map(item => visible(item) ? row[index++] : item);
+      drawPreview(id); position(id, to, row.length);
+    }, true);
     for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
       const id = node.dataset.rowElement as TaskRowElementId, label = choice(id).label;
       node.tabIndex = 0; node.setAttribute('role', 'button'); node.removeAttribute('aria-checked'); node.setAttribute('aria-label', `Reorder ${label} in row`);
       wire(id, label, node, node);
     }
     previewRow.replaceChildren(content); fitTaskRows();
-    if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${focus}"]`)?.focus({ preventScroll: true });
+    if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
   function drawList(focus?: TaskActionId): void {
     const preferences = draft[selected];
@@ -2056,7 +2129,7 @@ function configureTaskActions(modal: Pane): void {
     panel.setAttribute('aria-labelledby', `task-action-tab-${current}`);
     reset.title = `Restore default actions for ${multi ? 'Multi-select' : actionStateLabels[selected]}`; reset.setAttribute('aria-label', reset.title);
     for (const control of [applyAll, create, reset, resetAll]) control.disabled = locked();
-    if (multi) drawBulk(); else { drawPreview(); drawList(); }
+    if (multi) drawBulk(); else { drawPreview(); drawStyles(); drawList(); }
     [modal.panel.scrollTop, panel.scrollTop] = tops; mark();
   }
   // The editor leaves the page once closed; `focus` names the action whose pencil gets the focus back. The focus moves
@@ -2074,7 +2147,7 @@ function configureTaskActions(modal: Pane): void {
         // A saved custom action changes the lists. The rows it is ticked for are saved with it, in the draft and
         // apart from it: the other changes of the draft wait for their own save.
         saved: (placed, rows) => {
-          Object.assign(draft, normalizeTaskActions(draft, state.customActions));
+          Object.assign(draft, actionSettings(draft));
           const previous = state.taskActions, next = actionSettings();
           if (placed) for (const [state, shown] of rows) { placeInRow(draft[state].row, placed, shown); placeInRow(next[state].row, placed, shown); }
           if (key(next) !== key(previous)) {
@@ -2092,12 +2165,12 @@ function configureTaskActions(modal: Pane): void {
   const reset = button('reset', 'Restore default task actions', () => {
     if (locked()) return;
     if (multi) Object.assign(bulk, defaultBulkActions());
-    else draft[selected] = normalizeTaskActions(defaultTaskActions(), state.customActions)[selected];
+    else draft[selected] = actionSettings(defaultTaskActions())[selected];
     draw();
   }, readonly);
   const resetAll = button({ src: customIconUrl('refresh-cw') }, 'Restore default actions for all states…', () => confirmAction('Reset all states',
     'The row and menu of every task state return to their defaults. Custom actions stay, in the menus only.',
-    async () => { if (locked()) return; Object.assign(draft, normalizeTaskActions(defaultTaskActions(), state.customActions)); draw(); }, 'Reset'), readonly);
+    async () => { if (locked()) return; Object.assign(draft, actionSettings(defaultTaskActions())); draw(); }, 'Reset'), readonly);
   const save = button('save', 'Save task actions', async () => {
     if (readonly || stopped() || storing || !stateLoaded) return;
     const quiet = autosave();
@@ -2123,6 +2196,9 @@ function configureTaskActions(modal: Pane): void {
     // An open custom action asks before it loses its own changes.
     if (editor?.dirty()) editor.close();
   }));
+  // Settings panes stay mounted while Fields saves changes in another tab.
+  refreshTaskRow = () => { Object.assign(draft, actionSettings(changed ? draft : state.taskActions)); draw(); };
+  modal.close = () => { refreshTaskRow = undefined; };
   modal.update = () => editor?.sync(); draw(); fitWindow();
 }
 type ActionEditor = { panel: HTMLElement; dirty: () => boolean; focus: () => void; close: (then?: () => void) => void;
@@ -3648,7 +3724,8 @@ function configureFields(modal: Pane): void {
       settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
       settingRow('Label', label), settingRow('Format', format, placeholderChips(format, ['<value>', '<url>', '<number>']), 'Used for Pi\'s footer and for list entries in previews.'),
       number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
-      toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); }),
+      toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); },
+        'Set the position and display style for each task state in Actions.'),
       taskListOptions,
       toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
     ];
