@@ -27,6 +27,7 @@ import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.Edit
 import io.github.kvidzibo.pinote.editor.imageRef
 import io.github.kvidzibo.pinote.store.LIVE_REPLY_LIMIT
+import io.github.kvidzibo.pinote.store.liveImageHashes
 
 /** Both sizes edit the same selection. Only text and attachments belong to the saved run. */
 internal class ReplyEditor(private val model: Model, private val id: Long, draft: String, fullScreen: MutableState<Boolean>) {
@@ -34,7 +35,8 @@ internal class ReplyEditor(private val model: Model, private val id: Long, draft
     var attaching by mutableStateOf(false)
     var value by mutableStateOf(TextFieldValue(draft, TextRange(draft.length)))
         private set
-    private val history = mutableStateListOf<TextFieldValue>()
+    private class Undo(val value: TextFieldValue, val photos: Set<String>)
+    private val history = mutableStateListOf<Undo>()
     private var typedAt = 0L
     val canUndo get() = history.isNotEmpty()
 
@@ -74,19 +76,19 @@ internal class ReplyEditor(private val model: Model, private val id: Long, draft
         }
         if (next.text != value.text) {
             val now = SystemClock.uptimeMillis()
-            // Once the last reference is removed, the store can reclaim its bytes.
-            if (imageRef.findAll(value.text).any { it.groupValues[1] !in next.text }) history.clear()
-            else if (!undo && (!typing || typedAt == 0L || now - typedAt > 750)) {
+            val photos = liveImageHashes(value.text)
+            val removedPhoto = photos.isNotEmpty() && !liveImageHashes(next.text).containsAll(photos)
+            if (!undo && (removedPhoto || !typing || typedAt == 0L || now - typedAt > 750)) {
                 if (history.size == 50) history.removeAt(0)
-                history.add(value.copy(composition = null))
+                history.add(Undo(value.copy(composition = null), photos))
             }
-            typedAt = if (typing) now else 0L
-            model.live.draft(id, next.text, bytes, hash)
+            typedAt = if (typing && !removedPhoto) now else 0L
+            model.live.draft(id, next.text, bytes, hash, history.flatMapTo(mutableSetOf()) { it.photos })
         } else if (value.selection != next.selection) typedAt = 0L
         value = next
     }
 
-    fun undo() { history.removeLastOrNull()?.let { change(it, undo = true) } }
+    fun undo() { history.removeLastOrNull()?.let { change(it.value, undo = true) } }
 
     @Composable
     fun Send(enabled: Boolean) {

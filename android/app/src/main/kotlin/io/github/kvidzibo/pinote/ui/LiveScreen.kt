@@ -27,6 +27,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +71,13 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     var output by rememberSaveable(link.run) { mutableStateOf(true) }
     val fullScreen = rememberSaveable(link.run, link.pendingId) { mutableStateOf(false) }
     val editor = remember(link.run, link.pendingId) { ReplyEditor(model, id, link.draft, fullScreen) }
+    DisposableEffect(editor) {
+        onDispose {
+            // Drop photos only held for cut/paste or undo. Never rewrite a newer draft.
+            val current = live.links[id]
+            if (current?.run == link.run && current.draftImages.isNotEmpty()) live.draft(id, current.draft)
+        }
+    }
     val expanded = editor.expanded && !link.ended && link.pendingText == null
     val attach = rememberAttachmentAction(model, editor::attach) { editor.attaching = it }
     val list = rememberLazyListState()
@@ -151,9 +159,12 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     when {
         link.pendingText != null -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(link.pendingText.replace(imageRef, "▧"), style = Conversation, color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (!live.sending(id)) Row {
-                TextButton({ live.reply(id, link.pendingText) }, enabled = pc != null) { Text("Retry reply") }
-                TextButton({ live.dismiss(id) }) { Text("Dismiss") }
+            if (!live.sending(id)) {
+                if (link.canEditPending) Text("Editing won’t cancel delivery. Check Pi before sending a new copy.", style = Caption)
+                Row {
+                    TextButton({ live.reply(id, link.pendingText) }, enabled = pc != null) { Text("Retry reply") }
+                    TextButton({ live.dismiss(id) }) { Text(if (link.canEditPending) "Edit reply" else "Dismiss") }
+                }
             }
         }
         link.ended -> Text("Session ended. Saved output is read-only.", Modifier.padding(16.dp), style = Caption)

@@ -70,8 +70,10 @@ recall a copy already delivered. Check the destination if unsure.
 If a launch response is lost, send the **same unchanged live task** to the
 same computer. Pinote reuses its launch ID. If interrupted between import and
 launch, it will not risk starting twice; check the task and Kitty on the PC.
-**Retry reply** uses the same reply ID. Dismissing an uncertain reply does not
-cancel delivery. Check Kitty if a run appears stuck (including Pi setup prompts).
+**Retry reply** uses the same reply ID. **Edit reply** returns the text and
+photos to the composer so you can fix a rejected reply. Editing or dismissing
+an uncertain reply does not cancel delivery. Check Kitty before sending an
+edited copy: it will have a new ID.
 
 Reply images are sent to Pi as model input. The desktop caches them in
 `electron/live.db` for the run, separate from task attachments. Like other

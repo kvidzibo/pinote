@@ -23,6 +23,13 @@ data class LiveLink(val pc: String, val run: String, val cursor: Long = 0, val u
         return if (text == draft) pending.copy(draft = "", draftImages = emptySet()) else pending
     }
 
+    // A retry must keep its receipt. Returning to the editor instead starts a new message.
+    internal val canEditPending get() = !ended && draft.isEmpty() && pendingText != null
+
+    internal fun dismissPending() = if (canEditPending)
+        clearPending().copy(draft = pendingText.orEmpty(), draftImages = pendingImages)
+    else clearPending()
+
     internal fun clearPending() = copy(pendingId = null, pendingText = null, pendingImages = emptySet())
 }
 
@@ -31,12 +38,12 @@ internal const val LIVE_REPLY_LIMIT = 16384
 internal fun Map<Long, LiveLink>.attachmentHashes() = values.flatMapTo(mutableSetOf()) { it.draftImages + it.pendingImages }
 
 data class Saved(val tasks: List<Task> = emptyList(), val lastTag: String? = null, val tags: List<String> = emptyList(), val computers: List<Pairing> = emptyList(), val images: Map<String, Photo> = emptyMap(), val live: Map<Long, LiveLink> = emptyMap()) {
-    internal fun withLiveDraft(id: Long, text: String, bytes: ByteArray?, hash: String?): Saved? {
+    internal fun withLiveDraft(id: Long, text: String, bytes: ByteArray?, hash: String?, undoImages: Set<String> = emptySet()): Saved? {
         val link = live[id] ?: return this
-        if (bytes == null && text == link.draft) return this
         if (text.length > LIVE_REPLY_LIMIT) return null
         val refs = if (bytes != null || link.draftImages.isNotEmpty()) liveImageHashes(text) else emptySet()
-        val keep = link.draftImages.intersect(refs)
+        val keep = link.draftImages.intersect(refs + undoImages)
+        if (bytes == null && text == link.draft && keep == link.draftImages) return this
         return if (bytes == null) copy(live = live + (id to link.copy(draft = text, draftImages = keep))) else {
             if (bytes.size !in 1..IMAGE_LIMIT) return null
             val original = bytes.copyOf()

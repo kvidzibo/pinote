@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -34,6 +35,8 @@ import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.store.TaskStore
+import io.github.kvidzibo.pinote.store.digest
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.ZonedDateTime
 import kotlinx.serialization.json.JsonArray
@@ -122,6 +125,53 @@ class ScreensTest : AppTest() {
                 app.model.live.links[1L]?.let { it.pendingId == null && it.draft.isEmpty() } == true
             }
             gone(draft)
+        }
+    }
+
+    @Test fun movingAnImageAndEditingARejectedReplyPreserveItsBytes() {
+        FakeComputer().use { computer ->
+            liveTask(computer)
+            computer.answer = {
+                if ("reply" in it) """{"ok":false,"error":"Invalid live task request."}"""
+                else """{"ok":true,"live":{"run":"run","status":"idle","draft":"","more":false,"queued":false,"events":[]}}"""
+            }
+            launch()
+            tap("Tasks")
+            val out = ByteArrayOutputStream()
+            Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply {
+                compress(Bitmap.CompressFormat.PNG, 100, out)
+                recycle()
+            }
+            val bytes = out.toByteArray()
+            val hash = bytes.digest()
+            val ref = "![image](pinote:sha256-$hash)"
+            screen.runOnIdle { app.model.live.draft(1, "Check $ref", bytes, hash) }
+            tap("Device check")
+            await("Live · Idle")
+            tap("Expand reply")
+            val field = screen.onNode(hasSetTextAction())
+            // The two changes made by cutting the image and pasting it at the start.
+            field.performTextReplacement("Check ")
+            field.performTextReplacement("$ref Check")
+            tap("Send reply")
+            await("Update Pinote on the computer")
+            tap("Done")
+            val pending = app.model.live.links.getValue(1)
+            assertEquals("$ref Check", pending.pendingText)
+            assertEquals(setOf(hash), pending.pendingImages)
+            tap("Edit reply")
+            tap("Expand reply")
+            tap("Attached image")
+            tap("Remove image")
+            assertEquals(" Check", app.model.live.links.getValue(1).draft)
+            tap("Undo")
+            assertEquals("$ref Check", app.model.live.links.getValue(1).draft)
+            tap("Attached image")
+            tap("Remove image")
+            tap("Collapse reply")
+            tap("Tasks")
+            screen.waitUntil("unused image pruned", 5000) { hash !in app.model.images }
+            assertEquals(1, computer.requests.count { "reply" in it })
         }
     }
 

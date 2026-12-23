@@ -253,7 +253,9 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 if (old?.draft != link.draft || old.draftImages != link.draftImages || old.pendingImages != link.pendingImages ||
                     old.pendingId != link.pendingId) db.execSQL(
                     "INSERT OR REPLACE INTO live_drafts VALUES (?,?,?,?,?)",
-                    arrayOf<Any?>(link.run, link.draft, link.draftImages.joinToString(" "), link.pendingId, link.pendingImages.joinToString(" ")))
+                    // Only references in the draft survive restart, not photos held by the open editor for undo.
+                    arrayOf<Any?>(link.run, link.draft, link.draftImages.intersect(liveImageHashes(link.draft)).joinToString(" "),
+                        link.pendingId, link.pendingImages.joinToString(" ")))
             }
         }
         if (from.tags != to.tags) setSetting("tags", JsonArray(to.tags.map(::JsonPrimitive)).toString())

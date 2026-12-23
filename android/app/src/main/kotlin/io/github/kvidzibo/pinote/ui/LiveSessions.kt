@@ -135,10 +135,10 @@ internal class LiveSessions(
     }
 
     /** Text already contains the image reference when bytes are supplied. No work is queued per keystroke. */
-    fun draft(id: Long, text: String, bytes: ByteArray? = null, hash: String? = null) {
+    fun draft(id: Long, text: String, bytes: ByteArray? = null, hash: String? = null, undoImages: Set<String> = emptySet()) {
         val data = saved() ?: return
         if (!ready()) return
-        val next = data.withLiveDraft(id, text, bytes, hash)
+        val next = data.withLiveDraft(id, text, bytes, hash, undoImages)
         if (next == null) warn(if (text.length > LIVE_REPLY_LIMIT) "Reply is too long." else "Could not attach image.")
         else if (bytes == null && next.live[id]?.draftImages == data.live[id]?.draftImages) commitDraft(next)
         else commit(next)
@@ -165,7 +165,7 @@ internal class LiveSessions(
 
     fun dismiss(id: Long) {
         val link = links[id] ?: return
-        if (ready() && !sending(id)) update(id, link.clearPending())
+        if (ready() && !sending(id)) update(id, link.dismissPending())
     }
 
     private fun fetch(id: Long, link: LiveLink, pc: Pairing) {
