@@ -595,6 +595,9 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
 | Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
 | Autostart | **Always**, **Never**, or when the task's title (its first line), its whole text (default) or either ends with the ending in the box beside it (default `?`, up to 100 characters), shown only for those three. The ending and the autostart prompt are independent. |
+| Invoke command on start | Off by default. On **Start in Kitty**, run the first allowed Pi command at the start of any task line, before considering ordinary autostart. No indentation. Requires pi-note 0.74.0+. |
+| Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
+| Allowed commands | Comma-separated Pi command names without the prefix, e.g. `audit, review`. Empty allows none. Only allow commands you trust with task-supplied arguments, including lines inside code blocks. Unavailable commands are skipped. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 

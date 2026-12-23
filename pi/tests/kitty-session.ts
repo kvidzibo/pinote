@@ -37,6 +37,9 @@ export function kittySession(t: TestContext) {
     const handlers = new Map<string, Function>(), commands = new Map<string, any>(), notices: string[] = [];
     const choices: unknown[] = [], sent: string[] = [];
     const userMessages: Parameters<ExtensionAPI['sendUserMessage']>[] = [];
+    const getCommands: ExtensionAPI['getCommands'] = () => ['audit', 'review'].map((name) => ({
+      name, source: 'prompt', sourceInfo: { path: join(temp, `${name}.md`), source: 'local', scope: 'user', origin: 'top-level' },
+    }));
     let shutdowns = 0, idle = true;
     const pi: any = {
       exec: (command: string, args: string[]) => exec(command, args),
@@ -51,7 +54,7 @@ export function kittySession(t: TestContext) {
         userMessages.push(args);
         sent.push(`${args[0]} after ${entries.at(-1)?.customType}`);
       },
-      getActiveTools: () => [], setActiveTools() {},
+      getCommands, getActiveTools: () => [], setActiveTools() {},
     };
     pinote(pi);
     assert.equal(process.env.PINOTE_LAUNCH_TASK, undefined);
@@ -87,13 +90,13 @@ export function kittySession(t: TestContext) {
         setEditorText: (text: string) => { editor.text = text; editor.writes.push(text); } } };
     const cards = () => entries.filter((entry) => entry.customType === 'pinote-startup-task').map((entry) => entry.data);
     const discover = async (reason: 'startup' | 'reload') => {
-      const before = cards().length;
+      const before = cards().length, sentBefore = sent.length;
       t.mock.timers.enable({ apis: ['setTimeout'] });
       try {
         await handlers.get('resources_discover')!({ reason }, ctx);
         t.mock.timers.tick(999);
         assert.equal(cards().length, before, 'The task waits one second for late startup output');
-        assert.deepEqual(sent, [], 'Autostart waits for the card');
+        assert.equal(sent.length, sentBefore, 'Launch messages wait for the card');
         entries.push({ type: 'custom', customType: 'other-startup' });
         t.mock.timers.tick(1);
       } finally { t.mock.timers.reset(); }

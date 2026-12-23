@@ -308,8 +308,14 @@ export type TaskCompletionAction = typeof TASK_COMPLETION_ACTIONS[number];
 export const AUTOSTART_MODES = ['always', 'title-ends-with', 'text-ends-with', 'title-or-text-ends-with', 'never'] as const;
 export type AutostartMode = typeof AUTOSTART_MODES[number];
 /** Kitty settings shared with Pi in pi-note.json. */
-export type KittyShared = { oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; autostart: AutostartMode; autostartSuffix: string; autostartPrompt: string };
+export type KittyShared = {
+  oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; autostart: AutostartMode; autostartSuffix: string; autostartPrompt: string;
+  commandOnStart: boolean; commandPrefix: string; allowedCommands: string;
+};
 export type KittySettings = KittyShared & { raw: string | null };
+export const validKittyCommandPrefix = (value: string) => /^[\p{P}\p{S}]{1,10}$/u.test(value);
+export const validKittyAllowedCommands = (value: string) => value.length <= 2000 && /^[ A-Za-z0-9,._:-]*$/.test(value) &&
+  (!value.trim() || value.split(',').every(name => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(name.trim())));
 /** Start in Kitty's tab name when none is saved; the backend expands the placeholders. */
 export const DEFAULT_KITTY_TAB_TITLE = '{tag}{title:30}';
 export const validKittyTabTitle = (value: string) => !!value.trim() && Array.from(value).length <= 256 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);

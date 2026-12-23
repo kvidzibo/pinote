@@ -183,6 +183,26 @@ text (up to 4000 characters, tabs and newlines allowed). A blank autostart
 prompt or invalid settings leave Pi in draft mode. An empty draft does not
 disable autostart. A handoff that omits `prompt` only selects the task.
 
+### Start with a Pi command
+
+In **Settings → Kitty → Autostart**, enable **Invoke command on start** and
+set **Allowed commands** to names such as `audit, review`. The equivalent
+`pi-note.json` settings are `"commandOnStart": true`, `"commandPrefix": "/"`
+and `"allowedCommands": "audit, review"`. By default this is off, with an
+empty allowlist and a slash prefix.
+
+On an explicit desktop **Start in Kitty**, the first matching line anywhere
+in the displayed task revision wins, even when ordinary autostart is set to
+**Never**. The prefix must start in column one. For example, with prefix
+`!`, a line `!audit security` invokes `/audit security`. Pi must list the
+name as an extension command, prompt template or skill (e.g. `skill:review`).
+If nothing matches, normal autostart or draft behavior applies. Resuming or
+reloading a session does not run the command again.
+
+Allow only commands you trust with task-supplied arguments. Matching includes
+lines inside code blocks. Lines over 4000 UTF-16 code units or containing
+control characters other than tabs are skipped.
+
 ### After completing a task
 
 `onTaskComplete` in `pi-note.json` (Electron: **Kitty… → When a task is completed
