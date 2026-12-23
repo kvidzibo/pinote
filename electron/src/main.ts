@@ -8,6 +8,7 @@ import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:pa
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
+import { piPromptNames } from './pi-prompts.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
@@ -599,6 +600,7 @@ async function boot() {
       uncertain = false; state.warning = ''; await persist(); return true;
     },
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
+    'pi-prompt-names': () => piPromptNames(),
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),
     // Pi validates the footer and rejects a file changed since it was read. Settings saves still run while the renderer

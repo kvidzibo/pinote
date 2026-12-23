@@ -2,6 +2,7 @@ import { Compartment, EditorSelection, EditorState, RangeSetBuilder, StateField,
 import { Decoration, EditorView, WidgetType, keymap, placeholder, type DecorationSet } from '@codemirror/view';
 import { IMAGE_REF, imageElement, imageHashes } from './image-refs';
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands';
+import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, type CompletionContext } from '@codemirror/autocomplete';
 import { markdown } from '@codemirror/lang-markdown';
 import { HighlightStyle, ensureSyntaxTree, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -108,6 +109,19 @@ function sourceHeadingDeeper(view: EditorView): boolean {
     scrollIntoView: true, userEvent: 'input.indent', annotations: isolateHistory.of('full'),
   });
   return true;
+}
+
+// Pi command names start in column one. Never replace a suffix, path or argument.
+async function promptCompletions({ state, pos, view }: CompletionContext) {
+  if (state.readOnly || view?.composing || state.selection.ranges.length !== 1 || !state.selection.main.empty) return null;
+  const line = state.doc.lineAt(pos);
+  if (!/^\/[^\s/]*$/.test(state.sliceDoc(line.from, pos)) || (pos < line.to && !/\s/.test(line.text[pos - line.from]))
+      || inFencedCode(state, line.to)) return null;
+  const names = await window.pinote.piPromptNames().catch(() => []);
+  if (!view?.hasFocus || !names.length) return null;
+  // The list is independent of the prefix. Strict filtering closes it immediately
+  // on a space or another slash, instead of waiting for another lookup.
+  return { from: line.from, options: names.map(name => ({ label: '/' + name })), validFor: () => true };
 }
 
 // Indentation and Markdown markers before the first character of a command.
@@ -268,6 +282,12 @@ export class MarkdownEditor {
     this.view = new EditorView({ parent, state: EditorState.create({ doc: text, extensions: [
       this.mode.of(EditorState.readOnly.of(false)), history(), markdown({ addKeymap: false, pasteURLAsLink: false }), syntaxHighlighting(style), images,
       EditorView.domEventHandlers({
+        // A keymap stopPropagation flag would also swallow Escape for ordinary selections.
+        keydown: (event, view) => {
+          if (event.key !== 'Escape' || completionStatus(view.state) !== 'active') return false;
+          event.stopPropagation();
+          return closeCompletion(view);
+        },
         paste: (event, view) => paste(view, event.clipboardData, event),
         drop: (event, view) => {
           const at = view.posAtCoords(event);
@@ -281,7 +301,12 @@ export class MarkdownEditor {
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name=style-nonce]')?.content ?? ''),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'false', tabindex: '0' }),
       ...(composer ? [placeholder(label)] : []),
+      // Keep Enter for adding tasks/newlines.
+      autocompletion({ override: [promptCompletions], defaultKeymap: false, icons: false, filterStrict: true, interactionDelay: 0 }),
       keymap.of([
+        { key: 'ArrowDown', run: moveCompletionSelection(true) },
+        { key: 'ArrowUp', run: moveCompletionSelection(false) },
+        { key: 'Tab', run: acceptCompletion },
         { key: composer ? 'Enter' : 'Ctrl-Enter', run: view => { if (view.composing) return false; submit(); return true; } },
         { key: 'Enter', run: sourceNewline }, { key: 'Shift-Enter', run: sourceNewline },
         { key: 'Tab', run: view => sourceBulletIndent(view, false) || sourceHeadingDeeper(view) },
@@ -323,6 +348,7 @@ export class MarkdownEditor {
     } finally { this.settingText = false; }
   }
   set readOnly(value: boolean) {
+    if (value) closeCompletion(this.view);
     this.view.dispatch({ effects: this.mode.reconfigure(EditorState.readOnly.of(value)) });
     this.dom.setAttribute('aria-readonly', String(value));
   }

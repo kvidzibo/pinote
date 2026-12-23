@@ -1343,8 +1343,35 @@ try {
     await composer.press('ArrowUp'); await composer.press('Home'); await page.keyboard.type('#');
     assert.equal(await sourceValue(composer),'# Title\n#```\n#x','Fenced code keeps a typed #');
     await composer.fill('# Title'); await composer.press('Control+End'); await composer.press('Shift+Enter');
-    await page.keyboard.type('/go');
+    // User-configured prompt folders need not be under the Pi agent directory.
+    const prompts = join(root,'my-prompts');
+    await mkdir(prompts);
+    await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'),{recursive:true});
+    await writeFile(join(env.PI_CODING_AGENT_DIR,'settings.json'),JSON.stringify({prompts:[prompts]}));
+    await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','audit.md'),'Audit the diff');
+    for (const name of ['go','guide']) await writeFile(join(prompts,name+'.md'),'Private template text');
+    const menu = page.getByRole('listbox',{name:'Completions'}), options = menu.getByRole('option');
+    await page.keyboard.type('/'); await menu.waitFor();
+    assert.deepEqual(await options.allTextContents(),['/audit','/go','/guide']);
+    await page.keyboard.type('g');
+    assert.deepEqual(await options.allTextContents(),['/go','/guide']);
+    await composer.press('ArrowDown'); await composer.press('Tab');
+    await menu.waitFor({state:'hidden'});
+    assert.equal(await sourceValue(composer),'# Title\n/guide','Tab completes the command in place of an automatic bullet');
+    await composer.press('Control+z');
+    assert.equal(await sourceValue(composer),'# Title\n/g','Undo just the completion');
+    await page.keyboard.type('o');
     assert.equal(await sourceValue(composer),'# Title\n/go','A command replaces the automatic bullet');
+    await menu.waitFor(); await composer.press('Escape'); await menu.waitFor({state:'hidden'});
+    assert.equal(await sourceValue(composer),'# Title\n/go','Escape dismisses suggestions without changing the draft');
+    await composer.fill('/'); await composer.press('Control+End'); await page.keyboard.type('g');
+    await composer.blur(); await page.waitForTimeout(200);
+    assert.equal(await menu.count(),0,'A late result must not appear in a blurred editor');
+    for (const source of ['# Title\n```\n', '# Title\nSee ', '# Title\n/go src']) {
+      await composer.fill(source); await composer.press('Control+End'); await page.keyboard.type('/g');
+      await page.waitForTimeout(200); // Past the completion debounce.
+      assert.equal(await menu.count(),0,'No suggestions in code, ordinary text or command arguments');
+    }
     for (const prefix of ['  - [ ] ', '## ', '> 1. ', '>> ', '>', '   ']) {
       await composer.fill('# Title\n'+prefix+'go'); await composer.press('Control+End');
       await composer.press('ArrowLeft'); await composer.press('ArrowLeft'); await page.keyboard.type('/');
@@ -1370,6 +1397,10 @@ try {
     const source='# Markdown source **bold** *italic* `code`\n- saved bullet';
     await selectTaskAction(page, added.id, 'Edit text…');
     const editor=page.getByRole('textbox',{name:'Task text',exact:true});
+    // Without a completion menu, one Escape still closes an editor with a selection.
+    await editor.press('Control+a'); await editor.press('Escape');
+    await page.getByRole('dialog').waitFor({state:'detached'});
+    await selectTaskAction(page, added.id, 'Edit text…');
     await editor.fill('# Title\n### '); await editor.press('Control+End'); await page.keyboard.type('/go');
     assert.equal(await sourceValue(editor),'# Title\n/go');
     await checkBulletIndent(editor,'edit');
@@ -1415,6 +1446,13 @@ try {
     await editor.press('Control+Home'); await page.keyboard.type('/');
     assert.equal(await sourceValue(editor),'/'+composerSource,'Slash stays at the title cursor even with body text');
     await editor.press('Backspace'); await editor.press('ArrowDown');
+    await page.keyboard.type('/a'); await menu.waitFor();
+    await editor.press('Escape'); await menu.waitFor({state:'hidden'});
+    assert.equal(await sourceValue(editor),composerSource+'\n/a','Escape keeps the task editor open');
+    await page.keyboard.type('u');
+    await options.filter({hasText:'/audit'}).click();
+    assert.equal(await sourceValue(editor),composerSource+'\n/audit','Click completes a command after the last-line jump');
+    await editor.fill(composerSource); await editor.press('Control+Home'); await editor.press('ArrowDown');
     await page.keyboard.type('/review src/main.ts');
     assert.equal(await sourceValue(editor),composerSource+'\n/review src/main.ts','Preserve the occupied last line and slashes in command arguments');
     await editor.fill(source);
