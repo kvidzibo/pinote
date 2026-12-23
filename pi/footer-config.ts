@@ -60,6 +60,8 @@ export function parseAutostart(root: Record<string, unknown>) {
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
 export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
+  /** Globally inactive without removing the definition or its saved task values. */
+  disabled?: boolean;
   /** Choice options or the checkbox's checked value; either control can appear in the desktop composer. */
   options?: FieldOption[]; checkedValue?: string; composer?: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
@@ -143,6 +145,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
         throw new Error("format supports only <value>, <number>, and <url>");
       }
       if (field.enabled !== undefined && typeof field.enabled !== "boolean") throw new Error("enabled must be a boolean");
+      if (field.disabled !== undefined && typeof field.disabled !== "boolean") throw new Error("disabled must be a boolean");
       if (field.instructions !== undefined && (typeof field.instructions !== "string" || field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions))) throw new Error("instructions must be at most 4096 characters without control characters (except tabs/newlines)");
       if (field.link !== undefined && typeof field.link !== "boolean") throw new Error("link must be a boolean");
       if (field.type !== undefined && !fieldTypes.includes(field.type as FieldType)) throw new Error("type must be text, list, unique-list, choice or checkbox");
@@ -156,6 +159,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (field.icon !== undefined && (typeof field.icon !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(field.icon) || field.icon.length > 64)) throw new Error("icon must be an icon name: lowercase letters, digits and hyphens, at most 64 characters");
       if (field.width !== undefined && !width(field.width)) throw new Error("field width must be an integer from 3 to 1000");
       return { name, label, ...(field.enabled === undefined ? {} : { enabled: field.enabled as boolean }),
+        ...(field.disabled === undefined ? {} : { disabled: field.disabled as boolean }),
         ...(field.instructions === undefined ? {} : { instructions: field.instructions as string }), link: field.link as boolean | undefined ?? true, format,
         ...(field.width === undefined ? {} : { width: field.width as number }),
         ...(field.type === undefined ? {} : { type: field.type as FieldType }),
@@ -298,6 +302,7 @@ export function effectiveFooterFields(config: FooterConfig, notes: Record<string
 /** Configured definitions plus unsaved presets. PR is presented as PRs without rewriting settings. */
 export function footerCatalog(config: FooterConfig, notes: Record<string, string> = {}): FooterField[] {
   const seen = new Set<string>();
+  const disabled = disabledFieldNames(config);
   const configured = config.fields === null
     ? effectiveFooterFields(config, notes).filter((entry) => entry.name !== "PR" || Boolean(notes.PR))
     : config.fields;
@@ -308,15 +313,22 @@ export function footerCatalog(config: FooterConfig, notes: Record<string, string
     try {
       const parsed = parseFooterConfig({ footer: { fields: [field] } }).fields!;
       seen.add(field.name);
-      return parsed;
+      return disabled.has(field.name) ? [{ ...parsed[0], disabled: true }] : parsed;
     } catch { return []; }
   }).slice(0, 64);
   return [...checked, ...defaultFieldPresets().filter((preset) => !checked.some((field) => field.name === preset.name))];
 }
 
-/** Bottom-bar names in display order. An unset bar keeps enabled fields in definition order. */
-export function footerBarNames(config: FooterConfig, catalog: FooterField[]): string[] {
-  const known = new Set(catalog.map((field) => field.name));
+/** Globally disabled names, including both spellings of the legacy PR field. */
+export function disabledFieldNames(config: FooterConfig): Set<string> {
+  return new Set((config.fields ?? []).filter((field) => field.disabled)
+    .flatMap(({ name }) => name === "PR" || name === "PRs" ? ["PR", "PRs"] : [name]));
+}
+
+/** Bottom-bar names in display order. Layout edits retain globally disabled slots. */
+export function footerBarNames(config: FooterConfig, catalog: FooterField[], includeDisabled = false): string[] {
+  const disabled = disabledFieldNames(config);
+  const known = new Set(catalog.filter((field) => includeDisabled || !field.disabled && !disabled.has(field.name)).map((field) => field.name));
   const source = config.bar ?? catalog.filter((field) => field.enabled !== false).map((field) => field.name);
   const seen = new Set<string>();
   return source.flatMap((raw) => {
@@ -327,7 +339,7 @@ export function footerBarNames(config: FooterConfig, catalog: FooterField[]): st
   });
 }
 
-/** Fields to render. An explicit bar can include disabled fields and omit enabled ones. */
+/** An explicit bar overrides `enabled`, but never the global `disabled` flag. */
 export function footerDisplayFields(config: FooterConfig, catalog: FooterField[]): FooterField[] {
   const byName = new Map(catalog.map((field) => [field.name, field]));
   return footerBarNames(config, catalog).flatMap((name) => byName.has(name) ? [byName.get(name)!] : []);

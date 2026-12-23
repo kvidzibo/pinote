@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
-import { defaultFooterConfig, effectiveFooterFields, parseFooterConfig } from '../footer-config.ts';
+import { defaultFooterConfig, disabledFieldNames, effectiveFooterFields, footerCatalog, footerDisplayFields, parseFooterConfig } from '../footer-config.ts';
 import { fieldItems, fieldText, fieldType, optionLabel } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
 import { menuView } from '../extension/navigation.ts';
@@ -41,6 +41,8 @@ test('a field type is validated, kept, and defaults by name', () => {
   const tool = (options: string[]) => ({ ...choice(options), instructions: 'Pick one.' });
   assert.deepEqual(fieldTools([tool(['a']), { ...tool([]), name: 'Empty' }]).tools.map(({ name, type }) => [name, type]), [['pinote_set_model', 'choice']]);
   assert.deepEqual(fieldTools([{ ...tool(['a']), internal: true }]).tools, [], 'An internal field gets no tool');
+  assert.deepEqual(fieldTools([{ ...tool(['a']), disabled: true }]).tools, [], 'A globally disabled field gets no tool');
+  for (const disabled of ['true', 0, null]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', disabled }] } }), /disabled must be a boolean/);
   const legacy = effectiveFooterFields(defaultFooterConfig, { Bar: 'Model\nOther' }).find((field) => field.name === 'Model')!;
   assert.deepEqual([legacy.internal, legacy.composer, legacy.options?.length], [true, true, 4], 'A Bar naming Model keeps the preset when its fields are saved');
   assert.deepEqual(fieldItems(' a \r\n\nb\na '), ['a', 'b', 'a']);
@@ -48,21 +50,33 @@ test('a field type is validated, kept, and defaults by name', () => {
   assert.equal(fieldText(['a', 'b']), 'a\nb');
 });
 
+test('a disabled legacy PR definition also hides PRs from the footer and tools', () => {
+  const config = parseFooterConfig({ footer: { bar: ['PRs'], fields: [{ name: 'PRs' }, { name: 'PR', disabled: true }] } });
+  const catalog = footerCatalog(config);
+  assert.deepEqual([...disabledFieldNames(config)].sort(), ['PR', 'PRs']);
+  assert.equal(catalog.find(({ name }) => name === 'PRs')?.disabled, true);
+  assert.deepEqual(footerDisplayFields(config, catalog), []);
+  assert.deepEqual(fieldTools(catalog).tools, []);
+});
+
 test('the desktop reads every definition with effective values and saves only the footer', async (t) => {
   const dir = await profile(t), path = join(dir, 'pi-note.json');
-  await writeFile(path, JSON.stringify({ handoffPrompt: 'Keep', footer: { maxFields: 2, fields: [{ name: 'Notes', enabled: false }] } }));
+  await writeFile(path, JSON.stringify({ handoffPrompt: 'Keep', footer: { maxFields: 2, fields: [{ name: 'Notes', enabled: false, disabled: true }] } }));
   const settings = fieldSettings();
+  assert.equal(settings.footer.fields[0].disabled, true);
+  assert.deepEqual(settings.disabledFields, ['Notes']);
   assert.deepEqual(settings.footer.fields.map(({ name, type, enabled, saved }) => [name, type, enabled, saved]),
     [['Notes', 'text', false, true], ['Worktrees', 'unique-list', false, false], ['PRs', 'unique-list', false, false], ['Model', 'choice', false, false]]);
   assert.match(settings.footer.fields[1].instructions, /worktree root/);
   assert.deepEqual([settings.footer.maxFields, settings.footer.bar, settings.footer.fieldsDefined], [2, null, true]);
-  const footer = { ...settings.footer, bar: ['Links'], fields: [{ name: 'Links', label: 'Links', type: 'list', enabled: true, link: true, format: '<value>', instructions: '' }] };
+  const footer = { ...settings.footer, bar: ['Links'], fields: [{ name: 'Links', label: 'Links', type: 'list', enabled: true, disabled: true, link: true, format: '<value>', instructions: '' }] };
   assert.throws(() => saveFieldSettings({ ...footer, fields: [{ name: 'Links', type: 'set' }] }, settings.raw), /type must be/);
   const raw = saveFieldSettings(footer, settings.raw);
   assert.equal(await readFile(path, 'utf8'), raw);
   assert.deepEqual(JSON.parse(raw), { handoffPrompt: 'Keep', footer: { titleWidth: 60, fieldWidth: 60, maxFields: 2, fields: footer.fields, bar: ['Links'] } });
   assert.throws(() => saveFieldSettings(footer, settings.raw), /changed while settings were open/);
   assert.equal(fieldSettings().footer.fields[0].type, 'list');
+  assert.equal(fieldSettings().footer.fields[0].disabled, true);
 });
 
 test('field tools add one list entry or set text, skip existing unique entries and convert saved text', async (t) => {
@@ -121,6 +135,45 @@ test('field tools add one list entry or set text, skip existing unique entries a
   assert.equal(await field('Flag', 'checkbox', 'yes'), 'yes');
   state = {};
   assert.match(await field('Notes', 'unique-list', 'd'), /No task is selected/);
+});
+
+test('Pi global disable retains the definition, explicit footer slot and saved task value', async (t) => {
+  const dir = await profile(t), path = join(dir, 'pi-note.json');
+  await writeFile(path, JSON.stringify({ autostart: 'never', footer: { bar: ['Notes'], fields: [{ name: 'Notes', enabled: true, instructions: 'Keep notes.' }, 'Other'] } }));
+  const client = connectEngine();
+  t.after(() => client.close());
+  let state: Record<string, unknown> = {};
+  const meta = () => ({ 'native-ui/context': { conversationId: 'conversation', state } });
+  const view = async () => JSON.parse(await client.readView(meta()));
+  const act = async (action: string, value?: string | boolean) => {
+    const result = await client.act({ revision: (await view()).revision, action, value, _meta: meta() });
+    state = result.view.state;
+    return result;
+  };
+  await act('add', 'A task with notes');
+  const write = (value: string) => client.callTool({ name: 'update_field', arguments: { task_id: state.selectedId, field: 'Notes', type: 'text', value }, _meta: meta() });
+  assert.equal((await write('saved handoff')).isError, undefined);
+  await act('screen:settings');
+  await act('field:Notes');
+  assert.ok(menuView(await view(), 'field').controls.some(({ id }) => id === 'disabled'));
+  await act('disabled', true);
+  assert.match((await write('overwrite')).content[0].text, /now hidden from agents/);
+  assert.doesNotMatch(await client.readContext(meta()), /saved handoff/);
+  await act('screen:tasks');
+  assert.doesNotMatch((await act('preview')).preview!, /saved handoff/);
+  await act('screen:settings');
+  assert.ok(!(await view()).controls.some(({ id }: { id: string }) => id === 'bar:Notes'));
+  await act('bar:Other');
+  const document = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual(document.footer.bar, ['Notes', 'Other']);
+  assert.equal(document.footer.fields[0].instructions, 'Keep notes.');
+  assert.equal(document.footer.fields[0].enabled, true);
+  assert.equal(document.autostart, 'never');
+  assert.doesNotMatch(JSON.stringify((await view()).footer), /saved handoff/);
+  await act('field:Notes');
+  await act('disabled', false);
+  assert.match(JSON.stringify((await view()).footer), /saved handoff/);
+  assert.match(await client.readContext(meta()), /saved handoff/);
 });
 
 test('Field icons shows a field\'s icon glyph in place of its label', async (t) => {

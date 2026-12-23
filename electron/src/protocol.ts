@@ -31,9 +31,9 @@ export type Operations = {
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: Target & { directory: string; tabTitle?: string; live?: string; prompt?: string; command: string[]; handoff: boolean }; result: Mutation };
+  kitty: { params: Target & { directory: string; disabledFields?: string[]; tabTitle?: string; live?: string; prompt?: string; command: string[]; handoff: boolean }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
-  action_command: { params: Target & { directory: string; command: string[]; handoff: boolean; prompt?: string }; result: Mutation & { command: string[]; directory: string; launch?: string } };
+  action_command: { params: Target & { directory: string; disabledFields?: string[]; command: string[]; handoff: boolean; prompt?: string }; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
   // Read by the main process for pinote-app://ui/images/<hash>; not exposed to renderers.
   image: { params: { hash: string }; result: { found: true; mime: string; data: string } | { found: false } };
@@ -342,7 +342,7 @@ export const IMAGE_VIEWS = ['window', 'overlay', 'system'] as const;
 export type ImageView = typeof IMAGE_VIEWS[number];
 export type WindowSettings = { startup: WindowStartup; imageView: ImageView; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
-export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
+export type FieldDefinition = { name: string; label: string; type: FieldType; disabled?: boolean; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   /** Choice options or the checkbox's checked value; either control can appear in the composer. */
   options?: FieldOption[]; checkedValue?: string; composer?: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;

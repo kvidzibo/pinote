@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { connectEngine } from './host.ts';
 import { FieldAutomation, runFieldHandler, type WatcherFailureLog } from '../field-events.ts';
 import { discoverFieldWatchers } from '../field-watchers.ts';
+import { disabledFieldNames, parseFooterConfig, readConfigDocument } from '../footer-config.ts';
 import { ViewSchema } from '../extension/protocol.ts';
 import { agentMessage, prStatus } from '../engine.ts';
 
@@ -44,7 +45,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
   let changes = 0, errors = 0;
   const diagnostics: WatcherFailureLog[] = [];
   const open = () => FieldAutomation.open({ watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] })
-    .map((watcher) => watcher.path === handler ? { ...watcher, bundled: true, name: 'GitHub PR' } : watcher), path, noteCommand: command, changed: () => changes++, log: (failure) => { errors++; if (failure) diagnostics.push(failure); } });
+    .map((watcher) => watcher.path === handler ? { ...watcher, bundled: true, name: 'GitHub PR' } : watcher), disabledFields: () => disabledFieldNames(parseFooterConfig(readConfigDocument().value)), path, noteCommand: command, changed: () => changes++, log: (failure) => { errors++; if (failure) diagnostics.push(failure); } });
   const forceDue = (field?: string) => {
     const db = new DatabaseSync(path);
     try {
@@ -79,6 +80,21 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.deepEqual(automation.notices(task, 'session-b'), []);
     forceDue(); await automation.tick();
     assert.deepEqual(automation.notices(task, 'session-a'), notices, 'identical failure has a stable receipt ID');
+
+    // Disabling the canonical definition pauses the legacy PR job and hides its notices.
+    const configPath = join(dir, 'pi-note.json'), originalConfig = await readFile(configPath, 'utf8');
+    const updatedConfig = JSON.parse(originalConfig);
+    updatedConfig.footer.fields = [{ name: 'PRs', disabled: true }];
+    await writeFile(configPath, JSON.stringify(updatedConfig));
+    const beforeDisable = (await callLog()).length;
+    forceDue(); await automation.tick();
+    assert.equal((await callLog()).length, beforeDisable);
+    assert.deepEqual(automation.statuses(task), []);
+    assert.deepEqual(automation.notices(task, 'session-a'), []);
+    await writeFile(configPath, originalConfig);
+    await automation.tick();
+    assert.equal((await callLog()).length, beforeDisable + 1, 'A paused check resumes after re-enabling');
+    assert.deepEqual(automation.notices(task, 'session-a'), notices);
 
     // Views and agent context use the same durable status, without changing the URL/task revision.
     client = connectEngine({ fieldAutomation: automation, watcherLogPath: join(dir, 'app.log') });

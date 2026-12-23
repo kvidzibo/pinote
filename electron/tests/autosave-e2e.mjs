@@ -110,7 +110,7 @@ try {
   await until(async () => (await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The enabled preset autosaves');
   await fields.getByRole('button',{name:'Remove field Worktrees',exact:true}).click();
   await until(async () => !(await saved()).footer.fields.some(field => field.name === 'Worktrees'), 'The removal autosaves');
-  await fieldList.getByRole('button',{name:'Worktrees: unique list, disabled, preset',exact:true}).waitFor({timeout:5000});
+  await fieldList.getByRole('button',{name:'Worktrees: unique list, not maintained by agents, preset',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
   // A row that returns below the selected field joins the order: the field above it can move down.
   await fieldList.getByRole('button',{name:/^Model:/}).click();

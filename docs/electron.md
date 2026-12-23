@@ -276,6 +276,10 @@ last tabs. Settings reopens on the tab used last.
   maintain it and their instructions, **Hide from agents** (no tool, and the
   value is left out of the task agents are given), **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
+  Turn off **Enabled** to hide a field from the composer, task list, editors,
+  previews, Pi footer and agents. Its definition and saved values stay intact.
+  Turn it back on to restore its previous settings. **Maintained by agents**
+  controls automatic maintenance separately.
   **+** names a new field; the box beside it searches the list. Drag a field's
   handle, or press **↑** / **↓** on it, to change the order; choice options and
   the bar order move the same way. The format's chips insert its placeholders.
@@ -298,7 +302,7 @@ last tabs. Settings reopens on the tab used last.
   icon in place of its label in Pi's footer
   ([needs the Pinote Icons font](../pi/README.md#field-icons)). Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
-  next time it is edited. Removing a saved preset brings back its disabled
+  next time it is edited. Removing a saved preset brings back its
   default. Saving is refused if the file changed meanwhile, also between two
   autosaves.
 - **Failed saves** pause autosave and offer an explicit retry; unknown outcomes
@@ -505,7 +509,7 @@ whatever the value holds:
   ticket, and so does `--ticket={field:Ticket}`. A flag that takes no value,
   placed just before an optional argument, is dropped the same way: put it
   elsewhere.
-- A field the task has no value for is empty. The editor warns about names
+- A disabled field or one the task has no value for is empty. The editor warns about names
   that match no field in **Settings → Fields**; a value a task still holds
   under such a name is used. A placeholder with text after `|` is not warned
   about.
@@ -543,8 +547,8 @@ Electron only.
 
 ### Preview
 
-A row's eye opens a floating Markdown preview with all saved agent fields
-(including those disabled in the field settings), full Pi session IDs, and
+A row's eye opens a floating Markdown preview with saved agent fields
+(except disabled fields), full Pi session IDs, and
 unread updates. A list field's entries appear as chips in the field's format,
 including a value still saved as text. **Escape**, **Close** or losing focus dismisses it; **Edit**
 opens the editor. Raw HTML and remote images are not loaded, and links open
