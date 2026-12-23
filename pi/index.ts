@@ -18,10 +18,21 @@ import { agentMessage, database } from './engine.ts';
 const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
 
+function firstLaunchCommand(pi: ExtensionAPI, text: string, commandPrefix: string) {
+  const available = new Set(pi.getCommands().map(command => command.name));
+  for (const line of text.split(/[\r\n]/)) {
+    if (!line.startsWith(commandPrefix) || line.length > 4000 || /[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) continue;
+    const command = line.slice(commandPrefix.length).trimEnd();
+    const name = command.split(' ', 1)[0];
+    if (available.has(name)) return `/${command}`;
+  }
+}
+
 export default function pinote(pi: ExtensionAPI): void {
   let session: PinoteSession | undefined, ui: PinoteUI | undefined;
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
-  let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined, autostart: string | undefined;
+  let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
+  let autostart: { text: string; command?: boolean } | undefined;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
   // The image tool is offered only for the task whose text, as last read for the model, references an image.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
@@ -191,21 +202,30 @@ export default function pinote(pi: ExtensionAPI): void {
         if (JSON.stringify(view.state.launch) !== JSON.stringify(launch)) throw new Error('Launch handoff was not applied');
         const select = `select:${launch.task_id}`, control = view.controls.find((item) => item.id === select);
         if (!control) throw new Error('Launch task changed');
+        // Only explicit desktop handoffs supply a prompt (possibly empty). Match the exact
+        // revision shown at Start, before selecting the task changes its timestamp.
+        let settings, command;
+        if (prompt !== undefined && ctx.mode === 'tui') {
+          try { settings = parseAutostart(readConfigDocument().value); } catch { /* Draft. */ }
+          if (settings?.commandOnStart) {
+            const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
+            if (task.updated_at !== launch.updated_at) throw new Error('Launch task changed');
+            command = firstLaunchCommand(pi, task.text, settings.commandPrefix);
+          }
+        }
         await session.action(view, control); // The directory chooser's Start click granted consent.
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
           else {
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
-            // A handoff without a prompt only selects the task. An empty draft doesn't disable autostart.
-            let settings;
-            try { settings = parseAutostart(readConfigDocument().value); } catch { /* Draft. */ }
-            if (prompt !== undefined && settings?.autostartPrompt.trim() && settings.autostart !== 'never') {
+            if (command) autostart = { text: command, command: true };
+            else if (settings?.autostartPrompt.trim() && settings.autostart !== 'never') {
               const { autostart: mode, autostartSuffix: suffix } = settings;
               // The title is the first line, split as the backend splits it for the tab name. Read last: a failed read drops the view, and only the draft and the card depend on it.
               const task = mode === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
               const ends = (text: string) => text.trimEnd().endsWith(suffix), text = task?.text;
-              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) autostart = settings.autostartPrompt;
+              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) autostart = { text: settings.autostartPrompt };
             }
           }
         }
@@ -252,7 +272,8 @@ export default function pinote(pi: ExtensionAPI): void {
           () => current() && owner.view?.state.selectedId === id).catch(() => {
             if (current()) ctx.ui.notify('Pinote live task could not connect. No prompt was sent.', 'warning');
           });
-      } else if (run !== undefined) pi.sendUserMessage(run, { deliverAs: 'followUp' });
+      } else if (run?.command) pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
+      else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event) => {
