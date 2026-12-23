@@ -301,12 +301,12 @@ export class MarkdownEditor {
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name=style-nonce]')?.content ?? ''),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'false', tabindex: '0' }),
       ...(composer ? [placeholder(label)] : []),
-      // Keep Enter for adding tasks/newlines.
       autocompletion({ override: [promptCompletions], defaultKeymap: false, icons: false, filterStrict: true, interactionDelay: 0 }),
       keymap.of([
         { key: 'ArrowDown', run: moveCompletionSelection(true) },
         { key: 'ArrowUp', run: moveCompletionSelection(false) },
         { key: 'Tab', run: acceptCompletion },
+        { key: 'Enter', run: view => composer && !view.composing && acceptCompletion(view) },
         { key: composer ? 'Enter' : 'Ctrl-Enter', run: view => { if (view.composing) return false; submit(); return true; } },
         { key: 'Enter', run: sourceNewline }, { key: 'Shift-Enter', run: sourceNewline },
         { key: 'Tab', run: view => sourceBulletIndent(view, false) || sourceHeadingDeeper(view) },

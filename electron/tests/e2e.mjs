@@ -1385,9 +1385,15 @@ try {
     }
     await checkBulletIndent(composer,'add');
     const composerSource = await sourceValue(composer);
-    await composer.press('Enter');
+    await composer.press('Control+End'); await composer.press('Shift+Enter');
+    await page.keyboard.type('/g'); await menu.waitFor();
+    await composer.press('ArrowDown'); await composer.press('Enter');
+    await menu.waitFor({state:'hidden'});
+    assert.equal(await sourceValue(composer),composerSource+'\n/guide','Enter accepts the highlighted suggestion without submitting');
+    await page.keyboard.press('Enter');
     await page.locator('.task-title').filter({hasText:/^Bullet indentation$/}).waitFor();
-    assert.ok(call('snapshot',{view:'active'}).notes.some(note=>note.text===composerSource),'Enter submits Markdown bullets instead of continuing them');
+    assert.deepEqual(call('snapshot',{view:'active'}).notes.filter(n=>n.text.startsWith(composerSource)).map(n=>n.text),
+      [composerSource+'\n/guide'],'The second Enter submits the bullets and completed command exactly once');
     await composer.fill('Selected text'); await composer.press('Control+a');
     await app.evaluate(({clipboard})=>clipboard.writeText('https://example.org/source'));
     await composer.press('Control+v');
