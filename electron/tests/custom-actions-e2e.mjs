@@ -34,7 +34,8 @@ await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:640}));
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
-await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'}] } }));
+await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'},
+  {name:'Child',label:'Pi child',type:'choice',internal:true,composer:true,options:['--pi-child']}] } }));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
@@ -265,6 +266,53 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
   await editor.waitFor({state:'detached'});
+
+  // Opt into a checkbox for a single choice. The task's saved value, not the current checkbox, controls Kitty.
+  await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  await kitty.getByRole('textbox',{name:/^Command/}).fill('pi\n--model\n{field:Model}\n{field:Child}');
+  await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
+  await kitty.waitFor({state:'detached'});
+  await page.getByRole('tab',{name:'Fields',exact:true}).click();
+  const fields = page.locator('#settings-pane-fields');
+  await fields.getByRole('button',{name:/^Child:/}).click();
+  const display = fields.getByRole('checkbox',{name:'Display as checkbox'});
+  assert.equal(await display.isChecked(),false);
+  await display.check();
+  await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
+  await page.getByRole('button',{name:/^New-task tag:/}).click();
+  await page.getByRole('dialog',{name:'New-task tag'}).locator('[data-tag="work"]').click();
+  const child = page.getByRole('checkbox',{name:'Pi child',exact:true});
+  assert.equal(await child.isChecked(),false);
+  for (const checked of [true,false]) {
+    const text = checked ? 'Child task' : 'Normal task';
+    await child.setChecked(checked);
+    await page.locator('#draft').click();
+    await page.keyboard.type(text); await page.keyboard.press('Enter');
+    const row = page.locator('.task-row',{hasText:text});
+    const id = await row.getAttribute('data-id');
+    await page.locator('#draft .cm-placeholder').waitFor();
+    if (checked) await until(async()=>note('agent','get',id).agent_notes.Child==='--pi-child','Child flag saved');
+    else assert.equal(note('agent','get',id).agent_notes.Child,undefined);
+    assert.equal(await child.isChecked(),checked,'The checkbox remembers the last pick');
+    await child.press('Space');
+    assert.equal(await child.isChecked(),!checked);
+    await shot(checked ? 'composer-child-off' : 'composer-child-on');
+    await writeFile(kittyLog,'');
+    await selectTaskAction(page,Number(id),'Start in Kitty…');
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty launch for '+text);
+    const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+    assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),[`:${join(bin,'pi')}`,...(checked ? [':--pi-child'] : [])]);
+  }
+  // More than one option needs the picker again. Keep the pick if it is still offered.
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('tab',{name:'Fields',exact:true}).click();
+  await fields.getByRole('button',{name:/^Child:/}).click();
+  assert.ok(await display.isChecked());
+  await fields.getByRole('textbox',{name:'New option value'}).fill('second');
+  await fields.getByRole('button',{name:'Add option'}).click();
+  assert.ok(await display.isHidden());
+  await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Pi child for the new task: --pi-child',exact:true}).waitFor();
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {

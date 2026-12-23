@@ -32,6 +32,9 @@ test('a field type is validated, kept, and defaults by name', () => {
   assert.deepEqual(choice([' a ', { value: 'b', label: ' B ' }, { value: 'c', label: '' }]),
     { name: 'Model', label: 'Model', link: true, format: '<value>', type: 'choice', options: [{ value: 'a' }, { value: 'b', label: 'B' }, { value: 'c' }], composer: true });
   for (const options of ['a', ['a', 'a'], [''], ['a\nb'], ['a\u2028b'], ['\ud800'], [{ label: 'A' }], [{ value: 'a', label: 1 }], [{ value: 'a', label: 'A\u2028B' }], Array(65).fill(0).map((_, index) => String(index))]) assert.throws(() => choice(options), /option/);
+  const checkbox = (composerCheckbox: unknown) => parseFooterConfig({ footer: { fields: [{ ...choice(['--pi-child']), composerCheckbox }] } }).fields![0];
+  assert.equal(checkbox(true).composerCheckbox, true);
+  assert.throws(() => checkbox('true'), /composerCheckbox must be a boolean/);
   assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'b'), 'B');
   assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'gone'), 'gone');
   // Its tool sets one option; without options there is nothing to set.

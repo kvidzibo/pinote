@@ -277,8 +277,9 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   the desktop and the tool's description show the label. The tool accepts only
   the options saved when it writes, and a choice without options gets no tool.
   `"composer": true` adds the desktop's
-  [new-task picker](../docs/electron.md#composer-and-editor). `note agent
-  update` does not read definitions, so it stores any text.
+  [new-task picker](../docs/electron.md#composer-and-editor). Add
+  `"composerCheckbox": true` to use a checkbox when there is exactly one
+  option. `note agent update` does not read definitions, so it stores any text.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions

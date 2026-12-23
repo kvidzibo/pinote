@@ -198,6 +198,10 @@ last tabs. Settings reopens on the tab used last.
   value right after it is added. Right-click a picker, or pick **Not set**, to
   clear it. Definitions changed outside the window are read again when it
   regains focus.
+- **Display as checkbox** is available when **Show in composer** is on and
+  the field has exactly one option. The checkbox shows the field label.
+  Checked adds the option's value to new tasks; unchecked leaves the field
+  unset. The selection is remembered and never changes existing tasks.
 - <a id="model"></a>**Model** is a preset choice field with a picker from the
   start: **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
   option's value is what `pi --model` takes, `provider/model:thinking`
@@ -537,6 +541,17 @@ before launching; on failure, progress is retained and the error names the
 cause. A `pi` that exits with a non-zero status keeps its tab open until you
 press **Enter**. If the error says the outcome is
 uncertain, check for a new Kitty tab or window before retrying.
+
+To pass an optional flag such as `--pi-child` to a Pi setup that supports it:
+
+1. In **Settings → Fields**, add a **Choice** named `Child` with just one
+   option, value `--pi-child`. Set the field's **Label** to `Pi child`.
+   Turn on **Hide from agents**, **Show in composer** and **Display as checkbox**.
+2. In **Settings → Actions**, edit **Start in Kitty**. Append `{field:Child}`
+   on its own line after `{field:Model}`, then save and confirm the command.
+   The argument is omitted for tasks without a value. As with any command
+   placeholder, only use task values you trust: another client can store
+   values outside the configured options.
 
 Requirements:
 

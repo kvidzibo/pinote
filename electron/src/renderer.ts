@@ -478,6 +478,13 @@ function renderComposerFields(): void {
   composerFieldsKey = key;
   composerFields.replaceChildren(...fields.map(field => {
     const value = creationValue(field), name = field.label || field.name;
+    if (field.composerCheckbox && field.options?.length === 1) {
+      const label = el('label', undefined, 'composer-check'), box = el('input'), option = field.options[0];
+      box.type = 'checkbox'; box.checked = value !== undefined;
+      label.title = `${name} for the new task: ${option.value} when checked`;
+      box.addEventListener('change', () => { pickCreationField(field, box.checked ? option.value : undefined); composer.focus(); });
+      label.append(box, el('span', name)); return label;
+    }
     const title = `${name} for the new task: ${value === undefined ? 'Not set' : optionLabel(field.options, value)}`;
     const src = fieldIconUrl(field), control = button(src ? { src } : 'list', title, () => choiceMenu(field));
     control.className = `composer-field${value === undefined ? ' unset' : ''}`; control.dataset.field = field.name; control.setAttribute('aria-haspopup', 'dialog');
@@ -3358,11 +3365,12 @@ function configureFields(modal: Pane): void {
     ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
-    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, taskList, taskListIcon, taskListSmall, ...field }) =>
+    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, composerCheckbox, taskList, taskListIcon, taskListSmall, ...field }) =>
       ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
         ...(taskListSmall === false ? { taskListSmall } : {}),
         // Options belong to the choice type: another type is saved without them.
-        ...(field.type === 'choice' ? { ...(options ? { options } : {}), ...(composer ? { composer } : {}) } : {}) })) } : {}) });
+        ...(field.type === 'choice' ? { ...(options ? { options } : {}), ...(composer ? { composer } : {}),
+          ...(composerCheckbox ? { composerCheckbox } : {}) } : {}) })) } : {}) });
   const dirty = () => !!settings && !!draft && JSON.stringify(input(draft)) !== JSON.stringify(input(settings.footer));
   const load = async () => {
     try {
@@ -3469,9 +3477,14 @@ function configureFields(modal: Pane): void {
       // Options a saved definition lacks are written with the first change, not by opening it.
       const options: FieldOption[] = item.options ?? [], rows = el('div', undefined, 'field-options');
       rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Options');
+      const checkbox = toggle('Display as checkbox', !!item.composerCheckbox, checked => {
+        if (checked) item.composerCheckbox = true; else delete item.composerCheckbox; touch();
+      }, 'Checked sets the only option. Unchecked leaves the field unset.');
+      const showCheckbox = () => { checkbox.hidden = !item.composer || options.length !== 1; };
       const changed = () => { item.options = options; touch(); };
       const text = (placeholder: string, label: string, value = '') => { const input = el('input'); input.placeholder = placeholder; input.value = value; input.spellcheck = false; input.setAttribute('aria-label', label); return input; };
       const drawOptions = (focusAdd = false) => {
+        showCheckbox();
         // Options are told apart by their place: the list is drawn again once one has moved.
         orderedList(rows, options.map((_option, index) => String(index)), id => `option ${Number(id) + 1}`, id => {
           const option = options[Number(id)], label = text('Label', `Option ${Number(id) + 1} label`, option.label);
@@ -3493,8 +3506,8 @@ function configureFields(modal: Pane): void {
       };
       drawOptions();
       choice.push(settingRow('Options', rows, 'Drag to reorder. A task stores the value and shows the label; without a label the value is shown. A removed option stays on tasks that have it, but cannot be picked again.'),
-        toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); },
-          'Adds a picker next to Template. A new task gets the picked value, and the pick is remembered.'));
+        toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; showCheckbox(); touch(); },
+          'Remembers the selection for new tasks. A field with one option can use a checkbox.'), checkbox);
     }
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
     const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice');

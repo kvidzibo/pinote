@@ -152,11 +152,11 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 :is(.action-settings, #settings-pane-editor) .headings { min-height: 26px; font-size: 12px; box-shadow: inset 0 -1px #465163; }
 .action-drag img { opacity: .55; }
 @media (forced-colors: none) {
-  .action-setting input[type="checkbox"] { appearance: none; display: grid; place-items: center; background: #202530; border: 1px solid #67778c; padding: 0; cursor: pointer; }
-  .action-setting input[type="checkbox"]:checked { background: #97bcfa; border-color: #97bcfa; }
-  .action-setting input[type="checkbox"]:checked::after { content: ''; width: 4px; height: 8px; border: solid #222b38; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+  :is(.action-setting, .composer-check) input[type="checkbox"] { appearance: none; display: grid; place-items: center; background: #202530; border: 1px solid #67778c; padding: 0; cursor: pointer; }
+  :is(.action-setting, .composer-check) input[type="checkbox"]:checked { background: #97bcfa; border-color: #97bcfa; }
+  :is(.action-setting, .composer-check) input[type="checkbox"]:checked::after { content: ''; width: 4px; height: 8px; border: solid #222b38; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
   .action-setting input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
-  .action-setting input[type="checkbox"]:focus-visible { outline-offset: 2px; }
+  :is(.action-setting, .composer-check) input[type="checkbox"]:focus-visible { outline-offset: 2px; }
 }
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
 .task-content > .task-title { min-width: 64px; }
@@ -214,7 +214,12 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .creation-tag { min-width: 28px; max-width: 50%; flex-shrink: 1; justify-content: flex-start; }
 .composer-fields { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .composer-field { min-width: 28px; flex-shrink: 1; }
-.composer-field span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.composer-check { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; color: #c9d2e0; }
+.composer-check:hover { background: #374151; border-color: #66758b; }
+.composer-check:has(:checked) { color: #a6c9ff; }
+.composer-check input[type="checkbox"] { flex-shrink: 0; width: 14px; height: 14px; margin: 0; border-radius: 3px; }
+.composer-check input[type="checkbox"]:not(:checked) { border-color: #98a7bd; }
+.composer-field span, .composer-check span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer-field.unset span:not(.tag-chevron) { color: #b6bfce; }
 .template-control span { white-space: nowrap; }
 /* Narrow windows show the template action as an icon only. */
