@@ -282,6 +282,12 @@ export class MarkdownEditor {
     this.view = new EditorView({ parent, state: EditorState.create({ doc: text, extensions: [
       this.mode.of(EditorState.readOnly.of(false)), history(), markdown({ addKeymap: false, pasteURLAsLink: false }), syntaxHighlighting(style), images,
       EditorView.domEventHandlers({
+        // A keymap stopPropagation flag would also swallow Escape for ordinary selections.
+        keydown: (event, view) => {
+          if (event.key !== 'Escape' || completionStatus(view.state) !== 'active') return false;
+          event.stopPropagation();
+          return closeCompletion(view);
+        },
         paste: (event, view) => paste(view, event.clipboardData, event),
         drop: (event, view) => {
           const at = view.posAtCoords(event);
@@ -295,10 +301,9 @@ export class MarkdownEditor {
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name=style-nonce]')?.content ?? ''),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'false', tabindex: '0' }),
       ...(composer ? [placeholder(label)] : []),
-      // Keep Enter for adding tasks/newlines. Only a visible menu owns Escape.
+      // Keep Enter for adding tasks/newlines.
       autocompletion({ override: [promptCompletions], defaultKeymap: false, icons: false, filterStrict: true, interactionDelay: 0 }),
       keymap.of([
-        { key: 'Escape', run: view => completionStatus(view.state) === 'active' && closeCompletion(view), stopPropagation: true },
         { key: 'ArrowDown', run: moveCompletionSelection(true) },
         { key: 'ArrowUp', run: moveCompletionSelection(false) },
         { key: 'Tab', run: acceptCompletion },

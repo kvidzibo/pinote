@@ -1397,6 +1397,10 @@ try {
     const source='# Markdown source **bold** *italic* `code`\n- saved bullet';
     await selectTaskAction(page, added.id, 'Edit text…');
     const editor=page.getByRole('textbox',{name:'Task text',exact:true});
+    // Without a completion menu, one Escape still closes an editor with a selection.
+    await editor.press('Control+a'); await editor.press('Escape');
+    await page.getByRole('dialog').waitFor({state:'detached'});
+    await selectTaskAction(page, added.id, 'Edit text…');
     await editor.fill('# Title\n### '); await editor.press('Control+End'); await page.keyboard.type('/go');
     assert.equal(await sourceValue(editor),'# Title\n/go');
     await checkBulletIndent(editor,'edit');
