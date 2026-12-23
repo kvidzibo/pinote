@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, toolbarFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, toolbarFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { fillPreview, withFieldIcon } from './preview-content';
@@ -602,9 +602,12 @@ function pickerHidden(name: string): boolean {
   return !!hidden && (hidden.includes('fields') || hidden.includes(toolbarFieldId(name)));
 }
 function placeToolbar(): void {
+  const focused = document.activeElement;
   const nodes = toolbarNodes(toolbarLayout(state.toolbar));
   if (finding) nodes.unshift(findField);
   toolbar.replaceChildren(...nodes);
+  // Reloading field definitions also reattaches the unchanged toolbar buttons.
+  if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
   const warning = document.querySelector<HTMLElement>('#settings-pane-fields .picker-warning');
   if (warning) warning.hidden = !pickerHidden(warning.dataset.field!);
   fitWindow();
@@ -837,14 +840,18 @@ function configureComposer(modal: Pane): void {
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
   let draft = state.toolbar;
   // Hidden and compact items are sets: their order carries no meaning.
-  const toolbarKey = (settings?: UIState['toolbar']) => { const all = toolbarLayout(settings); return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]); };
+  const toolbarKey = (settings?: UIState['toolbar']) => {
+    const all = retainToolbarFields(toolbarLayout(settings), settings);
+    return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]);
+  };
   let holding = false;
   const preview = el('div', undefined, 'toolbar-preview layout-preview'); preview.setAttribute('role', 'group'); preview.setAttribute('aria-label', 'Toolbar preview'); preview.tabIndex = 0;
   const headings = el('div', undefined, 'action-setting headings'); headings.append(el('span'), el('span', 'Item'), el('span', 'Style'), el('span', 'Show'));
   const list = el('div', undefined, 'toolbar-settings-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Toolbar order');
   const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
   const changed = (layout: ToolbarSettings, id?: ToolbarItemId, control?: 'select' | 'input') => {
-    draft = layout; draw(id, control); mark(); modal.edited(true);
+    draft = id ? retainToolbarFields(layout, draft) : layout; // Reset also clears inactive slots.
+    draw(id, control); mark(); modal.edited(true);
   };
   const itemName = (id: ToolbarItemId) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
@@ -903,7 +910,7 @@ function configureComposer(modal: Pane): void {
     if (toggle.checked !== (previous[0] === true)) state.composerStartAsMarkdown = toggle.checked;
     if (atTop.checked !== (previous[2] === true)) state.composerAtTop = atTop.checked;
     if (automatic.checked !== autosave()) state.autosave = automatic.checked ? undefined : false;
-    if (toolbarKey(draft) !== toolbarKey(previous[3])) state.toolbar = toolbarLayout(draft);
+    if (toolbarKey(draft) !== toolbarKey(previous[3])) state.toolbar = structuredClone(draft);
     try {
       await persist();
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());

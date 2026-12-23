@@ -178,6 +178,8 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
 export const TOOLBAR_ITEMS = ['tag', 'template', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+// Leave room for inactive pickers as well as the 64 saved fields and presets.
+export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 128;
 export type ToolbarFieldId = `field:${string}`;
 export const toolbarFieldId = (name: string): ToolbarFieldId => `field:${name}`;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | ToolbarFieldId;
@@ -207,6 +209,21 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields:
   order.splice(at, 0, ...fields.filter(id => !order.includes(id)));
   if (value.hidden.includes('fields')) for (const id of fields) hidden.add(id);
   return { order, hidden: [...hidden], compact: [...value.compact] };
+}
+/** Keep slots for temporarily disabled or unreadable fields when editing the visible rows. */
+export function retainToolbarFields(layout: ToolbarSettings, prior?: SavedToolbar): SavedToolbar {
+  if (!prior) return layout;
+  const order: SavedToolbar['order'] = [...layout.order], hidden: SavedToolbar['hidden'] = [...layout.hidden];
+  // Expand the legacy slot only once there are pickers to inherit it.
+  const expanded = layout.order.some(id => id.startsWith('field:'));
+  if (!expanded && prior.hidden.includes('fields')) hidden.push('fields');
+  for (const [index, id] of prior.order.entries()) {
+    if (order.length >= MAX_TOOLBAR_ITEMS) break;
+    if (id === 'fields' ? expanded : layout.order.includes(id)) continue;
+    order.splice(index, 0, id);
+    if (id !== 'fields' && prior.hidden.includes(id)) hidden.push(id);
+  }
+  return { ...layout, order, hidden };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };

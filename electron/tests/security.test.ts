@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
@@ -393,7 +393,13 @@ test('selection toolbars accept saved orders from before Move to Later, but not 
 test('individual toolbar pickers inherit the old group position and visibility, then follow their names', () => {
   const legacy: Parameters<typeof normalizeToolbar>[0] = { order: ['space', 'fields', 'settings'], hidden: ['fields'], compact: [] };
   assert.ok(validState({ ...initialState(), toolbar: legacy }));
-  const layout = normalizeToolbar(legacy, ['field:Child', 'field:Model']);
+  const hiddenOnly = { ...legacy, order: defaultToolbar().order };
+  assert.ok(retainToolbarFields(normalizeToolbar(hiddenOnly), hiddenOnly).hidden.includes('fields'));
+  const unavailable = normalizeToolbar(legacy);
+  unavailable.compact.push('tag');
+  const restored = retainToolbarFields(unavailable, legacy);
+  assert.ok(validState({ ...initialState(), toolbar: restored }));
+  const layout = normalizeToolbar(restored, ['field:Child', 'field:Model']);
   assert.deepEqual(layout.order.slice(0, 4), ['space', 'field:Child', 'field:Model', 'settings']);
   assert.ok(layout.hidden.includes('field:Child') && layout.hidden.includes('field:Model'));
   layout.hidden = ['field:Child'];
@@ -403,7 +409,9 @@ test('individual toolbar pickers inherit the old group position and visibility, 
   const changed = normalizeToolbar(layout, ['field:Model', 'field:Another "field"']);
   assert.deepEqual(changed.order.slice(0, 4), ['space', 'field:Model', 'field:Another "field"', 'settings']);
   assert.deepEqual(changed.hidden, []);
-  assert.ok(validState({ ...initialState(), toolbar: changed }));
+  const kept = retainToolbarFields(changed, layout);
+  assert.ok(validState({ ...initialState(), toolbar: kept }));
+  assert.deepEqual(normalizeToolbar(kept, ['field:Model', 'field:Child']), layout);
   assert.deepEqual(normalizeToolbar(undefined, ['field:Child']).order.slice(0, 4), ['tag', 'template', 'field:Child', 'space']);
 });
 

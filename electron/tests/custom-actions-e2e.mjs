@@ -373,6 +373,25 @@ try {
   await bulk.getByRole('button',{name:'Apply to 2 tasks'}).click();
   await bulk.waitFor({state:'detached'});
   assert.equal(note('agent','get',ids[1]).agent_notes.Child,'--new-value');
+
+  // A temporary absence during a toolbar edit must not erase a picker's position.
+  const file = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), definitions = JSON.parse(await readFile(file,'utf8'));
+  const settingsButton = page.getByRole('button',{name:'Settings',exact:true});
+  const setComposer = async enabled => {
+    await settingsButton.focus();
+    definitions.footer.fields.find(field=>field.name==='Child').composer = enabled;
+    await writeFile(file,JSON.stringify(definitions));
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await child.waitFor({state:enabled ? 'visible' : 'detached'});
+    assert.ok(await settingsButton.evaluate(button=>button===document.activeElement),'Reloading pickers preserves toolbar focus');
+  };
+  await setComposer(false);
+  await settingsButton.click(); await editorTab.click();
+  await page.getByLabel('Template style',{exact:true}).selectOption('compact');
+  await settingsSaved(page,'Editor');
+  await page.keyboard.press('Escape'); await editorTab.waitFor({state:'detached'});
+  await setComposer(true);
+  assert.equal(await page.locator('#toolbar .composer-fields + .template-control.compact').count(),1);
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {
