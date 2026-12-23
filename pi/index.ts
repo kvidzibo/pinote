@@ -35,7 +35,7 @@ export default function pinote(pi: ExtensionAPI): void {
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
   let autostart: 'context' | { text: string; command?: boolean } | undefined;
-  let latestContextOnly = false;
+  let latestContextOnly = false, turnStarted = false;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
   // The image tool is offered only for the task whose text, as last read for the model, references an image.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
@@ -133,7 +133,7 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   pi.registerCommand('pinote', { description: 'Open Pinote tasks and settings', handler: open });
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
-    live.stop(); phone = undefined;
+    live.stop(); phone = undefined; turnStarted = false;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
@@ -284,6 +284,9 @@ export default function pinote(pi: ExtensionAPI): void {
             if (current()) ctx.ui.notify('Pinote live task could not connect. No prompt was sent.', 'warning');
           });
       } else if (run === 'context') {
+        // A user or watcher may have started (even finished) a turn during
+        // startup. Never queue a promptless follow-up after an assistant reply.
+        if (turnStarted || !ctx.isIdle()) return;
         // The snapshot is already in history. Start a run without duplicating it;
         // before_agent_start still refreshes the task before the first request.
         pi.sendMessage({ customType: AUTOSTART, content: '', display: false }, { triggerTurn: true, deliverAs: 'followUp' });
@@ -303,7 +306,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const stopped = session?.stop(event.reason);
     await ui?.release(); await stopped;
   });
-  pi.on('agent_start', () => { watcherDispatchPending = false; });
+  pi.on('agent_start', () => { turnStarted = true; watcherDispatchPending = false; });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
   // A deselection or UNAVAILABLE message supersedes a task just as a newer snapshot does.

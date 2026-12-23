@@ -61,6 +61,11 @@ test('Promptless autostart starts one turn after the card with only the task in 
   assert.deepEqual(saved.sent, []);
   assert.equal(saved.entries.filter(entry => entry.options?.triggerTurn).length, 1);
 
+  for (const state of ['busy', 'finished'] as const) {
+    const interrupted = await open(ask, [], 'startup', '', 'tui', undefined, state);
+    assert.deepEqual(interrupted.sent, []);
+    assert.ok(!interrupted.entries.some(entry => entry.options?.triggerTurn), 'No empty follow-up after another turn starts');
+  }
   const other = await open(request('Not a question'));
   assert.deepEqual(other.editor.writes, ['is task clear?']);
   assert.ok(!other.entries.some(entry => entry.options?.triggerTurn));
