@@ -202,6 +202,8 @@ last tabs. Settings reopens on the tab used last.
   the field has exactly one option. The checkbox shows the field label.
   Checked adds the option's value to new tasks; unchecked leaves the field
   unset. The selection is remembered and never changes existing tasks.
+  Use desktop 0.71.0+ and pi-note 0.72.0+: older versions drop the checkbox
+  preference when saving field definitions.
 - <a id="model"></a>**Model** is a preset choice field with a picker from the
   start: **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
   option's value is what `pi --model` takes, `provider/model:thinking`

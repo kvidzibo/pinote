@@ -279,7 +279,9 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   `"composer": true` adds the desktop's
   [new-task picker](../docs/electron.md#composer-and-editor). Add
   `"composerCheckbox": true` to use a checkbox when there is exactly one
-  option. `note agent update` does not read definitions, so it stores any text.
+  option. Use pi-note 0.72.0+ and desktop 0.71.0+: older versions drop
+  `composerCheckbox` when saving field definitions.
+  `note agent update` does not read definitions, so it stores any text.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions
