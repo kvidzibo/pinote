@@ -76,6 +76,55 @@ class ScreensTest : AppTest() {
         }
     }
 
+    @Test fun liveReplyKeepsMarkdownSelectionDraftAndOriginalTaskSeparate() {
+        FakeComputer().use { computer ->
+            liveTask(computer, messages = 2)
+            computer.answer = {
+                """{"ok":true,"live":{"run":"run","status":"idle","draft":"","more":false,"queued":false,"events":[]}}"""
+            }
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            await("Live · Idle")
+            val field = screen.onNode(hasSetTextAction())
+            field.performTextInput("Check the cable")
+            field.performTextInputSelection(TextRange(6, 9))
+            tap("Expand reply")
+            field.performTextInput("this")
+            assertEquals("Check this cable", app.model.live.links[1L]?.draft)
+            tap("Bullet")
+            assertEquals("- Check this cable", app.model.live.links[1L]?.draft)
+            tap("Undo")
+            field.performTextInputSelection(TextRange(16))
+            field.performTextInput("\n")
+            field.performTextInput("Then try Wi-Fi.")
+            val draft = "Check this cable\nThen try Wi-Fi."
+            assertEquals(draft, app.model.live.links[1L]?.draft)
+            shot("live-expanded")
+            tap("Collapse reply")
+            await(draft)
+            shot("live-compact")
+            tap("Task")
+            tap("Output")
+            await(draft)
+            tap("Tasks")
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            await(draft)
+            assertEquals("# Device check", app.model.all.single().text)
+            tap("Expand reply")
+            screen.onNodeWithContentDescription("Collapse reply").assertIsDisplayed()
+            back()
+            tap("Expand reply")
+            tap("Send reply")
+            screen.waitUntil("reply confirmed", 10000) {
+                app.model.live.links[1L]?.let { it.pendingId == null && it.draft.isEmpty() } == true
+            }
+            gone(draft)
+        }
+    }
+
     @Test fun liveOutputFollowsNewMessagesOnlyAtTheBottom() {
         FakeComputer().use { computer ->
             liveTask(computer, messages = 30)

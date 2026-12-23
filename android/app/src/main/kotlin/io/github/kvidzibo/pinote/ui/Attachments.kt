@@ -43,7 +43,11 @@ private fun decode(source: ImageDecoder.Source, side: Int) = ImageDecoder.decode
 }
 
 @Composable
-internal fun rememberAttachmentAction(model: Model): (BarItem) -> Unit {
+internal fun rememberAttachmentAction(
+    model: Model,
+    attach: (Long, ByteArray, String) -> Unit = model::attach,
+    processing: (Boolean) -> Unit = {},
+): (BarItem) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var task by rememberSaveable { mutableLongStateOf(0L) }
@@ -51,6 +55,7 @@ internal fun rememberAttachmentAction(model: Model): (BarItem) -> Unit {
     fun add(uri: Uri, shot: File? = null) {
         val target = task
         scope.launch {
+            processing(true)
             try {
                 val (bytes, hash) = withContext(Dispatchers.IO) {
                     val bitmap = decode(ImageDecoder.createSource(context.contentResolver, uri), 2560)
@@ -61,12 +66,15 @@ internal fun rememberAttachmentAction(model: Model): (BarItem) -> Unit {
                         out.toByteArray().let { it to it.digest() }
                     } finally { bitmap.recycle() }
                 }
-                model.attach(target, bytes, hash)
+                attach(target, bytes, hash)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 model.message = "Cannot attach this image. Try a smaller photo."
-            } finally { shot?.delete() }
+            } finally {
+                processing(false)
+                shot?.delete()
+            }
         }
     }
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> uri?.let { add(it) } }
@@ -112,8 +120,7 @@ private fun Picture(photo: Photo?, side: Int, modifier: Modifier) {
 }
 
 @Composable
-internal fun Thumbnails(model: Model) {
-    val text = model.editor.text
+internal fun Thumbnails(model: Model, text: String = model.editor.text, format: ((Edit) -> Edit) -> Unit = model::format) {
     val hashes = remember(text) { imageRef.findAll(text).map { it.groupValues[1] }.distinct().toList() }
     if (hashes.isEmpty()) return
     var preview by remember(model.id) { mutableStateOf<String?>(null) }
@@ -127,7 +134,7 @@ internal fun Thumbnails(model: Model) {
             Picture(model.images[hash], 2048, Modifier.fillMaxWidth().fillMaxHeight(0.65f))
             Row {
                 TextButton({
-                    model.format { edit ->
+                    format { edit ->
                         val match = imageRef.findAll(edit.text).firstOrNull { it.groupValues[1] == hash }
                         if (match == null) edit else Edit(edit.text.removeRange(match.range), match.range.first)
                     }

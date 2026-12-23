@@ -1,6 +1,7 @@
 package io.github.kvidzibo.pinote.store
 
 import android.graphics.BitmapFactory
+import io.github.kvidzibo.pinote.editor.imageRef
 import io.github.kvidzibo.pinote.link.string
 import java.io.IOException
 import java.security.MessageDigest
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 const val IMAGE_LIMIT = 4 * 1024 * 1024
 private val reference = Regex("pinote:sha256-([0-9a-f]{64})")
 fun imageHashes(text: String) = reference.findAll(text).map { it.groupValues[1] }.toSet()
+internal fun liveImageHashes(text: String) = imageRef.findAll(text).map { it.groupValues[1] }.toSet()
 fun List<Task>.hashes() = flatMapTo(mutableSetOf()) { imageHashes(it.text) }
 fun ByteArray.digest() = MessageDigest.getInstance("SHA-256").digest(this).toHexString()
 

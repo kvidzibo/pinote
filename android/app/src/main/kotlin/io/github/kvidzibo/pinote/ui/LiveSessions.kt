@@ -8,7 +8,9 @@ import androidx.compose.runtime.setValue
 import io.github.kvidzibo.pinote.link.LiveEvent
 import io.github.kvidzibo.pinote.link.Outcome
 import io.github.kvidzibo.pinote.link.Reply
+import io.github.kvidzibo.pinote.link.deliverLiveReply
 import io.github.kvidzibo.pinote.link.liveRequest
+import io.github.kvidzibo.pinote.store.LIVE_REPLY_LIMIT
 import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.Pairing
 import io.github.kvidzibo.pinote.store.Saved
@@ -18,11 +20,12 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executor
 import kotlin.concurrent.thread
+import kotlinx.serialization.json.JsonObject
 
 /** All state changes happen on main. The task writer also orders receipts and output pages. */
 internal class LiveSessions(
     private val store: TaskStore?, private val files: Executor, private val main: Handler,
-    private val saved: () -> Saved?, private val commit: (Saved?) -> Unit,
+    private val saved: () -> Saved?, private val commit: (Saved?) -> Unit, private val commitDraft: (Saved) -> Unit,
     private val cancelReminder: (Long) -> Unit, private val warn: (String) -> Unit,
     private val current: () -> Long?, private val ready: () -> Boolean,
     private val exchange: (Pairing, (Long) -> String) -> Outcome,
@@ -30,6 +33,7 @@ internal class LiveSessions(
     val links get() = saved()?.live.orEmpty()
     private val states = mutableStateMapOf<Long, Reply.Live>()
     private val busy = mutableSetOf<String>()
+    private val staging = mutableStateMapOf<Long, String>()
     private val requests = mutableStateMapOf<Long, String>()
     private val stops = mutableStateMapOf<Long, String>()
     private var visible = false
@@ -40,7 +44,7 @@ internal class LiveSessions(
     var earlier by mutableStateOf(false); private set
 
     fun state(id: Long) = states[id]
-    fun sending(id: Long) = id in requests
+    fun sending(id: Long) = id in staging || id in requests
     fun stopping(id: Long) = id in stops || states[id]?.stopping == true
 
     // Never persist or replay a stop. The PC only accepts it for this exact turn.
@@ -130,16 +134,29 @@ internal class LiveSessions(
         }
     }
 
-    /** Persist the retry ID before sending. Never auto-submit an uncertain reply after process death. */
+    /** Text already contains the image reference when bytes are supplied. No work is queued per keystroke. */
+    fun draft(id: Long, text: String, bytes: ByteArray? = null, hash: String? = null) {
+        val data = saved() ?: return
+        if (!ready()) return
+        val next = data.withLiveDraft(id, text, bytes, hash)
+        if (next == null) warn(if (text.length > LIVE_REPLY_LIMIT) "Reply is too long." else "Could not attach image.")
+        else if (bytes == null && next.live[id]?.draftImages == data.live[id]?.draftImages) commitDraft(next)
+        else commit(next)
+    }
+
+    /** Persist the retry ID, text and photos together before sending. Never auto-submit after process death. */
     fun reply(id: Long, text: String) {
         val link = links[id] ?: return
-        if (sending(id) || text.isBlank() || text.length > 16384) return
+        if (!ready() || sending(id)) return
+        if (link.pendingId == null && (text.isBlank() || text.length > LIVE_REPLY_LIMIT)) return
         val key = link.pendingId ?: UUID.randomUUID().toString()
-        val pending = link.copy(pendingId = key, pendingText = link.pendingText ?: text)
+        val pending = link.stageReply(key, text) ?: return warn("Attach reply images before sending.")
+        staging[id] = key
         update(id, pending)
         files.execute {
             val stored = store?.read()?.live?.get(id)?.pendingId == key
             main.post {
+                staging.remove(id)
                 if (!stored) warn("Reply not saved. Retry before sending.")
                 else if (visible && links[id]?.pendingId == key) { requests[id] = key; refresh() }
             }
@@ -148,14 +165,18 @@ internal class LiveSessions(
 
     fun dismiss(id: Long) {
         val link = links[id] ?: return
-        if (!sending(id)) update(id, link.copy(pendingId = null, pendingText = null))
+        if (ready() && !sending(id)) update(id, link.clearPending())
     }
 
     private fun fetch(id: Long, link: LiveLink, pc: Pairing) {
         val stop = stops[id]
         val sending = requests[id].takeIf { stop == null }
+        val available = if (sending != null) saved()?.images.orEmpty() else emptyMap()
         thread(isDaemon = true) {
-            val reply = (exchange(pc) { liveRequest(it, link.run, link.cursor, replyId = sending, text = link.pendingText, stop = stop) } as? Outcome.Answered)?.reply
+            fun send(images: JsonObject?) = (exchange(pc) {
+                liveRequest(it, link.run, link.cursor, images = images, replyId = sending, text = link.pendingText, stop = stop)
+            } as? Outcome.Answered)?.reply
+            val reply = if (sending == null) send(null) else deliverLiveReply(link, available, ::send)
             val page = (reply as? Reply.Live)?.takeIf { it.run == link.run && it.events.all { event -> event.seq > link.cursor } }
             files.execute {
                 var stored = true
@@ -182,8 +203,8 @@ internal class LiveSessions(
                     val confirmed = sending != null && sending == now.pendingId
                     val ended = !page.more && page.status in listOf("closed", "failed")
                     val unread = now.unread || ((current() != id || !visible) && page.events.any { it.kind == "pi" || it.kind == "error" })
-                    val next = now.copy(cursor = page.events.lastOrNull()?.seq ?: now.cursor, unread = unread, ended = ended,
-                        pendingId = if (confirmed) null else now.pendingId, pendingText = if (confirmed) null else now.pendingText)
+                    val next = (if (confirmed) now.clearPending() else now).copy(
+                        cursor = page.events.lastOrNull()?.seq ?: now.cursor, unread = unread, ended = ended)
                     // Apply completion once with the last saved page, without leaving the open conversation.
                     if (next != now) update(id, next, complete = !now.ended && ended && page.status == "closed" && page.taskDone)
                     if (page.more || id in requests || id in stops) refresh()

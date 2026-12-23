@@ -47,19 +47,27 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
             val hashes = db.rawQuery("SELECT hash FROM images", null).use { rows ->
                 buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
             }
-            val used = hashes.intersect(saved.tasks.hashes())
-            transaction { removeImages(hashes - used) }
             // Additive tables: older versions can continue reading and writing ordinary tasks.
             db.execSQL("CREATE TABLE IF NOT EXISTS live_links (task INTEGER PRIMARY KEY, pc TEXT NOT NULL, run TEXT UNIQUE NOT NULL, cursor INTEGER NOT NULL, unread INTEGER NOT NULL, ended INTEGER NOT NULL, pending_id TEXT, pending_text TEXT)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS live_drafts (run TEXT PRIMARY KEY NOT NULL, text TEXT NOT NULL, draft_images TEXT NOT NULL, pending_id TEXT, pending_images TEXT NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS live_events (run TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(run,seq))")
             // Keep the six-column event layout writable by older clients.
             db.execSQL("CREATE TABLE IF NOT EXISTS live_times (run TEXT NOT NULL, seq INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY(run,seq))")
-            val links = db.rawQuery("SELECT task, live_links.pc, run, cursor, unread, ended, pending_id, pending_text FROM live_links JOIN tasks ON tasks.id=task WHERE tasks.deleted IS NULL", null).use { rows ->
+            val links = db.rawQuery("""
+                SELECT task, live_links.pc, live_links.run, cursor, unread, ended, live_links.pending_id, pending_text,
+                       live_drafts.text, draft_images, CASE WHEN live_links.pending_id = live_drafts.pending_id THEN pending_images END
+                FROM live_links JOIN tasks ON tasks.id=task LEFT JOIN live_drafts ON live_links.run=live_drafts.run
+                WHERE tasks.deleted IS NULL
+            """.trimIndent(), null).use { rows ->
                 buildMap {
+                    fun refs(column: Int) = rows.getString(column)?.takeIf { it.isNotEmpty() }?.split(' ')?.toSet().orEmpty()
                     while (rows.moveToNext()) put(rows.getLong(0), LiveLink(rows.getString(1), rows.getString(2), rows.getLong(3),
-                        rows.getInt(4) != 0, rows.getInt(5) != 0, rows.getString(6), rows.getString(7)))
+                        rows.getInt(4) != 0, rows.getInt(5) != 0, rows.getString(6), rows.getString(7),
+                        rows.getString(8).orEmpty(), refs(9), refs(10)))
                 }
             }
+            val used = hashes.intersect(saved.tasks.hashes() + links.attachmentHashes())
+            transaction { removeImages(hashes - used) }
             saved.copy(images = used.associateWith { Photo(reader(it)) }, live = links)
         }
     } catch (error: IOException) {
@@ -75,15 +83,19 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
 
     /** Saved before it returns: the tasks that changed, all of them or none. */
     fun write(saved: Saved) {
-        val added = saved.images.keys - written.images.keys
+        val imagesChanged = saved.images !== written.images
         sqlite {
             transaction {
                 put(written, saved)
-                for (hash in added) db.execSQL("INSERT INTO images VALUES (?, ?)", arrayOf(hash, saved.images.getValue(hash).read()))
-                removeImages(written.images.keys - saved.images.keys)
+                if (imagesChanged) {
+                    for (hash in saved.images.keys - written.images.keys) {
+                        db.execSQL("INSERT INTO images VALUES (?, ?)", arrayOf(hash, saved.images.getValue(hash).read()))
+                    }
+                    removeImages(written.images.keys - saved.images.keys)
+                }
             }
         }
-        for ((hash, image) in saved.images) if (image !== written.images[hash]) image.read = reader(hash)
+        if (imagesChanged) for ((hash, image) in saved.images) if (image !== written.images[hash]) image.read = reader(hash)
         written = saved
     }
 
@@ -209,28 +221,40 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
 
     private fun json(text: String) = try { Json.parseToJsonElement(text) } catch (_: SerializationException) { throw IOException("tasks.db is not readable") }
 
-    private fun put(from: Saved, to: Saved) {
-        val before = from.tasks.associateBy { it.id }
+    private fun putTasks(from: List<Task>, to: List<Task>) {
+        val before = from.associateBy { it.id }
         // A number given out elsewhere is not given out again.
-        for (task in to.tasks) issued.accumulateAndGet(task.id, ::maxOf)
-        for (task in to.tasks) if (before[task.id] != task) db.execSQL(
+        for (task in to) issued.accumulateAndGet(task.id, ::maxOf)
+        for (task in to) if (before[task.id] != task) db.execSQL(
             "INSERT INTO tasks (id, text, tag, state, created, updated, rev) VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(rev), 0) + 1 FROM tasks)) " +
                 "ON CONFLICT (id) DO UPDATE SET text = excluded.text, tag = excluded.tag, state = excluded.state, created = excluded.created, " +
                 "updated = excluded.updated, deleted = NULL, rev = excluded.rev",
             arrayOf<Any?>(task.id, task.text, task.tag, task.state.name, task.created, task.updated),
         )
-        for (id in before.keys - to.tasks.mapTo(HashSet()) { it.id }) db.execSQL(
+        for (id in before.keys - to.mapTo(HashSet()) { it.id }) db.execSQL(
             "UPDATE tasks SET text = '', tag = NULL, deleted = ?, rev = (SELECT MAX(rev) + 1 FROM tasks) WHERE id = ?", arrayOf<Any?>(now(), id),
         )
+    }
+
+    private fun put(from: Saved, to: Saved) {
+        if (from.tasks !== to.tasks) putTasks(from.tasks, to.tasks)
         if (from.live != to.live) {
             for ((id, link) in from.live) if (to.live[id]?.run != link.run) {
+                db.execSQL("DELETE FROM live_drafts WHERE run=?", arrayOf(link.run))
                 db.execSQL("DELETE FROM live_times WHERE run=?", arrayOf(link.run))
                 db.execSQL("DELETE FROM live_events WHERE run=?", arrayOf(link.run))
                 db.execSQL("DELETE FROM live_links WHERE task=?", arrayOf(id))
             }
-            for ((id, link) in to.live) if (from.live[id] != link) db.execSQL(
-                "INSERT OR REPLACE INTO live_links VALUES (?,?,?,?,?,?,?,?)",
-                arrayOf<Any?>(id, link.pc, link.run, link.cursor, if (link.unread) 1 else 0, if (link.ended) 1 else 0, link.pendingId, link.pendingText))
+            for ((id, link) in to.live) {
+                val old = from.live[id]?.takeIf { it.run == link.run }
+                if (old?.copy(draft = link.draft, draftImages = link.draftImages, pendingImages = link.pendingImages) != link) db.execSQL(
+                    "INSERT OR REPLACE INTO live_links VALUES (?,?,?,?,?,?,?,?)",
+                    arrayOf<Any?>(id, link.pc, link.run, link.cursor, if (link.unread) 1 else 0, if (link.ended) 1 else 0, link.pendingId, link.pendingText))
+                if (old?.draft != link.draft || old.draftImages != link.draftImages || old.pendingImages != link.pendingImages ||
+                    old.pendingId != link.pendingId) db.execSQL(
+                    "INSERT OR REPLACE INTO live_drafts VALUES (?,?,?,?,?)",
+                    arrayOf<Any?>(link.run, link.draft, link.draftImages.joinToString(" "), link.pendingId, link.pendingImages.joinToString(" ")))
+            }
         }
         if (from.tags != to.tags) setSetting("tags", JsonArray(to.tags.map(::JsonPrimitive)).toString())
         if (from.lastTag != to.lastTag) setSetting("lastTag", to.lastTag)

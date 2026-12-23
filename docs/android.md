@@ -160,8 +160,19 @@ one unfinished task in the list, tap **Send to PC** and turn on **Live task**.
 **Task** shows the original task. **Output** renders the conversation as
 Markdown. New output scrolls into view automatically. Scroll up to pause
 and return to the bottom to resume. Tap a tool row for previews; the time is
-the sum of reported tool durations, including parallel calls. Type at the
-bottom to queue a follow-up.
+the sum of reported tool durations, including parallel calls.
+
+Type a follow-up at the bottom. **Expand reply** opens a full-screen editor
+with Undo and the Markdown bar in your chosen order. Enter adds a line,
+not a new task. Collapse to read the conversation without losing your place
+in the reply. Unsent drafts are saved on this phone per live session.
+
+Tap **Attach image** to choose a screenshot or photo, or **Take photo** in
+the expanded editor. Tap a thumbnail to preview or remove it. **Send reply**
+queues the text and images together without changing the original task.
+For images, use desktop 0.76.0+ and pi-note 0.73.0+ with a model that accepts
+images. Start a new session after updating the PC.
+
 While Pi works, **Stop Pi** interrupts only the current turn, not queued
 replies. It does not undo completed work. Update Electron and the Pi extension
 if the button is missing. The task list shows progress and new replies.

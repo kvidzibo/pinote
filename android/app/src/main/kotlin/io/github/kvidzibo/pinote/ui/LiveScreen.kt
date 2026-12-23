@@ -22,10 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -50,12 +46,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kvidzibo.pinote.R
+import io.github.kvidzibo.pinote.editor.imageRef
 import io.github.kvidzibo.pinote.editor.title
 import io.github.kvidzibo.pinote.link.LiveEvent
 import io.github.kvidzibo.pinote.store.TaskState
 import java.util.Locale
 
-private val Conversation = Source.copy(fontFamily = FontFamily.SansSerif, fontSize = 16.sp)
+internal val Conversation = Source.copy(fontFamily = FontFamily.SansSerif, fontSize = 16.sp)
 private val Caption = Conversation.copy(fontSize = 12.sp, lineHeight = 16.sp, color = Muted)
 
 @Composable
@@ -65,18 +62,27 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     val link = live.links[id]
     val task = model.all.find { it.id == id }
     fun back() { model.screen = Screen.TASKS }
-    BackHandler { back() }
     if (link == null || task == null) {
         LaunchedEffect(id) { back() }
         return
     }
     val pc = model.computers.find { it.key == link.pc }
     var output by rememberSaveable(link.run) { mutableStateOf(true) }
-    var draft by rememberSaveable(link.run) { mutableStateOf("") }
+    val fullScreen = rememberSaveable(link.run, link.pendingId) { mutableStateOf(false) }
+    val editor = remember(link.run, link.pendingId) { ReplyEditor(model, id, link.draft, fullScreen) }
+    val expanded = editor.expanded && !link.ended && link.pendingText == null
+    val attach = rememberAttachmentAction(model, editor::attach) { editor.attaching = it }
+    val list = rememberLazyListState()
     val update = live.state(id)
     val working = update?.status == "working" && !link.ended && pc != null
     val status = live.label(id)
+    val canSend = !model.saveFailed && pc != null && update?.status in listOf("idle", "working")
     LaunchedEffect(link.run, output, link.unread) { if (output) live.open(id) }
+    BackHandler { if (expanded) editor.expanded = false else back() }
+    if (expanded) {
+        ExpandedReply(model, editor, title(task.text), attach, canSend)
+        return
+    }
     Bar(compact = true) {
         IconAction(R.drawable.ic_back, "Tasks", onClick = ::back)
         Column(Modifier.weight(1f)) {
@@ -112,7 +118,6 @@ internal fun ColumnScope.LiveScreen(model: Model) {
 
     val events = live.history(link.run)
     val groups = remember(events) { groupEvents(events) }
-    val list = rememberLazyListState()
     val hasDraft = !update?.draft.isNullOrBlank()
     // Before remeasurement, keep the bottom at index zero instead of anchoring to the previous message's key.
     SideEffect(events.lastOrNull()?.seq, hasDraft) {
@@ -145,7 +150,7 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     HorizontalDivider(color = Rule)
     when {
         link.pendingText != null -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(link.pendingText, style = Conversation, color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(link.pendingText.replace(imageRef, "▧"), style = Conversation, color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (!live.sending(id)) Row {
                 TextButton({ live.reply(id, link.pendingText) }, enabled = pc != null) { Text("Retry reply") }
                 TextButton({ live.dismiss(id) }) { Text("Dismiss") }
@@ -153,16 +158,7 @@ internal fun ColumnScope.LiveScreen(model: Model) {
         }
         link.ended -> Text("Session ended. Saved output is read-only.", Modifier.padding(16.dp), style = Caption)
         update?.status == "offline" || pc == null -> Text("Pi is disconnected. Check Kitty and the PC phone link.", Modifier.padding(16.dp), style = Caption)
-        else -> Row(Modifier.background(Panel).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(draft, { if (it.length <= 16384) draft = it }, Modifier.weight(1f), maxLines = 5,
-                placeholder = { Text("Reply to Pi…", style = Conversation, color = Muted) }, shape = RoundedCornerShape(18.dp), textStyle = Conversation)
-            val canSend = draft.isNotBlank() && !model.saveFailed && update?.status in listOf("idle", "working")
-            Named("Send reply") {
-                FilledIconButton(onClick = { live.reply(id, draft); draft = "" }, enabled = canSend) {
-                    Icon(painterResource(R.drawable.ic_sent), "Send reply")
-                }
-            }
-        }
+        else -> CompactReply(model, editor, attach, canSend)
     }
 }
 

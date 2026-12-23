@@ -32,6 +32,7 @@ import io.github.kvidzibo.pinote.link.transferRequest
 import io.github.kvidzibo.pinote.link.liveRequest
 import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.Photo
+import io.github.kvidzibo.pinote.store.attachmentHashes
 import io.github.kvidzibo.pinote.store.encoded
 import io.github.kvidzibo.pinote.store.hashes
 import io.github.kvidzibo.pinote.store.imageHashes
@@ -70,6 +71,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     private val store = try { TaskStore(dir) } catch (_: IOException) { null }
     private var saved by mutableStateOf(store?.read())
     private val saveLater = Runnable { save() }
+    private var liveDraftDirty = false
+    private val saveLiveDraft = Runnable { liveDraftDirty = false; write() }
     private var saveWaits = false
     private var unsaved = false
     private val undone = ArrayDeque<TextFieldValue>()
@@ -128,7 +131,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     private var visible = false
     private val polling = mutableSetOf<String>()
     private var pairing = false
-    internal val live = LiveSessions(store, files, main, { saved }, ::commit, cancelReminder, { message = it },
+    internal val live = LiveSessions(store, files, main, { saved }, ::commit, ::commitDraft, cancelReminder, { message = it },
         { if (screen == Screen.LIVE) id else null }, { !restoring && !pairing },
         { pc, request -> order.send(pc.key) { exchange(pc, request(it), 15000) } })
     private val poll = object : Runnable {
@@ -580,19 +583,33 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         main.postDelayed(saveLater, pauseMs)
     }
 
+    // Text-only edits do not need to prune the shared image collection. Coalesce the writes, not the state.
+    private fun commitDraft(change: Saved) {
+        if (change == saved) return
+        saved = change
+        if (liveDraftDirty) return
+        liveDraftDirty = true
+        main.postDelayed(saveLiveDraft, pauseMs)
+    }
+
     private fun commit(change: Saved?) {
         if (change == null) return
-        val next = if (change.images.isEmpty()) change else {
-            val keep = change.tasks.hashes()
+        val flushDraft = liveDraftDirty
+        if (flushDraft) {
+            liveDraftDirty = false
+            main.removeCallbacks(saveLiveDraft)
+        }
+        val next = if (change.live.isEmpty()) change else {
+            val ids = change.tasks.mapTo(HashSet()) { it.id }
+            change.copy(live = change.live.filterKeys { it in ids })
+        }
+        val kept = if (next.images.isEmpty()) next else {
+            val keep = next.tasks.hashes()
             keep.addAll(undoImages)
-            change.copy(images = change.images.filterKeys { it in keep })
+            keep.addAll(next.live.attachmentHashes())
+            next.copy(images = next.images.filterKeys { it in keep })
         }
-        // Nothing new to write, but a write that failed is tried again.
-        val kept = if (next.live.isEmpty()) next else {
-            val ids = next.tasks.mapTo(HashSet()) { it.id }
-            next.copy(live = next.live.filterKeys { it in ids })
-        }
-        if (kept == saved) { if (saveFailed) write(); return }
+        if (kept == saved) { if (flushDraft || saveFailed) write(); return }
         saved = kept
         write()
     }
