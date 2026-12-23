@@ -453,6 +453,11 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .preview .field-chips a { text-decoration: none; }
 .fields .tag-choice .field-kind { margin-left: auto; color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .fields textarea { width: 100%; resize: vertical; }
+.field-display-options { border-top: 1px solid #414b5b; padding-top: 10px; }
+.field-display-options summary { cursor: pointer; font-weight: 600; }
+.field-display-options .setting-row { margin-top: 10px; }
+.picker-warning { display: none; color: #e5b567; font-size: 12px; }
+.field-pickers-hidden .switch:checked ~ .picker-warning { display: block; }
 .fields .watcher-editor { display: flex; flex-direction: column; gap: 8px; }
 .field-options { display: flex; flex-direction: column; gap: 4px; }
 .field-options .action-setting { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 28px; }

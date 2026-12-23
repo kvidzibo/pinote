@@ -573,6 +573,7 @@ function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
 }
 function placeToolbar(): void {
   const nodes = toolbarNodes(normalizeToolbar(state.toolbar)), creating: HTMLElement[] = [tagControl, templateControl, composerFields, toolbarItems.space.node, toolbarItems.find.node];
+  document.body.classList.toggle('field-pickers-hidden', !nodes.includes(composerFields));
   toolbar.replaceChildren(...(finding ? [findField, ...nodes.filter(node => !creating.includes(node))] : nodes)); fitWindow();
 }
 function renderToolbar(): void {
@@ -3480,7 +3481,7 @@ function configureFields(modal: Pane): void {
   // The footer layout has its own entry, above the fields.
   const layoutChoice = button('settings', 'Pi footer layout', () => { layoutSelected = true; draw(); }); layoutChoice.append(el('span', 'Pi footer layout'));
   searchBar.append(search, add); sidebar.append(searchBar, count, layoutChoice, list,
-    el('p', 'Shared with Pi. Task values are kept when a definition changes. The order is that of the task editor and, without a custom bar, of Pi\'s footer.', 'tag-hint'));
+    el('p', 'Green: maintained by agents. This order applies to the task editor and Pi’s default footer. Editing a field keeps saved values.', 'tag-hint'));
   layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, false, revert);
   const locked = () => busy && !autosave();
   const toggle = (text: string, checked: boolean, change: (checked: boolean) => void, ...hint: (HTMLElement | string)[]) => {
@@ -3493,6 +3494,8 @@ function configureFields(modal: Pane): void {
   };
   // Trying Checkbox must not hide the field if the user switches back. Explicit visibility edits take precedence.
   const beforeCheckbox = new WeakMap<FieldDefinition, boolean | undefined>();
+  // Keep the disclosure open across redraws, including when the icon picker returns focus.
+  const displayOptions = el('details', undefined, 'field-display-options');
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
     // Any change to a preset saves it as a definition.
     const touch = () => { item.saved = true; update(); };
@@ -3549,7 +3552,8 @@ function configureFields(modal: Pane): void {
     }
     if (item.type === 'choice' || item.type === 'checkbox') {
       typeSettings.push(toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); },
-        'Remembers the selection for new tasks.'));
+        'Adds a control to the new-task toolbar and remembers your pick.',
+        el('p', 'Field pickers are hidden. Turn them on in Editor → Toolbar.', 'picker-warning')));
     }
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
     const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice');
@@ -3570,10 +3574,19 @@ function configureFields(modal: Pane): void {
     instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; touch(); });
     // The bar is not part of a definition: choosing it leaves a preset unsaved.
     const visibleHint = el('p', undefined, 'tag-hint');
-    barHint = () => { visibleHint.textContent = `Shows the value in Pi's bottom bar. Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
+    const checkbox = item.type === 'checkbox';
+    const barText = checkbox ? 'Pi’s bottom bar shows the value only for tasks with this box checked.' : 'Shows the saved value in Pi’s bottom bar.';
+    barHint = () => { visibleHint.textContent = `${barText} Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
       : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
+    // Pi's default bar follows enabled even for fields hidden from agents.
+    const visible = toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
+      if (!draft) return;
+      const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
+      draft.bar = checked ? [...bar, item.name] : bar; update();
+    }, visibleHint);
+    if (checkbox) typeSettings.push(visible);
     editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')],
-      settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list. Checkbox: a value when checked, otherwise unset. A saved value changes shape the next time it is edited.'), ...typeSettings,
+      settingRow('Type', type, ...checkbox ? [] : ['Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list. Checkbox: a value when checked, otherwise unset. A saved value changes shape the next time it is edited.']), ...typeSettings,
       settingSection('Agents',
         toggle('Hide from agents', !!item.internal, checked => {
           beforeCheckbox.delete(item);
@@ -3582,20 +3595,19 @@ function configureFields(modal: Pane): void {
           'Agents get no tool for the field and do not see its value in the task they are given.'),
         // A hidden field has no tool: there is nothing for agents to maintain.
         ...item.internal ? [] : [toggle('Maintained by agents', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
-          settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions while the field is enabled.')]),
-      settingSection('Display',
-        settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
-        settingRow('Label', label), settingRow('Format', format, placeholderChips(format, ['<value>', '<url>', '<number>']), 'Used for Pi\'s footer and for list entries in previews.'),
-        number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
-        toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); }),
-        taskListOptions,
-        toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
-        // Without a bar the fields agents maintain are shown: the first choice made here writes that bar down.
-        toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
-          if (!draft) return;
-          const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
-          draft.bar = checked ? [...bar, item.name] : bar; update();
-        }, visibleHint)));
+          settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions while the field is enabled.')]));
+    const display = [
+      settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
+      settingRow('Label', label), settingRow('Format', format, placeholderChips(format, ['<value>', '<url>', '<number>']), 'Used for Pi\'s footer and for list entries in previews.'),
+      number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
+      toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); }),
+      taskListOptions,
+      toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
+    ];
+    if (checkbox) {
+      displayOptions.replaceChildren(el('summary', 'Display options'), ...display);
+      editor.append(displayOptions);
+    } else editor.append(settingSection('Display', ...display, visible));
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
@@ -3630,9 +3642,10 @@ function configureFields(modal: Pane): void {
     for (const row of list.querySelectorAll<HTMLElement>('[data-field]')) {
       const item = draft?.fields.find(field => field.name === row.dataset.field); if (!item) continue;
       const type = FIELD_TYPES.find(([value]) => value === item.type)![1].toLowerCase();
-      row.querySelector('.watcher-dot')!.className = `watcher-dot ${item.enabled ? 'on' : 'off'}`;
+      const status = item.internal ? 'hidden from agents' : item.enabled ? 'enabled' : 'disabled';
+      row.querySelector('.watcher-dot')!.className = `watcher-dot ${item.enabled && !item.internal ? 'on' : 'off'}`;
       row.querySelector('.field-kind')!.textContent = type;
-      row.title = `${item.name}: ${type}, ${item.enabled ? 'enabled' : 'disabled'}${item.saved ? '' : ', preset'}`; row.setAttribute('aria-label', row.title);
+      row.title = `${item.name}: ${type}, ${status}${item.saved ? '' : ', preset'}`; row.setAttribute('aria-label', row.title);
     }
     modal.busy(busy); modal.dirty(dirty());
     const now = draft && JSON.stringify(input(draft)); if (now !== edited) { edited = now; modal.edited(); }

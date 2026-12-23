@@ -64,7 +64,7 @@ try {
   // Definitions with their effective types; unsaved presets follow the saved ones.
   await list.getByRole('button',{name:/^Notes: text, enabled$/}).waitFor();
   assert.deepEqual(await list.locator('.tag-choice').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
-    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, disabled, preset','Model: choice, disabled, preset']);
+    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, disabled, preset','Model: choice, hidden from agents, preset']);
   assert.equal(await save.isDisabled(),true,'Nothing to save before a change');
   await capture('fields-760');
   await list.getByRole('button',{name:/^Links:/}).click();
@@ -72,8 +72,16 @@ try {
   const hiddenFromAgents = dialog.getByRole('checkbox',{name:'Hide from agents',exact:true});
   await type.selectOption('checkbox');
   assert.ok(await hiddenFromAgents.isChecked(),'Checkbox defaults to hidden');
+  const hidden = list.getByRole('button',{name:'Links: checkbox, hidden from agents',exact:true});
+  assert.ok(await hidden.locator('.watcher-dot.off').isVisible(),'Hidden overrides agent maintenance without disabling the default Pi bar');
+  assert.ok(await dialog.getByRole('checkbox',{name:'Visible in Pi',exact:true}).isChecked());
+  const format = dialog.getByRole('textbox',{name:'Format',exact:true});
+  assert.equal(await format.isVisible(),false);
+  await dialog.getByText('Display options',{exact:true}).click();
+  assert.ok(await format.isVisible());
   await type.selectOption('list');
   assert.equal(await hiddenFromAgents.isChecked(),false,'Trying Checkbox does not hide the original field');
+  assert.ok(await list.getByRole('button',{name:'Links: list, enabled'}).locator('.watcher-dot.on').isVisible());
   assert.ok(await save.isDisabled(),'Switching back leaves no changes');
   await type.selectOption('unique-list');
   await status.getByText('Unsaved changes.',{exact:true}).waitFor();

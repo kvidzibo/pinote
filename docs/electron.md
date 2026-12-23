@@ -201,7 +201,8 @@ last tabs. Settings reopens on the tab used last.
 - **Checkbox** fields with **Show in composer** on appear beside the choice
   pickers. Checking one adds its **Checked value** to new tasks; unchecking
   leaves the field unset. The selection is remembered and never changes
-  existing tasks. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
+  existing tasks. If the pickers are missing, enable **Settings → Editor →
+  Toolbar → Field pickers**. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
   one: older versions cannot read field settings containing this type.
 - <a id="model"></a>**Model** is a preset choice field with a picker from the
   start: **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
@@ -276,7 +277,11 @@ last tabs. Settings reopens on the tab used last.
   use normal text. Hover over a value to see the field name and full value.
   **Choice** fields have options (label and value; tasks store the value).
   **Checkbox** fields have a **Checked value** and start with **Hide from
-  agents** on. Both types offer **Show in composer**. The
+  agents** on. A green dot means **Maintained by agents** is on and the
+  field isn't hidden from agents. Both types offer **Show in composer**.
+  **Visible in Pi** is separate: Pi's footer shows the checkbox value only
+  for tasks where it was checked. Expand **Display options** for the other
+  checkbox display settings. The
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews, these settings and the choice picker; with none
   only the name shows, and the picker keeps its list icon.
