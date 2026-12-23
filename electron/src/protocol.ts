@@ -304,12 +304,15 @@ export type WatcherSettings = { raw: string | null; watchers: Watcher[]; fieldNa
 /** What Pi does after you complete its selected task: stay, exit, or exit and close its Kitty pane. */
 export const TASK_COMPLETION_ACTIONS = ['keep-open', 'close-pi', 'close-pane'] as const;
 export type TaskCompletionAction = typeof TASK_COMPLETION_ACTIONS[number];
+export const TASK_CONTEXT_UPDATES = ['append-only', 'latest-only'] as const;
+export type TaskContextUpdates = typeof TASK_CONTEXT_UPDATES[number];
 /** When a launch sends the autostart prompt instead of inserting a draft: by the ending (`autostartSuffix`) of the task's title, text or either. */
 export const AUTOSTART_MODES = ['always', 'title-ends-with', 'text-ends-with', 'title-or-text-ends-with', 'never'] as const;
 export type AutostartMode = typeof AUTOSTART_MODES[number];
 /** Kitty settings shared with Pi in pi-note.json. */
 export type KittyShared = {
-  oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; autostart: AutostartMode; autostartSuffix: string; autostartPrompt: string;
+  oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; taskContextUpdates: TaskContextUpdates;
+  autostart: AutostartMode; autostartSuffix: string; autostartPrompt: string;
   commandOnStart: boolean; commandPrefix: string;
 };
 export type KittySettings = KittyShared & { raw: string | null };

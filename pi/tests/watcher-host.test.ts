@@ -1,13 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { connectPeer } from '../extension/client.ts';
 import { FieldAutomation } from '../field-events.ts';
+import { kittySettings, saveKittySettings } from '../watcher-host.ts';
+
+test('Kitty settings round-trip the task context update mode', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-kitty-settings-'));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const path = join(dir, 'pi-note.json');
+  await writeFile(path, JSON.stringify({ other: 9 }));
+  const initial = kittySettings();
+  assert.equal(initial.taskContextUpdates, 'append-only');
+  assert.throws(() => saveKittySettings({ ...initial, taskContextUpdates: 'invalid' }, initial.raw), /taskContextUpdates/);
+  const latestRaw = saveKittySettings({ ...initial, taskContextUpdates: 'latest-only' }, initial.raw);
+  assert.equal(kittySettings().taskContextUpdates, 'latest-only');
+  const preservedRaw = saveKittySettings({ oneTaskPerTab: true }, latestRaw);
+  assert.equal(kittySettings().taskContextUpdates, 'latest-only', 'Older desktops do not overwrite the mode');
+  const appendRaw = saveKittySettings({ ...initial, taskContextUpdates: 'append-only' }, preservedRaw);
+  assert.equal(kittySettings().taskContextUpdates, 'append-only');
+  assert.equal(await readFile(path, 'utf8'), appendRaw);
+  assert.equal(JSON.parse(appendRaw).other, 9, 'Unrelated settings survive');
+});
 
 test('a Pi session reads results and alerts saved by a scheduler in another process', { timeout: 40_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-watcher-host-'));

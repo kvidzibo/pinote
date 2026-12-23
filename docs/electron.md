@@ -598,6 +598,7 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | Invoke command on start | Off by default. On **Start in Kitty**, run the first available Pi command at the start of any task line, before considering ordinary autostart. No indentation. Only enable for trusted tasks: arguments and lines in code blocks count. Requires pi-note 0.74.0+. |
 | Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
+| Task context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
 
 The first two are saved with Electron's working state; the rest are shared

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { CONTEXT, RULES, hasImage, latestContext, registerTools } from './extension/tools.ts';
-import { footerCatalog, parseAutostart, readConfigDocument, readFooterDocument } from './footer-config.ts';
+import { footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
@@ -33,6 +33,7 @@ export default function pinote(pi: ExtensionAPI): void {
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
   let autostart: { text: string; command?: boolean } | undefined;
+  let latestContextOnly = false;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
   // The image tool is offered only for the task whose text, as last read for the model, references an image.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
@@ -293,9 +294,15 @@ export default function pinote(pi: ExtensionAPI): void {
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
   // A deselection or UNAVAILABLE message supersedes a task just as a newer snapshot does.
   pi.on('context_with_system', ({ messages }) => {
+    if (!latestContextOnly) return;
     const isSnapshot = (message: typeof messages[number]) => message.role === 'custom' && message.customType === CONTEXT;
-    const snapshots = messages.filter(isSnapshot);
-    if (snapshots.length > 1) return { messages: messages.filter((message) => !isSnapshot(message) || message === snapshots.at(-1)) };
+    const first = messages.findIndex(isSnapshot);
+    if (first === -1) return;
+    let last = messages.length - 1;
+    while (last > first && !isSnapshot(messages[last])) last--;
+    if (last > first) {
+      return { messages: messages.filter((message, index) => index === last || !isSnapshot(message)) };
+    }
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
@@ -306,6 +313,9 @@ export default function pinote(pi: ExtensionAPI): void {
   // Fallback for context that changed since the last sync. Every failed read is reported: an earlier failure says nothing about this run.
   // Sent during run preparation, Pi appends the message before the initiating prompt.
   pi.on('before_agent_start', (event, ctx) => {
+    // Read once per run, not on each model request within its tool loop.
+    try { latestContextOnly = parseTaskContextUpdates(readConfigDocument().value) === 'latest-only'; }
+    catch { latestContextOnly = false; } // Use append-only for unreadable or invalid settings.
     // Pi skips rules the prompt already has. Unselected runs get them too: a task selected mid-run is shown in that run.
     const options = event.systemPromptOptions;
     (options.promptGuidelines ??= []).push(...RULES);

@@ -56,7 +56,9 @@ test('default package loads through Pi and two sessions share real local notes',
       return { extension, runner: new ExtensionRunner(loaded.extensions, loaded.runtime, temp, {} as any, {} as any) };
     };
     const { extension: first, runner } = await load(entries), { extension: other } = await load(otherEntries);
-    writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } }));
+    const settingsPath = join(temp, 'agent', 'pi-note.json');
+    const settings = { footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } };
+    writeFileSync(settingsPath, JSON.stringify(settings));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
     assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_list_tags', 'pinote_get_image', 'pinote_set_next']);
@@ -118,9 +120,12 @@ test('default package loads through Pi and two sessions share real local notes',
     await event(first, 'agent_settled', ctx, { aborted: false });
     assert.equal(modelMessages.length, 2);
     assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere');
-    assert.deepEqual(await runner.emitContext(modelMessages), [modelMessages[1]], 'Pi sends only the latest snapshot');
-    assert.equal(modelMessages.length, 2, 'Both snapshots remain in session history');
+    assert.deepEqual(await runner.emitContext(modelMessages), modelMessages, 'Pi keeps earlier snapshots by default');
+    writeFileSync(settingsPath, JSON.stringify({ ...settings, taskContextUpdates: 'latest-only' }));
+    assert.deepEqual(await runner.emitContext(modelMessages), modelMessages, 'The mode stays fixed within a run');
     assert.equal(await turnContext(), undefined);
+    assert.deepEqual(await runner.emitContext(modelMessages), [modelMessages[1]], 'Pi sends only the newest snapshot in latest-only mode');
+    assert.equal(modelMessages.length, 2, 'Both snapshots remain in session history');
     process.env.PINOTE_NOTE_COMMAND = join(temp, 'missing-note');
     const unavailable = await turnContext();
     assert.match(unavailable.content, /UNAVAILABLE/);
