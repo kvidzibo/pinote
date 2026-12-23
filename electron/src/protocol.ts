@@ -200,7 +200,7 @@ export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
-/** Items with text beside their icon; `compact` lists those shown without it. */
+/** Built-ins with a style selector. Field pickers also support `compact`. */
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'filter'];
 export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: ToolbarItemId[] };
 // Older layouts have a single movable, hideable slot for all the pickers.
@@ -223,12 +223,12 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields:
   }
   order.splice(at, 0, ...fields.filter(id => !order.includes(id)));
   if (value.hidden.includes('fields')) for (const id of fields) hidden.add(id);
-  return { order, hidden: [...hidden], compact: [...value.compact] };
+  return { order, hidden: [...hidden], compact: value.compact.filter(current) };
 }
 /** Keep slots for temporarily disabled or unreadable fields when editing the visible rows. */
 export function retainToolbarFields(layout: ToolbarSettings, prior?: SavedToolbar): SavedToolbar {
   if (!prior) return layout;
-  const order: SavedToolbar['order'] = [...layout.order], hidden: SavedToolbar['hidden'] = [...layout.hidden];
+  const order: SavedToolbar['order'] = [...layout.order], hidden: SavedToolbar['hidden'] = [...layout.hidden], compact = [...layout.compact];
   // Expand the legacy slot only once there are pickers to inherit it.
   const expanded = layout.order.some(id => id.startsWith('field:'));
   if (!expanded && prior.hidden.includes('fields')) hidden.push('fields');
@@ -237,8 +237,9 @@ export function retainToolbarFields(layout: ToolbarSettings, prior?: SavedToolba
     if (id === 'fields' ? expanded : layout.order.includes(id)) continue;
     order.splice(index, 0, id);
     if (id !== 'fields' && prior.hidden.includes(id)) hidden.push(id);
+    if (id !== 'fields' && prior.compact.includes(id)) compact.push(id);
   }
-  return { ...layout, order, hidden };
+  return { order, hidden, compact };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };

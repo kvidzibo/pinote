@@ -119,7 +119,7 @@ function validToolbar(value: unknown): boolean {
   const fields = value.order.filter(validLayoutField);
   const allowed = [...TOOLBAR_ITEMS, ...(fields.length ? fields : ['fields'])];
   return uniqueList(value.order, allowed) && value.order.includes('settings') &&
-    uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, TOOLBAR_LABELLED);
+    uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields]);
 }
 export function validState(value: unknown): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;

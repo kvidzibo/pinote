@@ -182,8 +182,8 @@ last tabs. Settings reopens on the tab used last.
   reorder it: top to bottom is left to right, and items after **Flexible space**
   sit at the right edge. Each field with **Show in composer** enabled has its own
   row. **Show** hides or shows just that item; **Settings** always
-  stays. **Style** shows the new-task tag, **Template** and the filter with or
-  without their text. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
+  stays. **Style** lets you choose **Icon only** for the new-task tag,
+  **Template**, the filter and each field picker. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
   drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
   hidden tag or field picker keeps its value for new tasks, and without **Move
   window** the window moves only through the window manager. The reset button
@@ -200,7 +200,9 @@ last tabs. Settings reopens on the tab used last.
   clear it. Definitions changed outside the window are read again when it
   regains focus.
 - **Checkbox** fields with **Show in composer** on appear beside the choice
-  pickers. Checking one adds its **Checked value** to new tasks; unchecking
+  pickers. With **Icon only**, the field icon (a checklist by default) is
+  highlighted when checked. Choose the icon under **Fields → Display options**.
+  Checking one adds its **Checked value** to new tasks; unchecking
   leaves the field unset. The selection is remembered and never changes
   existing tasks. If a picker is missing, check **Show** on its row under
   **Settings → Editor → Toolbar**. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
