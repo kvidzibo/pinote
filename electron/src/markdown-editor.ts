@@ -28,12 +28,18 @@ function sourceBulletIndent(view: EditorView, backspace: boolean): boolean {
   return true;
 }
 
-function inFencedCode(state: EditorState, pos: number): boolean {
+function inFencedCode(state: EditorState, pos: number, appendingLine = false): boolean {
   // Long documents parse incrementally; an unknown position counts as code.
   const tree = ensureSyntaxTree(state, pos, 100);
   if (!tree) return true;
   const cursor = tree.cursorAt(pos, -1);
-  do { if (cursor.name === 'FencedCode') return true; } while (cursor.parent());
+  do {
+    if (cursor.name !== 'FencedCode') continue;
+    if (!appendingLine) return true;
+    // At EOF a new line is outside the fence only if there's a second CodeMark.
+    const end = cursor.node.lastChild;
+    return end?.name !== 'CodeMark' || end.from === cursor.from;
+  } while (cursor.parent());
   return false;
 }
 
@@ -118,8 +124,9 @@ function sourceMarker(view: EditorView, text: '-' | '/', slashOnLastLine: boolea
     const before = state.sliceDoc(line.from, range.from);
     if ((line.number > 1 && before.startsWith('/')) || /\bhttps?:\S*$/i.test(before)) return false;
     const last = state.doc.line(state.doc.lines);
+    if (inFencedCode(state, last.to, true)) return false;
     // Even an empty first line belongs to the title.
-    const reuse = last.number > 1 && /^(?:-|#{1,6})?$/.test(last.text.trim()) && !inFencedCode(state, last.to);
+    const reuse = last.number > 1 && /^(?:-|#{1,6})?$/.test(last.text.trim());
     from = reuse ? last.from : last.to;
     to = last.to;
     if (!reuse) insert = '\n/';

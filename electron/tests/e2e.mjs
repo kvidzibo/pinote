@@ -1401,6 +1401,12 @@ try {
     }
     await composer.fill('# Title\n```\n- '); await composer.press('Control+End'); await page.keyboard.type('/');
     assert.equal(await sourceValue(composer),'# Title\n```\n- /','Fenced code still takes a literal slash');
+    for (const tail of ['~~~', '~~~\nlog output', '~~~\nlog output\n', '~~~\nlog output\n~~~']) {
+      await composer.fill(body+tail); await composer.press('Control+Home'); await composer.press('ArrowDown');
+      await composer.press('End'); await page.keyboard.type('/');
+      assert.equal(await sourceValue(composer),tail.endsWith('\n~~~') ? body+tail+'\n/' : body.trimEnd()+'/\n'+tail,
+        'Jump past a closed fence but never into an unclosed one');
+    }
     await composer.fill('# Title\nSee '); await composer.press('Control+End'); await page.keyboard.type('https://example.org/docs');
     assert.equal(await sourceValue(composer),'# Title\nSee https://example.org/docs');
     await composer.fill('');
