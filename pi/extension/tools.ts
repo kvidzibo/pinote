@@ -35,12 +35,12 @@ async function imageContent(image: unknown): Promise<({ type: 'text'; text: stri
 }
 
 /** One tool per enabled field with agent instructions: lists get pinote_add_<slug>, other fields pinote_set_<slug>.
- * A choice field without options gets none: there is nothing to set. An internal field gets none.
+ * A choice field without options, a globally disabled field, or an internal field gets none.
  * Fields without instructions get none: saving legacy Bar display names must not promote those task-derived
  * names into trusted tool names, snippets or rules. Fields whose name gives no slug, a name over 64 characters,
  * or a name another field also gets are skipped. */
 export function fieldTools(fields: readonly FooterField[]): { tools: { field: FooterField; type: FieldType; name: string }[]; skipped: string[] } {
-  const named = fields.filter((field) => field.enabled !== false && !field.internal && (field.instructions ?? defaultFieldInstructions(field.name)).trim()
+  const named = fields.filter((field) => field.enabled !== false && !field.disabled && !field.internal && (field.instructions ?? defaultFieldInstructions(field.name)).trim()
     && fieldOptions(field)?.length !== 0).map((field) => {
     const type = fieldType(field), slug = field.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     return { field, type, name: slug ? `pinote_${isListType(type) ? 'add' : 'set'}_${slug}` : '' };

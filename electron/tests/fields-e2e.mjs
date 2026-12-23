@@ -64,7 +64,7 @@ try {
   // Definitions with their effective types; unsaved presets follow the saved ones.
   await list.getByRole('button',{name:/^Notes: text, enabled$/}).waitFor();
   assert.deepEqual(await list.locator('.tag-choice').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
-    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, disabled, preset','Model: choice, hidden from agents, preset']);
+    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, not maintained by agents, preset','Model: choice, hidden from agents, preset']);
   assert.equal(await save.isDisabled(),true,'Nothing to save before a change');
   await capture('fields-760');
   await list.getByRole('button',{name:/^Links:/}).click();
@@ -298,6 +298,49 @@ try {
   await page.screenshot({path:join(root,'composer-choice-420.png')});
   await resize(760);
   assert.equal(await row.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).count(),0,'Your own pick is not an unread agent update');
+  // Disabling a field masks even stored values. Its picker, row and definition return intact.
+  const beforeDisable = await model();
+  const enableEngine = async enabled => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByRole('tab',{name:'Fields',exact:true}).click();
+    await list.getByRole('button',{name:/^Engine:/}).click();
+    await dialog.getByRole('checkbox',{name:'Enabled',exact:true}).setChecked(enabled);
+    await settingsSaved(page,'Fields');
+    if (!enabled) await list.getByRole('button',{name:'Engine: choice, disabled',exact:true}).waitFor();
+    assert.deepEqual(await model(),enabled ? beforeDisable : {...beforeDisable,disabled:true});
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
+  };
+  await enableEngine(false);
+  await picked.waitFor({state:'detached'});
+  await chip.waitFor({state:'detached'});
+  await selectTaskAction(page, chosen, 'Edit text…');
+  const disabledEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true});
+  await disabledEditor.waitFor();
+  assert.equal(await disabledEditor.getByRole('combobox',{name:'Agent field Engine',exact:true}).count(),0);
+  await page.keyboard.press('Escape'); await disabledEditor.waitFor({state:'detached'});
+  {
+    const opened = app.waitForEvent('window');
+    await row.getByRole('button',{name:'Preview full task',exact:true}).click();
+    const view = await opened;
+    await view.getByText('Choice task',{exact:true}).waitFor();
+    assert.equal(await view.locator('.agent').count(),0);
+    const closed = view.waitForEvent('close');
+    await view.keyboard.press('Escape').catch(error => { if (!view.isClosed()) throw error; });
+    await closed;
+  }
+  assert.equal(chosenNotes().Engine,'opus:high');
+  await row.locator('.task-title').click({modifiers:['Control']});
+  await page.getByRole('button',{name:'Edit selected tasks'}).click();
+  const disabledName = page.getByPlaceholder('New text field name');
+  await disabledName.fill('Engine'); await disabledName.press('Enter');
+  await page.getByText('Re-enable Engine in Settings → Fields before adding it.',{exact:true}).waitFor();
+  assert.equal(await disabledName.inputValue(),'Engine');
+  assert.ok(await disabledName.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Escape'); await disabledName.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await row.waitFor();
+  await enableEngine(true);
+  await picked.waitFor(); await chip.waitFor();
   // The task editor offers the options; a value whose option was removed is kept until changed.
   await selectTaskAction(page, chosen, 'Edit text…');
   const choiceEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true}), select = choiceEditor.getByRole('combobox',{name:'Agent field Engine',exact:true});

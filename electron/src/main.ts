@@ -447,6 +447,13 @@ async function boot() {
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
   let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
+  // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
+  const actionFieldMask = async (command: string[], prompt?: string) => {
+    // Ordinary launches don't need the fields settings and should still work when those settings are invalid.
+    if (!prompt?.includes('{field:') && !command.some(part => part.includes('{field:'))) return {};
+    const { disabledFields } = (await watcherHost()).fieldSettings() as { disabledFields: string[] };
+    return disabledFields.length ? { disabledFields } : {};
+  };
   // The folder of an open task's tag, when it has one that is there.
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
@@ -692,7 +699,10 @@ async function boot() {
       const task = (target as { id: number }).id, settled = actionFolders.get(task), directory = settled?.directory;
       actionFolders.delete(task);
       if (!directory || Date.now() - settled!.settled > 60000) throw new Error('Invalid action');
-      const prompt = action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle, run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }) };
+      const prompt = action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle;
+      const mask = await actionFieldMask(action.command, action.handoff ? prompt : undefined);
+      if (closing) throw new Error('Invalid action');
+      const run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }), ...mask };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
@@ -708,8 +718,8 @@ async function boot() {
       if (!validCustomActions([{ ...KITTY_ACTION, id: 'preview', command }])) throw new Error('This command cannot be saved: check its length and characters.');
       const directory = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
       if (!directory && (command as string[]).some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
-      if (!validParams('action_command', params)) throw new Error('Invalid command');
-      const expanded = await backend.call('action_command', params);
+      if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');
+      const expanded = await backend.call('action_command', { ...params, ...await actionFieldMask(command as string[]) });
       if (!expanded.ok) throw new Error(expanded.error.message);
       return { command: (expanded.result as Operations['action_command']['result']).command, directory: directory ?? null };
     },

@@ -32,17 +32,29 @@ let active: Snapshot | null = null;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [];
+let disabledFields = new Set<string>();
+// Keep the full task for edits and revision checks, but don't send disabled values to previews.
+function previewTask(task: Task): Task {
+  if (!disabledFields.size) return task;
+  const entries = Object.entries(task.agent_notes);
+  const visible = entries.filter(([name]) => !disabledFields.has(name));
+  if (visible.length === entries.length) return task;
+  // An entirely hidden section isn't a removal event.
+  return { ...task, agent_notes: Object.fromEntries(visible), agent_event_id: visible.length ? task.agent_event_id : 0 };
+}
 let rowFields = new Map<LayoutFieldId, FieldDefinition>();
 let refreshTaskRow: (() => void) | undefined;
 /** How a task's fields are shown. A choice carries only the option the task holds, for its label. */
-const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, options, icon }) => ({ name, type, link, format, ...(icon ? { icon } : {}),
+const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.filter(field => !field.disabled).map(({ name, type, link, format, options, icon }) => ({ name, type, link, format, ...(icon ? { icon } : {}),
   ...(type === 'choice' && Object.hasOwn(task.agent_notes, name) ? { options: (options ?? []).filter(option => option.value === fieldText(task.agent_notes[name])) } : {}) }));
 async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   // An unreadable settings file gives none, a readable one always lists the presets: the last definitions read stay.
   const read = await api.agentFields().catch(() => []);
   if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) {
     fieldDefinitions = read;
-    rowFields = new Map(read.filter(field => field.taskList).map(field => [layoutFieldId(field.name), field]));
+    disabledFields = new Set(read.filter(field => field.disabled).map(field => field.name));
+    if (disabledFields.has('PRs')) disabledFields.add('PR');
+    rowFields = new Map(read.filter(field => !field.disabled && field.taskList).map(field => [layoutFieldId(field.name), field]));
     refreshTaskRow?.();
     rowKeys.clear();
   }
@@ -470,7 +482,7 @@ templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'))
 let creationFields: Record<string, string> = {};
 let toolbarFields: LayoutFieldId[] = [];
 const toolbarLayout = (value?: UIState['toolbar']) => normalizeToolbar(value, toolbarFields);
-const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.composer && (field.type === 'choice' || field.type === 'checkbox'));
+const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => !field.disabled && field.composer && (field.type === 'choice' || field.type === 'checkbox'));
 /** The remembered pick, while the field still offers it. */
 const creationValue = (field: FieldDefinition): string | undefined => {
   const value = Object.hasOwn(creationFields, field.name) ? creationFields[field.name] : undefined;
@@ -479,7 +491,7 @@ const creationValue = (field: FieldDefinition): string | undefined => {
 const pickCreationField = (field: FieldDefinition, value?: string) => {
   // Rebuilt, so any field name is an own key, and without picks for fields that no longer have a picker.
   const known = new Set(composerChoices().map(other => other.name));
-  creationFields = Object.fromEntries([...Object.entries(creationFields).filter(([name]) => name !== field.name && known.has(name)), ...(value === undefined ? [] : [[field.name, value]])]);
+  creationFields = Object.fromEntries([...Object.entries(creationFields).filter(([name]) => name !== field.name && (known.has(name) || disabledFields.has(name))), ...(value === undefined ? [] : [[field.name, value]])]);
   saveSoon(); renderComposerFields();
 };
 // Rebuilt only when a definition or pick changes: polling must not steal keyboard focus.
@@ -1615,6 +1627,7 @@ function bulkEdit(): void {
   }
   const readTag = fieldRow(null, tasks.map(t => t.tag ?? ''), 'choice', active.tags.map(t => ({ value: t.name })));
   function addField(key: string): void {
+    if (disabledFields.has(key)) return;
     const values = tasks.map(t => Object.hasOwn(t.agent_notes, key) ? t.agent_notes[key] : '');
     const definition = definitions.get(key);
     fields.set(key, fieldRow(key, values.map(fieldText), definition?.type ?? (values.some(Array.isArray) ? 'list' : 'text'), definition?.options));
@@ -1622,6 +1635,7 @@ function bulkEdit(): void {
   for (const key of new Set([...definitions.keys(), ...tasks.flatMap(t => Object.keys(t.agent_notes))])) addField(key);
   const add = button('add', 'Add field', () => {
     const key = savedTagName(name.value);
+    if (key && disabledFields.has(key)) { status.textContent = `Re-enable ${key} in Settings → Fields before adding it.`; name.focus(); return; }
     if (!key || fields.has(key)) { status.textContent = 'Enter a new field name (1–64 characters).'; name.focus(); return; }
     addField(key); name.value = ''; update(); list.querySelector<HTMLElement>(':scope > :last-child')?.focus();
   });
@@ -2506,7 +2520,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
 let previewToken = 0;
 let openedPreview: { token: number; data: PreviewData; source: HTMLElement } | undefined;
 async function preview(task: Task, point: MenuPoint, source: HTMLElement): Promise<void> {
-  const entry = { token: ++previewToken, data: { task, markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
+  const entry = { token: ++previewToken, data: { task: previewTask(task), markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
   // Formats changed in Pi since the last read reach the open preview.
   void loadFieldDefinitions();
   openedPreview = entry; renderSelected();
@@ -2525,7 +2539,7 @@ function updatePreview(): void {
   if (!entry) return;
   const task = active?.notes.find(t => t.id === entry.data.task.id);
   if (!task || !visible(task)) { openedPreview = undefined; void api.updatePreview(entry.token, null).catch(e => report(message(e))); return; }
-  const data = { ...entry.data, task, markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
+  const data = { ...entry.data, task: previewTask(task), markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
   if (JSON.stringify(data) === JSON.stringify(entry.data)) return;
   entry.data = data;
   void api.updatePreview(entry.token, data).catch(e => report(message(e)));
@@ -2552,6 +2566,9 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   task = active?.notes.find(t => t.id === task.id) ?? task;
   if (closing) return;
   const existing = layers.find(l => l.kind === 'edit' && l.taskId === task.id); if (existing) { existing.panel.focus(); return; }
+  // Hidden controls cannot replay a recovered draft. Don't silently discard its pending edits.
+  const blocked = Object.keys(state.edits[task.id]?.fields ?? {}).find(name => disabledFields.has(name));
+  if (blocked) { report(`Re-enable ${blocked} in Settings → Fields to resume this edit draft.`); return; }
   const id = String(task.id), modal = layer(`Edit task ${task.id}`, 'edit', task.id);
   modal.panel.classList.add('task-editor');
   const draft = state.edits[id] ?? { text: task.text, revision: task.updated_at };
@@ -2681,6 +2698,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     fieldValues.set(name, { read: () => fieldItems(items, unique), saved: () => fieldItems(savedFields.get(name), unique) });
   };
   for (const name of new Set([...[...definitions.values()].filter(field => field.saved).map(field => field.name), ...savedFields.keys(), ...draftFields.keys()])) {
+    if (disabledFields.has(name)) continue;
     const type = typeOf(name);
     if (type === 'checkbox') {
       const field = definitions.get(name)!, checked = field.checkedValue!;
@@ -2850,6 +2868,9 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
         const text = editor.value, textChanged = text !== savedText, nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
         // One revision-bound write per pass: text, then tag, then agent fields.
         const tagChanged = !textChanged && nextTag !== undefined, fields = pendingFields(), wasRead = !unread(task);
+        if (!textChanged && !tagChanged && Object.keys(fields).some(name => disabledFields.has(name))) {
+          retain(); paused = true; report('A field was disabled. Re-enable it in Settings → Fields to save this draft.'); break;
+        }
         retain(); saving = true; check();
         const defer = autosave();
         const result = textChanged
@@ -2947,7 +2968,7 @@ function recoverDrafts(): void {
       row.append(el('h3', `Task ${id}`), el('p', `Revision: ${draft.revision}`, 'metadata'));
       if (draft.pendingTag !== undefined) row.append(el('p', draft.pendingTag === null ? 'Pending change: remove tag' : `Pending tag: ${draft.pendingTag}`, 'metadata'));
       if (draft.pendingTagFolder !== undefined) row.append(el('p', `New tag folder: ${draft.pendingTagFolderIfNew ?? draft.pendingTagFolder ?? 'None'}`, 'metadata'));
-      for (const [name, value] of Object.entries(draft.fields ?? {})) row.append(el('p', `Pending agent field ${name}: ${(Array.isArray(value) ? value.join(' · ') : value) || '(removed)'}`, 'metadata'));
+      for (const [name, value] of Object.entries(draft.fields ?? {})) row.append(el('p', disabledFields.has(name) ? `Pending edit to disabled field ${name}` : `Pending agent field ${name}: ${(Array.isArray(value) ? value.join(' · ') : value) || '(removed)'}`, 'metadata'));
       const text = el('textarea', undefined, 'recovery-text'); text.value = draft.text; text.readOnly = true; text.setAttribute('aria-label', `Private draft for task ${id}`); row.append(text);
       const bar = controls(row);
       bar.append(button('copy', 'Copy private draft', () => api.copy(draft.text)), button('edit', 'Open revision-bound editor', () => {
@@ -3737,6 +3758,10 @@ function configureFields(modal: Pane): void {
     }, visibleHint);
     if (checkbox) typeSettings.push(visible);
     editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')],
+      toggle('Enabled', !item.disabled, checked => {
+        if (checked) delete item.disabled; else item.disabled = true;
+        touch();
+      }, 'Turn off to hide this field in Pinote and Pi, including from agents. Settings and task values are kept.'),
       settingRow('Type', type, ...checkbox ? [] : ['Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list. Checkbox: a value when checked, otherwise unset. A saved value changes shape the next time it is edited.']), ...typeSettings,
       settingSection('Agents',
         toggle('Hide from agents', !!item.internal, checked => {
@@ -3762,7 +3787,7 @@ function configureFields(modal: Pane): void {
     } else editor.append(settingSection('Display', ...display, visible));
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
-      explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns disabled with its defaults.', 'tag-hint'));
+      explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns with its defaults.', 'tag-hint'));
       danger.append(explanation, labelled(button('trash', `Remove field ${item.name}`, () => {
         const index = at(); if (index < 0) return;
         fields.splice(index, 1); if (draft?.bar) draft.bar = draft.bar.filter(name => name !== item.name);
@@ -3794,9 +3819,9 @@ function configureFields(modal: Pane): void {
     for (const row of list.querySelectorAll<HTMLElement>('[data-field]')) {
       const item = draft?.fields.find(field => field.name === row.dataset.field); if (!item) continue;
       const type = FIELD_TYPES.find(([value]) => value === item.type)![1].toLowerCase();
-      const status = item.internal ? 'hidden from agents' : item.enabled ? 'enabled' : 'disabled';
-      row.querySelector('.watcher-dot')!.className = `watcher-dot ${item.enabled && !item.internal ? 'on' : 'off'}`;
-      row.querySelector('.field-kind')!.textContent = type;
+      const status = item.disabled ? 'disabled' : item.internal ? 'hidden from agents' : item.enabled ? 'enabled' : 'not maintained by agents';
+      row.querySelector('.watcher-dot')!.className = `watcher-dot ${!item.disabled && item.enabled && !item.internal ? 'on' : 'off'}`;
+      row.querySelector('.field-kind')!.textContent = item.disabled ? 'Disabled' : type;
       row.title = `${item.name}: ${type}, ${status}${item.saved ? '' : ', preset'}`; row.setAttribute('aria-label', row.title);
     }
     modal.busy(busy); modal.dirty(dirty());
@@ -4097,7 +4122,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));

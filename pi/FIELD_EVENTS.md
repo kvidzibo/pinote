@@ -321,6 +321,13 @@ absolute path and add **Arguments**, one per row. For example, Command
 
 ## Delivery and reliability
 
+A globally disabled field (`footer.fields[].disabled: true` in `pi-note.json`)
+pauses its field checks and hides their results and alerts. Re-enabling resumes
+checks from the saved jobs. Disabled fields are omitted from task-event inputs
+and do not satisfy a task watcher's field filter. App startup events and
+other task events can still invoke a watcher. Watcher scripts are trusted code:
+the scheduler cannot restrict what they read directly from `note` or elsewhere.
+
 **State.** The scheduler keeps its cursor, scheduled checks, results and alert
 owner in `$XDG_STATE_HOME/pinote/field-events/<database-path-hash>/state.db`
 (default `~/.local/state`). Keep it private and local, like `notes.db`. Run one

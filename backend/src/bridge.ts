@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { Store, NoteError, type PhoneTransfer } from './store.ts';
+import { Store, NoteError, type Note, type PhoneTransfer } from './store.ts';
 import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, timestamp, type AgentNotes, type AgentValue } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
 import { parse_reminder_time } from './reminders.ts';
@@ -76,8 +76,8 @@ export function validate(request: any): [string, Record<string, any>] {
   let allowed = fields[op];
   if ((op === 'edit' || op === 'agent') && Object.hasOwn(p, 'autosave')) allowed = [...allowed, 'autosave'];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'prompt', 'live'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'action_command' && Object.hasOwn(p, 'prompt')) allowed = [...allowed, 'prompt'];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty' || op === 'action_command') allowed = [...allowed, ...['prompt', 'disabledFields'].filter(key => Object.hasOwn(p, key))];
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
   if (op === 'delete_tag' && Object.hasOwn(p, 'archive')) allowed = [...allowed, 'archive'];
   if (!exact(p, allowed)) invalid();
@@ -86,6 +86,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
+    else if (key === 'disabledFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
     else if (key === 'handoff' || key === 'archive' || key === 'autosave') { if (typeof v !== 'boolean') invalid(); }
     else if (v === null && ['tag', 'folder', 'folderIfNew'].includes(key)) continue;
     // A null field value removes that field; labels and values are validated below.
@@ -121,6 +122,14 @@ const agentPatch = (fields: Record<string, AgentValue | null>): [AgentNotes, str
   const entries = Object.entries(fields);
   return [Object.fromEntries(entries.filter(([, v]) => v !== null)) as AgentNotes, entries.filter(([, v]) => v === null).map(([k]) => k)];
 };
+// Expand commands and prompts against the same revision without changing the stored task.
+function actionNote(note: Note, disabled?: string[]): Note {
+  if (!disabled?.length) return note;
+  const agent_notes = { ...note.agent_notes };
+  for (const name of disabled) delete agent_notes[name];
+  return { ...note, agent_notes };
+}
+
 export async function dispatch(op: string, p: Record<string, any>, paths: Paths): Promise<any> {
   checkCancelled();
   if (op === 'handshake') return { version: VERSION, protocol: PROTOCOL, database: resolvePath(paths.database) };
@@ -144,7 +153,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   if (op === 'action_command') {
     const store = new Store(paths.database, { timeout: 0.1 });
     try {
-      const note = store.get(BigInt(p.id));
+      const note = actionNote(store.get(BigInt(p.id)), p.disabledFields);
       if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
       const directory = validate_directory(p.directory);
       return { changed: false, id: p.id, command: expand_command(p.command, note, directory), directory,
@@ -195,7 +204,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       else if (op === 'delete_tag') changed = store.delete_tag(p.name, p.archive === true);
       else if (op === 'tag_folder') changed = store.set_tag_folder(p.name, p.folder);
       else if (op === 'kitty') {
-        const note = store.get(id!);
+        const note = actionNote(store.get(id!), p.disabledFields);
         if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
         const title = tab_title(note, p.tabTitle);
         // Expanded before anything starts: a command that cannot run for this task launches nothing.

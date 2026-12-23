@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { readConfigDocument } from './footer-config.ts';
+import { disabledFieldNames, parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
@@ -133,7 +133,8 @@ export class FieldAutomation {
   private lifetime = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
-  private watchers: () => FieldWatcher[];
+  private configuration: () => { watchers: FieldWatcher[]; disabled: Set<string> };
+  private disabled = new Set<string>();
   private enabled: FieldWatcher[] = [];
   private signature = '';
   private stored?: string;
@@ -165,8 +166,8 @@ export class FieldAutomation {
   readonly path: string;
   /** Touched by the scheduler's host whenever saved results change; lease renewals do not count. */
   readonly changes: string;
-  private constructor(db: DatabaseSync, path: string, watchers: () => FieldWatcher[], noteCommand: string, changed: () => void, log: (failure?: WatcherFailureLog) => void) {
-    this.db = db; this.path = path; this.changes = join(dirname(path), 'changed'); this.watchers = watchers; this.noteCommand = noteCommand; this.changed = changed; this.log = log;
+  private constructor(db: DatabaseSync, path: string, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure?: WatcherFailureLog) => void) {
+    this.db = db; this.path = path; this.changes = join(dirname(path), 'changed'); this.configuration = configuration; this.noteCommand = noteCommand; this.changed = changed; this.log = log;
     db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
     try {
       const migrate = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fw_pr_notices'").get();
@@ -180,7 +181,7 @@ export class FieldAutomation {
       INSERT OR IGNORE INTO fw_scheduler(id) VALUES (1);`);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('fw_watchers') WHERE name='config'").get()) db.exec("ALTER TABLE fw_watchers ADD COLUMN config TEXT NOT NULL DEFAULT ''");
       if (migrate) {
-        const builtins = new Map(watchers().filter(builtinPR).map((watcher) => [watcher.id, watcher]));
+        const builtins = new Map(configuration().watchers.filter(builtinPR).map((watcher) => [watcher.id, watcher]));
         for (const row of db.prepare("SELECT job FROM fw_jobs WHERE field='PR'").all() as Row[]) {
           const job = JSON.parse(row.job) as Job, notification = job.result?.notification;
           const urls = parsePullRequests(job.event.value ?? undefined);
@@ -196,7 +197,7 @@ export class FieldAutomation {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
-  static async open(options: { watchers?: () => FieldWatcher[]; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
+  static async open(options: { watchers?: () => FieldWatcher[]; disabledFields?: () => Set<string>; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
     const dataHome = process.env.XDG_DATA_HOME;
     const database = join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db');
     const namespace = createHash('sha256').update(database).digest('hex').slice(0, 16);
@@ -209,7 +210,12 @@ export class FieldAutomation {
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) throw new Error('Unsafe field automation database');
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(path);
-    try { return new FieldAutomation(db, path, options.watchers ?? (() => discoverFieldWatchers(readConfigDocument().value)), options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {})); }
+    const configuration = () => {
+      if (options.watchers) return { watchers: options.watchers(), disabled: options.disabledFields?.() ?? new Set<string>() };
+      const { value } = readConfigDocument();
+      return { watchers: discoverFieldWatchers(value), disabled: disabledFieldNames(parseFooterConfig(value)) };
+    };
+    try { return new FieldAutomation(db, path, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {})); }
     catch (error) { db.close(); throw error; }
   }
   private async note(args: string[]): Promise<unknown> {
@@ -232,10 +238,13 @@ export class FieldAutomation {
   /** Readers only filter by their enabled watchers. Saved state is cleaned up by the
    * scheduler alone (durable): a reader with another configuration must not erase it. */
   private reconcile(durable = false): void {
-    const enabled = this.watchers().filter((watcher) => watcher.enabled && !watcher.problem);
+    const { watchers, disabled } = this.configuration();
+    const enabled = watchers.filter((watcher) => watcher.enabled && !watcher.problem);
+    const disabledChanged = disabled.size !== this.disabled.size || [...disabled].some((name) => !this.disabled.has(name));
+    this.disabled = disabled;
     if (enabled.length > 32 || new Set(enabled.map((w) => w.id)).size !== enabled.length) throw new Error('Invalid enabled watchers');
     const signature = JSON.stringify(enabled.map((w) => [w.id, w.path, w.appEvents, w.taskEvents, settings(w), w.timeoutSeconds, w.cooldownSeconds, w.coalesceTaskEvents]));
-    if (signature !== this.signature) {
+    if (signature !== this.signature || disabledChanged) {
       this.generation++;
       for (const [id, run] of this.running) {
         const watcher = enabled.find((w) => w.id === id);
@@ -243,9 +252,12 @@ export class FieldAutomation {
       }
       this.enabled = enabled; this.signature = signature; this.changed();
       // A subscription that ended takes its queued events with it: enabling it again starts afresh.
-      const current = new Set(enabled.filter((watcher) => watcher.taskEvents.length).map(subscription));
+      const current = new Map(enabled.filter((watcher) => watcher.taskEvents.length).map((watcher) => [subscription(watcher), watcher]));
       for (const key of this.taskCursors.keys()) if (!current.has(key)) { this.taskCursors.delete(key); this.taskBacklog.delete(key); }
-      this.taskQueue = this.taskQueue.filter((queued) => current.has(queued.subscription));
+      this.taskQueue = this.taskQueue.filter(({ subscription: key, event }) => {
+        const watcher = current.get(key);
+        return watcher && wantsTask(watcher, this.visibleTaskEvent(event));
+      });
     }
     if (!durable || signature === this.stored) return;
     this.db.exec('BEGIN IMMEDIATE');
@@ -267,6 +279,10 @@ export class FieldAutomation {
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     this.stored = signature; this.drained = undefined; this.changed();
+  }
+  private visibleTaskEvent(event: TaskEvent): TaskEvent {
+    if (!this.disabled.size) return event;
+    return { ...event, fields: Object.fromEntries(Object.entries(event.fields).filter(([name]) => !this.disabled.has(name))) };
   }
   private save(job: Job): void {
     this.db.prepare('INSERT INTO fw_jobs(watcher_id,task_id,field,job) VALUES (?,?,?,?) ON CONFLICT(watcher_id,task_id,field) DO UPDATE SET job=excluded.job')
@@ -321,7 +337,7 @@ export class FieldAutomation {
     this.reconcile();
     return this.enabled.flatMap((watcher) => (this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=?').all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
       const job = JSON.parse(raw) as Job;
-      if (job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
+      if (this.disabled.has(job.event.field) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
       return [{ watcherId: watcher.id, field: job.event.field, value: job.event.value, result: job.result, checkedAt: job.checkedAt, stale: job.stale ?? false }];
     }));
   }
@@ -330,7 +346,7 @@ export class FieldAutomation {
     this.reconcile();
     return this.enabled.flatMap((watcher) => {
       const fields = [...new Set((this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=?').all(watcher.id) as Row[])
-        .map(({ job }) => JSON.parse(job) as Job).filter((job) => (job.stale || job.result?.items?.some((item) => item.state === 'error')) && job.event.value !== null).map((job) => job.event.field))].sort();
+        .map(({ job }) => JSON.parse(job) as Job).filter((job) => (job.stale || job.result?.items?.some((item) => item.state === 'error')) && job.event.value !== null && !this.disabled.has(job.event.field)).map((job) => job.event.field))].sort();
       return fields.length ? [{ watcherId: watcher.id, name: watcher.name.slice(0, 256), fields: fields.slice(0, 8), moreFields: Math.max(0, fields.length - 8) }] : [];
     });
   }
@@ -467,7 +483,7 @@ export class FieldAutomation {
             for (const event of batch.events) {
               for (const key of keys) {
                 const watcher = subscribed.get(key)!;
-                if (!wantsTask(watcher, event)) continue;
+                if (!wantsTask(watcher, this.visibleTaskEvent(event))) continue;
                 // One later run covers every event queued before it starts.
                 if (watcher.coalesceTaskEvents) this.taskQueue = this.taskQueue.filter((item) => item.subscription !== key);
                 this.taskQueue.push({ subscription: key, event });
@@ -525,7 +541,7 @@ export class FieldAutomation {
    * Startup goes first; task events and field checks take turns. Without `fieldChecks`, only events start. */
   private dispatch(fieldChecks: boolean): void {
     const due = (this.db.prepare('SELECT job FROM fw_jobs').all() as Row[]).map(({ job }) => ({ raw: job, job: JSON.parse(job) as Job }))
-      .filter(({ job }) => job.due !== null && job.due <= Date.now()).sort((a, b) => a.job.due! - b.job.due!);
+      .filter(({ job }) => !this.disabled.has(job.event.field) && job.due !== null && job.due <= Date.now()).sort((a, b) => a.job.due! - b.job.due!);
     // Round robin: the first watchers cannot hold every slot.
     const offset = this.enabled.findIndex((watcher) => watcher.id === this.admitted) + 1;
     for (const watcher of [...this.enabled.slice(offset), ...this.enabled.slice(0, offset)]) {
@@ -547,9 +563,12 @@ export class FieldAutomation {
             const key = subscription(watcher), newer = this.taskQueue.filter((item) => item.subscription === key).at(-1);
             if (newer) { event = newer.event; this.taskQueue = this.taskQueue.filter((item) => item.subscription !== key); }
           }
-          this.taskTurn.add(watcher.id); work = (signal) => this.runTask(watcher, event, signal); input = taskInput;
+          this.taskTurn.add(watcher.id); work = (signal) => this.runTask(watcher, this.visibleTaskEvent(event), signal);
+          // Field visibility affects future deliveries, not an event already handed to a script.
+          input = taskInput;
         } else if (job && fieldChecks) {
           this.taskTurn.delete(watcher.id); work = (signal) => this.runCheck(watcher, job.raw, job.job, signal);
+          input = (current) => this.disabled.has(job.job.event.field) ? '' : checkInput(current);
         }
       }
       if (!work) continue;
@@ -600,7 +619,7 @@ export class FieldAutomation {
       .get(job.watcherId, event.taskId, event.field) as Row | undefined)?.job === raw;
     const task = await this.note(['agent', 'get', String(event.taskId)]) as Task;
     // Intake or a reset meanwhile replaced this job: the newer one runs instead.
-    if (!this.current(signal) || !unchanged()) return;
+    if (!this.current(signal) || this.disabled.has(event.field) || !unchanged()) return;
     const currentValue = task && ['active', 'in_progress'].includes(task.state) ? noteText(task, event.field) ?? null : null;
     if (event.value !== currentValue) {
       if (this.transaction(() => unchanged() && (this.clear(job.watcherId, event.taskId, event.field), this.prunePRNotices(job.watcherId, event.taskId), true))) this.changed();

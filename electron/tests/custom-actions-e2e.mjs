@@ -36,13 +36,13 @@ await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.strin
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
 await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'},
-  {name:'Child',label:'Pi child',icon:'pi-child',taskList:true}] } }));
+  {name:'Hidden',disabled:true}, {name:'Child',label:'Pi child',icon:'pi-child',taskList:true}] } }));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
 call('create_tag',{name:'work',folder:project});
 let task = note('agent','add','--text=Run me','--tag=work');
-task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1' }));
+task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1', Hidden:'saved value' }));
 const current = () => note('agent','get',String(task.id));
 call('create_tag',{name:'misc',folder:null});
 const other = note('agent','add','--text=Elsewhere','--tag=misc');
@@ -89,6 +89,8 @@ try {
   assert.equal(await commandBox.inputValue(),'sh\n-c\n{field:Ticket|no ticket}\nlast'); assert.ok(await split.isHidden());
   await commandBox.fill(['/bin/sh','-c',script,'sh','{field:Ticket}','--missing','{field:Nope}','{title}; $(touch bad)'].join('\n'));
   assert.equal(await editor.getByRole('status').textContent(),'No field named “Nope”: empty unless a task has a value under that name.');
+  const actionCommand = ['/bin/sh','-c',script,'sh','{field:Ticket}','--hidden','{field:Hidden}','{title}; $(touch bad)'];
+  await commandBox.fill(actionCommand.join('\n'));
   // Only for tasks tagged `work`, and in the row of a task not started.
   await editor.getByRole('combobox',{name:'Add a tag',exact:true}).selectOption('work');
   await editor.getByRole('button',{name:'Remove tag work',exact:true}).waitFor();
@@ -108,7 +110,7 @@ try {
   assert.ok(await pane.getByRole('checkbox',{name:'Show Fail loudly in row',exact:true}).isChecked());
   await shot('actions-page');
   const [action] = (await saved()).customActions; const id = `custom:${action.id}`;
-  assert.deepEqual({ ...action, id:'' },{ id:'', name:'Fail loudly', icon:'flask-conical', command:['/bin/sh','-c',script,'sh','{field:Ticket}','--missing','{field:Nope}','{title}; $(touch bad)'], mode:'background', start:false, handoff:false, tags:['work'] });
+  assert.deepEqual({ ...action, id:'' },{ id:'', name:'Fail loudly', icon:'flask-conical', command:actionCommand, mode:'background', start:false, handoff:false, tags:['work'] });
   await until(async()=>(await saved()).taskActions?.active.row.includes(id),'The row placement is saved');
   assert.equal((await saved()).taskActions.in_progress.row.includes(id),false);
   assert.ok((await saved()).taskActions.in_progress.order.includes(id),'A new action joins every menu');
@@ -134,6 +136,8 @@ try {
 
   // A page cannot run a command of its own, or change a saved one without the confirmation.
   assert.equal(await page.evaluate(()=>typeof window.pinote.kitty),'undefined');
+  await assert.rejects(page.evaluate(({id,revision})=>window.pinote.previewAction(['pi','{field:Ticket}'],{id,revision,disabledFields:['Ticket']}),
+    { id:task.id, revision:current().updated_at }),/Invalid command/);
   // Nor name the folder a saved one runs in: without one settled by the main process nothing runs.
   await assert.rejects(page.evaluate(({action,id,revision})=>window.pinote.runAction(action,{id,revision}),{action:action.id,id:task.id,revision:current().updated_at}),/Invalid action/);
   await page.evaluate(async()=>{ const state = await window.pinote.loadState(); state.customActions[0].command=['touch','direct']; await window.pinote.saveState(state); });
@@ -181,16 +185,17 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
   const kittyPane = page.locator('#settings-pane-kitty'), tabName = kittyPane.getByRole('textbox',{name:'Tab name',exact:true});
   await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
-  await tabName.fill('#{id} {title}'); await kittyPane.getByRole('textbox',{name:'Start prompt',exact:true}).fill('Ticket {field:Ticket}');
+  const startPrompt = 'Ticket {field:Ticket}; hidden: {field:Hidden|none}';
+  await tabName.fill('#{id} {title}'); await kittyPane.getByRole('textbox',{name:'Start prompt',exact:true}).fill(startPrompt);
   await page.keyboard.press('Control+s');
-  await until(async()=>(await saved()).kittyStartPrompt==='Ticket {field:Ticket}','The Kitty settings are saved');
+  await until(async()=>(await saved()).kittyStartPrompt===startPrompt,'The Kitty settings are saved');
   await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
   const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.equal(shipped.at(-1),`:${join(bin,'pi')}`); assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
-  assert.equal(JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1');
+  assert.equal(JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
   // A saved action is tried from its editor, and duplicated as a new one that is confirmed like any other.

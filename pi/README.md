@@ -245,6 +245,16 @@ apply to new, resumed or reloaded sessions. Each field's instructions become a
 rule for its tool. A tool keeps the field type it was registered with: after a
 type change, its writes are refused until Pi reloads.
 
+**Disable field globally** (`footer.fields[].disabled: true` in `pi-note.json`)
+hides a field from Pi’s footer (even in an explicit layout), task preview, agent
+tools and structured task context. Definitions, layout and saved task values are
+retained. Unlike global disable, turning off `enabled` only turns off automatic
+agent maintenance and default footer placement. Reload Pi after re-enabling to
+restore its tool. Disabled fields are omitted from model requests even in older
+Pinote snapshots still in context; this does not erase session history, past tool
+results or compaction summaries. The CLI and trusted local integrations can still
+read the stored values.
+
 The selected task (text, tag, state, field values and [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability))
 is stored as a hidden conversation message when a session starts, the
 selection changes, a run settles or context is compacted, and before a run's

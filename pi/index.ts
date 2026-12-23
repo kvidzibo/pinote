@@ -2,8 +2,8 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { randomUUID } from 'node:crypto';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
-import { CONTEXT, RULES, hasImage, latestContext, registerTools } from './extension/tools.ts';
-import { footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
+import { CONTEXT, RULES, fieldTools, hasImage, latestContext, registerTools } from './extension/tools.ts';
+import { disabledFieldNames, footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
@@ -11,7 +11,7 @@ import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database } from './engine.ts';
+import { agentMessage, database, redactDisabledContext } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -38,6 +38,7 @@ export default function pinote(pi: ExtensionAPI): void {
   // The image tool is offered only for the task whose text, as last read for the model, references an image.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
   const ours = new Set<string>();
+  let toolFields = new Map<string, string>();
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
@@ -46,16 +47,20 @@ export default function pinote(pi: ExtensionAPI): void {
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
-  /** A selection change swaps the whole set; for an unchanged selection only the image tool follows the task text,
-   * so a tool the user switched off stays off. */
+  /** A selection change swaps the whole set. For an unchanged selection, enforce global disables
+   * without restoring tools the user switched off. */
   let applied: { id: number | null; image: boolean } | undefined;
   const applyTools = () => {
     if (!tools || shownSelection === undefined) return;
     const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
     const same = applied?.id === id, imageTool = tools.image;
-    if (same && applied!.image === image && (image || !active.includes(imageTool))) return; // Never offered without an image.
-    const kept = active.filter((name) => same ? name !== imageTool : !ours.has(name));
-    const next = [...kept, ...(same ? [] : id === null ? tools.unselected : tools.selected), ...(image ? [imageTool] : [])];
+    let disabled: Set<string>;
+    try { disabled = disabledFieldNames(readFooterDocument().config); }
+    catch { disabled = new Set(toolFields.values()); }
+    const allowed = (name: string) => !disabled.has(toolFields.get(name) ?? '');
+    const kept = active.filter((name) => same ? allowed(name) && (name !== imageTool || image && applied!.image) : !ours.has(name));
+    const next = [...kept, ...(same ? [] : id === null ? tools.unselected : tools.selected.filter(allowed)),
+      ...(image && (!same || !applied!.image) ? [imageTool] : [])];
     applied = { id, image };
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
   };
@@ -102,6 +107,7 @@ export default function pinote(pi: ExtensionAPI): void {
   const register = (ctx: ExtensionContext) => {
     let fields: ReturnType<typeof footerCatalog> = [];
     try { fields = footerCatalog(readFooterDocument().config); } catch { /* Invalid settings: no field tools. */ }
+    toolFields = new Map(fieldTools(fields).tools.map(({ name, field }) => [name, field.name]));
     tools = registerTools(pi, getSession, fields);
     for (const name of [...tools.unselected, tools.image, ...tools.selected]) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
@@ -294,15 +300,23 @@ export default function pinote(pi: ExtensionAPI): void {
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
   // A deselection or UNAVAILABLE message supersedes a task just as a newer snapshot does.
   pi.on('context_with_system', ({ messages }) => {
-    if (!latestContextOnly) return;
     const isSnapshot = (message: typeof messages[number]) => message.role === 'custom' && message.customType === CONTEXT;
-    const first = messages.findIndex(isSnapshot);
-    if (first === -1) return;
     let last = messages.length - 1;
-    while (last > first && !isSnapshot(messages[last])) last--;
-    if (last > first) {
-      return { messages: messages.filter((message, index) => index === last || !isSnapshot(message)) };
-    }
+    while (last >= 0 && !isSnapshot(messages[last])) last--;
+    if (last === -1) return;
+    let disabled: Set<string>;
+    try { disabled = disabledFieldNames(readFooterDocument().config); } catch { disabled = new Set(); }
+    let changed = false;
+    const filtered = messages.flatMap((message, index) => {
+      if (!isSnapshot(message)) return [message];
+      if (latestContextOnly && index !== last) { changed = true; return []; }
+      if (!disabled.size || message.role !== 'custom' || typeof message.content !== 'string') return [message];
+      const content = redactDisabledContext(message.content, disabled);
+      if (content === message.content) return [message];
+      changed = true;
+      return [{ ...message, content }];
+    });
+    if (changed) return { messages: filtered };
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {

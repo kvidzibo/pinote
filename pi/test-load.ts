@@ -126,6 +126,14 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(await turnContext(), undefined);
     assert.deepEqual(await runner.emitContext(modelMessages), [modelMessages[1]], 'Pi sends only the newest snapshot in latest-only mode');
     assert.equal(modelMessages.length, 2, 'Both snapshots remain in session history');
+    writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...settings.footer.fields[0], disabled: true }] } }));
+    assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
+    assert.deepEqual(activeTools.get(entries)!(), ['read'], 'A running Pi stops offering the disabled tool');
+    const filtered = await runner.emitContext(modelMessages);
+    assert.equal(filtered.length, modelMessages.length, 'Append-only still keeps the previous snapshots');
+    assert.ok(filtered.every((message: any) => !message.content.includes('Continue elsewhere')));
+    assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere', 'Redaction does not rewrite history');
+    await assert.rejects(call(first, 'set_next', { value: 'Should not write' }, ctx));
     process.env.PINOTE_NOTE_COMMAND = join(temp, 'missing-note');
     const unavailable = await turnContext();
     assert.match(unavailable.content, /UNAVAILABLE/);

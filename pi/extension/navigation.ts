@@ -21,7 +21,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
     case 'settings':
       title = 'Pinote / Settings'; body = 'Shared settings · affects every Pi session. Task values are unchanged.';
       controls = [group('prompts', 'Prompts', 'Edit shared task prompts.'),
-        group('fields', 'Fields', 'Enable fields and edit display settings and automatic agent instructions.'),
+        group('fields', 'Fields', 'Manage global field visibility, display settings and automatic agent instructions.'),
         ...take('taskOfferPolicy', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, field icons, and which fields appear in the bottom bar.')];
       break;
     case 'prompts':
@@ -36,7 +36,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
       controls = [...take('titleWidth', 'fieldWidth', 'maxFields', 'fieldIcons'), ...view.controls.filter((c) => c.id.startsWith('bar:'))];
       break;
     case 'fields':
-      title = 'Pinote / Settings / Fields'; body = 'Enable fields for automatic agent updates. Bottom-bar display is set in Footer layout. Electron retains all saved values. Worktrees and PRs presets start disabled.';
+      title = 'Pinote / Settings / Fields'; body = 'Global disable hides a field without deleting its values. Bottom-bar layout and automatic agent maintenance are separate settings.';
       controls = [group('watchers', 'Watchers…', 'Bundled and custom field watchers; explicitly enable trusted code and automatic worker actions.'),
         ...view.controls.filter((c) => c.id.startsWith('field:')), ...take('add-field')];
       break;
@@ -48,7 +48,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
     case 'field':
       title = `Pinote / Settings / Fields / ${clean(String(view.state.field ?? ''))}`;
       body = view.body ?? 'Shared display definition. Task values are unchanged.';
-      controls = take('enabled', 'instructions', 'label', 'format', 'width', 'link', 'remove-field');
+      controls = take('disabled', 'enabled', 'instructions', 'label', 'format', 'width', 'link', 'remove-field');
       break;
   }
   return { ...view, title, body, controls };

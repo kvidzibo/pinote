@@ -162,6 +162,27 @@ test('a field named with a | is still read, and values brought into the prompt k
   assert.deepEqual(result.command, ['run', 'me', 'nobody']);
   assert.equal(JSON.parse(result.launch).prompt, ('ab' + 'x'.repeat(3000)).repeat(2).slice(0, 4000));
 });
+test('disabled action fields behave like absent values without changing the task', async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const id = await model.add('Task');
+  const fields = { Secret: ['kept', 'private'], 'QA|owner': 'hidden', Visible: 'public' };
+  const note = store(s => s.update_agent(id, fields, [], { expected_updated_at: s.get(id).updated_at }));
+  const params = { id: Number(id), revision: note.updated_at, directory: root, handoff: true,
+    command: ['run', '--secret', '{field:Secret}', '--qa={field:QA|owner}', '{field:Visible}'],
+    prompt: '[{field:Secret}] {field:Secret|none} {field:Visible}', disabledFields: ['Secret', 'QA|owner'] };
+  const background = await respond({ protocol: 1, operation: 'action_command', params }, paths);
+  assert.deepEqual(background.result.command, ['run', '--qa=owner', 'public']);
+  assert.equal(JSON.parse(background.result.launch).prompt, '[] none public');
+  assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true);
+  const launch: string[] = tools.calls().find(args => args.includes('launch'))!;
+  assert.deepEqual(launch.slice(launch.indexOf('/bin/sh')), custom_command([join(tools.bin, 'run'), '--qa=owner', 'public'], true));
+  assert.equal(JSON.parse(launch.find(arg => arg.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt, '[] none public');
+  assert.deepEqual({ ...store(s => s.get(id)).agent_notes }, fields);
+  for (const disabledFields of [null, 'Secret', [''], ['x\0'], ['x'.repeat(65)], Array(66).fill('x')]) {
+    const invalid = await respond({ protocol: 1, operation: 'action_command', params: { ...params, disabledFields } }, paths);
+    assert.equal(invalid.error.code, 'invalid');
+  }
+});
 // macOS file systems reject non-UTF-8 names.
 test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD sibling', { skip: process.platform === 'darwin' }, async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
