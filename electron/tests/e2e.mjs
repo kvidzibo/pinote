@@ -1377,8 +1377,43 @@ try {
     await page.getByRole('dialog').waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).notes.find(note=>note.id===added.id).text,composerSource,'Saving preserves two-space nesting');
     await page.locator(`[data-id="${added.id}"] .task-title`).filter({hasText:/^Bullet indentation$/}).waitFor();
+    // task1174: opt into writing commands on the last line in both editors.
+    const setSlash = async (before, after) => {
+      await openSettingsTab(page,'editor');
+      const slash = page.locator('#settings-pane-editor').getByRole('combobox',{name:'Slash behavior',exact:true});
+      assert.equal(await slash.inputValue(),before);
+      await slash.selectOption(after); await settingsSaved(page,'Editor'); await closeSettings(page);
+      assert.equal((await page.evaluate(()=>window.pinote.loadState())).slashOnLastLine,after==='last');
+    };
+    await setSlash('current','last');
+    const body = '# Title\nKeep this line\n';
+    for (const marker of ['', '   ', '  - ', '# ', '## ']) {
+      await composer.fill(body+marker); await composer.press('Control+Home');
+      if (marker) await composer.press('ArrowDown');
+      await composer.press('ArrowRight'); await page.keyboard.type('/');
+      assert.equal(await sourceValue(composer),body+'/');
+      await composer.press('Control+z');
+      assert.equal(await sourceValue(composer),body+marker,'Undo restores the original last line');
+    }
+    for (const title of ['# Title', '#', '']) {
+      await composer.fill(title); await composer.press('Control+End'); await page.keyboard.type('/go');
+      assert.equal(await sourceValue(composer),title+'\n/go','A title is never an empty command line');
+    }
+    await composer.fill('# Title\n```\n- '); await composer.press('Control+End'); await page.keyboard.type('/');
+    assert.equal(await sourceValue(composer),'# Title\n```\n- /','Fenced code still takes a literal slash');
+    for (const tail of ['~~~', '~~~\nlog output', '~~~\nlog output\n', '~~~\nlog output\n~~~']) {
+      await composer.fill(body+tail); await composer.press('Control+Home'); await composer.press('ArrowDown');
+      await composer.press('End'); await page.keyboard.type('/');
+      assert.equal(await sourceValue(composer),tail.endsWith('\n~~~') ? body+tail+'\n/' : body.trimEnd()+'/\n'+tail,
+        'Jump past a closed fence but never into an unclosed one');
+    }
+    await composer.fill('# Title\nSee '); await composer.press('Control+End'); await page.keyboard.type('https://example.org/docs');
+    assert.equal(await sourceValue(composer),'# Title\nSee https://example.org/docs');
+    await composer.fill('');
     await selectTaskAction(page, added.id, 'Edit text…');
     assert.equal(await sourceValue(editor),composerSource,'Reload preserves nesting');
+    await editor.press('Control+Home'); await page.keyboard.type('/review src/main.ts');
+    assert.equal(await sourceValue(editor),composerSource+'\n/review src/main.ts','Preserve the occupied last line and slashes in command arguments');
     await editor.fill(source);
     await editor.press('Control+End');
     await editor.press('Enter');
@@ -1405,6 +1440,7 @@ try {
     await editor.press('Control+Enter');
     await page.getByRole('dialog').waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).notes.find(n=>n.id===added.id).text,source);
+    await setSlash('last','current');
     await page.locator(`[data-id="${added.id}"] .task-title`).filter({hasText:/^Markdown source/}).waitFor();
     assert.equal(await page.locator(`[data-id="${added.id}"] .task-title`).textContent(),'Markdown source **bold** *italic* `code`');
     await selectTaskAction(page, added.id, 'Edit text…');

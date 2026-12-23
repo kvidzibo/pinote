@@ -83,6 +83,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const creationFields of [null, [], { Model: 1 }, { Model: 'x'.repeat(1025) }]) assert.ok(!validState({ ...initialState(), creationFields }));
   for (const composerStartAsMarkdown of [false, true]) assert.ok(validState({ ...initialState(), composerStartAsMarkdown }));
   for (const composerAtTop of [false, true]) assert.ok(validState({ ...initialState(), composerAtTop }));
+  for (const slashOnLastLine of [false, true]) assert.ok(validState({ ...initialState(), slashOnLastLine }));
   for (const autosave of [false, true]) assert.ok(validState({ ...initialState(), autosave }));
   assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}' }));
   for (const kittyStartPrompt of ['', 'Check scope\n\tthen wait 🌱', '🌱'.repeat(4000)]) assert.ok(validState({ ...initialState(), kittyStartPrompt }));
@@ -92,6 +93,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const settingsTab of ['Window', 'manage-tags', 1, null]) assert.ok(!validState({ ...initialState(), settingsTab }));
   for (const extra of [
     ...[null, 'true', 1, {}].map(composerStartAsMarkdown => ({ composerStartAsMarkdown })), ...[null, 'false', 0, []].map(autosave => ({ autosave })), ...[null, 'top', 1].map(composerAtTop => ({ composerAtTop })),
+    ...[null, 'last', 1].map(slashOnLastLine => ({ slashOnLastLine })),
     ...[1, '', ' ', 'a\tb', '\ud800', 'x'.repeat(257)].map(kittyTabTitle => ({ kittyTabTitle })), ...[1, '', 'relative', '/a\nb', '/' + 'x'.repeat(4096)].map(tagBaseFolder => ({ tagBaseFolder })), ...[1, null, 'relative', '/a\nb'].map(exportFolder => ({ exportFolder })),
     ...[1, null, '\x1b[31m', '\u202e', '\u200f', '\ud800', '🌱'.repeat(4001)].map(kittyStartPrompt => ({ kittyStartPrompt })), { creationTag: '' }, { creationTag: 1 }, { creationTag: 'x'.repeat(257) }, { collapsed: 'yes' },
     { scroll: null }, { scroll: { ordinary: 0 } }, { scroll: { ordinary: -1, pinned: 0 } },

@@ -172,10 +172,17 @@ last tabs. Settings reopens on the tab used last.
   typed in a heading without text turns it into a `- ` bullet. The first line
   is the title and keeps ordinary typing, as do fenced code and text that
   already starts with `#`.
-- Type `/` in or immediately after a leading Markdown marker below the title
-  to start a command at column one. This replaces indentation, bullets, checkboxes,
-  numbering, quotes and heading markers, but keeps the text that follows.
-  Slashes in titles, fenced code and after ordinary text stay literal.
+- **Settings → Editor → Slash behavior** controls where typing `/` starts a
+  command in new and existing tasks. In fenced code, `/` stays literal.
+  - **Current line** (default): in or immediately after a leading Markdown
+    marker below the title, `/` replaces the indentation, bullet, checkbox,
+    numbering, quote or heading marker and keeps the text that follows.
+    In titles and after ordinary text, `/` stays literal.
+  - **Last line**: even from the title, `/` jumps to column one of the last
+    body line if it’s blank or contains only a `-` or heading marker.
+    Otherwise it adds a new line below the text. Further slashes in a command
+    or an HTTP(S) address stay literal. If the task ends inside an unclosed
+    code fence, `/` stays at the cursor instead of jumping into code.
 - **Settings → Editor → Start as Markdown** (default off) starts new drafts
   with `# `. **Editor at top** (default off) shows the new-task editor and toolbar
   above the tasks, with in-progress tasks directly below them, and the window keeps

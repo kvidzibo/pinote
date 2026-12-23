@@ -573,7 +573,7 @@ button.primary, button.primary:hover { background: #34445c; border-color: #7096c
   .panel .setting-row > label { padding-top: 0; }
   .setting-row > label:empty { display: none; }
   .settings-pane .setting-row .segmented label { padding-inline: 6px; font-size: 12px; }
-  #settings-pane-editor .setting-row { grid-template-columns: minmax(0, 1fr) 32px; }
+  #settings-pane-editor .setting-row:has(.switch) { grid-template-columns: minmax(0, 1fr) 32px; }
   #settings-pane-editor .setting-row > div { display: contents; }
   #settings-pane-editor .setting-row p { grid-column: 1 / -1; margin-bottom: 8px; }
 }
