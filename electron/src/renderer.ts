@@ -3491,6 +3491,8 @@ function configureFields(modal: Pane): void {
     input.addEventListener('input', () => change(input.value === '' ? undefined : Number(input.value)));
     return settingRow(label, input, ...hint);
   };
+  // Trying Checkbox must not hide the field if the user switches back. Explicit visibility edits take precedence.
+  const beforeCheckbox = new WeakMap<FieldDefinition, boolean | undefined>();
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
     // Any change to a preset saves it as a definition.
     const touch = () => { item.saved = true; update(); };
@@ -3498,11 +3500,17 @@ function configureFields(modal: Pane): void {
     const at = () => fields.indexOf(item), type = el('select');
     for (const [value, text] of FIELD_TYPES) { const option = el('option', text); option.value = value; type.append(option); }
     type.value = item.type; type.addEventListener('change', () => {
-      item.type = type.value as FieldType;
-      if (item.type === 'checkbox' && item.checkedValue === undefined) {
-        item.checkedValue = item.options?.length === 1 ? item.options[0].value : '';
-        item.internal = true;
+      if (type.value === 'checkbox') {
+        if (item.checkedValue === undefined || beforeCheckbox.has(item)) {
+          beforeCheckbox.set(item, item.internal);
+          item.internal = true;
+        }
+        item.checkedValue ??= item.options?.length === 1 ? item.options[0].value : '';
+      } else if (item.type === 'checkbox' && beforeCheckbox.has(item)) {
+        const previous = beforeCheckbox.get(item);
+        if (previous === undefined) delete item.internal; else item.internal = previous;
       }
+      item.type = type.value as FieldType;
       touch(); draw(); editor.querySelector<HTMLSelectElement>('select')?.focus();
     });
     const typeSettings: HTMLElement[] = [];
@@ -3567,7 +3575,10 @@ function configureFields(modal: Pane): void {
     editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')],
       settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list. Checkbox: a value when checked, otherwise unset. A saved value changes shape the next time it is edited.'), ...typeSettings,
       settingSection('Agents',
-        toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); draw(); },
+        toggle('Hide from agents', !!item.internal, checked => {
+          beforeCheckbox.delete(item);
+          if (checked) item.internal = true; else delete item.internal; touch(); draw();
+        },
           'Agents get no tool for the field and do not see its value in the task they are given.'),
         // A hidden field has no tool: there is nothing for agents to maintain.
         ...item.internal ? [] : [toggle('Maintained by agents', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),

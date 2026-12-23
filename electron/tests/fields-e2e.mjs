@@ -69,6 +69,12 @@ try {
   await capture('fields-760');
   await list.getByRole('button',{name:/^Links:/}).click();
   assert.equal(await type.inputValue(),'list');
+  const hiddenFromAgents = dialog.getByRole('checkbox',{name:'Hide from agents',exact:true});
+  await type.selectOption('checkbox');
+  assert.ok(await hiddenFromAgents.isChecked(),'Checkbox defaults to hidden');
+  await type.selectOption('list');
+  assert.equal(await hiddenFromAgents.isChecked(),false,'Trying Checkbox does not hide the original field');
+  assert.ok(await save.isDisabled(),'Switching back leaves no changes');
   await type.selectOption('unique-list');
   await status.getByText('Unsaved changes.',{exact:true}).waitFor();
   await list.getByRole('button',{name:'Links: unique list, enabled',exact:true}).waitFor();
