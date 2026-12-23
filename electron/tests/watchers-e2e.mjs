@@ -185,12 +185,15 @@ try {
   assert.equal(await oneTask.isChecked(),false,'Off by default');
   assert.equal(await choice('Close Pi').isChecked(),true,'Completion closes Pi by default');
   assert.equal(await choice('Append only').isChecked(),true,'Task context is append-only by default');
-  await choice('Latest only').check();
   assert.equal(await autostart.inputValue(),'text-ends-with','A task ending with ? autostarts by default');
   const ending = kitty.getByRole('textbox',{name:'Ending',exact:true});
   assert.equal(await ending.inputValue(),'?');
   const autoPrompt = kitty.getByRole('textbox',{name:'Autostart prompt',exact:true});
+  const withoutPrompt = kitty.getByRole('checkbox',{name:'Autostart without prompt',exact:true});
+  assert.equal(await withoutPrompt.isChecked(),false,'Autostart without a prompt is opt-in');
   assert.equal(await autoPrompt.inputValue(),'?');
+  await withoutPrompt.check(); await page.locator('#settings-tab-kitty.unsaved').waitFor();
+  await choice('Latest only').check();
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[false,'/'],'Command autostart is opt-in');
   await invoke.check(); await prefix.fill('/ ');
   await kitty.getByText('Not saved: the command prefix needs',{exact:false}).waitFor();
@@ -207,10 +210,11 @@ try {
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
-  assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartPrompt:'Check scope\nthen wait',
+  assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartWithoutPrompt:true,autostartPrompt:'Check scope\nthen wait',
     commandOnStart:true,commandPrefix:'::'},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
+  assert.equal(await withoutPrompt.isChecked(),true,'The saved prompt-free setting loads');
   assert.equal(await autoPrompt.inputValue(),'Check scope\nthen wait');
   assert.equal(await kitty.getByRole('textbox',{name:'Start prompt',exact:true}).inputValue(),'is task clear?');
   assert.equal(await choice('Latest only').isChecked(),true,'The saved context mode loads');
@@ -223,7 +227,7 @@ try {
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
   await removed.uncheck();
-  await page.locator('#settings-tab-kitty').click(); await choice('Close Pi').check(); await choice('Append only').check();
+  await page.locator('#settings-tab-kitty').click(); await choice('Close Pi').check(); await choice('Append only').check(); await withoutPrompt.uncheck();
   await kittySave.click(); await settingsSaved(page,'Kitty');
   await page.locator('#settings-tab-watchers').click();
   assert.equal(await removed.isChecked(),false,'The unsaved watcher draft is kept');
@@ -231,6 +235,7 @@ try {
   const updated = await saved();
   assert.equal(updated.onTaskComplete,'close-pi');
   assert.equal(updated.taskContextUpdates,'append-only');
+  assert.deepEqual([updated.autostartWithoutPrompt,updated.autostartPrompt],[false,'Check scope\nthen wait'],'Turning off prompt-free autostart preserves the prompt');
   assert.deepEqual([updated.commandOnStart,updated.commandPrefix],[true,'::'],'Other Kitty edits preserve command settings');
   // Hidden tabs stay out of the keyboard loop.
   await page.getByRole('button',{name:'Back',exact:true}).focus(); await page.keyboard.press('Shift+Tab');

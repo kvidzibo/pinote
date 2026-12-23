@@ -18,6 +18,8 @@ import { agentMessage, database, redactDisabledContext } from './engine.ts';
 const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
 
+const AUTOSTART = 'pinote-autostart';
+
 function firstLaunchCommand(pi: ExtensionAPI, text: string, commandPrefix: string) {
   const available = new Set(pi.getCommands().map(command => command.name));
   for (const line of text.split(/[\r\n]/)) {
@@ -32,7 +34,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let session: PinoteSession | undefined, ui: PinoteUI | undefined;
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
-  let autostart: { text: string; command?: boolean } | undefined;
+  let autostart: 'context' | { text: string; command?: boolean } | undefined;
   let latestContextOnly = false;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
   // The image tool is offered only for the task whose text, as last read for the model, references an image.
@@ -227,12 +229,14 @@ export default function pinote(pi: ExtensionAPI): void {
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
             if (command) autostart = { text: command, command: true };
-            else if (settings?.autostartPrompt.trim() && settings.autostart !== 'never') {
+            else if (settings && settings.autostart !== 'never' && (settings.autostartWithoutPrompt || settings.autostartPrompt.trim())) {
               const { autostart: mode, autostartSuffix: suffix } = settings;
               // The title is the first line, split as the backend splits it for the tab name. Read last: a failed read drops the view, and only the draft and the card depend on it.
               const task = mode === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
               const ends = (text: string) => text.trimEnd().endsWith(suffix), text = task?.text;
-              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) autostart = { text: settings.autostartPrompt };
+              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) {
+                autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
+              }
             }
           }
         }
@@ -279,6 +283,10 @@ export default function pinote(pi: ExtensionAPI): void {
           () => current() && owner.view?.state.selectedId === id).catch(() => {
             if (current()) ctx.ui.notify('Pinote live task could not connect. No prompt was sent.', 'warning');
           });
+      } else if (run === 'context') {
+        // The snapshot is already in history. Start a run without duplicating it;
+        // before_agent_start still refreshes the task before the first request.
+        pi.sendMessage({ customType: AUTOSTART, content: '', display: false }, { triggerTurn: true, deliverAs: 'followUp' });
       } else if (run?.command) pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
       else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
@@ -303,11 +311,13 @@ export default function pinote(pi: ExtensionAPI): void {
     const isSnapshot = (message: typeof messages[number]) => message.role === 'custom' && message.customType === CONTEXT;
     let last = messages.length - 1;
     while (last >= 0 && !isSnapshot(messages[last])) last--;
-    if (last === -1) return;
+    if (last === -1 && !messages.some(message => message.role === 'custom' && message.customType === AUTOSTART)) return;
     let disabled: Set<string>;
     try { disabled = disabledFieldNames(readFooterDocument().config); } catch { disabled = new Set(); }
     let changed = false;
     const filtered = messages.flatMap((message, index) => {
+      // The launch marker starts Pi but is not part of the model's input.
+      if (message.role === 'custom' && message.customType === AUTOSTART) { changed = true; return []; }
       if (!isSnapshot(message)) return [message];
       if (latestContextOnly && index !== last) { changed = true; return []; }
       if (!disabled.size || message.role !== 'custom' || typeof message.content !== 'string') return [message];

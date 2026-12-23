@@ -479,7 +479,7 @@ you set.
   command runs, as **Start in Kitty…** does.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
   environment variable, for commands that start Pi: Pi then selects the task
-  and drafts the start prompt or sends the separate autostart prompt.
+  and drafts the start prompt or starts a turn according to the autostart settings.
 - **Start prompt** is that draft for this action, up to 4000 characters;
   empty uses the one in **Settings → Kitty**. It takes the placeholders
   below.
@@ -591,7 +591,7 @@ Requirements:
 The launch passes the task ID, revision and an optional start prompt. Pi does not
 select the task if the revision no longer matches. Launching never completes the
 task. By default, if the task text ends with `?` (ignoring trailing whitespace),
-Pi sends the **Autostart prompt** as your first message. Otherwise it puts
+Pi sends the **Autostart prompt** as your first message. With **Autostart without prompt** enabled, Pi starts that turn with the task context alone. When the autostart condition does not match, Pi puts
 the **Start prompt** in the editor for you to review. A tab keeps its task: starting Pi again in it, or
 `/new`, selects the task unless another Pi pane in the tab already holds it.
 
@@ -603,6 +603,7 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
 | Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
 | Autostart | **Always**, **Never**, or when the task's title (its first line), its whole text (default) or either ends with the ending in the box beside it (default `?`, up to 100 characters), shown only for those three. The ending and the autostart prompt are independent. |
+| Autostart without prompt | Off by default. Start with just the task whenever **Autostart** matches. The saved autostart prompt is ignored, even if blank. Requires pi-note 0.77.0+; older versions still use the prompt. |
 | Invoke command on start | Off by default. On **Start in Kitty**, run the first available Pi command at the start of any task line, before considering ordinary autostart. No indentation. Only enable for trusted tasks: arguments and lines in code blocks count. Requires pi-note 0.74.0+. |
 | Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |

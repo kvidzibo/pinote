@@ -746,15 +746,15 @@ async function boot() {
     },
     'kitty-settings': async () => (await watcherHost()).kittySettings(),
     'save-kitty-settings': async (_event, settings: unknown, raw: unknown) => {
-      const { oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartPrompt, commandOnStart, commandPrefix } = (settings ?? {}) as Record<string, unknown>;
+      const { oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix } = (settings ?? {}) as Record<string, unknown>;
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Kitty settings.');
       if (exiting || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
         !TASK_CONTEXT_UPDATES.includes(taskContextUpdates as TaskContextUpdates) ||
         !AUTOSTART_MODES.includes(autostart as AutostartMode) || typeof autostartSuffix !== 'string' || autostartSuffix.length > 200 ||
-        typeof autostartPrompt !== 'string' || autostartPrompt.length > 8000 || typeof commandOnStart !== 'boolean' ||
+        typeof autostartWithoutPrompt !== 'boolean' || typeof autostartPrompt !== 'string' || autostartPrompt.length > 8000 || typeof commandOnStart !== 'boolean' ||
         typeof commandPrefix !== 'string' || !validKittyCommandPrefix(commandPrefix) ||
         !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Kitty settings');
-      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartPrompt, commandOnStart, commandPrefix }, raw);
+      return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix }, raw);
     },
     'window-settings': () => {
       const current = window!.getBounds();

@@ -49,7 +49,7 @@ export function kittySession(t: TestContext) {
       },
       events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
-      sendMessage: (message: any) => entries.push({ type: 'custom_message', ...message }),
+      sendMessage: (message: any, options: any) => entries.push({ type: 'custom_message', ...message, options }),
       sendUserMessage: (...args: Parameters<ExtensionAPI['sendUserMessage']>) => {
         userMessages.push(args);
         sent.push(`${args[0]} after ${entries.at(-1)?.customType}`);

@@ -958,7 +958,7 @@ function configureKitty(modal: Pane): void {
   name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
   // Pi: shared with Pi settings in pi-note.json.
   const toggle = settingSwitch(), autostart = el('select'), ending = el('input'); ending.spellcheck = false; ending.className = 'short'; ending.setAttribute('aria-label', 'Ending');
-  const commandOnStart = settingSwitch(), commandPrefix = el('input');
+  const autostartWithoutPrompt = settingSwitch(), commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
   const updates = segmented<TaskContextUpdates>('Task context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
   const completion = segmented<TaskCompletionAction>('When a task is completed in Pi', 'kitty-completion', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
@@ -966,14 +966,15 @@ function configureKitty(modal: Pane): void {
     ['title-or-text-ends-with', 'If the title or the task ends with'], ['never', 'Never']] as [AutostartMode, string][]).map(([value, text]) => new Option(text, value)));
   const usesEnding = () => autostart.value.endsWith('ends-with');
   for (const input of [name, prompt, autoPrompt, ending, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
-  for (const input of [toggle, autostart, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
+  for (const input of [toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // An ending left invalid is not kept out of sight.
     if (settings && !usesEnding() && !validEnding()) ending.value = settings.autostartSuffix;
     update(); modal.edited(true);
   });
   const shared = [settingSection('Autostart',
-    settingRow('Autostart', autostart, ending, 'Sends the autostart prompt at once. The title is the task\'s first line; the ending takes 1 to 100 characters.'),
-    settingRow('Autostart prompt', autoPrompt, 'Sent as your first message to Pi on autostart. No placeholders. Leave empty to draft instead.'),
+    settingRow('Autostart', autostart, ending, 'When Pi starts working on the task automatically. The title is the task\'s first line; the ending takes 1 to 100 characters.'),
+    settingRow('Autostart without prompt', autostartWithoutPrompt, 'Start with the task context alone instead of sending the autostart prompt.'),
+    settingRow('Autostart prompt', autoPrompt, 'Sent as your first message on autostart when the switch is off. No placeholders. Leave empty to draft instead.'),
     settingRow('Invoke command on start', commandOnStart, 'Runs the first available Pi command at the start of any task line instead of normal autostart. Only use with trusted tasks: arguments and code blocks count.'),
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.')),
   settingSection('Pi sessions',
@@ -990,8 +991,8 @@ function configureKitty(modal: Pane): void {
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
-      autostartSuffix: ending.value.trim(), autostartPrompt: autoPrompt.value, commandOnStart: commandOnStart.checked,
-      commandPrefix: commandPrefix.value };
+      autostartSuffix: ending.value.trim(), autostartWithoutPrompt: autostartWithoutPrompt.checked, autostartPrompt: autoPrompt.value,
+      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value };
   };
   const sharedProblem = () => !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
     : settings && !validEnding() ? 'Not saved: the ending needs 1 to 100 characters.'
@@ -1000,7 +1001,7 @@ function configureKitty(modal: Pane): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, ...updates.inputs, autostart, ending, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, ending, autostartWithoutPrompt, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
     ending.hidden = !usesEnding();
     name.disabled = prompt.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
@@ -1017,7 +1018,8 @@ function configureKitty(modal: Pane): void {
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
-      autostart.value = settings.autostart; ending.value = settings.autostartSuffix; autoPrompt.value = settings.autostartPrompt;
+      autostart.value = settings.autostart; ending.value = settings.autostartSuffix;
+      autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt;
       commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix;
     }
     update();
