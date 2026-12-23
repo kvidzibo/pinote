@@ -118,25 +118,22 @@ function sourceMarker(view: EditorView, text: '-' | '/', slashOnLastLine: boolea
   const { state } = view, range = state.selection.main;
   if (!range.empty || state.selection.ranges.length !== 1) return false;
   const line = state.doc.lineAt(range.from);
+  if (line.number === 1) return false;
   let from = line.from, to = line.to, insert = text === '/' ? '/' : '- ';
   if (text === '/' && slashOnLastLine) {
     // Further slashes in a command (e.g. /review src/main.ts) or URL are literal.
     const before = state.sliceDoc(line.from, range.from);
-    if ((line.number > 1 && before.startsWith('/')) || /\bhttps?:\S*$/i.test(before)) return false;
+    if (before.startsWith('/') || /\bhttps?:\S*$/i.test(before)) return false;
     const last = state.doc.line(state.doc.lines);
     if (inFencedCode(state, last.to, true)) return false;
-    // Even an empty first line belongs to the title.
-    const reuse = last.number > 1 && /^(?:-|#{1,6})?$/.test(last.text.trim());
+    const reuse = /^(?:-|#{1,6})?$/.test(last.text.trim());
     from = reuse ? last.from : last.to;
     to = last.to;
     if (!reuse) insert = '\n/';
-  } else {
-    if (line.number === 1) return false;
-    if (text === '/') {
-      to = line.from + COMMAND_PREFIX.exec(line.text)![0].length;
-      if (to === line.from || range.from > to) return false;
-    } else if (HEADING.exec(line.text)?.[0].length !== line.length) return false;
-  }
+  } else if (text === '/') {
+    to = line.from + COMMAND_PREFIX.exec(line.text)![0].length;
+    if (to === line.from || range.from > to) return false;
+  } else if (HEADING.exec(line.text)?.[0].length !== line.length) return false;
   if (inFencedCode(state, line.to)) return false;
   view.dispatch({
     changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length),

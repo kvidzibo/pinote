@@ -1389,7 +1389,7 @@ try {
     const body = '# Title\nKeep this line\n';
     for (const marker of ['', '   ', '  - ', '# ', '## ']) {
       await composer.fill(body+marker); await composer.press('Control+Home');
-      if (marker) await composer.press('ArrowDown');
+      await composer.press('ArrowDown');
       await composer.press('ArrowRight'); await page.keyboard.type('/');
       assert.equal(await sourceValue(composer),body+'/');
       await composer.press('Control+z');
@@ -1397,7 +1397,7 @@ try {
     }
     for (const title of ['# Title', '#', '']) {
       await composer.fill(title); await composer.press('Control+End'); await page.keyboard.type('/go');
-      assert.equal(await sourceValue(composer),title+'\n/go','A title is never an empty command line');
+      assert.equal(await sourceValue(composer),title+'/go','Slash stays on the first line, even in an empty draft');
     }
     await composer.fill('# Title\n```\n- '); await composer.press('Control+End'); await page.keyboard.type('/');
     assert.equal(await sourceValue(composer),'# Title\n```\n- /','Fenced code still takes a literal slash');
@@ -1412,7 +1412,10 @@ try {
     await composer.fill('');
     await selectTaskAction(page, added.id, 'Edit text…');
     assert.equal(await sourceValue(editor),composerSource,'Reload preserves nesting');
-    await editor.press('Control+Home'); await page.keyboard.type('/review src/main.ts');
+    await editor.press('Control+Home'); await page.keyboard.type('/');
+    assert.equal(await sourceValue(editor),'/'+composerSource,'Slash stays at the title cursor even with body text');
+    await editor.press('Backspace'); await editor.press('ArrowDown');
+    await page.keyboard.type('/review src/main.ts');
     assert.equal(await sourceValue(editor),composerSource+'\n/review src/main.ts','Preserve the occupied last line and slashes in command arguments');
     await editor.fill(source);
     await editor.press('Control+End');
