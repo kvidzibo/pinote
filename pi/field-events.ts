@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, lstatSync, openSync, closeSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -78,10 +78,10 @@ const wantsTask = (watcher: FieldWatcher, event: TaskEvent) => watcher.taskEvent
   && (!watcher.fields.length || watcher.fields.some((name) => Object.hasOwn(event.fields, name)));
 
 /** One bounded invocation, no shell. Kill the process group on cancellation/overflow. */
-export function runFieldHandler(handler: string, input: unknown, signal: AbortSignal, timeoutMs = 30_000): Promise<FieldResult> {
+export function runFieldHandler(handler: string, input: unknown, signal: AbortSignal, timeoutMs = 30_000, env = process.env): Promise<FieldResult> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(handler, [], { cwd: dirname(handler), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    const child = spawn(handler, [], { cwd: dirname(handler), env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     let output = '', bytes = 0, failure: string | undefined;
     const group = process.platform !== 'win32';
     const send = (name: NodeJS.Signals) => {
@@ -675,7 +675,8 @@ export class FieldAutomation {
     // The cooldown counts from launching the script, not from preparing the check.
     this.started.set(watcher.id, Date.now());
     let outcome: { result: FieldResult } | { error: unknown };
-    try { outcome = { result: await runFieldHandler(watcher.path, { ...input, params: watcher.params }, signal, watcher.timeoutSeconds * 1000) }; }
+    const env = watcher.name === 'GitHub PR' ? { ...process.env, PINOTE_WATCHER_STATE_DIR: resolve(dirname(this.path)) } : process.env;
+    try { outcome = { result: await runFieldHandler(watcher.path, { ...input, params: watcher.params }, signal, watcher.timeoutSeconds * 1000, env) }; }
     catch (error) { outcome = { error }; }
     return signal.aborted ? undefined : outcome;
   }

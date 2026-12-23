@@ -233,6 +233,13 @@ must be executable (`chmod u+x`).
   Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
   entries retry without repeating alerts; other PRs keep their results.
+- To see how often GitHub is polled, follow `github-requests.log` beside
+  `watchers.log` in `$XDG_STATE_HOME/pinote/field-events/<database-path-hash>/`
+  (by default under `~/.local/state`).
+  Each JSON line records one `gh pr view` start (not each HTTP request): UTC time
+  (`at`), task ID, field, event and 1-based position among GitHub links (`item`).
+  No URLs, tokens or command output are logged. At 5 MiB the log rolls over,
+  keeping one previous file (`.1`).
 - Each PR has its own durable acknowledgement. New failures, and recovery
   followed by failure, alert again; adding or removing other URLs does not.
 - **Passing** means reported checks passed, not that review or protection rules did.

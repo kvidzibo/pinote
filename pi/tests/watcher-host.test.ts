@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { connectPeer } from '../extension/client.ts';
 import { FieldAutomation } from '../field-events.ts';
-import { kittySettings, saveKittySettings } from '../watcher-host.ts';
+import { kittySettings, saveKittySettings, startFieldWatchers } from '../watcher-host.ts';
 
 test('Kitty settings round-trip the task context update mode', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-kitty-settings-'));
@@ -31,6 +32,44 @@ test('Kitty settings round-trip the task context update mode', async (t) => {
   assert.equal(kittySettings().taskContextUpdates, 'append-only');
   assert.equal(await readFile(path, 'utf8'), appendRaw);
   assert.equal(JSON.parse(appendRaw).other, 9, 'Unrelated settings survive');
+});
+
+test('the scheduler logs only request metadata for each GitHub PR, including failed gh calls', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-github-requests-'));
+  const note = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  const env = { PINOTE_NOTE_COMMAND: note, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir, PATH: dir };
+  const previous = new Map(Object.keys(env).map((name) => [name, process.env[name]]));
+  t.after(async () => {
+    for (const [name, value] of previous) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    await rm(dir, { recursive: true, force: true });
+  });
+  Object.assign(process.env, env);
+  await symlink(process.execPath, join(dir, 'node'));
+  await writeFile(join(dir, 'gh'), `#!/bin/sh
+[ "$1 $2" = 'pr view' ] || exit 2
+echo "$3" >> "$PI_CODING_AGENT_DIR/calls"
+[ "$3" = 42 ] || { echo 'private failure' >&2; exit 1; }
+echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid":"${'a'.repeat(40)}"}'
+`, { mode: 0o700 });
+  const path = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path, enabled: true }] }));
+  const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
+  const task = await cli('agent', 'add', '--text=Private task');
+  const PRs = ['https://github.com/private/repo/pull/42', 'https://forgejo.example/private/repo/pulls/43', 'https://github.com/private/repo/pull/44'];
+  await cli('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs }));
+  const host = await startFieldWatchers();
+  try {
+    const log = join(dirname(host.logPath), 'github-requests.log'), calls = join(dir, 'calls');
+    const lines = async (file: string) => existsSync(file) ? (await readFile(file, 'utf8')).trimEnd().split('\n') : [];
+    for (const deadline = Date.now() + 10_000; (await lines(calls)).length < 2 || (await lines(log)).length < 2;) {
+      assert.ok(Date.now() < deadline, 'Expected two gh calls and two request log entries');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.deepEqual((await lines(calls)).sort(), ['42', '44']);
+    assert.equal((await stat(log)).mode & 0o777, 0o600);
+    const entries = (await lines(log)).map((line) => JSON.parse(line));
+    assert.deepEqual(entries, [1, 2].map((item) => ({ at: new Date(entries[item - 1].at).toISOString(), taskId: task.id, field: 'PRs', event: 'added', item })));
+  } finally { await host.close(); }
 });
 
 test('a Pi session reads results and alerts saved by a scheduler in another process', { timeout: 40_000 }, async () => {
