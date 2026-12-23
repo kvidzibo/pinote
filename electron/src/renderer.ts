@@ -1222,9 +1222,11 @@ function appendTaskFields(content: HTMLElement, task: Task): void {
     if (!field.taskList || !Object.hasOwn(task.agent_notes, field.name)) continue;
     const raw = fieldText(task.agent_notes[field.name]);
     if (!raw.trim()) continue;
-    const value = field.type === 'choice' ? optionLabel(field.options, raw) : raw;
+    const checkbox = field.type === 'checkbox';
+    const value = checkbox ? field.label.trim() || field.name
+      : field.type === 'choice' ? optionLabel(field.options, raw) : raw;
     const label = el('span', value, 'task-field');
-    label.title = `${field.name}: ${value}`;
+    label.title = checkbox ? value : `${field.name}: ${value}`;
     if (field.taskListSmall !== false) label.classList.add('small');
     if (field.taskListIcon) withFieldIcon(label, field);
     fields ??= el('span', undefined, 'task-fields');

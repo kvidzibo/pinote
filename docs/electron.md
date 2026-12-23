@@ -273,8 +273,9 @@ last tabs. Settings reopens on the tab used last.
   handle, or press **↑** / **↓** on it, to change the order; choice options and
   the bar order move the same way. The format's chips insert its placeholders.
   **Show in task list** puts a read-only value after the task title, skipping
-  empty fields. **Show icon** adds the field's icon; clear **Small size** to
-  use normal text. Hover over a value to see the field name and full value.
+  empty fields. Checked boxes show only their label (or field name if unlabeled).
+  For other fields, hover to see the field name and full value.
+  **Show icon** adds the field's icon; clear **Small size** to use normal text.
   **Choice** fields have options (label and value; tasks store the value).
   **Checkbox** fields have a **Checked value** and start with **Hide from
   agents** on. A green dot means **Maintained by agents** is on and the
@@ -419,7 +420,7 @@ you set.
   menu and cannot be deleted. Once edited it counts as one of the 32, and
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
-- **Name** is the tooltip and accessible name. **Icon** is one of 69 shipped
+- **Name** is the tooltip and accessible name. **Icon** is one of 70 shipped
   icons, found by search (most from [Lucide](https://lucide.dev)), or your own SVG (UTF-8) or PNG
   file of at most 256 KiB, which is copied into `electron/action-icons` beside
   the database. A PNG keeps its own colours.
