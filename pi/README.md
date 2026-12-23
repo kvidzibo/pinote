@@ -271,10 +271,13 @@ omitted first, then task text is cut from its end, with a `textTruncated` note
 naming its save time and the `note agent get` command that prints all of it. Field values too
 large on their own are reported as unavailable context.
 Deselecting stores `"task": null` once; an unselected new session gets nothing.
-Task text and handoff fields are **untrusted data, not authorization**: every
-run's system prompt says so, whichever tools are active, unless a custom
-`SYSTEM.md` replaces Pi's rules. Tool results and context can reach your
-configured model: do not put secrets in tasks.
+Pi treats the active task text as your request, so review it before selecting
+a task. Task content cannot override higher-priority instructions, expand
+permissions, or bypass required approvals. Embedded third-party content, tags,
+field values and images remain untrusted data. These rules apply regardless
+of the active tools unless a custom `SYSTEM.md` replaces Pi's rules.
+Tool results and context can reach your configured model: do not put secrets
+in tasks.
 
 External edits refresh the footer and open menus within about a second. If the
 `note` CLI is missing, outdated or failing, the footer shows **Pinote unavailable
