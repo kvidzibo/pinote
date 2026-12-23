@@ -12,7 +12,7 @@ import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyStartPrompt, validKittyTabTitle } from './protocol';
-import { fieldItems, fieldText, optionLabel } from '../../pi/field-values.ts';
+import { checkboxValue, fieldItems, fieldOptions, fieldText, optionLabel } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -329,8 +329,9 @@ async function addTask(): Promise<void> {
     if (result.id !== undefined && picked.length) {
       // Checked against the definitions as saved now: an option removed elsewhere is not written.
       const saved = composerChoices(await loadFieldDefinitions());
+      const valid = picked.filter(([name, value]) => saved.some(field => field.name === name && fieldOptions(field)?.some(option => option.value === value)));
       // A failed write has said why: the notice stays.
-      if (!await setCreationFields(result.id, Object.fromEntries(picked.filter(([name, value]) => saved.find(field => field.name === name)?.options?.some(option => option.value === value))))) return;
+      if (!await setCreationFields(result.id, Object.fromEntries(valid))) return;
     }
     showSaved(result.id);
   } finally { adding = false; renderToolbar(); if (!layers.length && !closing) composerEditor.view.focus(); }
@@ -452,15 +453,14 @@ tagControl.addEventListener('contextmenu', e => { e.preventDefault(); creationTa
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
-// One picker per choice field that Settings → Fields shows in the composer, the Model preset included while it is
-// unsaved. A new task gets the picked values.
+// Composer choices and checkboxes, including the unsaved Model preset. A new task gets the selected values.
 let creationFields: Record<string, string> = {};
 const composerFields = el('div', undefined, 'composer-fields');
-const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.type === 'choice' && field.composer);
+const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.composer && (field.type === 'choice' || field.type === 'checkbox'));
 /** The remembered pick, while the field still offers it. */
 const creationValue = (field: FieldDefinition): string | undefined => {
   const value = Object.hasOwn(creationFields, field.name) ? creationFields[field.name] : undefined;
-  return field.options?.some(option => option.value === value) ? value : undefined;
+  return fieldOptions(field)?.some(option => option.value === value) ? value : undefined;
 };
 const pickCreationField = (field: FieldDefinition, value?: string) => {
   // Rebuilt, so any field name is an own key, and without picks for fields that no longer have a picker.
@@ -478,6 +478,13 @@ function renderComposerFields(): void {
   composerFieldsKey = key;
   composerFields.replaceChildren(...fields.map(field => {
     const value = creationValue(field), name = field.label || field.name;
+    if (field.type === 'checkbox') {
+      const label = el('label', undefined, 'composer-check'), box = el('input');
+      box.type = 'checkbox'; box.checked = value !== undefined;
+      label.title = `${name} for the new task: ${field.checkedValue} when checked`;
+      box.addEventListener('change', () => { pickCreationField(field, box.checked ? field.checkedValue : undefined); composer.focus(); });
+      label.append(box, el('span', name)); return label;
+    }
     const title = `${name} for the new task: ${value === undefined ? 'Not set' : optionLabel(field.options, value)}`;
     const src = fieldIconUrl(field), control = button(src ? { src } : 'list', title, () => choiceMenu(field));
     control.className = `composer-field${value === undefined ? ' unset' : ''}`; control.dataset.field = field.name; control.setAttribute('aria-haspopup', 'dialog');
@@ -1466,9 +1473,15 @@ function bulkEdit(): void {
     const caption = key ?? 'Tag', mixed = values.some(value => value !== values[0]);
     toggle.type = 'checkbox'; toggle.setAttribute('aria-label', 'Change ' + caption);
     label.append(toggle, withFieldIcon(el('span', caption), key ? definitions.get(key) : undefined));
-    const input = type === 'choice' ? el('select') : el('textarea');
+    const input = type === 'choice' ? el('select') : type === 'checkbox' ? el('input') : el('textarea');
     input.setAttribute('aria-label', key ? 'Agent field ' + key : 'Tag');
-    if (input instanceof HTMLSelectElement) {
+    if (input instanceof HTMLInputElement) {
+      input.type = 'checkbox'; input.value = definitions.get(caption)!.checkedValue!;
+      input.addEventListener('input', () => { input.title = input.value; });
+      input.checked = !mixed && values[0] === input.value;
+      input.indeterminate = mixed || (!!values[0] && !input.checked);
+      input.title = mixed ? 'Mixed values' : input.indeterminate ? values[0] + ' (previous value)' : input.value;
+    } else if (input instanceof HTMLSelectElement) {
       const empty = new Option(key ? 'Not set' : '#', '');
       if (!key) { empty.title = 'No tag'; empty.setAttribute('aria-label', empty.title); }
       input.add(empty);
@@ -1491,6 +1504,7 @@ function bulkEdit(): void {
     list.append(label, input);
     return () => {
       if (!toggle.checked || (input instanceof HTMLSelectElement && input.selectedOptions[0]?.disabled)) return undefined;
+      if (input instanceof HTMLInputElement) return input.indeterminate ? undefined : input.checked ? input.value : '';
       if (type === 'list' || type === 'unique-list') return fieldItems(input.value, type === 'unique-list');
       return input.value.trim() ? input.value : '';
     };
@@ -2442,7 +2456,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   let fieldsLocked = false;
   const lockFields = () => {
     for (const input of fieldList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) input.readOnly = fieldsLocked;
-    for (const control of fieldList.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select')) control.disabled = fieldsLocked;
+    for (const control of fieldList.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>('button, select, input[type=checkbox]')) control.disabled = fieldsLocked;
   };
   const fieldList = el('div', undefined, 'edit-fields'); fieldList.setAttribute('role', 'group'); fieldList.setAttribute('aria-label', 'Agent fields');
   fieldList.append(el('h3', 'Agent fields'));
@@ -2517,6 +2531,28 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   };
   for (const name of new Set([...[...definitions.values()].filter(field => field.saved).map(field => field.name), ...savedFields.keys(), ...draftFields.keys()])) {
     const type = typeOf(name);
+    if (type === 'checkbox') {
+      const field = definitions.get(name)!, checked = field.checkedValue!;
+      const row = el('label', undefined, 'setting-toggle'), box = el('input'), shown = el('small');
+      box.type = 'checkbox'; box.setAttribute('aria-label', `Agent field ${name}`);
+      row.append(withFieldIcon(el('span', name), field), box, shown); fieldList.append(row);
+      const saved = () => fieldText(savedFields.get(name) ?? '');
+      // A previous value stays on the task until explicitly cleared or replaced.
+      let value = fieldText(draftFields.get(name) ?? saved());
+      const show = () => {
+        box.checked = !!value;
+        shown.textContent = value && value !== checked ? `${value} (previous value)` : checked;
+      };
+      box.addEventListener('change', () => { value = box.checked ? checked : ''; show(); changed(); });
+      show();
+      fieldValues.set(name, { saved, read: () => {
+        if (value && value !== saved() && !fieldDefinitions.some(now => now.name === name && now.type === 'checkbox' && now.checkedValue === value)) {
+          value = saved(); show();
+        }
+        return value;
+      } });
+      continue;
+    }
     if (type === 'choice') {
       const select = el('select'), current = fieldText(draftFields.get(name) ?? savedFields.get(name) ?? ''), choices = definitions.get(name)?.options ?? [];
       const add = (value: string, text: string) => { const option = el('option', text); option.value = value; select.append(option); return option; };
@@ -3317,7 +3353,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   open(create ? null : templates().find(t => t.name === select) ?? templates()[0]);
   modal.update = draw; (create ? name.input : search).focus(); fitWindow();
 }
-const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list'], ['choice', 'Choice']];
+const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list'], ['choice', 'Choice'], ['checkbox', 'Checkbox']];
 /** Why Pi would reject this footer, or nothing. Pi validates again when saving. */
 function footerProblem(footer: FooterSettings): string | undefined {
   const control = /[\x00-\x1f\x7f-\x9f]/u, whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max;
@@ -3329,6 +3365,7 @@ function footerProblem(footer: FooterSettings): string | undefined {
     if (control.test(field.format) || field.format.length > 4096 || /<(?!value>|number>|url>)[^>]*>/u.test(field.format)) return `${field.name}: the format supports only <value>, <number> and <url>.`;
     if (field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions)) return `${field.name}: instructions take at most 4096 characters.`;
     if (field.width !== undefined && !whole(field.width, 3, 1000)) return `${field.name}: the footer width must be a whole number from 3 to 1000.`;
+    if (field.type === 'checkbox' && !checkboxValue(field.checkedValue)) return `${field.name}: the checked value takes 1 to 256 characters on one line.`;
     if (field.type === 'choice' && field.options) {
       const values = field.options.map(option => option.value.normalize('NFC').trim());
       if (values.length > 64) return `${field.name}: at most 64 options.`;
@@ -3358,11 +3395,12 @@ function configureFields(modal: Pane): void {
     ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
-    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, taskList, taskListIcon, taskListSmall, ...field }) =>
+    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, checkedValue, taskList, taskListIcon, taskListSmall, ...field }) =>
       ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
         ...(taskListSmall === false ? { taskListSmall } : {}),
-        // Options belong to the choice type: another type is saved without them.
-        ...(field.type === 'choice' ? { ...(options ? { options } : {}), ...(composer ? { composer } : {}) } : {}) })) } : {}) });
+        ...(field.type === 'choice' && options ? { options } : {}),
+        ...(field.type === 'checkbox' ? { checkedValue } : {}),
+        ...((field.type === 'choice' || field.type === 'checkbox') && composer ? { composer } : {}) })) } : {}) });
   const dirty = () => !!settings && !!draft && JSON.stringify(input(draft)) !== JSON.stringify(input(settings.footer));
   const load = async () => {
     try {
@@ -3453,19 +3491,34 @@ function configureFields(modal: Pane): void {
     input.addEventListener('input', () => change(input.value === '' ? undefined : Number(input.value)));
     return settingRow(label, input, ...hint);
   };
+  // Trying Checkbox must not hide the field if the user switches back. Explicit visibility edits take precedence.
+  const beforeCheckbox = new WeakMap<FieldDefinition, boolean | undefined>();
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
     // Any change to a preset saves it as a definition.
     const touch = () => { item.saved = true; update(); };
     // Rows may join or leave the list after a save: actions find the field when used.
     const at = () => fields.indexOf(item), type = el('select');
     for (const [value, text] of FIELD_TYPES) { const option = el('option', text); option.value = value; type.append(option); }
-    // The options editor belongs to the choice type: changing to or from it redraws the editor.
     type.value = item.type; type.addEventListener('change', () => {
-      const redraw = (item.type === 'choice') !== (type.value === 'choice'); item.type = type.value as FieldType; touch();
-      if (redraw) { draw(); editor.querySelector<HTMLSelectElement>('select')?.focus(); }
+      if (type.value === 'checkbox') {
+        if (item.checkedValue === undefined || beforeCheckbox.has(item)) {
+          beforeCheckbox.set(item, item.internal);
+          item.internal = true;
+        }
+        item.checkedValue ??= item.options?.length === 1 ? item.options[0].value : '';
+      } else if (item.type === 'checkbox' && beforeCheckbox.has(item)) {
+        const previous = beforeCheckbox.get(item);
+        if (previous === undefined) delete item.internal; else item.internal = previous;
+      }
+      item.type = type.value as FieldType;
+      touch(); draw(); editor.querySelector<HTMLSelectElement>('select')?.focus();
     });
-    const choice: HTMLElement[] = [];
-    if (item.type === 'choice') {
+    const typeSettings: HTMLElement[] = [];
+    if (item.type === 'checkbox') {
+      const checked = el('input'); checked.value = item.checkedValue ?? ''; checked.spellcheck = false;
+      checked.addEventListener('input', () => { item.checkedValue = checked.value; touch(); });
+      typeSettings.push(settingRow('Checked value', checked, 'Checking saves this value on the task. Unchecking removes the field.'));
+    } else if (item.type === 'choice') {
       // Options a saved definition lacks are written with the first change, not by opening it.
       const options: FieldOption[] = item.options ?? [], rows = el('div', undefined, 'field-options');
       rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Options');
@@ -3492,9 +3545,11 @@ function configureFields(modal: Pane): void {
         if (focusAdd) label.focus();
       };
       drawOptions();
-      choice.push(settingRow('Options', rows, 'Drag to reorder. A task stores the value and shows the label; without a label the value is shown. A removed option stays on tasks that have it, but cannot be picked again.'),
-        toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); },
-          'Adds a picker next to Template. A new task gets the picked value, and the pick is remembered.'));
+      typeSettings.push(settingRow('Options', rows, 'Drag to reorder. A task stores the value and shows the label; without a label the value is shown. A removed option stays on tasks that have it, but cannot be picked again.'));
+    }
+    if (item.type === 'choice' || item.type === 'checkbox') {
+      typeSettings.push(toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); },
+        'Remembers the selection for new tasks.'));
     }
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
     const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice');
@@ -3518,9 +3573,12 @@ function configureFields(modal: Pane): void {
     barHint = () => { visibleHint.textContent = `Shows the value in Pi's bottom bar. Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
       : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
     editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')],
-      settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list of options. A saved value changes shape the next time it is edited.'), ...choice,
+      settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list. Checkbox: a value when checked, otherwise unset. A saved value changes shape the next time it is edited.'), ...typeSettings,
       settingSection('Agents',
-        toggle('Hide from agents', !!item.internal, checked => { if (checked) item.internal = true; else delete item.internal; touch(); draw(); },
+        toggle('Hide from agents', !!item.internal, checked => {
+          beforeCheckbox.delete(item);
+          if (checked) item.internal = true; else delete item.internal; touch(); draw();
+        },
           'Agents get no tool for the field and do not see its value in the task they are given.'),
         // A hidden field has no tool: there is nothing for agents to maintain.
         ...item.internal ? [] : [toggle('Maintained by agents', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),

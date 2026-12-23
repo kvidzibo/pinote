@@ -200,7 +200,7 @@ export type UIState = {
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
-  /** The value last picked beside the new-task input for each choice field shown there. */
+  /** The value last picked beside the new-task input for each choice or checkbox shown there. */
   creationFields?: Record<string, string>;
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
@@ -286,8 +286,8 @@ export type ImageView = typeof IMAGE_VIEWS[number];
 export type WindowSettings = { startup: WindowStartup; imageView: ImageView; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
 export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
-  /** A choice field's options, and whether it has a picker beside the new-task input. */
-  options?: FieldOption[]; composer?: boolean;
+  /** Choice options or the checkbox's checked value; either control can appear in the composer. */
+  options?: FieldOption[]; checkedValue?: string; composer?: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
   /** Kept from agents: no tool, and the value stays out of their context. */
   internal?: boolean;

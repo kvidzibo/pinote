@@ -34,7 +34,8 @@ await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700
 await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:420,height:640}));
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
-await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'}] } }));
+await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'},
+  {name:'Child',label:'Pi child'}] } }));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
@@ -265,6 +266,76 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
   await editor.waitFor({state:'detached'});
+
+  // The task's saved value, not the current checkbox, controls Kitty.
+  await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  await kitty.getByRole('textbox',{name:/^Command/}).fill('pi\n--model\n{field:Model}\n{field:Child}');
+  await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
+  await kitty.waitFor({state:'detached'});
+  await page.getByRole('tab',{name:'Fields',exact:true}).click();
+  const fields = page.locator('#settings-pane-fields');
+  await fields.getByRole('button',{name:/^Child:/}).click();
+  await fields.getByRole('combobox',{name:'Type',exact:true}).selectOption('checkbox');
+  assert.ok(await fields.getByRole('checkbox',{name:'Hide from agents'}).isChecked());
+  assert.equal(await fields.getByRole('group',{name:'Options'}).count(),0);
+  const checkedValue = fields.getByRole('textbox',{name:'Checked value'});
+  await checkedValue.fill('--pi-child');
+  await fields.getByRole('checkbox',{name:'Show in composer'}).check();
+  await shot('checkbox-settings');
+  await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
+  await page.getByRole('button',{name:/^New-task tag:/}).click();
+  await page.getByRole('dialog',{name:'New-task tag'}).locator('[data-tag="work"]').click();
+  const child = page.getByRole('checkbox',{name:'Pi child',exact:true});
+  assert.equal(await child.isChecked(),false);
+  const ids = [];
+  for (const checked of [true,false]) {
+    const text = checked ? 'Child task' : 'Normal task';
+    await child.setChecked(checked);
+    await page.locator('#draft').click();
+    await page.keyboard.type(text); await page.keyboard.press('Enter');
+    const row = page.locator('.task-row',{hasText:text});
+    const id = await row.getAttribute('data-id'); ids.push(id);
+    await page.locator('#draft .cm-placeholder').waitFor();
+    if (checked) await until(async()=>note('agent','get',id).agent_notes.Child==='--pi-child','Child flag saved');
+    else assert.equal(note('agent','get',id).agent_notes.Child,undefined);
+    assert.equal(await child.isChecked(),checked,'The checkbox remembers the last pick');
+    await child.press('Space');
+    assert.equal(await child.isChecked(),!checked);
+    await shot(checked ? 'composer-child-off' : 'composer-child-on');
+    await writeFile(kittyLog,'');
+    await selectTaskAction(page,Number(id),'Start in Kitty…');
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty launch for '+text);
+    const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+    assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),[`:${join(bin,'pi')}`,...(checked ? [':--pi-child'] : [])]);
+  }
+  // Changing the definition never rewrites a saved task or silently enables the new value.
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('tab',{name:'Fields',exact:true}).click();
+  await fields.getByRole('button',{name:/^Child:/}).click();
+  assert.equal(await checkedValue.inputValue(),'--pi-child');
+  await checkedValue.fill('--new-value');
+  await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
+  await until(async()=>!await child.isChecked(),'The old composer pick is no longer offered');
+  await selectTaskAction(page,Number(ids[0]),'Edit text…');
+  const edit = page.getByRole('dialog',{name:'Edit task '+ids[0],exact:true});
+  const flag = edit.getByRole('checkbox',{name:'Agent field Child'});
+  assert.ok(await flag.isChecked());
+  await edit.getByText('--pi-child (previous value)').waitFor();
+  await shot('checkbox-editor');
+  await flag.uncheck();
+  await until(async()=>note('agent','get',ids[0]).agent_notes.Child===undefined,'Unchecking removes the field');
+  await flag.check();
+  await until(async()=>note('agent','get',ids[0]).agent_notes.Child==='--new-value','Rechecking uses the current definition');
+  await page.keyboard.press('Escape'); await edit.waitFor({state:'detached'});
+  await page.locator(`.task-row[data-id="${ids[0]}"] .task-title`).click({modifiers:['Control']});
+  await page.locator('.bulk-task',{hasText:'Normal task'}).click();
+  await page.getByRole('button',{name:'Edit selected tasks'}).click();
+  const bulk = page.getByRole('dialog',{name:'Edit 2 tasks'}), both = bulk.getByRole('checkbox',{name:'Agent field Child'});
+  assert.ok(await both.evaluate(box=>box.indeterminate));
+  await both.click();
+  await bulk.getByRole('button',{name:'Apply to 2 tasks'}).click();
+  await bulk.waitFor({state:'detached'});
+  assert.equal(note('agent','get',ids[1]).agent_notes.Child,'--new-value');
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {

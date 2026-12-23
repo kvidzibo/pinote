@@ -93,6 +93,7 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
       const display = options.fields?.find(field => field.name === key), list = display ? isListType(display.type) : Array.isArray(value);
       agent.append(withFieldIcon(el('h4', key), display));
       if (list) { agent.append(fieldChips(fieldItems(value), display, options)); continue; }
+      if (display?.type === 'checkbox') { agent.append(el('p', fieldText(value))); continue; }
       // A choice shows its option's label; a value whose option was removed shows as saved.
       if (display?.type === 'choice') { agent.append(el('p', optionLabel(display.options, fieldText(value)))); continue; }
       const body = el('div'); markdownDOM(Array.isArray(value) ? value.map(item => `- ${item}`).join('\n') : value, body, options, false, false); agent.append(body);

@@ -8,7 +8,7 @@ import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues } from './pull-requests.js';
-import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
+import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
 import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
@@ -322,7 +322,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     const notes = fieldTexts(task.agent_notes);
     for (const field of footerDisplayFields(config.config, fields(config.config, task.agent_notes))) {
       if (fieldCount >= config.config.maxFields || footer.length >= slots) break;
-      const prs = field.name === 'PRs' && fieldType(field) !== 'choice' ? parsePullRequests(pullRequestValues(notes)) : [];
+      const prs = field.name === 'PRs' && !fieldOptions(field) ? parsePullRequests(pullRequestValues(notes)) : [];
       const legacy = field.name === 'PRs' ? notes.PR : undefined;
       const legacyRemainder = (legacy ?? '').split(/\r?\n/).filter((line) => !parsePullRequests(line).length).join('\n');
       const legacyExtra = Boolean(prs.length && legacyRemainder.trim());
@@ -636,7 +636,7 @@ return {
       catch (error) { if ((error as { code?: unknown }).code !== 2) throw error; result = { unsupported: true }; }
     } else if (name === 'tags') result = JSON.parse(await note(['agent', 'tags'], signal));
     else if (name === 'update_field') {
-      // A list type appends one entry, text and choice replace the value: the semantics of the type the tool was registered with,
+      // A list type appends one entry; the others replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
       const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
       const config = readFooterDocument().config;
@@ -646,7 +646,10 @@ return {
       if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
       const add = isListType(args.type), entry = args.value.trim();
       // The options as saved now, not as the tool listed them at session start; read again for each attempt.
-      const offered = () => fields(readFooterDocument().config).find((field) => field.name === args.field)?.options?.some((option) => option.value === args.value);
+      const offered = () => {
+        const now = fields(readFooterDocument().config).find((field) => field.name === args.field);
+        return now?.type === type && !now.internal && fieldOptions(now)?.some((option) => option.value === args.value);
+      };
       if (add && (!entry || /[\r\n]/.test(args.value))) throw new Error('value must be one nonblank line');
       {
         // An earlier CLI reads no lists, so even its text update would rewrite the task without them.
@@ -658,6 +661,7 @@ return {
         const task = await selected(state, signal);
         if (!task) throw new Error('No task is selected');
         if (task.id !== args.task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
+        if (type === 'checkbox' && !offered()) throw new Error(`value must match the checked value of ${JSON.stringify(args.field)}; reload Pi if it changed.`);
         if (type === 'choice' && !offered()) throw new Error(`value must be one of the options of ${JSON.stringify(args.field)}; reload Pi if they changed.`);
         const existing = Object.hasOwn(task.agent_notes, args.field) ? task.agent_notes[args.field] : undefined;
         // Text saved before a field became a list is split into lines here; a unique list skips an existing entry.

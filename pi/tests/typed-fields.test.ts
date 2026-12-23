@@ -26,12 +26,15 @@ test('a field type is validated, kept, and defaults by name', () => {
   const { fields } = parseFooterConfig({ footer: { fields: ['PRs', 'Worktrees', 'Notes', { name: 'Links', type: 'list' }, { name: 'PR', type: 'text' }] } });
   assert.deepEqual(fields!.map((field) => [field.type, fieldType(field)]),
     [[undefined, 'unique-list'], [undefined, 'unique-list'], [undefined, 'text'], ['list', 'list'], ['text', 'text']]);
-  for (const type of ['array', '', null, 1]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', type }] } }), /type must be text, list, unique-list or choice/);
+  for (const type of ['array', '', null, 1]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', type }] } }), /type must be text, list, unique-list, choice or checkbox/);
   // A choice field's options: distinct values, each with an optional label; a bare string is a value.
   const choice = (options: unknown) => parseFooterConfig({ footer: { fields: [{ name: 'Model', type: 'choice', composer: true, options }] } }).fields![0];
   assert.deepEqual(choice([' a ', { value: 'b', label: ' B ' }, { value: 'c', label: '' }]),
     { name: 'Model', label: 'Model', link: true, format: '<value>', type: 'choice', options: [{ value: 'a' }, { value: 'b', label: 'B' }, { value: 'c' }], composer: true });
   for (const options of ['a', ['a', 'a'], [''], ['a\nb'], ['a\u2028b'], ['\ud800'], [{ label: 'A' }], [{ value: 'a', label: 1 }], [{ value: 'a', label: 'A\u2028B' }], Array(65).fill(0).map((_, index) => String(index))]) assert.throws(() => choice(options), /option/);
+  const checkbox = (checkedValue: unknown) => parseFooterConfig({ footer: { fields: [{ name: 'Child', type: 'checkbox', checkedValue, composer: true }] } }).fields![0];
+  assert.equal(checkbox(' --pi-child ').checkedValue, '--pi-child');
+  for (const value of [undefined, null, true, 1, '', ' ', 'a\nb', 'a\u2028b', '\ud800', 'a'.repeat(257)]) assert.throws(() => checkbox(value), /checkedValue/);
   assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'b'), 'B');
   assert.equal(optionLabel([{ value: 'b', label: 'B' }], 'gone'), 'gone');
   // Its tool sets one option; without options there is nothing to set.
@@ -113,6 +116,9 @@ test('field tools add one list entry or set text, skip existing unique entries a
   assert.equal(await field('Model', 'choice', 'fast'), 'fast');
   assert.match(await field('Model', 'choice', 'Deep'), /must be one of the options of "Model"/);
   assert.equal((await notes()).Model, 'fast');
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes', type: 'unique-list' }, { name: 'Flag', type: 'checkbox', checkedValue: 'yes' }] } }));
+  assert.match(await field('Flag', 'checkbox', 'other'), /must match the checked value/);
+  assert.equal(await field('Flag', 'checkbox', 'yes'), 'yes');
   state = {};
   assert.match(await field('Notes', 'unique-list', 'd'), /No task is selected/);
 });

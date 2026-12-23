@@ -30,6 +30,14 @@ const agentTools = (fields: any[] = []) => {
   return tools;
 };
 
+test('a checkbox tool accepts only the checked value and is absent for hidden fields', () => {
+  const field = { name: 'Flag', type: 'checkbox', checkedValue: 'yes', instructions: 'Check when ready.' };
+  const schema = Compile(agentTools([field]).get('pinote_set_flag').parameters);
+  assert.ok(schema.Check({ value: 'yes' }));
+  assert.ok(!schema.Check({ value: 'no' }));
+  assert.ok(!agentTools([{ ...field, internal: true }]).has('pinote_set_flag'));
+});
+
 // One end-to-end case exercises the UI contract against the real CLI and database.
 test('native UI owns tasks/settings, rejects stale writes, and restores host selection', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-mcp-'));

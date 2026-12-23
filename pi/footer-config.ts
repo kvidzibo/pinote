@@ -3,7 +3,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rm
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseFieldWatchers, watcherEntries, type FieldWatcherConfig } from "./field-watchers.ts";
-import { fieldTypes, type FieldOption, type FieldType } from "./field-values.ts";
+import { checkboxValue, fieldTypes, type FieldOption, type FieldType } from "./field-values.ts";
 
 export const defaultHandoffPrompt = "Read the current Pinote task. Summarize your understanding, but don’t start work yet.";
 export const defaultNewSessionPrompt = defaultHandoffPrompt;
@@ -50,8 +50,8 @@ export function parseAutostart(root: Record<string, unknown>) {
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
 export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
-  /** A choice field's options, and whether the desktop offers the field beside the new-task input. */
-  options?: FieldOption[]; composer?: boolean;
+  /** Choice options or the checkbox's checked value; either control can appear in the desktop composer. */
+  options?: FieldOption[]; checkedValue?: string; composer?: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
   /** Kept from agents: no tool, and the value stays out of the context message. */
   internal?: boolean;
@@ -135,10 +135,11 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       if (field.enabled !== undefined && typeof field.enabled !== "boolean") throw new Error("enabled must be a boolean");
       if (field.instructions !== undefined && (typeof field.instructions !== "string" || field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions))) throw new Error("instructions must be at most 4096 characters without control characters (except tabs/newlines)");
       if (field.link !== undefined && typeof field.link !== "boolean") throw new Error("link must be a boolean");
-      if (field.type !== undefined && !fieldTypes.includes(field.type as FieldType)) throw new Error("type must be text, list, unique-list or choice");
+      if (field.type !== undefined && !fieldTypes.includes(field.type as FieldType)) throw new Error("type must be text, list, unique-list, choice or checkbox");
       const options = field.options === undefined ? undefined : parseOptions(field.options);
-      if (field.composer !== undefined && typeof field.composer !== "boolean") throw new Error("composer must be a boolean");
-      for (const key of ["taskList", "taskListIcon", "taskListSmall"]) {
+      const checkedValue = field.type === "checkbox" ? checkboxValue(field.checkedValue) : undefined;
+      if (field.type === "checkbox" && !checkedValue) throw new Error("checkedValue takes 1 to 256 characters on one line");
+      for (const key of ["composer", "taskList", "taskListIcon", "taskListSmall"]) {
         if (field[key] !== undefined && typeof field[key] !== "boolean") throw new Error(`${key} must be a boolean`);
       }
       if (field.internal !== undefined && typeof field.internal !== "boolean") throw new Error("internal must be a boolean");
@@ -149,6 +150,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
         ...(field.width === undefined ? {} : { width: field.width as number }),
         ...(field.type === undefined ? {} : { type: field.type as FieldType }),
         ...(options === undefined ? {} : { options }), ...(field.composer === undefined ? {} : { composer: field.composer as boolean }),
+        ...(checkedValue ? { checkedValue } : {}),
         ...(field.taskList === undefined ? {} : { taskList: field.taskList as boolean }),
         ...(field.taskListIcon === undefined ? {} : { taskListIcon: field.taskListIcon as boolean }),
         ...(field.taskListSmall === undefined ? {} : { taskListSmall: field.taskListSmall as boolean }),
