@@ -172,6 +172,10 @@ last tabs. Settings reopens on the tab used last.
   typed in a heading without text turns it into a `- ` bullet. The first line
   is the title and keeps ordinary typing, as do fenced code and text that
   already starts with `#`.
+- Type `/` in or immediately after a leading Markdown marker below the title
+  to start a command at column one. This replaces indentation, bullets, checkboxes,
+  numbering, quotes and heading markers, but keeps the text that follows.
+  Slashes in titles, fenced code and after ordinary text stay literal.
 - **Settings → Editor → Start as Markdown** (default off) starts new drafts
   with `# `. **Editor at top** (default off) shows the new-task editor and toolbar
   above the tasks, with in-progress tasks directly below them, and the window keeps

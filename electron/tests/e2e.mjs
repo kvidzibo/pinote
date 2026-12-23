@@ -1342,6 +1342,20 @@ try {
     await composer.fill('# Title\n```\nx'); await composer.press('Control+End'); await composer.press('Home'); await page.keyboard.type('#');
     await composer.press('ArrowUp'); await composer.press('Home'); await page.keyboard.type('#');
     assert.equal(await sourceValue(composer),'# Title\n#```\n#x','Fenced code keeps a typed #');
+    await composer.fill('# Title'); await composer.press('Control+End'); await composer.press('Shift+Enter');
+    await page.keyboard.type('/go');
+    assert.equal(await sourceValue(composer),'# Title\n/go','A command replaces the automatic bullet');
+    for (const prefix of ['  - [ ] ', '## ', '> 1. ', '>> ', '>', '   ']) {
+      await composer.fill('# Title\n'+prefix+'go'); await composer.press('Control+End');
+      await composer.press('ArrowLeft'); await composer.press('ArrowLeft'); await page.keyboard.type('/');
+      assert.equal(await sourceValue(composer),'# Title\n/go');
+      await composer.press('Control+z');
+      assert.equal(await sourceValue(composer),'# Title\n'+prefix+'go');
+    }
+    for (const source of ['# ', '# Title\n- path', '# Title\n```\n- ']) {
+      await composer.fill(source); await composer.press('Control+End'); await page.keyboard.type('/');
+      assert.equal(await sourceValue(composer),source+'/');
+    }
     await checkBulletIndent(composer,'add');
     const composerSource = await sourceValue(composer);
     await composer.press('Enter');
@@ -1356,6 +1370,8 @@ try {
     const source='# Markdown source **bold** *italic* `code`\n- saved bullet';
     await selectTaskAction(page, added.id, 'Edit text…');
     const editor=page.getByRole('textbox',{name:'Task text',exact:true});
+    await editor.fill('# Title\n### '); await editor.press('Control+End'); await page.keyboard.type('/go');
+    assert.equal(await sourceValue(editor),'# Title\n/go');
     await checkBulletIndent(editor,'edit');
     await editor.press('Control+Enter');
     await page.getByRole('dialog').waitFor({state:'detached'});
