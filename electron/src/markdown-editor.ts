@@ -105,7 +105,7 @@ function sourceHeadingDeeper(view: EditorView): boolean {
 }
 
 // Indentation and Markdown markers before the first character of a command.
-const COMMAND_PREFIX = /^[ \t]*(?:(?:#{1,6}|[-*+>]|\d{1,9}[.)]|\[[ xX]\])(?:[ \t]+|$))*/;
+const COMMAND_PREFIX = /^[ \t]*(?:>[ \t]*|(?:#{1,6}|[-*+]|\d{1,9}[.)]|\[[ xX]\])(?:[ \t]+|$))*/;
 
 function sourceMarker(view: EditorView, text: '-' | '/'): boolean {
   if (view.composing || view.state.readOnly) return false;

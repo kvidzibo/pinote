@@ -1345,7 +1345,7 @@ try {
     await composer.fill('# Title'); await composer.press('Control+End'); await composer.press('Shift+Enter');
     await page.keyboard.type('/go');
     assert.equal(await sourceValue(composer),'# Title\n/go','A command replaces the automatic bullet');
-    for (const prefix of ['  - [ ] ', '## ', '> 1. ', '   ']) {
+    for (const prefix of ['  - [ ] ', '## ', '> 1. ', '>> ', '>', '   ']) {
       await composer.fill('# Title\n'+prefix+'go'); await composer.press('Control+End');
       await composer.press('ArrowLeft'); await composer.press('ArrowLeft'); await page.keyboard.type('/');
       assert.equal(await sourceValue(composer),'# Title\n/go');
