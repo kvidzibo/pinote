@@ -39,15 +39,22 @@ export function parseTaskContextUpdates(root: Record<string, unknown>): "append-
   if (value !== "append-only" && value !== "latest-only") throw new Error("taskContextUpdates in pi-note.json must be append-only or latest-only.");
   return value;
 }
-/** When a launch starts a turn instead of inserting a draft: always, never, or for a task whose title (first line), text or either ends with `autostartSuffix`. */
+/** When a launch starts a turn instead of inserting a draft: always, never, or for a task whose title (first line), text or either ends with any configured suffix. */
 export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "never"] as const;
 export type AutostartMode = typeof autostartModes[number];
 export function parseAutostart(root: Record<string, unknown>) {
   const autostart = Object.hasOwn(root, "autostart") ? root.autostart : "text-ends-with";
   if (!autostartModes.includes(autostart as AutostartMode)) throw new Error(`autostart in pi-note.json must be one of ${autostartModes.join(", ")}.`);
-  const autostartSuffix = Object.hasOwn(root, "autostartSuffix") ? root.autostartSuffix : "?";
-  if (typeof autostartSuffix !== "string" || [...autostartSuffix].length > 100 || !/^\S(.*\S)?$/.test(autostartSuffix))
-    throw new Error("autostartSuffix in pi-note.json must be one line of 1 to 100 characters, without spaces around it.");
+  const rawSuffix = Object.hasOwn(root, "autostartSuffix") ? root.autostartSuffix : "?";
+  const suffixes = Array.isArray(rawSuffix) ? rawSuffix : [rawSuffix];
+  if (!suffixes.length || suffixes.length > 100)
+    throw new Error("autostartSuffix in pi-note.json must be a string or an array of 1 to 100 strings.");
+  const autostartSuffix: string[] = [];
+  for (const suffix of suffixes) {
+    if (typeof suffix !== "string" || [...suffix].length > 100 || !/^\S(.*\S)?$/.test(suffix))
+      throw new Error("Each autostartSuffix in pi-note.json must be one line of 1 to 100 characters, without spaces around it.");
+    autostartSuffix.push(suffix);
+  }
   const autostartPrompt = Object.hasOwn(root, "autostartPrompt") ? root.autostartPrompt : "?";
   if (typeof autostartPrompt !== "string" || [...autostartPrompt].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(autostartPrompt))
     throw new Error("autostartPrompt in pi-note.json takes at most 4000 characters without control characters (except tabs/newlines).");
@@ -266,10 +273,11 @@ export function saveFooterConfig(config: FooterConfig, expectedRaw: string | nul
 export function saveKittySettings(settings: Record<string, unknown>, expectedRaw: string | null): string {
   const kittyOneTaskPerTab = parseKittyOneTaskPerTab({ kittyOneTaskPerTab: settings.oneTaskPerTab });
   const onTaskComplete = parseTaskCompletion(settings);
-  const autostart = parseAutostart(settings);
+  const { autostartSuffix: suffixes, ...autostart } = parseAutostart(settings);
+  const autostartSuffix = suffixes.length === 1 ? suffixes[0] : suffixes;
   // Older desktop versions don't send this key; preserve any saved preference.
   const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
-  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, ...contextUpdates }));
+  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates }));
 }
 /** The desktop's Fields settings: replaces only the footer definitions and layout. */
 export function saveFooterSettings(footer: unknown, expectedRaw: string | null): string {

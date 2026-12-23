@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { parseAutostart } from '../footer-config.ts';
+import { kittySettings, saveKittySettings } from '../watcher-host.ts';
 import { kittySession } from './kitty-session.ts';
 
 function launchFixture(t: TestContext) {
@@ -15,6 +17,38 @@ function launchFixture(t: TestContext) {
   const configure = (value: object) => writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify(value));
   return { ...session, request, configure };
 }
+
+test('Autostart normalizes and validates all endings, storing a single ending as a string', (t) => {
+  const { configure } = launchFixture(t);
+  assert.deepEqual(parseAutostart({}).autostartSuffix, ['?']);
+  const maximum = Array.from({ length: 100 }, (_, i) => String(i).padStart(100, 'x'));
+  assert.deepEqual(parseAutostart({ autostartSuffix: maximum }).autostartSuffix, maximum);
+  for (const autostartSuffix of [null, '', [], [...maximum, '!'], ['?', 1], ['?', ''], [' leading'], ['trailing '], ['two\nlines'], ['x'.repeat(101)]])
+    assert.throws(() => parseAutostart({ autostartSuffix }), /autostartSuffix/);
+  configure({ autostartSuffix: 'go now' });
+  const legacy = kittySettings();
+  assert.deepEqual(legacy.autostartSuffix, ['go now']);
+  const raw = saveKittySettings({ ...legacy, autostartSuffix: ['?', '!'] }, legacy.raw);
+  assert.deepEqual(JSON.parse(raw).autostartSuffix, ['?', '!']);
+  assert.deepEqual(kittySettings().autostartSuffix, ['?', '!']);
+  assert.equal(JSON.parse(saveKittySettings({ ...legacy, autostartSuffix: ['!'] }, raw)).autostartSuffix, '!');
+});
+
+test('Kitty starts for either literal ending and keeps the draft for invalid lists', async (t) => {
+  const { open, request, configure } = launchFixture(t);
+  const settings = { autostartSuffix: ['?', '!'], autostartPrompt: 'Review' };
+  configure(settings);
+  for (const text of ['Ready?', 'Start!\n'])
+    assert.deepEqual((await open(request(text))).sent, ['Review after pinote-startup-task']);
+  const title = request('Start!\nDetails');
+  assert.deepEqual((await open(title)).editor.writes, ['is task clear?']);
+  configure({ ...settings, autostart: 'title-ends-with' });
+  assert.deepEqual((await open(title)).sent, ['Review after pinote-startup-task']);
+  configure({ autostartSuffix: ['?', ''] });
+  const invalid = await open(request('Ready?'));
+  assert.deepEqual(invalid.sent, []);
+  assert.deepEqual(invalid.editor.writes, ['is task clear?']);
+});
 
 test('Kitty autostart settings distinguish title and text endings, and invalid settings draft', async (t) => {
   const { open, clients, request, configure } = launchFixture(t);
