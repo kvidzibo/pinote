@@ -36,7 +36,7 @@ await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.strin
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
 await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'},
-  {name:'Child',label:'Pi child'}] } }));
+  {name:'Child',label:'Pi child',taskList:true}] } }));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
@@ -72,7 +72,7 @@ try {
   await editor.getByRole('textbox',{name:'Name',exact:true}).fill('Fail loudly');
   await editor.getByRole('button',{name:'Choose icon…',exact:true}).click();
   const icons = page.getByRole('dialog',{name:'Icon',exact:true});
-  assert.equal(await icons.locator('.icon-grid button').count(),69);
+  assert.equal(await icons.locator('.icon-grid button').count(),70);
   await shot('icon-picker');
   await icons.getByRole('searchbox',{name:'Search icons',exact:true}).fill('flask');
   assert.equal(await icons.locator('.icon-grid button:visible').count(),1);
@@ -270,6 +270,10 @@ try {
 
   // The task's saved value, not the current checkbox, controls Kitty.
   await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  await kitty.getByRole('button',{name:'Choose icon…',exact:true}).click();
+  await icons.getByRole('searchbox',{name:'Search icons'}).fill('pi-child');
+  await icons.getByRole('button',{name:'pi child',exact:true}).click();
+  await until(()=>kitty.locator('img[src$="/pi-child.svg"]').evaluate(img=>img.naturalWidth>0),'Pi child icon loaded');
   await kitty.getByRole('textbox',{name:/^Command/}).fill('pi\n--model\n{field:Model}\n{field:Child}');
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
   await kitty.waitFor({state:'detached'});
@@ -335,6 +339,11 @@ try {
     await child.focus();
     if (checked) await until(async()=>note('agent','get',id).agent_notes.Child==='--pi-child','Child flag saved');
     else assert.equal(note('agent','get',id).agent_notes.Child,undefined);
+    const chip = row.locator('.task-field');
+    if (checked) {
+      assert.equal(await chip.textContent(),'Pi child');
+      assert.equal(await chip.getAttribute('title'),'Pi child');
+    } else assert.equal(await chip.count(),0);
     assert.equal(await child.isChecked(),checked,'The checkbox remembers the last pick');
     await page.keyboard.press('Space');
     assert.equal(await child.isChecked(),!checked);
