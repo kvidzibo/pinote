@@ -185,11 +185,9 @@ disable autostart. A handoff that omits `prompt` only selects the task.
 
 ### Start with a Pi command
 
-In **Settings → Kitty → Autostart**, enable **Invoke command on start** and
-set **Allowed commands** to names such as `audit, review`. The equivalent
-`pi-note.json` settings are `"commandOnStart": true`, `"commandPrefix": "/"`
-and `"allowedCommands": "audit, review"`. By default this is off, with an
-empty allowlist and a slash prefix.
+In **Settings → Kitty → Autostart**, enable **Invoke command on start**
+(`"commandOnStart": true` in `pi-note.json`). It is off by default.
+`commandPrefix` defaults to `/`.
 
 On an explicit desktop **Start in Kitty**, the first matching line anywhere
 in the displayed task revision wins, even when ordinary autostart is set to
@@ -199,7 +197,8 @@ name as an extension command, prompt template or skill (e.g. `skill:review`).
 If nothing matches, normal autostart or draft behavior applies. Resuming or
 reloading a session does not run the command again.
 
-Allow only commands you trust with task-supplied arguments. Matching includes
+Only enable this for trusted tasks. Any available command can run with
+arguments from the task. Matching includes
 lines inside code blocks. Lines over 4000 UTF-16 code units or containing
 control characters other than tabs are skipped.
 

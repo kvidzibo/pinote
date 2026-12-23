@@ -39,7 +39,7 @@ test('Kitty autostart settings distinguish title and text endings, and invalid s
 
 test('Kitty Start sends the first eligible task command instead of autostart', async (t) => {
   const { open, request, configure } = launchFixture(t);
-  const enabled = { commandOnStart: true, allowedCommands: 'audit, review, missing', autostartPrompt: 'Ordinary autostart' };
+  const enabled = { commandOnStart: true, autostartPrompt: 'Ordinary autostart' };
   const args = '  "two words" 日本語  --scope=task';
   configure({ ...enabled, autostart: 'always' });
   const start = request(`Task title\n /audit indented\n/missing not registered\n/review${args}\n/audit later`);
@@ -58,15 +58,14 @@ test('Kitty Start sends the first eligible task command instead of autostart', a
   assert.deepEqual(prefixed.editor.writes, []);
 });
 
-test('Kitty Start does not dispatch commands without opt-in, allowlisting, registration, and column-one placement', async (t) => {
+test('Kitty Start does not dispatch commands without opt-in, registration, and column-one placement', async (t) => {
   const { open, request, configure } = launchFixture(t);
   const audit = request('/audit task arguments');
-  const ineligible = request('Title\n/audit-extra\n/review not allowed\n/missing not registered\n\t/audit indented\nProse /audit inline\n/audit unsafe\u202eargument');
-  const enabled = { commandOnStart: true, allowedCommands: 'audit, missing' };
+  const ineligible = request('Title\n/audit-extra\n/missing not registered\n\t/audit indented\nProse /audit inline\n/audit unsafe\u202eargument');
+  const enabled = { commandOnStart: true };
   for (const [label, config, launch] of [
-    ['default off', { allowedCommands: 'audit' }, audit],
-    ['explicitly off', { commandOnStart: false, allowedCommands: 'audit' }, audit],
-    ['empty allowlist by default', { commandOnStart: true }, audit],
+    ['default off', {}, audit],
+    ['explicitly off', { commandOnStart: false }, audit],
     ['no eligible task line', enabled, ineligible],
   ] as const) {
     configure({ ...config, autostart: 'never' });
@@ -84,7 +83,7 @@ test('Kitty Start does not dispatch commands without opt-in, allowlisting, regis
 
 test('Kitty task commands require a fresh, valid interactive Start handoff', async (t) => {
   const { open, request, configure } = launchFixture(t);
-  configure({ commandOnStart: true, allowedCommands: 'audit', autostart: 'always' });
+  configure({ commandOnStart: true, autostart: 'always' });
   const launch = request('Title\n/audit');
   const selectionOnly = await open({ ...launch, prompt: undefined });
   assert.equal(selectionOnly.selection().selectedId, launch.task_id);

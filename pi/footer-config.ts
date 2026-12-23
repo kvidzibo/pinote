@@ -45,14 +45,11 @@ export function parseAutostart(root: Record<string, unknown>) {
   const autostartPrompt = Object.hasOwn(root, "autostartPrompt") ? root.autostartPrompt : "?";
   if (typeof autostartPrompt !== "string" || [...autostartPrompt].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(autostartPrompt))
     throw new Error("autostartPrompt in pi-note.json takes at most 4000 characters without control characters (except tabs/newlines).");
-  const { commandOnStart = false, commandPrefix = "/", allowedCommands = "" } = root;
+  const { commandOnStart = false, commandPrefix = "/" } = root;
   if (typeof commandOnStart !== "boolean") throw new Error("commandOnStart in pi-note.json must be a boolean.");
   if (typeof commandPrefix !== "string" || !/^[\p{P}\p{S}]{1,10}$/u.test(commandPrefix))
     throw new Error("commandPrefix in pi-note.json must be 1 to 10 punctuation marks or symbols.");
-  if (typeof allowedCommands !== "string" || allowedCommands.length > 2000 || !/^[ A-Za-z0-9,._:-]*$/.test(allowedCommands) ||
-      (allowedCommands.trim() && allowedCommands.split(',').some(name => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(name.trim()))))
-    throw new Error("allowedCommands in pi-note.json must be comma-separated command names without a slash (up to 100 characters each, 2000 total).");
-  return { autostart: autostart as AutostartMode, autostartSuffix, autostartPrompt, commandOnStart, commandPrefix, allowedCommands };
+  return { autostart: autostart as AutostartMode, autostartSuffix, autostartPrompt, commandOnStart, commandPrefix };
 }
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
