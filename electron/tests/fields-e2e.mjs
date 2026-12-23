@@ -412,7 +412,17 @@ try {
   await settingsSaved(page,'Actions');
   await resize(420);
   await page.screenshot({path:join(root,'multi-select-settings.png')});
+  // Two long list values share the original field budget, even when placed before the title.
+  for (const field of changed.footer.fields) if (['Links','PRs'].includes(field.name)) field.taskList = true;
+  await writeFile(settingsFile,JSON.stringify(changed));
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  const lists = page.locator(`[data-id="${firstId}"] .task-content`);
+  await lists.locator('.task-field').nth(1).waitFor();
+  assert.ok(await lists.evaluate(content => {
+    const fields = content.querySelectorAll('.task-field');
+    return fields[1].getBoundingClientRect().right - fields[0].getBoundingClientRect().left <= content.clientWidth * .32 + 1 &&
+      content.querySelector('.task-title').clientWidth > content.clientWidth * .4;
+  }), 'Long fields leave space for the title');
   const styled = page.locator('.task-row',{hasText:other.text});
   const fieldIcon = styled.locator('.badge + .task-field:has(+ .task-title)');
   await fieldIcon.waitFor();

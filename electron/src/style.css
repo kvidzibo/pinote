@@ -166,8 +166,10 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 }
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
 .task-content > .task-title { min-width: 64px; }
-.task-content:has(.task-field) > .task-title { flex-basis: 40%; }
-.task-field { max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
+.task-content:has(.task-field) > .task-title { flex-basis: 0; }
+.task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
+/* Keep the former 32% group limit, including the 2px gap + 4px margin between labels. */
+.task-field:not(.icon-only) { max-width: calc((32% + 6px) / var(--text-fields, 1) - 6px); }
 .task-field + :is(.task-field, .task-title) { margin-left: 4px; }
 .layout-preview [data-row-element] img { pointer-events: none; }
 .layout-preview .task-content > .icon-only { justify-content: center; min-width: 22px; min-height: 24px; }

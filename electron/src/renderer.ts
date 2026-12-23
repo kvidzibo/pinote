@@ -1667,7 +1667,11 @@ function bulkEdit(): void {
 function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
-  row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
+  const content = bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences);
+  // Share the text budget only between fields this task actually shows. The preview can wrap.
+  const count = content.querySelectorAll('.task-field:not(.icon-only)').length;
+  if (count > 1) content.style.setProperty('--text-fields', String(count));
+  row.append(content);
   return row;
 }
 function renderTasks(): void {
