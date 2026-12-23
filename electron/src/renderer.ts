@@ -1380,6 +1380,21 @@ function fitTaskRows(): void {
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
     for (const item of [...actions, ...labels]) item.hidden = false;
     if (overflow) overflow.hidden = true;
+    const row = content.closest<HTMLElement>('.task-row')!;
+    if (labels.length > 1 && !row.classList.contains('layout-preview')) {
+      // Short values take only what they need; the rest share the original 32% limit.
+      // Reserve the 2px gap and 4px margin between neighbouring labels.
+      const widths = labels.filter(label => !label.classList.contains('icon-only')).map(label => label.scrollWidth).sort((a, b) => a - b);
+      let remaining = content.clientWidth * .32 - 6 * (widths.length - 1);
+      for (const [index, width] of widths.entries()) {
+        const limit = remaining / (widths.length - index);
+        if (width >= limit || index === widths.length - 1) {
+          content.style.setProperty('--field-limit', `${Math.max(0, limit)}px`);
+          break;
+        }
+        remaining -= width;
+      }
+    }
     for (const action of actions.reverse()) {
       if (content.scrollWidth <= content.clientWidth) break;
       action.hidden = true;
@@ -1391,7 +1406,6 @@ function fitTaskRows(): void {
       label.hidden = true;
     }
     // Inset the separator to the task content, regardless of action order.
-    const row = content.closest<HTMLElement>('.task-row')!;
     const bounds = row.getBoundingClientRect();
     const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-field:not([hidden])'), node => node.getBoundingClientRect());
     row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
@@ -1667,11 +1681,7 @@ function bulkEdit(): void {
 function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
-  const content = bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences);
-  // Share the text budget only between fields this task actually shows. The preview can wrap.
-  const count = content.querySelectorAll('.task-field:not(.icon-only)').length;
-  if (count > 1) content.style.setProperty('--text-fields', String(count));
-  row.append(content);
+  row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
   return row;
 }
 function renderTasks(): void {

@@ -433,6 +433,11 @@ try {
   assert.equal(await styled.getByRole('img',{name:'Pinote',exact:true}).getAttribute('title'),'Pinote');
   assert.equal(await row.locator('.task-field').count(),0,'An unset field shows no icon');
   await page.screenshot({path:join(root,'icon-only-row.png')});
+  const first = note('agent','get',String(firstId));
+  note('agent','update',String(firstId),'--expected-updated-at',first.updated_at,'--set-json',JSON.stringify({ Links:['a'] }));
+  await lists.getByText('a',{exact:true}).waitFor();
+  assert.ok(await lists.evaluate(content => content.querySelector('[data-row-element="field:PRs"]').clientWidth > content.clientWidth * .24),
+    'The longer field uses space left by a short value');
   await row.locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:other.text}).click();
   assert.deepEqual(await page.locator('.bulk-bar button').evaluateAll(nodes=>nodes.map(b=>b.title)),
