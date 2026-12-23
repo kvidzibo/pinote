@@ -45,7 +45,7 @@ test('Kitty Start sends the first eligible task command instead of autostart', a
   const start = request(`Task title\n /audit indented\n/missing not registered\n/review${args}\n/audit later`);
   const launched = await open(start);
   assert.deepEqual(launched.sent, [`/review${args} after pinote-startup-task`]);
-  assert.equal(launched.userMessages[0]?.[1]?.expandPromptTemplates, true);
+  assert.deepEqual(launched.userMessages[0]?.[1], { expandPromptTemplates: true, deliverAs: 'followUp' }, 'Queue templates or skills if Pi is already busy');
   assert.deepEqual(launched.editor.writes, []);
   await launched.handlers.get('session_start')!({ reason: 'reload' }, launched.ctx);
   await launched.discover('reload');

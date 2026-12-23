@@ -273,7 +273,7 @@ export default function pinote(pi: ExtensionAPI): void {
           () => current() && owner.view?.state.selectedId === id).catch(() => {
             if (current()) ctx.ui.notify('Pinote live task could not connect. No prompt was sent.', 'warning');
           });
-      } else if (run?.command) pi.sendUserMessage(run.text, { expandPromptTemplates: true });
+      } else if (run?.command) pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
       else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
   });
