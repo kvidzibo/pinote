@@ -76,6 +76,7 @@ note agent done 2 --expected-updated-at 'LATEST_REVISION'
 note agent tags
 note agent image HASH               # pasted image as {mime, data (base64)}, or null
 note agent add --text "check backups" --tag pinote
+note agent add --text "review changes" --tag Website --folder "$HOME/projects/site"
 note agent add --text "follow up" --tag pinote --cwd "$PWD"
 note agent tag 2 --expected-updated-at 'REVISION' --tag Work
 note agent tag 2 --expected-updated-at 'REVISION' --clear
@@ -99,11 +100,13 @@ completion; a stale revision fails without changing anything.
 - **`tag`** only changes active or in-progress tasks; `--clear` removes the tag.
   Tags reuse a case-insensitive match's saved spelling: `--tag pi` saves `Pi` if
   that tag exists. `tags` lists saved names.
-- When **`add`** or **`tag`** creates a tag, it uses Electron’s **Tags → Defaults →
-  Base folder** if set. It creates or reuses `<base folder>/<tag>` (replacing
-  `/` in the name with `-`) and saves it as the tag’s folder. Existing tags
-  keep their folders, even if cleared. If folder creation fails, the command
-  leaves the task and tag unchanged.
+- With **`add`** or **`tag`**, use `--tag NAME --folder PATH` to set a new tag’s
+  folder to that exact directory. Pinote creates it if needed; its parent
+  must exist. Relative paths start from the shell’s working directory, not
+  `--cwd`. Without `--folder`, Pinote uses Electron’s **Tags → Defaults → Base
+  folder** if set, creating or reusing `<base folder>/<tag>` (replacing `/`
+  with `-`). Existing tags ignore `--folder` and keep their folders, even if
+  cleared. If folder creation fails, the task and tag stay unchanged.
 - **`update`** merges label/value pairs; it never overwrites task text or tag.
   Labels are trimmed, Unicode-normalized and case-sensitive (64 characters
   maximum). A value is a Markdown string following task-text rules or, with
@@ -197,7 +200,7 @@ indented child notes:
   - [x] send invoice
 ```
 
-- Missing tags are created using the same base folder as `note agent add`;
+- Missing tags use the same base folder as `note agent add` without `--folder`;
   existing tags are reused case-insensitively. If an import fails, database
   changes roll back but directories already created may remain.
 - Headings, blank lines, and other non-list text are ignored. Only one child-list

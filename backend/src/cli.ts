@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { MAX_STATE_FILE_BYTES, tagFolderPath, validTagBaseFolder } from './electron-state.ts';
 import { Store, NoteError, type Note } from './store.ts';
 import { markdown as noteMarkdown, validate_tag, validate_text, validateAgentPatch, validatePiSession, validateImportEntries, timestamp, strip, type AgentNotes } from './compat.ts';
@@ -44,7 +44,7 @@ export interface Arguments {
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
-  pi_session_id?: string; set_json: string; remove: string[]; tag?: string; clear?: boolean;
+  pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
   help?: boolean; version?: boolean; agent_text?: string; hash?: string;
 }
 export function arguments_(input: string[]): Arguments {
@@ -84,8 +84,9 @@ export function arguments_(input: string[]): Arguments {
     if (['start', 'update', 'done', 'tag'].includes(action)) allowValue('--expected-updated-at');
     if (action === 'start') allowValue('--pi-session-id');
     if (action === 'update') allowValue('--set-json', '--remove');
-    if (action === 'add') allowValue('--text', '--tag');
-    if (action === 'tag') { allowValue('--tag'); allowed.add('--clear'); }
+    if (action === 'add' || action === 'tag') allowValue('--tag', '--folder');
+    if (action === 'add') allowValue('--text');
+    if (action === 'tag') allowed.add('--clear');
   }
   let literal = false;
   for (let i = 0; i < argv.length; i++) {
@@ -129,6 +130,10 @@ export function arguments_(input: string[]): Arguments {
     if (['select', 'selected'].includes(action)) requireOption('cwd', '--cwd');
     if (['start', 'update', 'done', 'tag'].includes(action)) requireOption('expected_updated_at', '--expected-updated-at');
     if (action === 'add') requireOption('agent_text', '--text');
+    if (args.folder !== undefined) {
+      if (args.tag === undefined) throw new ArgumentError('--folder requires --tag');
+      if (!args.folder.trim()) throw new ArgumentError('--folder requires a nonempty path');
+    }
     if (action === 'tag' && (args.clear ? args.tag !== undefined : args.tag === undefined)) throw new ArgumentError('one of the arguments --tag --clear is required (and mutually exclusive)');
   }
   if (positionals.length > count) throw new ArgumentError(`unrecognized arguments: ${positionals.slice(count).join(' ')}`);
@@ -231,6 +236,11 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
     let base: string | null | undefined;
     const store = new Store(paths.database, {
       folderForNewTag(tag) {
+        if (args.folder !== undefined) {
+          // Resolve only the parent: a dangling final symlink must not create its target.
+          const path = expandHome(args.folder);
+          return join(realpathUtf8(dirname(path)), basename(path));
+        }
         if (base === undefined) base = readTagBaseFolder(paths.database);
         return base ? tagFolderPath(base, tag) : null;
       },
@@ -320,7 +330,7 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG] [--cwd CWD]\n  tag ID --expected-updated-at REVISION (--tag TAG | --clear)\n  tags\n  image HASH',
+    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `usage: note [--version] [--no-notify] COMMAND ...\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: note lists active notes; note "some text" adds a note. Use note add "done" for text matching a command name.`;
 }

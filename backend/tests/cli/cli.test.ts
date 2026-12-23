@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync, execFile, spawn } from 'node:child_process';
@@ -183,6 +183,34 @@ test('CLI tag creation uses the saved Electron base folder, not the selection di
     assert.deepEqual(store.tag_folders(), { Straße: null, 'café/web': join(base, 'café-web'), Work: join(base, 'Work'), New: join(base, 'New'), '..': null });
   } finally { store.close(); }
   assert.equal(readFileSync(join(desktop, 'state.json'), 'utf8'), state);
+});
+test('--folder overrides the base only when agent add or tag inserts a tag', t => {
+  const f = fixture(t), desktop = join(f.root, 'data/pinote/electron');
+  const custom = join(f.root, 'custom folder'), unused = join(f.root, 'unused');
+  mkdirSync(desktop, { recursive: true });
+  writeFileSync(join(desktop, 'state.json'), JSON.stringify({ tagBaseFolder: f.root }));
+  const task = JSON.parse(f.ok('agent', 'add', '--text=task', '--tag=Work', '--folder', custom, '--cwd', f.root));
+  assert.ok(statSync(custom).isDirectory());
+  assert.equal(task.state, 'in_progress');
+  const tag = ['agent', 'tag', String(task.id), '--expected-updated-at', task.updated_at];
+  f.ok(...tag, '--tag=WORK', '--folder', unused);
+  f.ok(...tag, '--tag=Next', '--folder=~/bin');
+  assert.ok(!existsSync(unused) && !existsSync(join(f.root, 'Work')) && !existsSync(join(f.root, 'Next')));
+  const store = new Store(f.database);
+  try { assert.deepEqual(store.tag_folders(), { Work: realpathSync(custom), Next: realpathSync(f.bin) }); }
+  finally { store.close(); }
+});
+test('--folder requires --tag and does not create a dangling link target', t => {
+  const f = fixture(t), link = join(f.root, 'link'), missing = join(f.root, 'missing');
+  assert.match(f.ok('agent', '--help'), /--folder/);
+  assert.equal(f.cli('agent', 'add', '--text=task', '--folder', link).status, 2);
+  assert.equal(f.cli('agent', 'tag', '1', '--expected-updated-at=x', '--clear', '--folder', link).status, 2);
+  assert.equal(f.cli('agent', 'add', '--text=task', '--tag=Work', '--folder=').status, 2);
+  assert.ok(!existsSync(f.database));
+  symlinkSync(missing, link);
+  assert.equal(f.cli('agent', 'add', '--text=task', '--tag=Work', '--folder', link).status, 1);
+  assert.ok(!existsSync(missing));
+  assert.deepEqual(JSON.parse(f.ok('agent', 'tags')), []);
 });
 test('CLI tags use only a valid base next to the resolved database', t => {
   const f = fixture(t), desktop = join(f.root, 'profile/electron');
