@@ -180,7 +180,8 @@ last tabs. Settings reopens on the tab used last.
     In titles and after ordinary text, `/` stays literal.
   - **Last line**: even from the title, `/` jumps to column one of the last
     body line if it’s blank or contains only a `-` or heading marker.
-    Otherwise it adds a new line below the text. Keep typing after the `/`.
+    Otherwise it adds a new line below the text. Further slashes in a command
+    or an HTTP(S) address stay literal.
 - **Settings → Editor → Start as Markdown** (default off) starts new drafts
   with `# `. **Editor at top** (default off) shows the new-task editor and toolbar
   above the tasks, with in-progress tasks directly below them, and the window keeps

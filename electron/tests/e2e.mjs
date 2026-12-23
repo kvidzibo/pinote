@@ -1401,11 +1401,13 @@ try {
     }
     await composer.fill('# Title\n```\n- '); await composer.press('Control+End'); await page.keyboard.type('/');
     assert.equal(await sourceValue(composer),'# Title\n```\n- /','Fenced code still takes a literal slash');
+    await composer.fill('# Title\nSee '); await composer.press('Control+End'); await page.keyboard.type('https://example.org/docs');
+    assert.equal(await sourceValue(composer),'# Title\nSee https://example.org/docs');
     await composer.fill('');
     await selectTaskAction(page, added.id, 'Edit text…');
     assert.equal(await sourceValue(editor),composerSource,'Reload preserves nesting');
-    await editor.press('Control+Home'); await page.keyboard.type('/go');
-    assert.equal(await sourceValue(editor),composerSource+'\n/go','An occupied last line is preserved');
+    await editor.press('Control+Home'); await page.keyboard.type('/review src/main.ts');
+    assert.equal(await sourceValue(editor),composerSource+'\n/review src/main.ts','Preserve the occupied last line and slashes in command arguments');
     await editor.fill(source);
     await editor.press('Control+End');
     await editor.press('Enter');
