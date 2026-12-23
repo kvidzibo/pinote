@@ -177,19 +177,53 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'fields', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
-export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
+export const TOOLBAR_ITEMS = ['tag', 'template', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+// Leave room for inactive pickers as well as the 64 saved fields and presets.
+export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + 128;
+export type ToolbarFieldId = `field:${string}`;
+export const toolbarFieldId = (name: string): ToolbarFieldId => `field:${name}`;
+export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | ToolbarFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Items with text beside their icon; `compact` lists those shown without it. */
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'filter'];
-export type ToolbarSettings = { order: ToolbarItemId[]; hidden: ToolbarItemId[]; compact: ToolbarItemId[] };
+export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: ToolbarItemId[] };
+// Older layouts have a single movable, hideable slot for all the pickers.
+type SavedToolbar = ToolbarSettings<ToolbarItemId | 'fields'>;
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later'], compact: [] });
-// An item a saved order lacks follows the saved ones, shown or hidden as by default.
-export function normalizeToolbar(value?: ToolbarSettings): ToolbarSettings {
-  if (!value) return defaultToolbar();
-  const missing = TOOLBAR_ITEMS.filter(id => !value.order.includes(id)), defaults = defaultToolbar();
-  return { order: [...value.order, ...missing], hidden: [...new Set([...value.hidden, ...missing.filter(id => defaults.hidden.includes(id))])], compact: [...value.compact] };
+export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields: ToolbarFieldId[] = []): ToolbarSettings {
+  const available = new Set<ToolbarItemId>([...TOOLBAR_ITEMS, ...fields]);
+  const current = (id: ToolbarItemId | 'fields'): id is ToolbarItemId => id !== 'fields' && available.has(id);
+  const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current));
+  // Built-ins added since this layout was saved follow the saved ones, with their default visibility.
+  const defaults = defaultToolbar();
+  for (const id of TOOLBAR_ITEMS) if (!order.includes(id)) {
+    order.push(id); if (defaults.hidden.includes(id)) hidden.add(id);
+  }
+  // New pickers join the last picker, or start beside Template. Ignore fields no longer in the composer.
+  let at = value.order.indexOf('fields');
+  if (at < 0) {
+    at = order.indexOf('template') + 1;
+    order.forEach((id, index) => { if (id.startsWith('field:')) at = index + 1; });
+  }
+  order.splice(at, 0, ...fields.filter(id => !order.includes(id)));
+  if (value.hidden.includes('fields')) for (const id of fields) hidden.add(id);
+  return { order, hidden: [...hidden], compact: [...value.compact] };
+}
+/** Keep slots for temporarily disabled or unreadable fields when editing the visible rows. */
+export function retainToolbarFields(layout: ToolbarSettings, prior?: SavedToolbar): SavedToolbar {
+  if (!prior) return layout;
+  const order: SavedToolbar['order'] = [...layout.order], hidden: SavedToolbar['hidden'] = [...layout.hidden];
+  // Expand the legacy slot only once there are pickers to inherit it.
+  const expanded = layout.order.some(id => id.startsWith('field:'));
+  if (!expanded && prior.hidden.includes('fields')) hidden.push('fields');
+  for (const [index, id] of prior.order.entries()) {
+    if (order.length >= MAX_TOOLBAR_ITEMS) break;
+    if (id === 'fields' ? expanded : layout.order.includes(id)) continue;
+    order.splice(index, 0, id);
+    if (id !== 'fields' && prior.hidden.includes(id)) hidden.push(id);
+  }
+  return { ...layout, order, hidden };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
@@ -205,7 +239,7 @@ export type UIState = {
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
-  toolbar?: ToolbarSettings;
+  toolbar?: SavedToolbar;
   bulkActions?: BulkActions;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
   customActions?: CustomAction[];

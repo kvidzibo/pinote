@@ -139,8 +139,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 }
 @media (max-width: 759px) { .action-settings.editing > .action-layout, .action-settings.editing > .settings-footer { display: none; } }
 .toolbar-settings-list .action-setting, .toolbar-settings-list ~ .action-setting, .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 28px minmax(0, 1fr) 118px 50px; }
-.toolbar-preview.layout-preview { flex-shrink: 0; }
-.toolbar-settings-list select { padding: 4px 6px; }
+.toolbar-preview.layout-preview { flex-shrink: 0; container-type: inline-size; }
+.toolbar-settings-list select { padding: 2px 6px; }
 .required-element { color: #b6bfce; font-size: 10px; text-align: center; }
 .settings-heading { display: flex; align-items: center; gap: 8px; min-height: 22px; margin: 0; font-size: 14px; font-weight: 600; }
 .settings-heading button { margin-left: auto; }
@@ -200,6 +200,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #toolbar::-webkit-scrollbar { display: none; }
 /* A shrunk picker group keeps room for one picker: it never lies under the next item. */
 .composer-fields:not(:empty) { min-width: 28px; }
+/* A checkbox without its label cannot be distinguished from the next one. */
+.composer-fields:has(.composer-check) { min-width: 84px; }
 #toolbar > button, .toolbar-preview > button { flex-shrink: 0; }
 #toolbar > .creation-tag, .toolbar-preview > .creation-tag { flex-shrink: 1; }
 .move-handle { -webkit-app-region: drag; app-region: drag; cursor: move; }
@@ -215,7 +217,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .creation-tag { min-width: 28px; max-width: 50%; flex-shrink: 1; justify-content: flex-start; }
 .composer-fields { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .composer-field { min-width: 28px; flex-shrink: 1; }
-.composer-check { display: inline-flex; align-items: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; color: #c9d2e0; }
+.composer-fields .composer-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; color: #c9d2e0; }
 .composer-check:hover { background: #374151; border-color: #66758b; }
 .composer-check:has(:checked) { color: #a6c9ff; }
 .composer-check input[type="checkbox"] { flex-shrink: 0; width: 14px; height: 14px; margin: 0; border-radius: 3px; }
@@ -223,7 +225,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .composer-field span, .composer-check span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer-field.unset span:not(.tag-chevron) { color: #b6bfce; }
 .template-control span { white-space: nowrap; }
-/* Narrow windows show the template action as an icon only. */
+/* The preview has less room than the window, particularly beside the settings sidebar. */
+@container (max-width: 380px) { .toolbar-preview .template-control span, .toolbar-preview .composer-field span { display: none; } }
 @media (max-width: 380px) { .template-control span, .composer-field span { display: none; } }
 /* The collapsed window has a fixed height: icons keep the pickers on one row. */
 body:has(#checklist[hidden]) .composer-field span { display: none; }
@@ -421,7 +424,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .task-row.undoable button.labelled:hover { background: rgb(0 0 0 / 38%); }
 .leaving { pointer-events: none; animation: leaving .4s ease forwards; }
 @keyframes leaving { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
-@media (max-width: 310px) { .composer-fields:not(:empty), .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
+@media (max-width: 310px) { .composer-fields:not(:has(.composer-check)), .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
 @media (max-height: 400px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
 @media (max-height: 260px) { .panel { gap: 4px; padding: 5px; } .edit-text { min-height: 40px; } #notice { max-height: 27vh; } #draft-host .cm-editor { max-height: 25vh; } }
 
@@ -457,7 +460,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .field-display-options summary { cursor: pointer; font-weight: 600; }
 .field-display-options .setting-row { margin-top: 10px; }
 .picker-warning { display: none; color: #e5b567; font-size: 12px; }
-.field-pickers-hidden .switch:checked ~ .picker-warning { display: block; }
+.switch:checked ~ .picker-warning:not([hidden]) { display: block; }
 .fields .watcher-editor { display: flex; flex-direction: column; gap: 8px; }
 .field-options { display: flex; flex-direction: column; gap: 4px; }
 .field-options .action-setting { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 28px; }

@@ -287,18 +287,44 @@ try {
   await checkedValue.fill('--pi-child');
   await fields.getByRole('checkbox',{name:'Show in composer'}).check();
   await shot('checkbox-settings');
-  // The toolbar has a separate switch for the whole group. Keep that preference and explain it.
-  for (const shown of [false,true]) {
-    await page.getByRole('tab',{name:'Editor',exact:true}).click();
-    await page.getByLabel('Show Field pickers in the toolbar',{exact:true}).setChecked(shown);
-    await settingsSaved(page,'Editor');
-    await page.getByRole('tab',{name:'Fields',exact:true}).click();
-    assert.equal(await fields.getByText(/Field pickers are hidden/).isVisible(),!shown);
-    assert.ok(await fields.getByRole('checkbox',{name:'Show in composer'}).isChecked());
+  // Each picker has its own position and visibility, independent of its shared field definition.
+  await settingsSaved(page,'Fields');
+  const toolbarPreview = page.getByRole('group',{name:'Toolbar preview'}), editorTab = page.getByRole('tab',{name:'Editor',exact:true});
+  await editorTab.click();
+  const showChild = page.getByLabel('Show Pi child (Child) in the toolbar',{exact:true});
+  await showChild.waitFor();
+  for (const width of [900,420]) {
+    await resize(width);
+    assert.ok(await toolbarPreview.locator('.composer-check').evaluate(label=>{
+      const box = label.querySelector('input').getBoundingClientRect(), text = label.querySelector('span');
+      const rect = text.getBoundingClientRect();
+      return rect.left > box.right && rect.top < box.bottom && rect.bottom > box.top && text.clientWidth >= text.scrollWidth;
+    }),'The preview keeps the entire label beside its checkbox');
   }
+  await showChild.uncheck();
+  await settingsSaved(page,'Editor');
+  assert.equal(await toolbarPreview.locator('.composer-check').count(),0);
+  assert.equal(await toolbarPreview.locator('[data-field="Model"]').count(),1);
+  await page.getByRole('tab',{name:'Fields',exact:true}).click();
+  await fields.getByText(/This field is hidden in Editor/).waitFor();
+  assert.ok(await fields.getByRole('checkbox',{name:'Show in composer'}).isChecked());
+  await editorTab.click();
+  await showChild.check();
+  await page.getByLabel('Show Model in the toolbar',{exact:true}).uncheck();
+  await page.getByRole('button',{name:'Reorder Pi child (Child)',exact:true}).press('ArrowUp');
+  await settingsSaved(page,'Editor');
+  assert.equal(await toolbarPreview.locator('[data-field="Model"]').count(),0);
+  assert.equal(await toolbarPreview.locator('.composer-check').count(),1);
+  const toolbar = (await saved()).toolbar;
+  assert.ok(toolbar.order.indexOf('field:Child') < toolbar.order.indexOf('template'));
+  assert.deepEqual(toolbar.hidden.filter(id=>id.startsWith('field:')),['field:Model']);
+  await page.getByRole('tab',{name:'Fields',exact:true}).click();
+  assert.ok(await fields.getByText(/This field is hidden in Editor/).isHidden());
   await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
   await page.getByRole('button',{name:/^New-task tag:/}).click();
   await page.getByRole('dialog',{name:'New-task tag'}).locator('[data-tag="work"]').click();
+  assert.equal(await page.locator('#toolbar [data-field="Model"]').count(),0);
+  assert.equal(await page.locator('#toolbar .composer-fields + .template-control').count(),1);
   const child = page.getByRole('checkbox',{name:'Pi child',exact:true});
   assert.equal(await child.isChecked(),false);
   const ids = [];
@@ -310,6 +336,7 @@ try {
     const row = page.locator('.task-row',{hasText:text});
     const id = await row.getAttribute('data-id'); ids.push(id);
     await page.locator('#draft .cm-placeholder').waitFor();
+    await child.focus();
     if (checked) await until(async()=>note('agent','get',id).agent_notes.Child==='--pi-child','Child flag saved');
     else assert.equal(note('agent','get',id).agent_notes.Child,undefined);
     const chip = row.locator('.task-field');
@@ -318,7 +345,7 @@ try {
       assert.equal(await chip.getAttribute('title'),'Pi child');
     } else assert.equal(await chip.count(),0);
     assert.equal(await child.isChecked(),checked,'The checkbox remembers the last pick');
-    await child.press('Space');
+    await page.keyboard.press('Space');
     assert.equal(await child.isChecked(),!checked);
     await shot(checked ? 'composer-child-off' : 'composer-child-on');
     await writeFile(kittyLog,'');
@@ -355,6 +382,25 @@ try {
   await bulk.getByRole('button',{name:'Apply to 2 tasks'}).click();
   await bulk.waitFor({state:'detached'});
   assert.equal(note('agent','get',ids[1]).agent_notes.Child,'--new-value');
+
+  // A temporary absence during a toolbar edit must not erase a picker's position.
+  const file = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), definitions = JSON.parse(await readFile(file,'utf8'));
+  const settingsButton = page.getByRole('button',{name:'Settings',exact:true});
+  const setComposer = async enabled => {
+    await settingsButton.focus();
+    definitions.footer.fields.find(field=>field.name==='Child').composer = enabled;
+    await writeFile(file,JSON.stringify(definitions));
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await child.waitFor({state:enabled ? 'visible' : 'detached'});
+    assert.ok(await settingsButton.evaluate(button=>button===document.activeElement),'Reloading pickers preserves toolbar focus');
+  };
+  await setComposer(false);
+  await settingsButton.click(); await editorTab.click();
+  await page.getByLabel('Template style',{exact:true}).selectOption('compact');
+  await settingsSaved(page,'Editor');
+  await page.keyboard.press('Escape'); await editorTab.waitFor({state:'detached'});
+  await setComposer(true);
+  assert.equal(await page.locator('#toolbar .composer-fields + .template-control.compact').count(),1);
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {

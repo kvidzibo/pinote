@@ -180,7 +180,8 @@ last tabs. Settings reopens on the tab used last.
 - **Settings → Editor → Toolbar** arranges the toolbar under the new-task editor,
   with a live preview. Drag an item or press **↑** / **↓** on its handle to
   reorder it: top to bottom is left to right, and items after **Flexible space**
-  sit at the right edge. **Show** hides or shows an item; **Settings** always
+  sit at the right edge. Each field with **Show in composer** enabled has its own
+  row. **Show** hides or shows just that item; **Settings** always
   stays. **Style** shows the new-task tag, **Template** and the filter with or
   without their text. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
   drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
@@ -201,8 +202,8 @@ last tabs. Settings reopens on the tab used last.
 - **Checkbox** fields with **Show in composer** on appear beside the choice
   pickers. Checking one adds its **Checked value** to new tasks; unchecking
   leaves the field unset. The selection is remembered and never changes
-  existing tasks. If the pickers are missing, enable **Settings → Editor →
-  Toolbar → Field pickers**. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
+  existing tasks. If a picker is missing, check **Show** on its row under
+  **Settings → Editor → Toolbar**. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
   one: older versions cannot read field settings containing this type.
 - <a id="model"></a>**Model** is a preset choice field with a picker from the
   start: **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each

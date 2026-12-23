@@ -4,8 +4,8 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarItemId, ToolbarSettings } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, toolbarFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, Template, ToolbarFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
@@ -334,7 +334,11 @@ async function addTask(): Promise<void> {
       if (!await setCreationFields(result.id, Object.fromEntries(valid))) return;
     }
     showSaved(result.id);
-  } finally { adding = false; renderToolbar(); if (!layers.length && !closing) composerEditor.view.focus(); }
+  } finally {
+    adding = false; renderToolbar();
+    // A field write can finish between Space down and up on the next task's picker.
+    if (!layers.length && !closing && !toolbar.contains(document.activeElement)) composerEditor.view.focus();
+  }
 }
 // The values picked beside the new-task input, written to the task just added. A failure is reported by the write;
 // the task then exists without them.
@@ -455,7 +459,8 @@ templateControl.className = 'template-control'; templateControl.setAttribute('ar
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
 // Composer choices and checkboxes, including the unsaved Model preset. A new task gets the selected values.
 let creationFields: Record<string, string> = {};
-const composerFields = el('div', undefined, 'composer-fields');
+let toolbarFields: ToolbarFieldId[] = [];
+const toolbarLayout = (value?: UIState['toolbar']) => normalizeToolbar(value, toolbarFields);
 const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => field.composer && (field.type === 'choice' || field.type === 'checkbox'));
 /** The remembered pick, while the field still offers it. */
 const creationValue = (field: FieldDefinition): string | undefined => {
@@ -471,13 +476,24 @@ const pickCreationField = (field: FieldDefinition, value?: string) => {
 // Rebuilt only when a definition or pick changes: polling must not steal keyboard focus.
 let composerFieldsKey = '';
 // Set while Settings → Editor is open: its toolbar preview copies the pickers.
-let refreshToolbarPreview: (() => void) | undefined;
+let refreshToolbarPreview: ((fieldsChanged?: boolean) => void) | undefined;
 function renderComposerFields(): void {
   const fields = composerChoices(), key = JSON.stringify([fields, fields.map(field => creationValue(field))]);
   if (key === composerFieldsKey) return;
   composerFieldsKey = key;
-  composerFields.replaceChildren(...fields.map(field => {
-    const value = creationValue(field), name = field.label || field.name;
+  for (const id of toolbarFields) delete toolbarItems[id];
+  toolbarFields = fields.map(field => {
+    const id = toolbarFieldId(field.name), src = fieldIconUrl(field);
+    const icon: IconSource = src ? { src } : field.type === 'checkbox' ? { src: customIconUrl('list-checks') } : 'list';
+    const name = field.label || field.name, label = name === field.name ? name : `${name} (${field.name})`;
+    toolbarItems[id] = { icon, label, node: picker(field, name, icon) };
+    return id;
+  });
+  if (!finding) placeToolbar();
+  refreshToolbarPreview?.(true);
+
+  function picker(field: FieldDefinition, name: string, icon: IconSource): HTMLElement {
+    const value = creationValue(field);
     if (field.type === 'checkbox') {
       const label = el('label', undefined, 'composer-check'), box = el('input');
       box.type = 'checkbox'; box.checked = value !== undefined;
@@ -486,13 +502,12 @@ function renderComposerFields(): void {
       label.append(box, el('span', name)); return label;
     }
     const title = `${name} for the new task: ${value === undefined ? 'Not set' : optionLabel(field.options, value)}`;
-    const src = fieldIconUrl(field), control = button(src ? { src } : 'list', title, () => choiceMenu(field));
+    const control = button(icon, title, () => choiceMenu(field));
     control.className = `composer-field${value === undefined ? ' unset' : ''}`; control.dataset.field = field.name; control.setAttribute('aria-haspopup', 'dialog');
     control.append(el('span', value === undefined ? name : optionLabel(field.options, value)), el('span', '▾', 'tag-chevron'));
     control.addEventListener('contextmenu', e => { e.preventDefault(); pickCreationField(field); });
     return control;
-  }));
-  refreshToolbarPreview?.(); fitWindow();
+  }
 }
 function choiceMenu(field: FieldDefinition): void {
   const name = field.label || field.name, menu = layer(name, 'choice'), current = creationValue(field);
@@ -531,7 +546,7 @@ const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('
 const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
-  fields: { icon: 'list', label: 'Field pickers', node: composerFields }, space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
+  space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
   settings: { icon: 'settings', label: 'Settings', node: button('settings', 'Settings', () => openSettings()) },
@@ -564,17 +579,38 @@ function closeFind(focus = true): void {
 }
 /** The shown items of `settings` in order: the toolbar's own, or copies for a preview. */
 function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
-  return settings.order.filter(id => !settings.hidden.includes(id)).map(id => {
+  const nodes: HTMLElement[] = [];
+  let group: HTMLElement | undefined;
+  for (const id of settings.order) {
+    if (settings.hidden.includes(id)) continue;
+    const field = id.startsWith('field:');
+    if (!copy && finding && (field || ['tag', 'template', 'space', 'find'].includes(id))) continue;
     const node = copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window.
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
-    node.classList.toggle('compact', settings.compact.includes(id)); return node;
-  });
+    node.classList.toggle('compact', settings.compact.includes(id));
+    // Adjacent pickers still wrap together in a narrow window.
+    if (field) {
+      if (!group) { group = el('div', undefined, 'composer-fields'); nodes.push(group); }
+      group.append(node);
+    } else { group = undefined; nodes.push(node); }
+  }
+  return nodes;
+}
+function pickerHidden(name: string): boolean {
+  const hidden = state.toolbar?.hidden;
+  return !!hidden && (hidden.includes('fields') || hidden.includes(toolbarFieldId(name)));
 }
 function placeToolbar(): void {
-  const nodes = toolbarNodes(normalizeToolbar(state.toolbar)), creating: HTMLElement[] = [tagControl, templateControl, composerFields, toolbarItems.space.node, toolbarItems.find.node];
-  document.body.classList.toggle('field-pickers-hidden', !nodes.includes(composerFields));
-  toolbar.replaceChildren(...(finding ? [findField, ...nodes.filter(node => !creating.includes(node))] : nodes)); fitWindow();
+  const focused = document.activeElement;
+  const nodes = toolbarNodes(toolbarLayout(state.toolbar));
+  if (finding) nodes.unshift(findField);
+  toolbar.replaceChildren(...nodes);
+  // Reloading field definitions also reattaches the unchanged toolbar buttons.
+  if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
+  const warning = document.querySelector<HTMLElement>('#settings-pane-fields .picker-warning');
+  if (warning) warning.hidden = !pickerHidden(warning.dataset.field!);
+  fitWindow();
 }
 function renderToolbar(): void {
   showTag(tagControl, tagLabel, creationTag);
@@ -802,53 +838,62 @@ function configureComposer(modal: Pane): void {
   const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || toolbarKey(draft) !== toolbarKey(state.toolbar));
   for (const input of [toggle, atTop, automatic]) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
-  const draft = normalizeToolbar(state.toolbar);
+  let draft = state.toolbar;
   // Hidden and compact items are sets: their order carries no meaning.
-  const toolbarKey = (settings?: ToolbarSettings) => { const all = normalizeToolbar(settings); return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]); };
+  const toolbarKey = (settings?: UIState['toolbar']) => {
+    const all = retainToolbarFields(toolbarLayout(settings), settings);
+    return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]);
+  };
   let holding = false;
   const preview = el('div', undefined, 'toolbar-preview layout-preview'); preview.setAttribute('role', 'group'); preview.setAttribute('aria-label', 'Toolbar preview'); preview.tabIndex = 0;
   const headings = el('div', undefined, 'action-setting headings'); headings.append(el('span'), el('span', 'Item'), el('span', 'Style'), el('span', 'Show'));
   const list = el('div', undefined, 'toolbar-settings-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Toolbar order');
   const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
-  const changed = () => { mark(); modal.edited(true); };
+  const changed = (layout: ToolbarSettings, id?: ToolbarItemId, control?: 'select' | 'input') => {
+    draft = id ? retainToolbarFields(layout, draft) : layout; // Reset also clears inactive slots.
+    draw(id, control); mark(); modal.edited(true);
+  };
   const itemName = (id: ToolbarItemId) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
     image.src = iconUrl(toolbarItems[id].icon); image.alt = '';
     label.append(image, el('span', toolbarItems[id].label)); return label;
   };
   // `control` keeps the keyboard on a row's Style or Show control once the list is drawn again.
-  refreshToolbarPreview = () => preview.replaceChildren(...toolbarNodes(draft, true));
+  refreshToolbarPreview = fieldsChanged => {
+    if (fieldsChanged) { draw(...focused()); mark(); }
+    else preview.replaceChildren(...toolbarNodes(toolbarLayout(draft), true));
+  };
   /** The row and control holding the keyboard, for `draw` to return it to. */
   const focused = (): [ToolbarItemId?, ('select' | 'input')?] => {
     const active = document.activeElement, row = active instanceof HTMLElement ? active.closest<HTMLElement>('.toolbar-settings-list [data-element]') : null;
     return row ? [row.dataset.element as ToolbarItemId, active instanceof HTMLSelectElement ? 'select' : active instanceof HTMLInputElement ? 'input' : undefined] : [];
   };
   function draw(focus?: ToolbarItemId, control?: 'select' | 'input'): void {
-    const locked = readonly || holding;
-    refreshToolbarPreview?.();
-    orderedList(list, draft.order, id => toolbarItems[id].label, itemName, () => readonly || holding, (id, to) => {
-      draw(id); changed(); position.textContent = `${toolbarItems[id].label}, position ${to + 1} of ${draft.order.length}`;
+    const locked = readonly || holding, layout = toolbarLayout(draft);
+    preview.replaceChildren(...toolbarNodes(layout, true));
+    orderedList(list, layout.order, id => toolbarItems[id].label, itemName, () => readonly || holding, (id, to) => {
+      changed(layout, id); position.textContent = `${toolbarItems[id].label}, position ${to + 1} of ${layout.order.length}`;
     }, (row, id) => {
       const label = toolbarItems[id].label;
       if (TOOLBAR_LABELLED.includes(id)) {
         const style = el('select'); style.title = `${label} style`; style.setAttribute('aria-label', style.title); style.disabled = locked;
         style.append(new Option(id === 'filter' ? 'Icon + count' : 'Icon + name', 'full'), new Option('Icon only', 'compact'));
-        style.value = draft.compact.includes(id) ? 'compact' : 'full';
-        style.addEventListener('change', () => { draft.compact = style.value === 'compact' ? [...draft.compact, id] : draft.compact.filter(value => value !== id); draw(id, 'select'); changed(); });
+        style.value = layout.compact.includes(id) ? 'compact' : 'full';
+        style.addEventListener('change', () => { layout.compact = style.value === 'compact' ? [...layout.compact, id] : layout.compact.filter(value => value !== id); changed(layout, id, 'select'); });
         row.append(style);
       } else row.append(el('span'));
       if (TOOLBAR_REQUIRED.includes(id)) { row.append(el('span', 'Required', 'required-element')); return; }
-      const shown = el('input'); shown.type = 'checkbox'; shown.checked = !draft.hidden.includes(id); shown.disabled = locked;
+      const shown = el('input'); shown.type = 'checkbox'; shown.checked = !layout.hidden.includes(id); shown.disabled = locked;
       shown.title = `Show ${label} in the toolbar`; shown.setAttribute('aria-label', shown.title);
-      shown.addEventListener('change', () => { draft.hidden = shown.checked ? draft.hidden.filter(value => value !== id) : [...draft.hidden, id]; draw(id, 'input'); changed(); });
+      shown.addEventListener('change', () => { layout.hidden = shown.checked ? layout.hidden.filter(value => value !== id) : [...layout.hidden, id]; changed(layout, id, 'input'); });
       row.append(shown);
     });
     reset.disabled = locked;
-    if (focus && control) list.querySelector<HTMLElement>(`[data-element="${focus}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
+    if (focus && control) list.querySelector<HTMLElement>(`[data-element="${CSS.escape(focus)}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
   }
-  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; Object.assign(draft, defaultToolbar()); draw(); changed(); }, readonly);
+  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(defaultToolbar()); }, readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. To add a picker, turn on Show in composer in Fields. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
@@ -881,7 +926,7 @@ function configureComposer(modal: Pane): void {
   modal.saveWith(save, false, button('undo', 'Discard unsaved new task editor changes', () => {
     if (readonly || saving) return;
     toggle.checked = state.composerStartAsMarkdown === true; atTop.checked = state.composerAtTop === true; automatic.checked = autosave();
-    Object.assign(draft, normalizeToolbar(state.toolbar)); draw(); mark();
+    draft = state.toolbar; draw(); mark();
   }));
 }
 function configureKitty(modal: Pane): void {
@@ -3553,9 +3598,10 @@ function configureFields(modal: Pane): void {
       typeSettings.push(settingRow('Options', rows, 'Drag to reorder. A task stores the value and shows the label; without a label the value is shown. A removed option stays on tasks that have it, but cannot be picked again.'));
     }
     if (item.type === 'choice' || item.type === 'checkbox') {
+      const warning = el('p', 'This field is hidden in Editor → Toolbar. Turn on Show there to see it.', 'picker-warning');
+      warning.dataset.field = item.name; warning.hidden = !pickerHidden(item.name);
       typeSettings.push(toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); },
-        'Adds a control to the new-task toolbar and remembers your pick.',
-        el('p', 'Field pickers are hidden. Turn them on in Editor → Toolbar.', 'picker-warning')));
+        'Adds a control to the new-task toolbar and remembers your pick.', warning));
     }
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
     const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice');
