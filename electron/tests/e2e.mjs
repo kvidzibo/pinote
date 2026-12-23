@@ -147,7 +147,9 @@ const untilInPage = async (page, check, arg, text) => {
 try {
   const socket = join(root,'i3.sock');
   const config = join(root,'i3.conf');
-  await writeFile(config,`font pango:monospace 9\nipc-socket ${socket}\nfor_window [class="^pinote-electron$"] floating enable, border none\n`);
+  // i3 floats utility windows automatically. Start borderless: removing decorations
+  // after placement can shift a restored window by the border and title-bar sizes.
+  await writeFile(config,`font pango:monospace 9\nipc-socket ${socket}\ndefault_floating_border none\n`);
   wm = spawn('i3',['-a','-c',config],{env,stdio:'ignore'});
   for(let i=0;i<100;i++) { if(spawnSync('i3-msg',['-s',socket,'-t','get_tree'],{env,stdio:'ignore'}).status===0) break; await new Promise(r=>setTimeout(r,30)); }
   env.I3SOCK = socket;
