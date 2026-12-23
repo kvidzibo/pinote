@@ -40,6 +40,7 @@ textarea { resize: none; line-height: 1.5; }
 .bulk-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 10px; padding: 4px; }
 .bulk-fields label { overflow-wrap: anywhere; }
 .bulk-fields :is(textarea,select) { width: 100%; }
+.bulk-fields > input[type=checkbox] { justify-self: start; width: 16px; height: 16px; accent-color: #89b4fa; }
 .bulk-fields label:has(:checked) + * { border-color: #89b4fa; }
 .bulk-add { display: flex; gap: 4px; }
 @media (max-height: 260px) { .bulk-body { flex-shrink: 0; overflow: visible; } }
@@ -349,6 +350,8 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .edit-fields label { flex-direction: row; align-items: baseline; gap: 8px; }
 .edit-fields label > span { flex: 0 0 90px; color: #b6bfce; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .edit-fields select { flex: 1; padding: 5px 7px; }
+.edit-fields .setting-toggle small { overflow-wrap: anywhere; }
+.edit-fields .setting-toggle input { flex-shrink: 0; }
 .edit-fields textarea { flex: 1; field-sizing: content; max-height: 7.5em; padding: 5px 7px; overflow-wrap: anywhere; }
 .edit-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .edit-feedback { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

@@ -212,7 +212,7 @@ The agent sees one of two tool sets, swapped when the selection changes:
   given references a pasted image, and one tool per enabled
   [field](#field-types) with **Agent instructions**:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
-  replaces a text field or sets a choice field to one of its options. `<name>` is the field name in lowercase, with other
+  replaces text, chooses an option or checks a checkbox. `<name>` is the field name in lowercase, with other
   characters replaced by `_`. A field without instructions gets no tool, so
   field names taken from task data never become tools. Fields without a
   distinct name of at most 64 characters get no tool; Pi warns once.
@@ -270,6 +270,7 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
 | `list` | JSON array | `pinote_add_<name>` appends one single-line entry |
 | `unique-list` (default for `PRs`, `Worktrees`) | JSON array | `pinote_add_<name>` appends an entry, skipping one already present |
 | `choice` | String: the option's value | `pinote_set_<name>` sets one of the options |
+| `checkbox` | String: `checkedValue` when checked; absent otherwise | `pinote_set_<name>` can only set the checked value |
 
 - A `choice` definition lists its `options`: up to 64 entries, each a `value`
   (up to 256 characters on one line, no repeats) with an optional `label` of
@@ -277,11 +278,13 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   the desktop and the tool's description show the label. The tool accepts only
   the options saved when it writes, and a choice without options gets no tool.
   `"composer": true` adds the desktop's
-  [new-task picker](../docs/electron.md#composer-and-editor). Add
-  `"composerCheckbox": true` to use a checkbox when there is exactly one
-  option. Use pi-note 0.72.0+ and desktop 0.71.0+: older versions drop
-  `composerCheckbox` when saving field definitions.
-  `note agent update` does not read definitions, so it stores any text.
+  [new-task picker](../docs/electron.md#composer-and-editor).
+- A `checkbox` definition requires a nonblank `checkedValue` (up to 256 characters
+  on one line). `"composer": true` shows it beside the new-task input. The desktop
+  hides new checkboxes from agents by default. Upgrade to pi-note 0.72.0+ and
+  desktop 0.71.0+ first: older versions reject field settings with this type.
+  As for choices, `note agent update` does not read definitions and can store
+  other text.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions

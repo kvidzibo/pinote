@@ -198,12 +198,11 @@ last tabs. Settings reopens on the tab used last.
   value right after it is added. Right-click a picker, or pick **Not set**, to
   clear it. Definitions changed outside the window are read again when it
   regains focus.
-- **Display as checkbox** is available when **Show in composer** is on and
-  the field has exactly one option. The checkbox shows the field label.
-  Checked adds the option's value to new tasks; unchecked leaves the field
-  unset. The selection is remembered and never changes existing tasks.
-  Use desktop 0.71.0+ and pi-note 0.72.0+: older versions drop the checkbox
-  preference when saving field definitions.
+- **Checkbox** fields with **Show in composer** on appear beside the choice
+  pickers. Checking one adds its **Checked value** to new tasks; unchecking
+  leaves the field unset. The selection is remembered and never changes
+  existing tasks. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
+  one: older versions cannot read field settings containing this type.
 - <a id="model"></a>**Model** is a preset choice field with a picker from the
   start: **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
   option's value is what `pi --model` takes, `provider/model:thinking`
@@ -260,7 +259,8 @@ last tabs. Settings reopens on the tab used last.
   a list is one entry per row, added with **Enter** or **+** (pasting several
   lines adds several). A unique list refuses repeats. A choice is a dropdown of
   its options, shown by label; a value whose option was removed stays, marked,
-  until you change it. Edits save like the text; clearing a
+  until you change it. A checkbox shows its checked value; a previous value
+  stays until you uncheck it. Edits save like the text; clearing a
   value or removing every entry removes the field. Your own edit does not mark
   the task as an unread agent update.
 - **Settings → Fields** edits the field definitions shared with Pi
@@ -274,8 +274,9 @@ last tabs. Settings reopens on the tab used last.
   **Show in task list** puts a read-only value after the task title, skipping
   empty fields. **Show icon** adds the field's icon; clear **Small size** to
   use normal text. Hover over a value to see the field name and full value.
-  A **Choice** field also has its options (label and value; tasks store the
-  value) and **Show in composer**; another type is saved without them. The
+  **Choice** fields have options (label and value; tasks store the value).
+  **Checkbox** fields have a **Checked value** and start with **Hide from
+  agents** on. Both types offer **Show in composer**. The
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews, these settings and the choice picker; with none
   only the name shows, and the picker keeps its list icon.
@@ -546,14 +547,14 @@ uncertain, check for a new Kitty tab or window before retrying.
 
 To pass an optional flag such as `--pi-child` to a Pi setup that supports it:
 
-1. In **Settings → Fields**, add a **Choice** named `Child` with just one
-   option, value `--pi-child`. Set the field's **Label** to `Pi child`.
-   Turn on **Hide from agents**, **Show in composer** and **Display as checkbox**.
+1. In **Settings → Fields**, add a field named `Child`, choose **Checkbox**
+   and enter `--pi-child` as its **Checked value**. Set **Label** to `Pi child`,
+   turn on **Show in composer** and leave **Hide from agents** on.
 2. In **Settings → Actions**, edit **Start in Kitty**. Append `{field:Child}`
    on its own line after `{field:Model}`, then save and confirm the command.
    The argument is omitted for tasks without a value. As with any command
    placeholder, only use task values you trust: another client can store
-   values outside the configured options.
+   a different value.
 
 Requirements:
 
@@ -636,7 +637,7 @@ Invalid configuration reports an error; Pinote never creates or overwrites the f
 Electron, the CLI, and Pi share `notes.db` and the display lock. Electron refreshes
 external changes and refuses stale saves.
 
-Restarting restores the new-task tag and choice picks, task templates, tag filters, composer and edit drafts,
+Restarting restores the new-task tag, choice picks and checkboxes, task templates, tag filters, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
 settings, the tag base folder, the export folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.
