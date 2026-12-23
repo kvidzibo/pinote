@@ -51,9 +51,9 @@ Pi sessions read watcher results and alerts from the shared watcher state.
 
 - **Environment:** watchers use the desktop's, including any tokens they need and
   `PINOTE_NOTE_COMMAND` (default `note` on `PATH`; it must use the desktop's database).
-- **Logs:** start and stop lines go to the desktop's `app.log`; failed checks to
-  `watchers.log` beside the watcher state. If watchers cannot start, the desktop
-  stays usable.
+- **Logs:** start and stop lines go to the desktop's `app.log`. Beside the watcher
+  state, `watchers.log` records failed checks and [`github-requests.log`](../pi/FIELD_EVENTS.md#github-pr)
+  records each GitHub PR lookup. If watchers cannot start, the desktop stays usable.
 - **Settings → Watchers** adds a script, chooses the app, task and field events it
   listens for, names its fields, fills in the
   [parameters it declares](../pi/FIELD_EVENTS.md#watcher-settings), and sets its

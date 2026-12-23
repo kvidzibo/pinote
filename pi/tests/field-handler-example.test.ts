@@ -208,7 +208,7 @@ if (number === '1') {
       value: Array.from({ length: 12 }, (_, i) => `https://github.com/owner/repo/pull/${i + 1}`).join('\n'),
       previousValue: null, eventId: 'deadline' }),
     encoding: 'utf8', timeout: 29_000,
-    env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, CALL_LOG: log },
+    env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, CALL_LOG: log, PINOTE_WATCHER_STATE_DIR: directory },
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0);
@@ -222,4 +222,7 @@ if (number === '1') {
   const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(calls.length, 9); // one fast success, four 20s timeouts, four aborted at 25s
   assert.equal(calls.filter((call) => call.time - started < 19_000).length, 5);
+  const requests = readFileSync(join(directory, 'github-requests.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(requests.map(({ event, item }) => [event, item]), calls.map((_, i) => ['check', i + 1]),
+    'Log each actual attempt, including timeouts but not queued items that never ran');
 });
