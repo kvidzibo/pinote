@@ -108,8 +108,12 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
-  return exact(value, ['order', 'hidden', 'compact']) && uniqueList(value.order, TOOLBAR_ITEMS) && value.order.includes('settings') &&
-    uniqueList(value.hidden, TOOLBAR_ITEMS.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, TOOLBAR_LABELLED);
+  if (!exact(value, ['order', 'hidden', 'compact']) || !Array.isArray(value.order) || value.order.length > TOOLBAR_ITEMS.length + 128) return false;
+  // Field definitions live outside this device's state. Validate the name, not whether it still exists.
+  const fields = value.order.filter(id => typeof id === 'string' && /^field:[^\x00-\x1f\x7f-\x9f]{1,64}$/u.test(id) && id.slice(6).trim());
+  const allowed = [...TOOLBAR_ITEMS, ...(fields.length ? fields : ['fields'])];
+  return uniqueList(value.order, allowed) && value.order.includes('settings') &&
+    uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, TOOLBAR_LABELLED);
 }
 export function validState(value: unknown): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;

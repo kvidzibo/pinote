@@ -390,6 +390,23 @@ test('selection toolbars accept saved orders from before Move to Later, but not 
   assert.ok(!accepts(old, ['later']));
 });
 
+test('individual toolbar pickers inherit the old group position and visibility, then follow their names', () => {
+  const legacy: Parameters<typeof normalizeToolbar>[0] = { order: ['space', 'fields', 'settings'], hidden: ['fields'], compact: [] };
+  assert.ok(validState({ ...initialState(), toolbar: legacy }));
+  const layout = normalizeToolbar(legacy, ['field:Child', 'field:Model']);
+  assert.deepEqual(layout.order.slice(0, 4), ['space', 'field:Child', 'field:Model', 'settings']);
+  assert.ok(layout.hidden.includes('field:Child') && layout.hidden.includes('field:Model'));
+  layout.hidden = ['field:Child'];
+  layout.order.splice(1, 1); layout.order.unshift('field:Child');
+  assert.ok(validState({ ...initialState(), toolbar: layout }));
+  assert.deepEqual(normalizeToolbar(layout, ['field:Model', 'field:Child']), layout);
+  const changed = normalizeToolbar(layout, ['field:Model', 'field:Another "field"']);
+  assert.deepEqual(changed.order.slice(0, 4), ['space', 'field:Model', 'field:Another "field"', 'settings']);
+  assert.deepEqual(changed.hidden, []);
+  assert.ok(validState({ ...initialState(), toolbar: changed }));
+  assert.deepEqual(normalizeToolbar(undefined, ['field:Child']).order.slice(0, 4), ['tag', 'template', 'field:Child', 'space']);
+});
+
 test('toolbar settings keep Settings shown and take items added since they were saved', () => {
   const accepts = (toolbar: unknown) => validState({ ...initialState(), toolbar });
   const defaults = defaultToolbar();
@@ -398,7 +415,7 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'fields', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
   assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));
@@ -406,6 +423,9 @@ test('toolbar settings keep Settings shown and take items added since they were 
     { ...defaults, order: defaults.order.filter(id => id !== 'settings') }, { ...defaults, hidden: ['settings'] }, { ...defaults, hidden: ['space'] },
     { ...defaults, compact: ['menu'] }, { ...defaults, order: [...defaults.order, 'tag'] }, { ...defaults, order: ['settings', 'quit'] },
     { order: defaults.order, hidden: [] }, { ...defaults, extra: true }, [], null,
+    { ...defaults, hidden: ['field:Missing'] }, { ...defaults, order: ['settings', 'field:'] },
+    { ...defaults, order: ['settings', 'field:Bad\nName'] }, { ...defaults, order: ['settings', 'field:' + 'x'.repeat(65)] },
+    { ...defaults, order: ['settings', 'field:Child', 'field:Child'] },
   ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
 });
 
