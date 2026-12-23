@@ -185,9 +185,11 @@ last tabs. Settings reopens on the tab used last.
     or an HTTP(S) address stay literal. If the task ends inside an unclosed
     code fence, `/` stays at the cursor instead of jumping into code.
 - Type `/` at the start of a line outside fenced code to see Pi prompt
-  templates. Keep typing to narrow the list, use **↑/↓** and **Tab** or click
-  to insert a command like `/go`, or press **Esc** to dismiss. **Enter** still
-  adds a task or inserts a newline. Choosing a name never runs Pi.
+  templates. Keep typing to narrow the list. Use **↑/↓** and **Tab** or click
+  to insert a command like `/go`, or press **Esc** to dismiss. In the composer,
+  **Enter** accepts the highlighted suggestion. Press **Enter** again to add
+  the task. In the task editor, **Enter** still inserts a newline. Choosing a
+  name never runs Pi.
   Suggestions come from the personal Pi agent directory (`~/.pi/agent` or
   `PI_CODING_AGENT_DIR`): `prompts/*.md` and files or directories listed in
   `settings.json` → `prompts`. Only direct Markdown files are scanned, not
