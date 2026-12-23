@@ -10,6 +10,7 @@ import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
+import { settingsSaved } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -282,6 +283,15 @@ try {
   await checkedValue.fill('--pi-child');
   await fields.getByRole('checkbox',{name:'Show in composer'}).check();
   await shot('checkbox-settings');
+  // The toolbar has a separate switch for the whole group. Keep that preference and explain it.
+  for (const shown of [false,true]) {
+    await page.getByRole('tab',{name:'Editor',exact:true}).click();
+    await page.getByLabel('Show Field pickers in the toolbar',{exact:true}).setChecked(shown);
+    await settingsSaved(page,'Editor');
+    await page.getByRole('tab',{name:'Fields',exact:true}).click();
+    assert.equal(await fields.getByText(/Field pickers are hidden/).isVisible(),!shown);
+    assert.ok(await fields.getByRole('checkbox',{name:'Show in composer'}).isChecked());
+  }
   await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
   await page.getByRole('button',{name:/^New-task tag:/}).click();
   await page.getByRole('dialog',{name:'New-task tag'}).locator('[data-tag="work"]').click();
