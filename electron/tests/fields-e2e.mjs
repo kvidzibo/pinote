@@ -330,6 +330,15 @@ try {
     await closed;
   }
   assert.equal(chosenNotes().Engine,'opus:high');
+  await row.locator('.task-title').click({modifiers:['Control']});
+  await page.getByRole('button',{name:'Edit selected tasks'}).click();
+  const disabledName = page.getByPlaceholder('New text field name');
+  await disabledName.fill('Engine'); await disabledName.press('Enter');
+  await page.getByText('Re-enable Engine in Settings → Fields before adding it.',{exact:true}).waitFor();
+  assert.equal(await disabledName.inputValue(),'Engine');
+  assert.ok(await disabledName.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Escape'); await disabledName.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await row.waitFor();
   await enableEngine(true);
   await picked.waitFor(); await chip.waitFor();
   // The task editor offers the options; a value whose option was removed is kept until changed.

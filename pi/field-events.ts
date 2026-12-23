@@ -564,7 +564,8 @@ export class FieldAutomation {
             if (newer) { event = newer.event; this.taskQueue = this.taskQueue.filter((item) => item.subscription !== key); }
           }
           this.taskTurn.add(watcher.id); work = (signal) => this.runTask(watcher, this.visibleTaskEvent(event), signal);
-          input = (current) => JSON.stringify([taskInput(current), Object.keys(this.visibleTaskEvent(event).fields)]);
+          // Field visibility affects future deliveries, not an event already handed to a script.
+          input = taskInput;
         } else if (job && fieldChecks) {
           this.taskTurn.delete(watcher.id); work = (signal) => this.runCheck(watcher, job.raw, job.job, signal);
           input = (current) => this.disabled.has(job.job.event.field) ? '' : checkInput(current);

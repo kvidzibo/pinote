@@ -1635,6 +1635,7 @@ function bulkEdit(): void {
   for (const key of new Set([...definitions.keys(), ...tasks.flatMap(t => Object.keys(t.agent_notes))])) addField(key);
   const add = button('add', 'Add field', () => {
     const key = savedTagName(name.value);
+    if (key && disabledFields.has(key)) { status.textContent = `Re-enable ${key} in Settings → Fields before adding it.`; name.focus(); return; }
     if (!key || fields.has(key)) { status.textContent = 'Enter a new field name (1–64 characters).'; name.focus(); return; }
     addField(key); name.value = ''; update(); list.querySelector<HTMLElement>(':scope > :last-child')?.focus();
   });
