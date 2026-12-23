@@ -10,7 +10,7 @@ import type { PhoneStatus } from './phone-link';
 import { fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
-import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { checkboxValue, fieldItems, fieldOptions, fieldText, optionLabel } from '../../pi/field-values.ts';
 const api = window.pinote;
@@ -948,12 +948,13 @@ function configureKitty(modal: Pane): void {
   const toggle = settingSwitch(), autostart = el('select'), ending = el('input'); ending.spellcheck = false; ending.className = 'short'; ending.setAttribute('aria-label', 'Ending');
   const commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
+  const updates = segmented<TaskContextUpdates>('Task context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
   const completion = segmented<TaskCompletionAction>('When a task is completed in Pi', 'kitty-completion', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
   autostart.append(...([['always', 'Always'], ['title-ends-with', 'If the title ends with'], ['text-ends-with', 'If the task ends with'],
     ['title-or-text-ends-with', 'If the title or the task ends with'], ['never', 'Never']] as [AutostartMode, string][]).map(([value, text]) => new Option(text, value)));
   const usesEnding = () => autostart.value.endsWith('ends-with');
   for (const input of [name, prompt, autoPrompt, ending, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
-  for (const input of [toggle, autostart, commandOnStart, ...completion.inputs]) input.addEventListener('change', () => {
+  for (const input of [toggle, autostart, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // An ending left invalid is not kept out of sight.
     if (settings && !usesEnding() && !validEnding()) ending.value = settings.autostartSuffix;
     update(); modal.edited(true);
@@ -965,6 +966,7 @@ function configureKitty(modal: Pane): void {
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.')),
   settingSection('Pi sessions',
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
+    settingRow('Task context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.'))];
   for (const section of shared) { const badge = el('span', 'Pi', 'shared-badge'); badge.title = 'Shared with Pi settings'; section.firstElementChild!.append(badge); }
   modal.panel.append(settingSection('Start in Kitty',
@@ -974,8 +976,8 @@ function configureKitty(modal: Pane): void {
   let settings: KittySettings | undefined, saving = false, failure = '';
   const validEnding = () => { const size = Array.from(ending.value.trim()).length; return size > 0 && size <= 100; };
   const draft = (): KittyShared | undefined => {
-    const onTaskComplete = completion.chosen();
-    return onTaskComplete && { oneTaskPerTab: toggle.checked, onTaskComplete, autostart: autostart.value as AutostartMode,
+    const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
+    return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
       autostartSuffix: ending.value.trim(), autostartPrompt: autoPrompt.value, commandOnStart: commandOnStart.checked,
       commandPrefix: commandPrefix.value };
   };
@@ -986,7 +988,7 @@ function configureKitty(modal: Pane): void {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
-    for (const input of [...completion.inputs, autostart, ending, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    for (const input of [...completion.inputs, ...updates.inputs, autostart, ending, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
     ending.hidden = !usesEnding();
     name.disabled = prompt.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
@@ -1002,6 +1004,7 @@ function configureKitty(modal: Pane): void {
     name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT;
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
+      for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
       autostart.value = settings.autostart; ending.value = settings.autostartSuffix; autoPrompt.value = settings.autostartPrompt;
       commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix;
     }

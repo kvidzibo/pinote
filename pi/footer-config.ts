@@ -33,6 +33,12 @@ export function parseTaskCompletion(root: Record<string, unknown>): TaskCompleti
   if (!taskCompletionActions.includes(value as TaskCompletionAction)) throw new Error(`onTaskComplete in pi-note.json must be one of ${taskCompletionActions.join(", ")}.`);
   return value as TaskCompletionAction;
 }
+/** Whether model requests retain all Pinote snapshots still in context, or just the latest. */
+export function parseTaskContextUpdates(root: Record<string, unknown>): "append-only" | "latest-only" {
+  const value = Object.hasOwn(root, "taskContextUpdates") ? root.taskContextUpdates : "append-only";
+  if (value !== "append-only" && value !== "latest-only") throw new Error("taskContextUpdates in pi-note.json must be append-only or latest-only.");
+  return value;
+}
 /** When a launch sends the autostart prompt instead of inserting a draft: always, never, or for a task whose title (first line), text or either ends with `autostartSuffix`. */
 export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "never"] as const;
 export type AutostartMode = typeof autostartModes[number];
@@ -256,7 +262,9 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
   const kittyOneTaskPerTab = parseKittyOneTaskPerTab({ kittyOneTaskPerTab: settings.oneTaskPerTab });
   const onTaskComplete = parseTaskCompletion(settings);
   const autostart = parseAutostart(settings);
-  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart }));
+  // Older desktop versions don't send this key; preserve any saved preference.
+  const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
+  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, ...contextUpdates }));
 }
 /** The desktop's Fields settings: replaces only the footer definitions and layout. */
 export function saveFooterSettings(footer: unknown, expectedRaw: string | null): string {

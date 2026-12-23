@@ -248,8 +248,13 @@ type change, its writes are refused until Pi reloads.
 The selected task (text, tag, state, field values and [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability))
 is stored as a hidden conversation message when a session starts, the
 selection changes, a run settles or context is compacted, and before a run's
-prompt if the model's copy is outdated. Each model request includes only the
-latest such message; earlier snapshots remain in session history.
+prompt if the model's copy is outdated. By default (`taskContextUpdates`:
+`"append-only"` in `pi-note.json`), model requests keep all Pinote snapshots
+still in context. Set `"latest-only"` in **Electron → Settings → Kitty → Task
+context updates** to send only the newest snapshot. Changes apply at the start
+of the next run. The latest snapshot is authoritative in either mode, including
+deselection or an unavailable notice. Neither mode edits session history or
+prevents Pi from compacting it.
 The message is at most 64,000
 characters as sent, with markup characters escaped: watcher results are
 omitted first, then task text is cut from its end, with a `textTruncated` note

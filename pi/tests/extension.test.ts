@@ -867,9 +867,10 @@ test('the context budget applies to the delivered, escaped message; an oversized
   assert.match(JSON.parse(h.sent[0].message.content).error, /^UNAVAILABLE/);
 });
 
-test('model requests keep only the last Pinote snapshot without editing history or other messages', async (t) => {
-  const h = await extensionHarness(t, {});
+for (const mode of [undefined, 'latest-only'] as const) test(`${mode ?? 'default append-only'} model requests preserve history and other messages`, async (t) => {
+  const h = await extensionHarness(t, mode ? { taskContextUpdates: mode } : {});
   await h.emit('session_start', { reason: 'startup' });
+  await h.emit('before_agent_start', { systemPromptOptions: {} });
   const system = { role: 'system', content: 'prompt' }, patch = { role: 'system', tools: [] };
   const user = { role: 'user', content: 'PR' }, alert = { role: 'custom', customType: 'pinote-field-watcher', content: 'alert' };
   h.messages.push(system);
@@ -878,7 +879,8 @@ test('model requests keep only the last Pinote snapshot without editing history 
   const check = async () => {
     const history = structuredClone(h.messages);
     const request = await h.emit('context_with_system', { messages: h.messages });
-    assert.deepEqual(request.messages, [system, user, patch, alert, history.at(-1)]);
+    if (mode === 'latest-only') assert.deepEqual(request.messages, [system, user, patch, alert, history.at(-1)]);
+    else assert.equal(request, undefined, 'Keep the entire context unchanged');
     assert.deepEqual(h.messages, history);
   };
   h.state.task = { ...h.state.task, id: 8 };

@@ -175,7 +175,7 @@ try {
   // Kitty: Pi's one-task-per-tab and completion keys, saved without touching the rest of the shared file.
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click(); await dialog.waitFor({state:'detached'});
   const kitty = page.locator('#settings-pane-kitty'), oneTask = kitty.getByRole('checkbox',{name:'One task per tab',exact:true});
-  const completion = (name) => kitty.getByRole('radio',{name,exact:true}), autostart = kitty.getByRole('combobox',{name:'Autostart',exact:true});
+  const choice = (name) => kitty.getByRole('radio',{name,exact:true}), autostart = kitty.getByRole('combobox',{name:'Autostart',exact:true});
   const kittyTab = page.getByRole('tab',{name:'Kitty',exact:true});
   const invoke = kitty.getByRole('checkbox',{name:'Invoke command on start',exact:true}), prefix = kitty.getByRole('textbox',{name:'Command prefix',exact:true});
   const kittySave = kitty.getByRole('button',{name:'Save Kitty settings',exact:true});
@@ -183,7 +183,9 @@ try {
   const shared = await saved();
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await kittyTab.click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load');
   assert.equal(await oneTask.isChecked(),false,'Off by default');
-  assert.equal(await completion('Close Pi').isChecked(),true,'Completion closes Pi by default');
+  assert.equal(await choice('Close Pi').isChecked(),true,'Completion closes Pi by default');
+  assert.equal(await choice('Append only').isChecked(),true,'Task context is append-only by default');
+  await choice('Latest only').check();
   assert.equal(await autostart.inputValue(),'text-ends-with','A task ending with ? autostarts by default');
   const ending = kitty.getByRole('textbox',{name:'Ending',exact:true});
   assert.equal(await ending.inputValue(),'?');
@@ -195,22 +197,24 @@ try {
   assert.equal(await kittySave.isDisabled(),true);
   await prefix.fill('::');
   await autoPrompt.fill('Check scope\nthen wait');
-  await oneTask.check(); await completion('Close Pi and its pane').check(); await autostart.selectOption({label:'If the title ends with'}); await ending.fill(' !! ');
+  await oneTask.check(); await choice('Close Pi and its pane').check(); await autostart.selectOption({label:'If the title ends with'}); await ending.fill(' !! ');
   for (const width of [280,420]) {
     await resize(width);
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
+    await choice('Latest only').scrollIntoViewIfNeeded();
     await page.screenshot({path:join(root,`kitty-${width}.png`)});
   }
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
-  assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',autostart:'title-ends-with',autostartSuffix:'!!',autostartPrompt:'Check scope\nthen wait',
+  assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartPrompt:'Check scope\nthen wait',
     commandOnStart:true,commandPrefix:'::'},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
   assert.equal(await autoPrompt.inputValue(),'Check scope\nthen wait');
   assert.equal(await kitty.getByRole('textbox',{name:'Start prompt',exact:true}).inputValue(),'is task clear?');
-  assert.equal(await completion('Close Pi and its pane').isChecked(),true,'The saved completion loads');
+  assert.equal(await choice('Latest only').isChecked(),true,'The saved context mode loads');
+  assert.equal(await choice('Close Pi and its pane').isChecked(),true,'The saved completion loads');
   assert.deepEqual([await autostart.inputValue(),await ending.inputValue()],['title-ends-with','!!'],'The saved autostart loads');
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[true,'::'],'The saved command autostart loads');
   // The ending shows only for a choice that uses it.
@@ -219,13 +223,14 @@ try {
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
   await removed.uncheck();
-  await page.locator('#settings-tab-kitty').click(); await completion('Close Pi').check();
+  await page.locator('#settings-tab-kitty').click(); await choice('Close Pi').check(); await choice('Append only').check();
   await kittySave.click(); await settingsSaved(page,'Kitty');
   await page.locator('#settings-tab-watchers').click();
   assert.equal(await removed.isChecked(),false,'The unsaved watcher draft is kept');
   await saveAll();
   const updated = await saved();
   assert.equal(updated.onTaskComplete,'close-pi');
+  assert.equal(updated.taskContextUpdates,'append-only');
   assert.deepEqual([updated.commandOnStart,updated.commandPrefix],[true,'::'],'Other Kitty edits preserve command settings');
   // Hidden tabs stay out of the keyboard loop.
   await page.getByRole('button',{name:'Back',exact:true}).focus(); await page.keyboard.press('Shift+Tab');

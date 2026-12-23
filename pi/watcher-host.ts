@@ -2,7 +2,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { FieldAutomation } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
-import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseTaskCompletion, readConfigDocument } from './footer-config.ts';
+import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
 import { fieldType } from './field-values.ts';
 import { getAgentDir } from './config-path.js';
 
@@ -46,7 +46,8 @@ export { saveFieldWatchers as saveWatcherSettings } from './footer-config.ts';
 /** The desktop's Kitty settings, shared with Pi's settings. */
 export function kittySettings() {
   const { raw, value } = readConfigDocument();
-  return { raw, oneTaskPerTab: parseKittyOneTaskPerTab(value), onTaskComplete: parseTaskCompletion(value), ...parseAutostart(value) };
+  return { raw, oneTaskPerTab: parseKittyOneTaskPerTab(value), onTaskComplete: parseTaskCompletion(value),
+    taskContextUpdates: parseTaskContextUpdates(value), ...parseAutostart(value) };
 }
 export { saveKittySettings } from './footer-config.ts';
 /** The desktop's Fields settings: every definition (saved ones, then unsaved presets) with its effective values, and the footer layout.
