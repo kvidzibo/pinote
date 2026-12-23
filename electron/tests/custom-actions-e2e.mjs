@@ -300,7 +300,11 @@ try {
   await showChild.waitFor();
   for (const width of [900,420]) {
     await resize(width);
-    assert.ok(await toolbarPreview.locator('.composer-check').evaluate(label=>{
+    // Polling replaces the preview's children, so find and measure the label in one browser call.
+    assert.ok(await toolbarPreview.evaluate(preview=>{
+      const labels = preview.querySelectorAll('.composer-check');
+      if (labels.length !== 1) return false;
+      const label = labels[0];
       const box = label.querySelector('input').getBoundingClientRect(), text = label.querySelector('span');
       const rect = text.getBoundingClientRect();
       return rect.left > box.right && rect.top < box.bottom && rect.bottom > box.top && text.clientWidth >= text.scrollWidth;
