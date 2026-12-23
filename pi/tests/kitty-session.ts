@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestContext } from 'node:test';
-import { initTheme } from '@earendil-works/pi-coding-agent';
+import { initTheme, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { getKeybindings } from '@earendil-works/pi-tui';
 import pinote from '../index.ts';
 
@@ -36,6 +36,7 @@ export function kittySession(t: TestContext) {
     else process.env.PINOTE_LAUNCH_TASK = typeof request === 'string' ? request : JSON.stringify(request);
     const handlers = new Map<string, Function>(), commands = new Map<string, any>(), notices: string[] = [];
     const choices: unknown[] = [], sent: string[] = [];
+    const userMessages: Parameters<ExtensionAPI['sendUserMessage']>[] = [];
     let shutdowns = 0, idle = true;
     const pi: any = {
       exec: (command: string, args: string[]) => exec(command, args),
@@ -46,7 +47,10 @@ export function kittySession(t: TestContext) {
       events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
       sendMessage: (message: any) => entries.push({ type: 'custom_message', ...message }),
-      sendUserMessage: (content: string) => { sent.push(`${content} after ${entries.at(-1)?.customType}`); },
+      sendUserMessage: (...args: Parameters<ExtensionAPI['sendUserMessage']>) => {
+        userMessages.push(args);
+        sent.push(`${args[0]} after ${entries.at(-1)?.customType}`);
+      },
       getActiveTools: () => [], setActiveTools() {},
     };
     pinote(pi);
@@ -94,7 +98,7 @@ export function kittySession(t: TestContext) {
         t.mock.timers.tick(1);
       } finally { t.mock.timers.reset(); }
     };
-    const client = { handlers, ctx, entries, notices, editor, sent, cards, discover,
+    const client = { handlers, ctx, entries, notices, editor, sent, userMessages, cards, discover,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };

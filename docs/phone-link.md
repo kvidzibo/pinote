@@ -70,8 +70,15 @@ recall a copy already delivered. Check the destination if unsure.
 If a launch response is lost, send the **same unchanged live task** to the
 same computer. Pinote reuses its launch ID. If interrupted between import and
 launch, it will not risk starting twice; check the task and Kitty on the PC.
-**Retry reply** uses the same reply ID. Dismissing an uncertain reply does not
-cancel delivery. Check Kitty if a run appears stuck (including Pi setup prompts).
+**Retry reply** uses the same reply ID. **Edit reply** returns the text and
+photos to the composer so you can fix a rejected reply. Editing or dismissing
+an uncertain reply does not cancel delivery. Check Kitty before sending an
+edited copy: it will have a new ID.
+
+Reply images are sent to Pi as model input. The desktop caches them in
+`electron/live.db` for the run, separate from task attachments. Like other
+model input, they can remain in Pi's session or with the model provider.
+Unsent drafts, including their photos, stay on the phone.
 
 Only live sessions publish visible user and assistant text and tool previews,
 not hidden reasoning, system prompts or the saved Pi session file. Output may
@@ -190,7 +197,11 @@ Use `op:"live"`, a stable `run` UUID for this task and pairing, and `after`
 - `start:{id,text,tag}` for a launch, optionally with the same top-level image
   manifest and missing-image exchange as a transfer;
 - `reply:{id,text}` for a follow-up (fresh UUID per message, reused on retry,
-  at most 16,384 UTF-16 code units);
+  at most 16,384 UTF-16 code units). Optional top-level `images` uses the
+  same offer and missing-image exchange as a launch, scoped to this run.
+  Use Markdown references `![image](pinote:sha256-<hash>)` in the text.
+  The PC verifies the image bytes and hashes before queuing the reply
+  (6 MiB total). Never retry an image reply as text alone;
 - neither for a poll.
 
 A successful page is `{ok:true,live:{run,status,queued,draft,events,more}}`.

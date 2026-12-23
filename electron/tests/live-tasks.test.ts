@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { LiveTasks } from '../src/live-tasks.ts';
 import { idleTimer, parsePhoneRequest } from '../src/phone-link.ts';
@@ -64,7 +65,7 @@ test('live operations cannot be smuggled through a copy or addressed to another 
   const send = () => grant.handle({ run, after: 0, reply });
   assert.equal((await send()).ok, true);
   assert.equal((await send()).ok, true);
-  assert.equal(plugin.take(token), reply.text);
+  assert.deepEqual(plugin.take(token), { body: reply.text, images: [] });
   assert.equal((await send()).ok, true);
   assert.equal(plugin.take(token), undefined);
   assert.equal((await grant.handle({ run, after: 0, reply: { ...reply, text: 'other' } })).ok, false);
@@ -81,6 +82,91 @@ test('live operations cannot be smuggled through a copy or addressed to another 
   assert.equal(plugin.take(token), undefined);
   assert.equal(plugin.beat(token, 'idle', ''), false);
   assert.equal(plugin.page(peer, run, 0)?.status, 'closed');
+});
+
+test('live replies negotiate referenced images and queue the whole reply once', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'live-images-'));
+  mkdirSync(join(root, 'electron'));
+  const path = join(root, 'notes.db');
+  const store = await LiveStore.open(path);
+  const plugin = await LiveStore.open(path);
+  const key = randomUUID(), run = randomUUID(), peer = createHash('sha256').update(key).digest('hex');
+  const grant = new LiveTasks(store, key, async op => {
+    assert.equal(op, 'completions', 'a reply never calls a task-writing backend operation');
+    return { result: [] };
+  });
+  t.after(() => { grant.close(); plugin.close(); rmSync(root, { recursive: true, force: true }); });
+  const token = store.reserve(peer, run, 'signature', 45, 'a', 'Original task');
+  plugin.claim(token, 45, 'a', 'pi-session');
+  const attachment = (bytes: Buffer) => {
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    return { hash, data: bytes.toString('base64'), ref: `![image](pinote:sha256-${hash})` };
+  };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
+  const image = attachment(png);
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  const second = attachment(gif);
+  const reply = { id: randomUUID(), text: `${image.ref}\n${second.ref}\n${image.ref}` };
+  const offer = { [image.hash]: null, [second.hash]: null };
+  const send = (images: unknown, value = reply) => grant.handle({ run, after: 0, reply: value, images });
+  const missing = { ok: true, missing: [image.hash, second.hash] };
+  assert.deepEqual(await send(offer), missing);
+  // Malformed or partial deliveries must not queue anything or populate the cache.
+  assert.deepEqual(await send({ ...offer, [image.hash]: image.data }), { ok: true, missing: [second.hash] });
+  assert.equal((await send({ ...offer, [image.hash]: 'AAAA!' })).ok, false);
+  assert.equal((await send({ ...offer, [image.hash]: second.data })).ok, false);
+  assert.equal((await send({ ...offer, ['0'.repeat(64)]: null })).ok, false);
+  assert.equal((await send([])).ok, false);
+  assert.equal((await grant.handle({ run, after: 0, images: offer })).ok, false);
+  assert.equal((await grant.handle({ run: randomUUID(), after: 0, reply, images: offer })).ok, false);
+  const wide = Buffer.from(png);
+  wide.writeUInt32BE(4097, 16);
+  for (const bad of [wide, Buffer.from('<svg/>'), Buffer.concat([png, Buffer.alloc(4 * 1024 * 1024)])]) {
+    const file = attachment(bad);
+    assert.equal((await send({ [file.hash]: file.data }, { ...reply, text: file.ref })).ok, false);
+  }
+  assert.deepEqual(await send(offer), missing);
+  assert.equal(plugin.page(peer, run, 0)!.queued, false);
+  assert.equal(plugin.take(token), undefined);
+
+  const data = { [image.hash]: image.data, [second.hash]: second.data };
+  const accepted = await Promise.all([send(data), send(data)]);
+  assert.ok(accepted.every(r => r.ok && !r.missing));
+  const taken = plugin.take(token)!;
+  assert.equal(taken.body, reply.text);
+  assert.deepEqual(taken.images.map(i => [i.mime, Buffer.from(i.bytes)]), [['image/png', png], ['image/gif', gif]]);
+  assert.equal((await send(offer)).ok, true, 'retry after Pi took the reply');
+  assert.equal((await send(offer, { ...reply, text: image.ref })).ok, false, 'same ID cannot change text');
+  assert.equal(plugin.take(token), undefined);
+  assert.equal((await send(offer, { ...reply, id: randomUUID() })).ok, true, 'same run reuses bytes without sending them');
+  assert.equal(plugin.take(token)?.images.length, 2);
+
+  const otherRun = randomUUID();
+  const otherToken = store.reserve(peer, otherRun, 'signature', 46, 'a', 'Another task');
+  plugin.claim(otherToken, 46, 'a', 'pi-session');
+  assert.deepEqual(await grant.handle({ run: otherRun, after: 0, reply, images: offer }), missing, 'bytes are private to the run');
+  const large = attachment(Buffer.concat([png, Buffer.alloc(3 * 1024 * 1024)]));
+  const alsoLarge = attachment(Buffer.concat([gif, Buffer.alloc(3 * 1024 * 1024)]));
+  const combined = { id: randomUUID(), text: `${large.ref}\n${alsoLarge.ref}` };
+  const tooLarge = { ok: false, error: 'Reply images must total at most 6 MiB.' };
+  assert.deepEqual(await send({ [large.hash]: large.data, [alsoLarge.hash]: alsoLarge.data }, combined), tooLarge);
+  assert.equal((await send({ [large.hash]: large.data }, { id: randomUUID(), text: large.ref })).ok, true);
+  assert.ok(plugin.take(token));
+  assert.deepEqual(await send({ [large.hash]: null, [alsoLarge.hash]: alsoLarge.data }, combined), tooLarge, 'cached images count toward the limit');
+  assert.equal(plugin.take(token), undefined);
+  // A session claimed by the old extension has no image capability.
+  const legacyRun = randomUUID();
+  const legacyToken = store.reserve(peer, legacyRun, 'signature', 47, 'a', 'Legacy task');
+  const db = new DatabaseSync(join(root, 'electron', 'live.db'));
+  t.after(() => db.close());
+  db.prepare("UPDATE runs SET status='working' WHERE token=?").run(legacyToken);
+  assert.match(String((await grant.handle({ run: legacyRun, after: 0, reply, images: offer }) as { error: string }).error), /Update .* Pi extension/);
+  assert.equal(plugin.take(legacyToken), undefined);
+
+  plugin.end(token);
+  assert.ok((await send(offer)).ok, 'a delivered reply ID survives close and cache removal');
+  assert.equal((await send(offer, { ...reply, id: randomUUID() })).ok, false);
+  assert.deepEqual(db.prepare('SELECT hash FROM reply_images WHERE token=?').all(token), []);
 });
 
 test('only the last closed page checks whether the imported desktop task is done', async t => {

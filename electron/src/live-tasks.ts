@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { LiveStore, uuid } from '../../pi/extension/live-store.ts';
+import { decodeImage, imageInfo } from '../../backend/src/images.ts';
+import { LiveStore, MAX_REPLY_IMAGE_BYTES, replyImageHashes, uuid, type ReplyImage } from '../../pi/extension/live-store.ts';
 import type { PhoneReply } from './phone-link.ts';
 import type { Operations, Snapshot } from './protocol.ts';
 
@@ -51,12 +52,30 @@ export class LiveTasks {
         const result = await this.launch(run, start.id, start.tag, start.text, images);
         if (result) return result;
       } finally { this.starting.delete(run); }
+    } else if (reply !== undefined) {
+      if (!record(reply) || Object.keys(reply).length !== 2 || !uuid(reply.id) || !text(reply.text, 16384) ||
+          images !== undefined && !record(images)) return failure(invalid);
+      const verified = new Map<string, ReplyImage>();
+      if (images !== undefined) {
+        const refs = replyImageHashes(reply.text);
+        let size = 0;
+        for (const [hash, data] of Object.entries(images)) {
+          if (!refs.has(hash)) return failure('Unreferenced phone image.');
+          if (data === null) continue;
+          try {
+            const bytes = decodeImage(data);
+            const { mime } = imageInfo(bytes);
+            if (createHash('sha256').update(bytes).digest('hex') !== hash) return failure('Damaged phone image.');
+            size += bytes.byteLength;
+            if (size > MAX_REPLY_IMAGE_BYTES) return failure('Reply images must total at most 6 MiB.');
+            verified.set(hash, { mime, bytes });
+          } catch (error) { return failure(error instanceof Error ? error.message : 'Invalid phone image.'); }
+        }
+      }
+      const result = this.store.enqueue(this.peer, run, reply.id, reply.text, verified);
+      if (typeof result === 'string') return failure(result);
+      if (result) return { ok: true, missing: result.missing };
     } else if (images !== undefined) return failure(invalid);
-    else if (reply !== undefined) {
-      if (!record(reply) || Object.keys(reply).length !== 2 || !uuid(reply.id) || !text(reply.text, 16384)) return failure(invalid);
-      const problem = this.store.enqueue(this.peer, run, reply.id, reply.text);
-      if (problem) return failure(problem);
-    }
     if (!this.active) return failure('Live tasks were switched off.');
     const live = this.store.page(this.peer, run, after);
     if (!live) return failure('Unknown live task for this pairing.');

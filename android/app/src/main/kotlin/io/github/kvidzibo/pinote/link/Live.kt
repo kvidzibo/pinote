@@ -1,7 +1,13 @@
 package io.github.kvidzibo.pinote.link
 
+import io.github.kvidzibo.pinote.store.LiveLink
+import io.github.kvidzibo.pinote.store.Photo
 import io.github.kvidzibo.pinote.store.Task
+import io.github.kvidzibo.pinote.store.encoded
+import io.github.kvidzibo.pinote.store.liveImageHashes
+import java.io.IOException
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -14,11 +20,33 @@ internal fun liveRequest(ts: Long, run: String, after: Long, start: Task? = null
         put("start", buildJsonObject {
             put("id", start.id); put("text", start.text); put("tag", start.tag)
         })
-        if (images != null) put("images", images)
     }
+    if (images != null && (start != null || replyId != null)) put("images", images)
     if (stop != null) put("stop", stop)
     if (replyId != null) put("reply", buildJsonObject { put("id", replyId); put("text", text) })
 }.toString()
+
+/** Never fall back to a text-only send if a PC does not handle the image offer. */
+internal fun deliverLiveReply(link: LiveLink, available: Map<String, Photo>, send: (JsonObject?) -> Reply?): Reply? {
+    val hashes = link.pendingImages
+    if (liveImageHashes(link.pendingText.orEmpty()) != hashes || !available.keys.containsAll(hashes)) {
+        return Reply.Failed("Reply images unavailable. Attach them again before sending.")
+    }
+    if (hashes.isEmpty()) return send(null)
+    val offer = hashes.associateWith { JsonNull }
+    val first = send(JsonObject(offer))
+    if (first is Reply.Failed && (first.error == "Invalid live task request." || first.error == "Invalid operation.")) {
+        return Reply.Failed("Update Pinote on the computer to send replies with images.")
+    }
+    if (first !is Reply.Missing) return first
+    if (first.hashes.isEmpty() || !hashes.containsAll(first.hashes)) return null
+    val data = try {
+        first.hashes.associateWith { available.getValue(it) }.encoded(8 * 1024 * 1024)
+    } catch (_: IOException) {
+        return Reply.Failed("Could not read reply images.")
+    } ?: return Reply.Failed("Reply exceeds the 6 MB image limit.")
+    return send(JsonObject(offer + data))
+}
 
 data class LiveEvent(val seq: Long, val kind: String, val text: String, val detail: String, val at: Long, val durationMs: Long? = null)
 

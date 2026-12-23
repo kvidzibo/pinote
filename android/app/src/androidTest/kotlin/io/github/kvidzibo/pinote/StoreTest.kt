@@ -66,6 +66,58 @@ class StoreTest {
         assertTrue(TaskStore(dir).read().live.isEmpty())
     }
 
+    @Test fun liveDraftAndPendingPhotoSurviveModelWritesAndReopen() = runBlocking(Dispatchers.Main) {
+        val bytes = byteArrayOf(1, 2, 3)
+        val hash = bytes.digest()
+        val other = byteArrayOf(4, 5, 6)
+        val otherHash = other.digest()
+        val photo = "![image](pinote:sha256-$hash)"
+        val otherDraft = "Other composer\n![image](pinote:sha256-$otherHash)"
+        val original = two.copy(live = mapOf(1L to LiveLink("pc", "run"), 2L to LiveLink("pc", "other", pendingId = "old", pendingText = "legacy")))
+        TaskStore(dir).write(original)
+        // An existing version-three database has no composer table.
+        database { it.execSQL("DROP TABLE live_drafts") }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val options = context.getSharedPreferences(dir.name, android.content.Context.MODE_PRIVATE)
+        val model = Model(dir, options, pauseMs = 60_000)
+        assertEquals(original.live, model.live.links)
+        model.live.draft(1, photo, bytes, hash)
+        assertEquals(photo, model.live.links.getValue(1).draft)
+        model.live.draft(2, otherDraft, other, otherHash)
+        model.live.draft(2, "$otherDraft edited")
+        model.leave() // Flushes text without waiting for the typing window.
+        val reopened = Model(dir, options)
+        assertEquals(photo, reopened.live.links.getValue(1).draft)
+        assertEquals("$otherDraft edited", reopened.live.links.getValue(2).draft)
+        assertArrayEquals(bytes, reopened.images.getValue(hash).read())
+
+        reopened.live.reply(1, photo)
+        val pending = reopened.live.links.getValue(1)
+        assertEquals("", pending.draft)
+        assertEquals(photo, pending.pendingText)
+        assertTrue(pending.pendingId != null)
+        reopened.live.draft(1, "Next reply")
+        reopened.leave()
+        val retry = Model(dir, options)
+        assertEquals(pending.copy(draft = "Next reply"), retry.live.links.getValue(1))
+        assertArrayEquals(bytes, retry.images.getValue(hash).read())
+        retry.live.reply(1, "Must not replace pending text")
+        retry.leave()
+        val persisted = TaskStore(dir).read()
+        assertEquals(original.tasks, persisted.tasks)
+        assertEquals(pending.copy(draft = "Next reply"), persisted.live.getValue(1))
+        assertArrayEquals(bytes, persisted.images.getValue(hash).read())
+        assertArrayEquals(other, persisted.images.getValue(otherHash).read())
+
+        val discard = Model(dir, options)
+        discard.live.dismiss(1)
+        discard.leave()
+        val pruned = TaskStore(dir).read()
+        assertEquals("Next reply", pruned.live.getValue(1).draft)
+        assertEquals(null, pruned.live.getValue(1).pendingId)
+        assertEquals(setOf(otherHash), pruned.images.keys)
+    }
+
     @Test fun restoreReplacesOnlyTheBackedUpStateAndKeepsLocalPairings() = runBlocking(Dispatchers.Main) {
         val pc = Pairing(listOf("192.168.0.1"), 1234, "Work", "alias", "received", mapOf(1L to "sent"))
         TaskStore(dir).write(two.copy(computers = listOf(pc)))

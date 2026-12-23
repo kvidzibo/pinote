@@ -1,5 +1,7 @@
 package io.github.kvidzibo.pinote
 
+import android.graphics.Bitmap
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -7,6 +9,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.store.TaskState
+import io.github.kvidzibo.pinote.store.digest
+import io.github.kvidzibo.pinote.ui.ReplyEditor
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeNotNull
 import org.junit.Test
@@ -33,7 +38,26 @@ class LiveEndToEndTest : AppTest() {
         tap("Task")
         await("Fix reminder delays")
         tap("Output")
-        screen.onNode(hasSetTextAction()).performTextInput("Check again")
+        // Supply a local photo without depending on a particular system picker.
+        tap("Tasks")
+        val out = ByteArrayOutputStream()
+        Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLUE)
+            compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, out)
+            recycle()
+        }
+        val bytes = out.toByteArray()
+        val hash = bytes.digest()
+        screen.runOnIdle {
+            val editor = ReplyEditor(app.model, app.model.id, "Check again\n", mutableStateOf(false))
+            editor.attach(app.model.id, bytes, hash)
+        }
+        tap("Fix reminder delays")
+        await("Live · Idle")
+        tap("Expand reply")
+        tap("Attached image")
+        tap("Close")
+        shot("live-photo")
         tap("Send reply")
         await("is checking reminders…")
         await("Writing a reply…")

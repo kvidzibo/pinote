@@ -8,6 +8,10 @@ import type { DatabaseSync } from 'node:sqlite';
 type Kind = 'you' | 'pi' | 'tool' | 'error' | 'notice';
 type Status = 'starting' | 'working' | 'idle' | 'closed' | 'failed';
 type Run = { token: string; task: number; signature: string; status: Status; beat: number; draft: string };
+export type ReplyImage = { mime: string; bytes: Uint8Array };
+export const MAX_REPLY_IMAGE_BYTES = 6 * 1024 * 1024;
+export const replyImageHashes = (body: string) => new Set(Array.from(
+  body.matchAll(/!\[[^\]\n]*\]\(pinote:sha256-([0-9a-f]{64})\)/g), match => match[1]));
 export const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 const active = "status IN ('working','idle')";
 const START_MS = 120_000, OFFLINE_MS = 20_000;
@@ -32,7 +36,11 @@ export class LiveStore {
         token TEXT PRIMARY KEY, turn TEXT NOT NULL, activity TEXT NOT NULL DEFAULT '', stopping INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS inbox (
         token TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, taken INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY(token,id));`);
+        PRIMARY KEY(token,id));
+      CREATE TABLE IF NOT EXISTS image_sessions (token TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS reply_images (
+        token TEXT NOT NULL, hash TEXT NOT NULL, mime TEXT NOT NULL, bytes BLOB NOT NULL,
+        PRIMARY KEY(token,hash));`);
   }
 
   static async open(database: string) {
@@ -65,10 +73,14 @@ export class LiveStore {
   }
 
   claim(token: string, task: number, revision: string, session: string) {
-    const row = this.db.prepare(`UPDATE runs SET session=?, status='working', beat=? WHERE token=? AND task=?
-      AND revision=? AND status='starting' AND beat>=? RETURNING prompt`)
-      .get(session, Date.now(), token, task, revision, Date.now() - START_MS);
-    return row?.prompt as string | undefined;
+    return this.write(() => {
+      const row = this.db.prepare(`UPDATE runs SET session=?, status='working', beat=? WHERE token=? AND task=?
+        AND revision=? AND status='starting' AND beat>=? RETURNING prompt`)
+        .get(session, Date.now(), token, task, revision, Date.now() - START_MS);
+      // Older extensions can claim the run, but would silently consume only the text of an image reply.
+      if (row) this.db.prepare('INSERT INTO image_sessions VALUES(?)').run(token);
+      return row?.prompt as string | undefined;
+    });
   }
 
   beat(token: string, status: 'working' | 'idle', draft: string) {
@@ -124,6 +136,8 @@ export class LiveStore {
         .run(error ? 'failed' : 'closed', token).changes;
       if (!changed) return;
       this.finishTurn(token);
+      this.db.prepare('DELETE FROM reply_images WHERE token=?').run(token);
+      this.db.prepare('DELETE FROM image_sessions WHERE token=?').run(token);
       const pending = this.db.prepare('UPDATE inbox SET taken=-1 WHERE token=? AND taken=0').run(token).changes;
       if (error || pending) this.db.prepare("INSERT INTO events(token,kind,text,detail,at) VALUES(?,'error',?,'',?)")
         .run(token, error ?? 'Session ended before all queued replies were delivered.', Date.now());
@@ -134,7 +148,7 @@ export class LiveStore {
     for (const row of this.db.prepare("SELECT token FROM runs WHERE peer=? AND status NOT IN ('failed','closed')").all(peer)) this.end(String(row.token));
   }
 
-  enqueue(peer: string, run: string, id: string, body: string) {
+  enqueue(peer: string, run: string, id: string, body: string, images?: ReadonlyMap<string, ReplyImage>) {
     return this.write(() => {
       const target = this.find(peer, run);
       if (!target) return closed;
@@ -142,6 +156,22 @@ export class LiveStore {
       const existing = this.db.prepare('SELECT body,taken FROM inbox WHERE token=? AND id=?').get(token, id);
       if (existing) return existing.body !== body ? 'Reply ID already used.' : existing.taken === -1 ? closed : undefined;
       if (!(status === 'working' || status === 'idle') || beat < Date.now() - OFFLINE_MS) return closed;
+      const refs = replyImageHashes(body);
+      if (refs.size) {
+        if (!this.db.prepare('SELECT 1 FROM image_sessions WHERE token=?').get(token))
+          return 'Update the Pinote Pi extension on the computer to receive reply images.';
+        const cached = this.db.prepare('SELECT length(bytes) AS size FROM reply_images WHERE token=? AND hash=?');
+        const missing: string[] = [];
+        let size = 0;
+        for (const hash of refs) {
+          const bytes = images?.get(hash)?.bytes.byteLength ?? cached.get(token, hash)?.size;
+          if (bytes === undefined) missing.push(hash); else size += Number(bytes);
+        }
+        if (size > MAX_REPLY_IMAGE_BYTES) return 'Reply images must total at most 6 MiB.';
+        if (missing.length) return { missing };
+        const insert = this.db.prepare('INSERT OR IGNORE INTO reply_images VALUES(?,?,?,?)');
+        for (const [hash, { mime, bytes }] of images ?? []) insert.run(token, hash, mime, bytes);
+      }
       this.db.prepare('INSERT INTO inbox(token,id,body) VALUES(?,?,?)').run(token, id, body);
       return undefined;
     });
@@ -149,9 +179,19 @@ export class LiveStore {
 
   // Hand off at most once. A crash after the claim must not repeat an instruction.
   take(token: string) {
-    return this.db.prepare(`UPDATE inbox SET taken=1 WHERE rowid=(
-      SELECT rowid FROM inbox WHERE token=? AND taken=0 ORDER BY rowid LIMIT 1)
-      AND EXISTS(SELECT 1 FROM runs WHERE token=? AND ${active}) RETURNING body`).get(token, token)?.body as string | undefined;
+    return this.write(() => {
+      const row = this.db.prepare(`UPDATE inbox SET taken=1 WHERE rowid=(
+        SELECT rowid FROM inbox WHERE token=? AND taken=0 ORDER BY rowid LIMIT 1)
+        AND EXISTS(SELECT 1 FROM runs WHERE token=? AND ${active}) RETURNING body`).get(token, token);
+      if (!row) return;
+      const body = String(row.body);
+      const fetch = this.db.prepare('SELECT mime,bytes FROM reply_images WHERE token=? AND hash=?');
+      const images = Array.from(replyImageHashes(body)).flatMap(hash => {
+        const image = fetch.get(token, hash) as ReplyImage | undefined;
+        return image ? [image] : [];
+      });
+      return { body, images };
+    });
   }
 
   page(peer: string, run: string, after: number) {

@@ -33,10 +33,10 @@ export function liveSession(pi: ExtensionAPI) {
       ctx.ui.notify('Pinote live sharing stopped. Check the task on this computer.', 'warning');
     }
   }
-  function submit(l: Link, prompt: string) {
+  function submit(content: Parameters<ExtensionAPI['sendUserMessage']>[0]) {
     pending = Date.now();
-    // Plain user input, not a template, slash command, or terminal keystrokes.
-    pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
+    // User input, not a template, slash command, or terminal keystrokes.
+    pi.sendUserMessage(content, { deliverAs: 'followUp' });
   }
   function tick() {
     withLink(l => {
@@ -58,7 +58,10 @@ export function liveSession(pi: ExtensionAPI) {
       if (!idle || pending || ctx.hasPendingMessages?.()) return;
       // Wait in the durable inbox, not Pi's follow-up queue: selection can change while busy.
       const reply = store.take(token);
-      if (reply) submit(l, reply);
+      // Keep the references in the text echoed to the phone and send each image to Pi as native content.
+      if (reply) submit(reply.images.length ? [{ type: 'text', text: reply.body }, ...reply.images.map(({ mime, bytes }) => ({
+        type: 'image' as const, mimeType: mime, data: Buffer.from(bytes).toString('base64'),
+      }))] : reply.body);
     });
   }
 
@@ -125,7 +128,7 @@ export function liveSession(pi: ExtensionAPI) {
         link = { store, token, ctx, current };
         timer = setInterval(tick, 1000); timer.unref();
         ctx.ui.notify('Live task: the paired phone can see this conversation, send prompts and stop active turns.', 'info');
-        withLink(l => submit(l, prompt));
+        withLink(() => submit(prompt));
       } catch (error) {
         if (link?.store === store) stop(); else store.close();
         throw error;

@@ -116,6 +116,7 @@ import io.github.kvidzibo.pinote.PinoteApp
 import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.Style
 import io.github.kvidzibo.pinote.editor.bullet
+import io.github.kvidzibo.pinote.editor.Edit
 import io.github.kvidzibo.pinote.editor.heading
 import io.github.kvidzibo.pinote.editor.indent
 import io.github.kvidzibo.pinote.editor.imageRef
@@ -339,9 +340,21 @@ private fun Computers(model: Model, startLive: Boolean = false, close: () -> Uni
 internal fun Named(name: String, content: @Composable () -> Unit) =
     TooltipBox(TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above), { PlainTooltip { Text(name) } }, rememberTooltipState(), content = content)
 
+internal fun BarItem.markdown(): (Edit) -> Edit = when (this) {
+    BarItem.OUTDENT -> ::outdent
+    BarItem.INDENT -> ::indent
+    BarItem.HEADING -> ::heading
+    BarItem.BULLET -> ::bullet
+    BarItem.BOLD -> { edit -> wrap(edit, "**") }
+    BarItem.ITALIC -> { edit -> wrap(edit, "*") }
+    BarItem.CODE -> { edit -> wrap(edit, "`") }
+    BarItem.LINK -> ::link
+    else -> error("Not a Markdown action: $this")
+}
+
 /** An action as an icon or a letter, named for screen readers and by its tooltip. */
 @Composable
-private fun Action(name: String, enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) =
+internal fun Action(name: String, enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) =
     Named(name) { IconButton(onClick, Modifier.semantics { contentDescription = name }, enabled = enabled, content = content) }
 
 @Composable
@@ -550,14 +563,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
                 BarItem.PHOTO, BarItem.CAMERA -> attach(item)
                 BarItem.REMINDER -> model.pickReminder(model.id)
                 BarItem.KITTY -> sendToPc(Over.LIVE)
-                BarItem.OUTDENT -> model.format(::outdent)
-                BarItem.INDENT -> model.format(::indent)
-                BarItem.HEADING -> model.format(::heading)
-                BarItem.BULLET -> model.format(::bullet)
-                BarItem.BOLD -> model.format { wrap(it, "**") }
-                BarItem.ITALIC -> model.format { wrap(it, "*") }
-                BarItem.CODE -> model.format { wrap(it, "`") }
-                BarItem.LINK -> model.format(::link)
+                else -> model.format(item.markdown())
             }
         }) {
             if (reminder && due != null) Box(Modifier.size(40.dp).background(Accent.copy(alpha = 0.2f), CircleShape), contentAlignment = Alignment.Center) {
