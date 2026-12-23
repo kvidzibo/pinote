@@ -19,7 +19,7 @@ const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist')
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; draftVersion++; resizeComposer(); saveSoon();
-}, () => { void track(addTask()); }, file => storeImage(file));
+}, () => { void track(addTask()); }, slashOnLastLine, file => storeImage(file));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
@@ -321,6 +321,7 @@ function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
 function resizeComposer(): void {
   fitWindow();
 }
+function slashOnLastLine(): boolean { return state.slashOnLastLine === true; }
 function newComposerDraft(): string { return state.composerStartAsMarkdown ? '# ' : ''; }
 /** Settings → Editor → Autosave, on unless turned off: Settings tabs and task editors save as you edit. */
 const autosave = () => state.autosave !== false;
@@ -852,13 +853,19 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
 }
 function configureComposer(modal: Pane): void {
   const toggle = settingSwitch(state.composerStartAsMarkdown === true), automatic = settingSwitch(autosave()), atTop = settingSwitch(state.composerAtTop === true);
-  toggle.disabled = atTop.disabled = automatic.disabled = readonly;
-  modal.panel.append(settingSection('New task editor',
+  const slash = el('select'), savedSlash = () => slashOnLastLine() ? 'last' : 'current';
+  slash.append(new Option('Current line', 'current'), new Option('Last line', 'last'));
+  slash.value = savedSlash();
+  const inputs = [toggle, atTop, automatic, slash];
+  const disable = (locked: boolean) => { for (const input of inputs) input.disabled = locked; };
+  disable(readonly);
+  modal.panel.append(settingSection('Task editing',
     settingRow('Start as Markdown', toggle, 'New drafts start with # and heading formatting. Existing text is kept.'),
     settingRow('Editor at top', atTop, 'The editor and toolbar sit above the tasks, with in-progress tasks right below.'),
+    settingRow('Slash behavior', slash, 'With Last line, / starts a command below the title. It reuses a blank line, empty bullet or empty heading at the end.'),
     settingRow('Autosave', automatic, 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.')));
-  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || toolbarKey(draft) !== toolbarKey(state.toolbar));
-  for (const input of [toggle, atTop, automatic]) input.addEventListener('change', () => { mark(); modal.edited(true); });
+  const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || slash.value !== savedSlash() || toolbarKey(draft) !== toolbarKey(state.toolbar));
+  for (const input of inputs) input.addEventListener('change', () => { mark(); modal.edited(true); });
   // Toolbar: `holding` keeps the draft still while a Save writes it; an autosave writes a copy and leaves it editable.
   let draft = state.toolbar;
   // Hidden and compact items are sets: their order carries no meaning.
@@ -924,23 +931,24 @@ function configureComposer(modal: Pane): void {
   modal.close = () => { refreshToolbarPreview = undefined; if (applied && !closing && !layers.length) composerEditor.view.focus(); };
   const save = button('save', 'Save new task editor settings', async () => {
     if (readonly || stopped() || saving || !stateLoaded) return;
-    // With Autosave the checkboxes stay enabled: a change made meanwhile is saved next.
+    // With Autosave the controls stay enabled: a change made meanwhile is saved next.
     const quiet = autosave();
     const at = focused();
-    saving = true; save.disabled = true; if (!quiet) { toggle.disabled = atTop.disabled = automatic.disabled = holding = true; draw(); } modal.busy(true);
-    const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] as const;
+    saving = true; save.disabled = true; if (!quiet) { holding = true; disable(true); draw(); } modal.busy(true);
+    const previous = [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine] as const;
     // Only a changed value is written.
     if (toggle.checked !== (previous[0] === true)) state.composerStartAsMarkdown = toggle.checked;
     if (atTop.checked !== (previous[2] === true)) state.composerAtTop = atTop.checked;
+    if (slash.value !== savedSlash()) state.slashOnLastLine = slash.value === 'last';
     if (automatic.checked !== autosave()) state.autosave = automatic.checked ? undefined : false;
     if (toolbarKey(draft) !== toolbarKey(previous[3])) state.toolbar = structuredClone(draft);
     try {
       await persist();
       if (!composerEditor.value || (previous[0] && composerEditor.value === '# ')) setComposerDraft(newComposerDraft());
       placeComposer(); placeToolbar(); applied = true; mark();
-    } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar] = previous; throw error; }
+    } catch (error) { [state.composerStartAsMarkdown, state.autosave, state.composerAtTop, state.toolbar, state.slashOnLastLine] = previous; throw error; }
     finally {
-      saving = false; save.disabled = toggle.disabled = atTop.disabled = automatic.disabled = readonly; modal.busy(false);
+      saving = false; save.disabled = readonly; disable(readonly); modal.busy(false);
       if (holding) { holding = false; if (modal.panel.isConnected) draw(...at); }
       // Open editors and the other tabs follow Autosave at once.
       if (previous[1] !== state.autosave) for (const open of layers) if (open.kind === 'edit' || open.kind === 'settings') open.update?.();
@@ -949,7 +957,7 @@ function configureComposer(modal: Pane): void {
   modal.saveWith(save, false, button('undo', 'Discard unsaved new task editor changes', () => {
     if (readonly || saving) return;
     toggle.checked = state.composerStartAsMarkdown === true; atTop.checked = state.composerAtTop === true; automatic.checked = autosave();
-    draft = state.toolbar; draw(); mark();
+    slash.value = savedSlash(); draft = state.toolbar; draw(); mark();
   }));
 }
 function configureKitty(modal: Pane): void {
@@ -2619,7 +2627,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   }
   // Ctrl+Enter, from anywhere in the editor: save, then close once everything is saved.
   const finish = () => { void track(retry().then(() => { if (!paused && !conflict && !readonly && !unsaved()) modal.close(); })); };
-  const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, file => storeImage(file));
+  const editor = new MarkdownEditor(editorHost, draft.text, 'Task text', false, changed, finish, slashOnLastLine, file => storeImage(file));
   liveEditors.add(editor);
   // Saved definitions are offered even without a value; clearing a value removes the field.
   const savedFields = new Map(Object.entries(task.agent_notes)), draftFields = new Map(Object.entries(draft.fields ?? {}));

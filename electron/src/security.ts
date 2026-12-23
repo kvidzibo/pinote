@@ -124,7 +124,7 @@ function validToolbar(value: unknown): boolean {
     uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields]);
 }
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   const creationFields = value.creationFields;
@@ -133,6 +133,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'collapsed') && typeof value.collapsed !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerStartAsMarkdown') && typeof value.composerStartAsMarkdown !== 'boolean') return false;
   if (Object.hasOwn(value, 'composerAtTop') && typeof value.composerAtTop !== 'boolean') return false;
+  if (Object.hasOwn(value, 'slashOnLastLine') && typeof value.slashOnLastLine !== 'boolean') return false;
   if (Object.hasOwn(value, 'autosave') && typeof value.autosave !== 'boolean') return false;
   if (Object.hasOwn(value, 'kittyTabTitle') && (typeof value.kittyTabTitle !== 'string' || !validKittyTabTitle(value.kittyTabTitle))) return false;
   if (Object.hasOwn(value, 'kittyStartPrompt') && (typeof value.kittyStartPrompt !== 'string' || !validKittyStartPrompt(value.kittyStartPrompt))) return false;

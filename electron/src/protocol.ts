@@ -252,7 +252,7 @@ export type UIState = {
   creationTag?: string | null;
   /** The value last picked beside the new-task input for each choice or checkbox shown there. */
   creationFields?: Record<string, string>;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
   toolbar?: SavedToolbar;

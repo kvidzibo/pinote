@@ -107,21 +107,29 @@ function sourceHeadingDeeper(view: EditorView): boolean {
 // Indentation and Markdown markers before the first character of a command.
 const COMMAND_PREFIX = /^[ \t]*(?:>[ \t]*|(?:#{1,6}|[-*+]|\d{1,9}[.)]|\[[ xX]\])(?:[ \t]+|$))*/;
 
-function sourceMarker(view: EditorView, text: '-' | '/'): boolean {
+function sourceMarker(view: EditorView, text: '-' | '/', slashOnLastLine: boolean): boolean {
   if (view.composing || view.state.readOnly) return false;
   const { state } = view, range = state.selection.main;
   if (!range.empty || state.selection.ranges.length !== 1) return false;
   const line = state.doc.lineAt(range.from);
-  if (line.number === 1) return false;
-  let to = line.to;
-  if (text === '/') {
-    to = line.from + COMMAND_PREFIX.exec(line.text)![0].length;
-    if (to === line.from || range.from > to) return false;
-  } else if (HEADING.exec(line.text)?.[0].length !== line.length) return false;
+  let from = line.from, to = line.to, insert = text === '/' ? '/' : '- ';
+  if (text === '/' && slashOnLastLine) {
+    const last = state.doc.line(state.doc.lines);
+    // Even an empty first line belongs to the title.
+    const reuse = last.number > 1 && /^(?:-|#{1,6})?$/.test(last.text.trim()) && !inFencedCode(state, last.to);
+    from = reuse ? last.from : last.to;
+    to = last.to;
+    if (!reuse) insert = '\n/';
+  } else {
+    if (line.number === 1) return false;
+    if (text === '/') {
+      to = line.from + COMMAND_PREFIX.exec(line.text)![0].length;
+      if (to === line.from || range.from > to) return false;
+    } else if (HEADING.exec(line.text)?.[0].length !== line.length) return false;
+  }
   if (inFencedCode(state, line.to)) return false;
-  const insert = text === '/' ? '/' : '- ';
   view.dispatch({
-    changes: { from: line.from, to, insert }, selection: EditorSelection.cursor(line.from + insert.length),
+    changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length),
     scrollIntoView: true, userEvent: 'input.type', annotations: isolateHistory.of('full'),
   });
   return true;
@@ -227,7 +235,7 @@ export class MarkdownEditor {
   /** Read-only for typing only: images pasted before still arrive (a Save waiting for them). */
   acceptImages = false;
   constructor(parent: HTMLElement, text: string, label: string, composer: boolean, changed: () => void, submit: () => void,
-    storeImage?: (file: File) => Promise<string | null>) {
+    slashOnLastLine: () => boolean, storeImage?: (file: File) => Promise<string | null>) {
     for (const hash of imageHashes(text)) this.images.add(hash);
     // Pasted or dropped images (without text) are stored, then referenced at the selection.
     const paste = (view: EditorView, data: DataTransfer | null, event: Event) => {
@@ -261,7 +269,7 @@ export class MarkdownEditor {
         },
       }),
       EditorView.inputHandler.of((view, from, to, text) => from === to && from === view.state.selection.main.from
-        && (text === '#' ? sourceHeading(view, false) : (text === '-' || text === '/') && sourceMarker(view, text))),
+        && (text === '#' ? sourceHeading(view, false) : (text === '-' || text === '/') && sourceMarker(view, text, slashOnLastLine()))),
       EditorView.lineWrapping,
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name=style-nonce]')?.content ?? ''),
       EditorView.contentAttributes.of({ 'aria-label': label, 'aria-multiline': 'true', spellcheck: 'false', tabindex: '0' }),
