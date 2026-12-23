@@ -210,8 +210,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #toolbar::-webkit-scrollbar { display: none; }
 /* A shrunk picker group keeps room for one picker: it never lies under the next item. */
 .composer-fields:not(:empty) { min-width: 28px; }
-/* A checkbox without its label cannot be distinguished from the next one. */
-.composer-fields:has(.composer-check) { min-width: 84px; }
+/* Leave room for the name beside a labelled checkbox. */
+.composer-fields:has(.composer-check:not(.compact)) { min-width: 84px; }
 #toolbar > button, .toolbar-preview > button { flex-shrink: 0; }
 #toolbar > .creation-tag, .toolbar-preview > .creation-tag { flex-shrink: 1; }
 .move-handle { -webkit-app-region: drag; app-region: drag; cursor: move; }
@@ -229,6 +229,15 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .composer-field { min-width: 28px; flex-shrink: 1; }
 .composer-fields .composer-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; color: #c9d2e0; }
 .composer-check:hover { background: #374151; border-color: #66758b; }
+.composer-check:not(.compact) img { display: none; }
+.composer-check.compact { position: relative; justify-content: center; padding: 4px; }
+.composer-check.compact img { width: 16px; height: 16px; }
+.composer-check.compact input[type="checkbox"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.composer-check.compact:has(:checked) { background: #35445b; border-color: #89b4fa; }
+.composer-check.compact:has(:focus-visible) { outline: 2px solid #89b4fa; outline-offset: -2px; }
+@media (forced-colors: active) {
+  .composer-check.compact:has(:checked) { border: 3px double Highlight; }
+}
 .composer-check:has(:checked) { color: #a6c9ff; }
 .composer-check input[type="checkbox"] { flex-shrink: 0; width: 14px; height: 14px; margin: 0; border-radius: 3px; }
 .composer-check input[type="checkbox"]:not(:checked) { border-color: #98a7bd; }

@@ -505,10 +505,11 @@ function renderComposerFields(): void {
     const value = creationValue(field);
     if (field.type === 'checkbox') {
       const label = el('label', undefined, 'composer-check'), box = el('input');
-      box.type = 'checkbox'; box.checked = value !== undefined;
+      const image = el('img'); image.src = iconUrl(icon); image.alt = '';
+      box.type = 'checkbox'; box.checked = value !== undefined; box.setAttribute('aria-label', name);
       label.title = `${name} for the new task: ${field.checkedValue} when checked`;
       box.addEventListener('change', () => { pickCreationField(field, box.checked ? field.checkedValue : undefined); composer.focus(); });
-      label.append(box, el('span', name)); return label;
+      label.append(box, image, el('span', name)); return label;
     }
     const title = `${name} for the new task: ${value === undefined ? 'Not set' : optionLabel(field.options, value)}`;
     const control = button(icon, title, () => choiceMenu(field));
@@ -884,9 +885,10 @@ function configureComposer(modal: Pane): void {
       changed(layout, id); position.textContent = `${toolbarItems[id].label}, position ${to + 1} of ${layout.order.length}`;
     }, (row, id) => {
       const label = toolbarItems[id].label;
-      if (TOOLBAR_LABELLED.includes(id)) {
+      if (TOOLBAR_LABELLED.includes(id) || isLayoutField(id)) {
         const style = el('select'); style.title = `${label} style`; style.setAttribute('aria-label', style.title); style.disabled = locked;
-        style.append(new Option(id === 'filter' ? 'Icon + count' : 'Icon + name', 'full'), new Option('Icon only', 'compact'));
+        const full = toolbarItems[id].node.classList.contains('composer-check') ? 'Box + name' : id === 'filter' ? 'Icon + count' : 'Icon + name';
+        style.append(new Option(full, 'full'), new Option('Icon only', 'compact'));
         style.value = layout.compact.includes(id) ? 'compact' : 'full';
         style.addEventListener('change', () => { layout.compact = style.value === 'compact' ? [...layout.compact, id] : layout.compact.filter(value => value !== id); changed(layout, id, 'select'); });
         row.append(style);
@@ -3735,7 +3737,7 @@ function configureFields(modal: Pane): void {
         ...item.internal ? [] : [toggle('Maintained by agents', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
           settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions while the field is enabled.')]));
     const display = [
-      settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
+      settingRow('Icon', iconLine, checkbox ? 'Choose Icon only in Editor → Toolbar to show this icon instead of the box and name.' : 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
       settingRow('Label', label), settingRow('Format', format, placeholderChips(format, ['<value>', '<url>', '<number>']), 'Used for Pi\'s footer and for list entries in previews.'),
       number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
       toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); },

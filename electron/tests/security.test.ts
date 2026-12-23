@@ -428,12 +428,15 @@ test('individual toolbar pickers inherit the old group position and visibility, 
   assert.deepEqual(layout.order.slice(0, 4), ['space', 'field:Child', 'field:Model', 'settings']);
   assert.ok(layout.hidden.includes('field:Child') && layout.hidden.includes('field:Model'));
   layout.hidden = ['field:Child'];
+  layout.compact.push('field:Child');
+  assert.ok(!validState({ ...initialState(), toolbar: { ...layout, compact: ['field:Missing'] } }));
   layout.order.splice(1, 1); layout.order.unshift('field:Child');
   assert.ok(validState({ ...initialState(), toolbar: layout }));
   assert.deepEqual(normalizeToolbar(layout, ['field:Model', 'field:Child']), layout);
   const changed = normalizeToolbar(layout, ['field:Model', 'field:Another "field"']);
   assert.deepEqual(changed.order.slice(0, 4), ['space', 'field:Model', 'field:Another "field"', 'settings']);
   assert.deepEqual(changed.hidden, []);
+  assert.deepEqual(changed.compact, ['tag']);
   const kept = retainToolbarFields(changed, layout);
   assert.ok(validState({ ...initialState(), toolbar: kept }));
   assert.deepEqual(normalizeToolbar(kept, ['field:Model', 'field:Child']), layout);

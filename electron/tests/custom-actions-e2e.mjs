@@ -36,7 +36,7 @@ await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.strin
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
 await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'},
-  {name:'Child',label:'Pi child',taskList:true}] } }));
+  {name:'Child',label:'Pi child',icon:'pi-child',taskList:true}] } }));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
@@ -301,6 +301,10 @@ try {
       return rect.left > box.right && rect.top < box.bottom && rect.bottom > box.top && text.clientWidth >= text.scrollWidth;
     }),'The preview keeps the entire label beside its checkbox');
   }
+  await page.getByLabel('Pi child (Child) style',{exact:true}).selectOption({label:'Icon only'});
+  const compact = toolbarPreview.locator('.composer-check.compact');
+  await compact.locator('img[src$="/pi-child.svg"]').waitFor();
+  assert.ok(await compact.locator('span').isHidden());
   await showChild.uncheck();
   await settingsSaved(page,'Editor');
   assert.equal(await toolbarPreview.locator('.composer-check').count(),0);
@@ -326,6 +330,10 @@ try {
   assert.equal(await page.locator('#toolbar [data-field="Model"]').count(),0);
   assert.equal(await page.locator('#toolbar .composer-fields + .template-control').count(),1);
   const child = page.getByRole('checkbox',{name:'Pi child',exact:true});
+  const toggle = page.locator('#toolbar .composer-check.compact');
+  assert.ok(await toggle.locator('img[src$="/pi-child.svg"]').isVisible());
+  assert.match(await toggle.getAttribute('title'),/Pi child.*--pi-child/);
+  assert.ok(await toggle.evaluate(label=>label.offsetWidth===label.offsetHeight && label.parentElement.offsetWidth===label.offsetWidth));
   assert.equal(await child.isChecked(),false);
   const ids = [];
   for (const checked of [true,false]) {
@@ -401,6 +409,7 @@ try {
   await page.keyboard.press('Escape'); await editorTab.waitFor({state:'detached'});
   await setComposer(true);
   assert.equal(await page.locator('#toolbar .composer-fields + .template-control.compact').count(),1);
+  assert.ok(await toggle.isVisible(),'The checkbox keeps its icon-only style after re-enabling it');
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {
