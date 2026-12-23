@@ -1,4 +1,4 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
 import type { MenuRequest, Operation, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
@@ -87,16 +87,23 @@ export function validCustomActions(value: unknown): value is CustomAction[] {
 }
 const uniqueList = (v: unknown, allowed: readonly string[]): v is string[] => Array.isArray(v) && v.length <= allowed.length &&
   [...v].every((entry, index) => Object.hasOwn(v, index) && typeof entry === 'string' && allowed.includes(entry)) && new Set(v).size === v.length;
+// Field definitions live outside this device's state. Validate the name, not whether it still exists.
+const validLayoutField = (id: unknown): boolean => typeof id === 'string' && /^field:[^\x00-\x1f\x7f-\x9f]{1,64}$/u.test(id) && !!id.slice(6).trim();
 // `custom` actions may be placed like the built-in ones, but a saved order need not list them.
 function validTaskActionPreferences(value: unknown, builtin: readonly string[], legacy: boolean, custom: readonly string[] = []): boolean {
   const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
-  if (!record(value) || Object.keys(value).length !== 3 || !['order','hidden',legacy ? 'primary' : 'row'].every(k => Object.hasOwn(value, k))) return false;
+  if (!record(value) || !exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...(!legacy && Object.hasOwn(value, 'styles') ? ['styles'] : [])])) return false;
   // Older orders can predate Duplicate and Export.
   const order = value.order;
   if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
-  return legacy ? action(value.primary) : uniqueList(value.row, [...ids, 'task-tag', 'task-text', 'actions']) &&
-    value.row.includes('task-tag') && value.row.includes('task-text');
+  if (legacy) return action(value.primary);
+  if (!Array.isArray(value.row) || value.row.length > ids.length + 3 + MAX_LAYOUT_FIELDS) return false;
+  const fields = value.row.filter(validLayoutField);
+  if (fields.length > MAX_LAYOUT_FIELDS || !uniqueList(value.row, [...ids, 'task-tag', 'task-text', 'actions', ...fields]) ||
+      !value.row.includes('task-tag') || !value.row.includes('task-text')) return false;
+  return !Object.hasOwn(value, 'styles') || record(value.styles) && Object.entries(value.styles).every(([id, style]) =>
+    (id === 'task-tag' || fields.includes(id)) && (style === 'text' || style === 'both' || style === 'icon'));
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
@@ -109,8 +116,7 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
   if (!exact(value, ['order', 'hidden', 'compact']) || !Array.isArray(value.order) || value.order.length > MAX_TOOLBAR_ITEMS) return false;
-  // Field definitions live outside this device's state. Validate the name, not whether it still exists.
-  const fields = value.order.filter(id => typeof id === 'string' && /^field:[^\x00-\x1f\x7f-\x9f]{1,64}$/u.test(id) && id.slice(6).trim());
+  const fields = value.order.filter(validLayoutField);
   const allowed = [...TOOLBAR_ITEMS, ...(fields.length ? fields : ['fields'])];
   return uniqueList(value.order, allowed) && value.order.includes('settings') &&
     uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, TOOLBAR_LABELLED);

@@ -206,6 +206,31 @@ test('task row validation requires unique tag and text and allows optional reord
   }
 });
 
+test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
+  const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
+  const active = settings.active;
+  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'field:Notes', 'field:Child', 'preview', 'actions']);
+  active.row = ['field:Child', 'start', 'task-text', 'field:Notes', 'task-tag'];
+  active.styles = { 'field:Child': 'icon', 'field:Notes': 'text', 'task-tag': 'both' };
+  const accepts = (patch: object) => validState({ ...initialState(), taskActions: { ...settings, active: { ...active, ...patch } } });
+  assert.ok(accepts({}));
+  for (const bad of ['field:', 'field: ', 'field:bad\nname', 'field:' + 'a'.repeat(65), 'field:Notes'])
+    assert.ok(!accepts({ row: [...active.row, bad] }));
+  assert.ok(!accepts({ row: [...active.row, ...Array.from({ length: 128 }, (_, i) => 'field:' + i)] }));
+  for (const styles of [null, [], { 'field:Notes': true }, { 'field:Other': 'icon' }, { start: 'text' }, { 'task-tag': 'unknown' }])
+    assert.ok(!accepts({ styles }));
+  assert.ok(!accepts({ order: [...active.order, 'field:Child'] }));
+  assert.ok(!accepts({ hidden: ['field:Child'] }));
+  assert.deepEqual(normalizeTaskActions(settings), settings, 'Inactive slots survive without field definitions');
+  const updated = normalizeTaskActions(settings, [], ['field:Child', 'field:New']);
+  assert.deepEqual(updated.active.row, ['field:Child', 'field:New', 'start', 'task-text', 'field:Notes', 'task-tag']);
+  applyTaskActions(updated, 'active');
+  assert.deepEqual(updated.in_progress.row, ['field:Child', 'field:New', 'done', 'task-text', 'field:Notes', 'task-tag']);
+  assert.deepEqual(updated.in_progress.styles, active.styles);
+  assert.notStrictEqual(updated.in_progress.styles, updated.active.styles);
+  assert.notStrictEqual(updated.active.styles, active.styles);
+});
+
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
   assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);

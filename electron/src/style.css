@@ -140,7 +140,12 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 @media (max-width: 759px) { .action-settings.editing > .action-layout, .action-settings.editing > .settings-footer { display: none; } }
 .toolbar-settings-list .action-setting, .toolbar-settings-list ~ .action-setting, .action-setting:has(+ .toolbar-settings-list) { grid-template-columns: 28px minmax(0, 1fr) 118px 50px; }
 .toolbar-preview.layout-preview { flex-shrink: 0; container-type: inline-size; }
-.toolbar-settings-list select { padding: 2px 6px; }
+.toolbar-settings-list select, .row-styles select { padding: 2px 6px; }
+.row-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 6px 20px; margin-bottom: 12px; }
+.panel .row-styles label { flex-direction: row; align-items: center; justify-content: space-between; padding-inline: 4px; }
+.row-styles .action-name { overflow-wrap: anywhere; }
+.row-styles .field-icon { margin: 0; }
+.row-styles select { flex-shrink: 0; }
 .required-element { color: #b6bfce; font-size: 10px; text-align: center; }
 .settings-heading { display: flex; align-items: center; gap: 8px; min-height: 22px; margin: 0; font-size: 14px; font-weight: 600; }
 .settings-heading button { margin-left: auto; }
@@ -161,9 +166,14 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 }
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
 .task-content > .task-title { min-width: 64px; }
-.task-content:has(.task-fields) > .task-title { flex-basis: 0; }
-.task-fields { display: flex; gap: 6px; min-width: 0; max-width: 32%; overflow: hidden; }
+.task-content:has(.task-field) > .task-title { flex-basis: 0; }
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
+.task-field:not(.icon-only) { max-width: var(--field-limit, 32%); }
+.task-field + :is(.task-field, .task-title) { margin-left: 4px; }
+.layout-preview [data-row-element] img { pointer-events: none; }
+.layout-preview .task-content > .icon-only { justify-content: center; min-width: 22px; min-height: 24px; }
+.task-content > .icon-only { display: inline-flex; align-items: center; min-width: 0; flex-shrink: 0; }
+.task-content > .icon-only .field-icon { margin: 0; }
 .task-field.small { font-size: 11px; }
 .task-field.small .field-icon { width: 11px; height: 11px; margin-right: 3px; }
 .more-lines { flex-shrink: 0; margin: 0 2px; color: #8f9bb0; font-size: 11px; }

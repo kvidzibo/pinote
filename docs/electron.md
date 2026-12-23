@@ -273,10 +273,10 @@ last tabs. Settings reopens on the tab used last.
   **+** names a new field; the box beside it searches the list. Drag a field's
   handle, or press **↑** / **↓** on it, to change the order; choice options and
   the bar order move the same way. The format's chips insert its placeholders.
-  **Show in task list** puts a read-only value after the task title, skipping
+  **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Checked boxes show only their label (or field name if unlabeled).
   For other fields, hover to see the field name and full value.
-  **Show icon** adds the field's icon; clear **Small size** to use normal text.
+  **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
   **Choice** fields have options (label and value; tasks store the value).
   **Checkbox** fields have a **Checked value** and start with **Hide from
   agents** on. A green dot means **Maintained by agents** is on and the
@@ -363,7 +363,11 @@ the same button in the task editor exports the text as edited, saved or not.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
-    but movable.
+    but movable. Fields enabled with **Show in task list** start after the
+    title. Move each one independently, just like the tag.
+  - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
+    for the tag and each field. Assign a field icon in **Fields** to use icon
+    styles. Hover over an icon in the task list to see the tag or field value.
   - The list under it is the menu's order: drag an action or press **↑/↓**
     on its handle. **Row** shows the action as a row button, **Menu** in the
     action menu; the last line shows or hides the **Actions** button itself.
