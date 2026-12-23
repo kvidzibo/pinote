@@ -184,6 +184,14 @@ last tabs. Settings reopens on the tab used last.
     Otherwise it adds a new line below the text. Further slashes in a command
     or an HTTP(S) address stay literal. If the task ends inside an unclosed
     code fence, `/` stays at the cursor instead of jumping into code.
+- Type `/` at the start of a line outside fenced code to see Pi prompt
+  templates. Keep typing to narrow the list, use **↑/↓** and **Tab** or click
+  to insert a command like `/go`, or press **Esc** to dismiss. **Enter** still
+  adds a task or inserts a newline. Choosing a name never runs Pi.
+  Suggestions come from the personal Pi agent directory (`~/.pi/agent` or
+  `PI_CODING_AGENT_DIR`): `prompts/*.md` and files or directories listed in
+  `settings.json` → `prompts`. Only direct Markdown files are scanned, not
+  subdirectories, project or package prompts, skills or extension commands.
 - **Settings → Editor → Start as Markdown** (default off) starts new drafts
   with `# `. **Editor at top** (default off) shows the new-task editor and toolbar
   above the tasks, with in-progress tasks directly below them, and the window keeps

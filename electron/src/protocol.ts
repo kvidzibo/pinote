@@ -383,6 +383,7 @@ export type BackupInfo = {
 };
 
 export type PinoteApi = BackendApi & {
+  piPromptNames(): Promise<string[]>;
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;

@@ -1,6 +1,6 @@
 {
   "name": "pinote-electron",
-  "version": "0.83.1",
+  "version": "0.84.0",
   "private": true,
   "type": "module",
   "description": "Isolated desktop frontend with Pinote's bundled Node backend",
@@ -25,6 +25,7 @@
     "minimatch": "11.0.5"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-markdown": "6.5.2",
     "@codemirror/language": "6.13.1",

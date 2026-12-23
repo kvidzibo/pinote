@@ -455,6 +455,12 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .cm-editor .cm-selectionBackground { background: #454f6b !important; }
 .cm-editor .cm-cursor { border-left-color: #cdd6f4; }
 .cm-editor .cm-placeholder { color: #a1a8b5; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete { color: #f3f5f8; background: #232832; border: 1px solid #718096; border-radius: 4px; box-shadow: 0 3px 9px #0006; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { min-width: min(160px, 90vw); font: inherit; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 8px; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete li:hover { background: #374151; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete li[aria-selected] { color: #1c212a; background: #89b4fa; }
+.cm-editor .cm-tooltip-autocomplete li[aria-selected]::after { content: 'Tab'; float: right; margin-left: 1em; opacity: .8; }
 .edit-text .cm-editor { height: 100%; }
 .source-heading { font-size: 1.25em; font-weight: bold; }
 .source-strong { font-weight: bold; }
