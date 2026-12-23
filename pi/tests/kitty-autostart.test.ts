@@ -23,7 +23,7 @@ test('Kitty autostart settings distinguish title and text endings, and invalid s
   configure({ autostartPrompt: 'Check scope\nthen wait' });
   assert.deepEqual((await open({ ...ask, prompt: '' })).sent, ['Check scope\nthen wait after pinote-startup-task'], 'An empty draft does not disable autostart');
   for (const [config, questionSent, otherSent] of [[{ autostartPrompt: '' }, false, false], [{ autostartPrompt: '\x1b' }, false, false],
-    [{ autostart: 'never' }, false, false], [{ autostart: 'always' }, true, true],
+    [{ autostartWithoutPrompt: 'yes' }, false, false], [{ autostart: 'never' }, false, false], [{ autostart: 'always' }, true, true],
     [{ autostartSuffix: 'at once?' }, true, false], [{ autostartSuffix: '!' }, false, false], [{ autostart: 'sometimes' }, false, false],
     [{ autostart: 'title-ends-with' }, false, false], [{ autostart: 'title-ends-with', autostartSuffix: 'would it be' }, true, false],
     [{ autostart: 'text-ends-with', autostartSuffix: 'would it be' }, false, false],
@@ -37,11 +37,45 @@ test('Kitty autostart settings distinguish title and text endings, and invalid s
   assert.ok(!JSON.stringify(clients.map(client => client.entries)).includes('is task clear?'));
 });
 
+test('Promptless autostart starts one turn after the card with only the task in model context', async (t) => {
+  const { open, request, configure } = launchFixture(t);
+  configure({ autostartWithoutPrompt: true, autostartPrompt: '' });
+  const ask = request('What changed?');
+  const client = await open(ask);
+  assert.deepEqual(client.sent, []);
+  assert.deepEqual(client.editor.writes, []);
+  const turns = () => client.entries.filter(entry => entry.options?.triggerTurn);
+  assert.equal(turns().length, 1);
+  const [trigger] = turns();
+  assert.equal(trigger.display, false);
+  assert.equal(client.entries[client.entries.indexOf(trigger) - 1].customType, 'pinote-startup-task');
+  const messages = client.entries.filter(entry => entry.type === 'custom_message').map(entry => ({ ...entry, role: 'custom' }));
+  const result = await client.handlers.get('context_with_system')!({ messages }, client.ctx);
+  assert.equal(result.messages.length, 1);
+  assert.equal(JSON.parse(result.messages[0].content).task.id, ask.task_id);
+  await client.discover('reload');
+  assert.equal(turns().length, 1);
+
+  configure({ autostartWithoutPrompt: true, autostartPrompt: 'Saved prompt' });
+  const saved = await open(ask);
+  assert.deepEqual(saved.sent, []);
+  assert.equal(saved.entries.filter(entry => entry.options?.triggerTurn).length, 1);
+
+  for (const state of ['busy', 'finished'] as const) {
+    const interrupted = await open(ask, [], 'startup', '', 'tui', undefined, state);
+    assert.deepEqual(interrupted.sent, []);
+    assert.ok(!interrupted.entries.some(entry => entry.options?.triggerTurn), 'No empty follow-up after another turn starts');
+  }
+  const other = await open(request('Not a question'));
+  assert.deepEqual(other.editor.writes, ['is task clear?']);
+  assert.ok(!other.entries.some(entry => entry.options?.triggerTurn));
+});
+
 test('Kitty Start sends the first eligible task command instead of autostart', async (t) => {
   const { open, request, configure } = launchFixture(t);
   const enabled = { commandOnStart: true, autostartPrompt: 'Ordinary autostart' };
   const args = '  "two words" 日本語  --scope=task';
-  configure({ ...enabled, autostart: 'always' });
+  configure({ ...enabled, autostart: 'always', autostartWithoutPrompt: true });
   const start = request(`Task title\n /audit indented\n/missing not registered\n/review${args}\n/audit later`);
   const launched = await open(start);
   assert.deepEqual(launched.sent, [`/review${args} after pinote-startup-task`]);

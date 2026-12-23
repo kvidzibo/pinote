@@ -168,7 +168,7 @@ or quitting ends sharing. A carried or resumed selection never reattaches.
 ### Autostart
 
 `autostart` in `pi-note.json` (Electron: **Settings → Kitty → Autostart**)
-decides when Pi sends `autostartPrompt` instead of inserting the draft:
+decides when Pi starts a turn instead of inserting the draft:
 
 - `text-ends-with` (default): when the task text ends with `autostartSuffix`.
 - `title-ends-with`: when the task's first line does.
@@ -179,8 +179,11 @@ decides when Pi sends `autostartPrompt` instead of inserting the draft:
 spaces around it. Whitespace after the ending in the task is ignored.
 
 `autostartPrompt` defaults to `?` independently of the ending. It is literal
-text (up to 4000 characters, tabs and newlines allowed). A blank autostart
-prompt or invalid settings leave Pi in draft mode. An empty draft does not
+text (up to 4000 characters, tabs and newlines allowed). By default, a blank
+autostart prompt leaves Pi in draft mode. Set `autostartWithoutPrompt` to
+`true` to start with just the task context whenever autostart matches.
+The saved prompt is ignored, even if blank. Invalid settings still draft.
+An empty draft does not
 disable autostart. A handoff that omits `prompt` only selects the task.
 
 ### Start with a Pi command

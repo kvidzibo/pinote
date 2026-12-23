@@ -39,7 +39,7 @@ export function parseTaskContextUpdates(root: Record<string, unknown>): "append-
   if (value !== "append-only" && value !== "latest-only") throw new Error("taskContextUpdates in pi-note.json must be append-only or latest-only.");
   return value;
 }
-/** When a launch sends the autostart prompt instead of inserting a draft: always, never, or for a task whose title (first line), text or either ends with `autostartSuffix`. */
+/** When a launch starts a turn instead of inserting a draft: always, never, or for a task whose title (first line), text or either ends with `autostartSuffix`. */
 export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "never"] as const;
 export type AutostartMode = typeof autostartModes[number];
 export function parseAutostart(root: Record<string, unknown>) {
@@ -51,11 +51,12 @@ export function parseAutostart(root: Record<string, unknown>) {
   const autostartPrompt = Object.hasOwn(root, "autostartPrompt") ? root.autostartPrompt : "?";
   if (typeof autostartPrompt !== "string" || [...autostartPrompt].length > 4000 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}\uD800-\uDFFF]/u.test(autostartPrompt))
     throw new Error("autostartPrompt in pi-note.json takes at most 4000 characters without control characters (except tabs/newlines).");
-  const { commandOnStart = false, commandPrefix = "/" } = root;
+  const { autostartWithoutPrompt = false, commandOnStart = false, commandPrefix = "/" } = root;
+  if (typeof autostartWithoutPrompt !== "boolean") throw new Error("autostartWithoutPrompt in pi-note.json must be a boolean.");
   if (typeof commandOnStart !== "boolean") throw new Error("commandOnStart in pi-note.json must be a boolean.");
   if (typeof commandPrefix !== "string" || !/^[\p{P}\p{S}]{1,10}$/u.test(commandPrefix))
     throw new Error("commandPrefix in pi-note.json must be 1 to 10 punctuation marks or symbols.");
-  return { autostart: autostart as AutostartMode, autostartSuffix, autostartPrompt, commandOnStart, commandPrefix };
+  return { autostart: autostart as AutostartMode, autostartSuffix, autostartPrompt, autostartWithoutPrompt, commandOnStart, commandPrefix };
 }
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 

@@ -29,7 +29,7 @@ export function kittySession(t: TestContext) {
   execFileSync('git', ['-C', temp, 'config', 'branch.completion-test.remote', 'origin']);
   execFileSync('git', ['-C', temp, 'config', 'branch.completion-test.merge', 'refs/heads/main']);
   const cli = (...args: string[]) => JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', ...args], { encoding: 'utf8' }));
-  const open = async (request: unknown, entries: any[] = [], reason = 'startup', draft = '', mode = 'tui', sessionId = randomUUID()) => {
+  const open = async (request: unknown, entries: any[] = [], reason = 'startup', draft = '', mode = 'tui', sessionId = randomUUID(), startupTurn?: 'busy' | 'finished') => {
     const previous = clients.at(-1);
     if (previous) await previous.handlers.get('session_shutdown')!({ reason: reason === 'reload' || reason === 'new' ? reason : 'quit' }, previous.ctx);
     if (request === undefined) delete process.env.PINOTE_LAUNCH_TASK;
@@ -49,7 +49,7 @@ export function kittySession(t: TestContext) {
       },
       events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
-      sendMessage: (message: any) => entries.push({ type: 'custom_message', ...message }),
+      sendMessage: (message: any, options: any) => entries.push({ type: 'custom_message', ...message, options }),
       sendUserMessage: (...args: Parameters<ExtensionAPI['sendUserMessage']>) => {
         userMessages.push(args);
         sent.push(`${args[0]} after ${entries.at(-1)?.customType}`);
@@ -98,6 +98,10 @@ export function kittySession(t: TestContext) {
         assert.equal(cards().length, before, 'The task waits one second for late startup output');
         assert.equal(sent.length, sentBefore, 'Launch messages wait for the card');
         entries.push({ type: 'custom', customType: 'other-startup' });
+        if (startupTurn && reason === 'startup') {
+          await handlers.get('agent_start')!({}, ctx);
+          idle = startupTurn === 'finished';
+        }
         t.mock.timers.tick(1);
       } finally { t.mock.timers.reset(); }
     };
