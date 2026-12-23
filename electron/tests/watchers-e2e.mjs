@@ -186,8 +186,8 @@ try {
   assert.equal(await choice('Close Pi').isChecked(),true,'Completion closes Pi by default');
   assert.equal(await choice('Append only').isChecked(),true,'Task context is append-only by default');
   assert.equal(await autostart.inputValue(),'text-ends-with','A task ending with ? autostarts by default');
-  const ending = kitty.getByRole('textbox',{name:'Ending',exact:true});
-  assert.equal(await ending.inputValue(),'?');
+  const endings = kitty.getByRole('textbox',{name:'Endings',exact:true});
+  assert.equal(await endings.inputValue(),'?');
   const autoPrompt = kitty.getByRole('textbox',{name:'Autostart prompt',exact:true});
   const withoutPrompt = kitty.getByRole('checkbox',{name:'Autostart without prompt',exact:true});
   assert.equal(await withoutPrompt.isChecked(),false,'Autostart without a prompt is opt-in');
@@ -200,7 +200,7 @@ try {
   assert.equal(await kittySave.isDisabled(),true);
   await prefix.fill('::');
   await autoPrompt.fill('Check scope\nthen wait');
-  await oneTask.check(); await choice('Close Pi and its pane').check(); await autostart.selectOption({label:'If the title ends with'}); await ending.fill(' !! ');
+  await oneTask.check(); await choice('Close Pi and its pane').check(); await autostart.selectOption({label:'If the title ends with'}); await endings.fill(' !! ');
   for (const width of [280,420]) {
     await resize(width);
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
@@ -219,10 +219,20 @@ try {
   assert.equal(await kitty.getByRole('textbox',{name:'Start prompt',exact:true}).inputValue(),'is task clear?');
   assert.equal(await choice('Latest only').isChecked(),true,'The saved context mode loads');
   assert.equal(await choice('Close Pi and its pane').isChecked(),true,'The saved completion loads');
-  assert.deepEqual([await autostart.inputValue(),await ending.inputValue()],['title-ends-with','!!'],'The saved autostart loads');
+  assert.deepEqual([await autostart.inputValue(),await endings.inputValue()],['title-ends-with','!!'],'The saved autostart loads');
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[true,'::'],'The saved command autostart loads');
-  // The ending shows only for a choice that uses it.
-  await autostart.selectOption('never'); assert.equal(await ending.isHidden(),true); await autostart.selectOption('title-ends-with');
+  await endings.fill('  \n ');
+  assert.equal(await kittySave.isDisabled(),true,'Blank lines cannot match every task');
+  await endings.fill('?\n' + '!'.repeat(101));
+  assert.equal(await kittySave.isDisabled(),true,'Each ending must fit the limit');
+  await autostart.selectOption('never'); assert.equal(await endings.isHidden(),true); await autostart.selectOption('title-ends-with');
+  assert.equal(await endings.inputValue(),'!!','Hiding invalid endings restores the saved value');
+  await endings.fill(' ? \n\n ! ');
+  await kittySave.click(); await settingsSaved(page,'Kitty');
+  assert.deepEqual((await saved()).autostartSuffix,['?', '!']);
+  await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'}); await openKitty();
+  assert.equal(await endings.inputValue(),'?\n!','Multiple endings reopen one per line');
+  assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Reloading multiple endings does not mark settings dirty');
   // Both tabs write pi-note.json: a save in one leaves the other's unsaved draft saveable.
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
@@ -233,6 +243,7 @@ try {
   assert.equal(await removed.isChecked(),false,'The unsaved watcher draft is kept');
   await saveAll();
   const updated = await saved();
+  assert.deepEqual(updated.autostartSuffix,['?', '!'],'Other settings edits preserve both endings');
   assert.equal(updated.onTaskComplete,'close-pi');
   assert.equal(updated.taskContextUpdates,'append-only');
   assert.deepEqual([updated.autostartWithoutPrompt,updated.autostartPrompt],[false,'Check scope\nthen wait'],'Turning off prompt-free autostart preserves the prompt');

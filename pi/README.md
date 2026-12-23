@@ -170,13 +170,16 @@ or quitting ends sharing. A carried or resumed selection never reattaches.
 `autostart` in `pi-note.json` (Electron: **Settings → Kitty → Autostart**)
 decides when Pi starts a turn instead of inserting the draft:
 
-- `text-ends-with` (default): when the task text ends with `autostartSuffix`.
+- `text-ends-with` (default): when the task text ends with any configured ending.
 - `title-ends-with`: when the task's first line does.
 - `title-or-text-ends-with`: when either does.
 - `always` or `never`.
 
-`autostartSuffix` defaults to `?`: one line of 1 to 100 characters, without
-spaces around it. Whitespace after the ending in the task is ignored.
+`autostartSuffix` accepts a single string (default `"?"`) or an array of 1 to
+100 strings. For example, `"autostartSuffix": ["?", "!"]` matches either
+ending, while `"autostartSuffix": "?!"` matches only the literal pair.
+In Electron, enter one ending per line. Each ending takes 1 to 100 characters
+on one line without surrounding spaces. Trailing whitespace in the task is ignored.
 
 `autostartPrompt` defaults to `?` independently of the ending. It is literal
 text (up to 4000 characters, tabs and newlines allowed). By default, a blank
