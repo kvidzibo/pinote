@@ -173,12 +173,13 @@ last tabs. Settings reopens on the tab used last.
   is the title and keeps ordinary typing, as do fenced code and text that
   already starts with `#`.
 - **Settings → Editor → Slash behavior** controls where typing `/` starts a
-  command in new and existing tasks. In fenced code, `/` stays literal.
+  command in new and existing tasks. On the first line (the title) and in
+  fenced code, `/` stays literal in both modes.
   - **Current line** (default): in or immediately after a leading Markdown
     marker below the title, `/` replaces the indentation, bullet, checkbox,
     numbering, quote or heading marker and keeps the text that follows.
-    In titles and after ordinary text, `/` stays literal.
-  - **Last line**: even from the title, `/` jumps to column one of the last
+    After ordinary text, `/` stays literal.
+  - **Last line**: below the title, `/` jumps to column one of the last
     body line if it’s blank or contains only a `-` or heading marker.
     Otherwise it adds a new line below the text. Further slashes in a command
     or an HTTP(S) address stay literal. If the task ends inside an unclosed

@@ -862,7 +862,7 @@ function configureComposer(modal: Pane): void {
   modal.panel.append(settingSection('Task editing',
     settingRow('Start as Markdown', toggle, 'New drafts start with # and heading formatting. Existing text is kept.'),
     settingRow('Editor at top', atTop, 'The editor and toolbar sit above the tasks, with in-progress tasks right below.'),
-    settingRow('Slash behavior', slash, 'With Last line, / starts a command below the title. It reuses a blank line, empty bullet or empty heading at the end.'),
+    settingRow('Slash behavior', slash, 'In the title, / stays at the cursor. Below it, Last line starts a command at the end, reusing a blank line, empty bullet or empty heading.'),
     settingRow('Autosave', automatic, 'Settings and task edits save as you go. Off: nothing is saved until you click Save or press Ctrl+S.')));
   const mark = () => modal.dirty(toggle.checked !== (state.composerStartAsMarkdown === true) || atTop.checked !== (state.composerAtTop === true) || automatic.checked !== autosave() || slash.value !== savedSlash() || toolbarKey(draft) !== toolbarKey(state.toolbar));
   for (const input of inputs) input.addEventListener('change', () => { mark(); modal.edited(true); });
