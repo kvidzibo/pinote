@@ -2,10 +2,9 @@ import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
 import type { MenuRequest, Operation, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
+import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
-export const MAX_STATE_PAYLOAD_BYTES = 1024 * 1024;
-// JSON escaping can use six bytes per warning code unit; reserve it separately from drafts.
-export const MAX_STATE_FILE_BYTES = MAX_STATE_PAYLOAD_BYTES + 4096 * 6;
+export { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
 const id = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;

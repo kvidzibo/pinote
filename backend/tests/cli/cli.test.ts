@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync, execFile, spawn } from 'node:child_process';
@@ -77,7 +77,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.43.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.44.0\n');
   assert.match(f.ok('--help'),/durable history/);
   for(const args of [['done','0'],['show','unexpected'],['done'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','add','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
@@ -157,6 +157,66 @@ test('unsupported time zones reject wall times before saves and display explicit
   f.env.TZ='EST5EDT,M3.2.0,M11.1.0';
   assert.equal(f.ok('reminders'),'1. 2099-06-01 16:00:00 UTC reminder\n');
   assert.equal(f.ok('schedule','1','2099-06-01T17:00:00Z','--no-notify'),'Note 1 scheduled for 2099-06-01 17:00:00 UTC.\n');
+});
+test('CLI tag creation uses the saved Electron base folder, not the selection directory', t => {
+  const f = fixture(t), base = join(f.root, 'projects'), desktop = join(f.root, 'data/pinote/electron');
+  f.ok('agent', 'add', '--text=before setup', '--tag=Straße');
+  mkdirSync(desktop); mkdirSync(base);
+  const state = JSON.stringify({ draft: 'untouched', tagBaseFolder: base + '/' });
+  writeFileSync(join(desktop, 'state.json'), state);
+
+  const task = JSON.parse(f.ok('agent', 'add', '--text=Task', '--tag= cafe\u0301/web ', '--cwd', f.root));
+  assert.equal(task.tag, 'café/web');
+  assert.equal(JSON.parse(f.ok('agent', 'selected', '--cwd', f.root)).id, task.id);
+  assert.ok(statSync(join(base, 'café-web')).isDirectory());
+  mkdirSync(join(base, 'Work'));
+  f.ok('agent', 'tag', String(task.id), '--expected-updated-at', task.updated_at, '--tag=Work');
+
+  const source = join(f.root, 'notes.md');
+  writeFileSync(source, '- STRASSE\n  - reused\n- work\n  - existing\n- New\n  - imported\n');
+  f.ok('--no-notify', 'import', source);
+  assert.ok(statSync(join(base, 'New')).isDirectory());
+  assert.ok(!existsSync(join(base, 'STRASSE')));
+  f.ok('agent', 'add', '--text=dots', '--tag=..');
+  const store = new Store(f.database);
+  try {
+    assert.deepEqual(store.tag_folders(), { Straße: null, 'café/web': join(base, 'café-web'), Work: join(base, 'Work'), New: join(base, 'New'), '..': null });
+  } finally { store.close(); }
+  assert.equal(readFileSync(join(desktop, 'state.json'), 'utf8'), state);
+});
+test('CLI tags use only a valid base next to the resolved database', t => {
+  const f = fixture(t), desktop = join(f.root, 'profile/electron');
+  mkdirSync(desktop, { recursive: true });
+  mkdirSync(join(f.root, 'data/pinote'), { recursive: true });
+  const database = join(f.root, 'profile/notes.db');
+  new Store(database).close();
+  symlinkSync(database, f.database);
+  const state = join(desktop, 'state.json');
+  for (const [tag, content] of [['Malformed', '{'], ['Relative', '{"tagBaseFolder":"."}'], ['Valid', JSON.stringify({ tagBaseFolder: f.root })]]) {
+    writeFileSync(state, content);
+    f.ok('agent', 'add', '--text=test', '--tag', tag);
+  }
+  const store = new Store(f.database);
+  try { assert.deepEqual(store.tag_folders(), { Malformed: null, Relative: null, Valid: join(f.root, 'Valid') }); }
+  finally { store.close(); }
+});
+test('failed or stale CLI tag creation leaves the task and tags unchanged', t => {
+  const f = fixture(t), desktop = join(f.root, 'data/pinote/electron');
+  const task = JSON.parse(f.ok('agent', 'add', '--text=original'));
+  mkdirSync(desktop);
+  writeFileSync(join(desktop, 'state.json'), JSON.stringify({ tagBaseFolder: f.root }));
+  writeFileSync(join(f.root, 'Blocked'), 'not a directory');
+  const tag = ['agent', 'tag', String(task.id), '--expected-updated-at'];
+  assert.equal(f.cli(...tag, 'stale', '--tag=Stale').status, 1);
+  assert.ok(!existsSync(join(f.root, 'Stale')));
+  for (const args of [[...tag, task.updated_at], ['agent', 'add', '--text=blocked']]) {
+    const failed = f.cli(...args, '--tag=Blocked');
+    assert.equal(failed.status, 1);
+    assert.match(failed.stdout + failed.stderr, /exists but is not a folder/);
+  }
+  assert.deepEqual(JSON.parse(f.ok('agent', 'tags')), []);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', '1')), task);
+  assert.equal(JSON.parse(f.ok('list', '--json')).length, 1);
 });
 test('agent revisions, selection, prototype-safe fields, sessions and field pagination',t=>{
   const f=fixture(t);

@@ -99,6 +99,11 @@ completion; a stale revision fails without changing anything.
 - **`tag`** only changes active or in-progress tasks; `--clear` removes the tag.
   Tags reuse a case-insensitive match's saved spelling: `--tag pi` saves `Pi` if
   that tag exists. `tags` lists saved names.
+- When **`add`** or **`tag`** creates a tag, it uses Electron’s **Tags → Defaults →
+  Base folder** if set. It creates or reuses `<base folder>/<tag>` (replacing
+  `/` in the name with `-`) and saves it as the tag’s folder. Existing tags
+  keep their folders, even if cleared. If folder creation fails, the command
+  leaves the task and tag unchanged.
 - **`update`** merges label/value pairs; it never overwrites task text or tag.
   Labels are trimmed, Unicode-normalized and case-sensitive (64 characters
   maximum). A value is a Markdown string following task-text rules or, with
@@ -192,7 +197,9 @@ indented child notes:
   - [x] send invoice
 ```
 
-- Missing tags are created; existing tags are reused case-insensitively.
+- Missing tags are created using the same base folder as `note agent add`;
+  existing tags are reused case-insensitively. If an import fails, database
+  changes roll back but directories already created may remain.
 - Headings, blank lines, and other non-list text are ignored. Only one child-list
   level is supported, and code blocks are not.
 - Checkbox bullets are always notes: `- [ ]` active, `- [x]` done, `- [~]` in

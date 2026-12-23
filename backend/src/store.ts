@@ -26,8 +26,10 @@ function noteFromRow(row:Row):Note { return {tag:null,remind_at:null,reminder_du
 export class Store {
   public connection:DatabaseSync;
   private append:ReturnType<typeof eventWriter>;
+  private readonly folderForNewTag?: (tag:string)=>string|null;
   /** readOnly neither creates nor migrates the database: it must already be at the current schema. */
-  constructor(path:string, options:{timeout?:number;readOnly?:boolean}={}) {
+  constructor(path:string, options:{timeout?:number;readOnly?:boolean;folderForNewTag?:(tag:string)=>string|null}={}) {
+    this.folderForNewTag=options.folderForNewTag;
     if(!options.readOnly) { privateDirectory(dirname(path)); privateFile(path); }
     this.connection=new DatabaseSync(path,{readOnly:options.readOnly===true});
     try {
@@ -102,6 +104,7 @@ export class Store {
     if(tag===null) return null;
     const tags=this.tags(); if(tags.includes(tag)) return tag;
     const match=tags.find(n=>caseFold(n)===caseFold(tag)); if(match!==undefined) return match;
+    if(folderIfNew===null && this.folderForNewTag) folderIfNew=validate_new_folder(this.folderForNewTag(tag));
     if(folderIfNew!==null) create_folder(folderIfNew);
     this.run('INSERT INTO tags(name,default_folder) VALUES (?,?)',tag,folderIfNew); return tag;
   }

@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
+import { MAX_STATE_FILE_BYTES, tagFolderPath, validTagBaseFolder } from './electron-state.ts';
 import { Store, NoteError, type Note } from './store.ts';
 import { markdown as noteMarkdown, validate_tag, validate_text, validateAgentPatch, validatePiSession, validateImportEntries, timestamp, strip, type AgentNotes } from './compat.ts';
 import { parse_reminder_time, local_reminder_time } from './reminders.ts';
-import { VERSION, discoverPaths, configureLogging, log, jsonStringify, withDisplayLock, checkCancelled, realpathUtf8, resolvePath, expandHome, checkProfileIdentity, checkedEnv, InputEncodingError, type Paths } from './runtime.ts';
+import { VERSION, decodeIdentity, discoverPaths, configureLogging, log, jsonStringify, withDisplayLock, checkCancelled, realpathUtf8, resolvePath, expandHome, checkProfileIdentity, checkedEnv, InputEncodingError, type Paths } from './runtime.ts';
 import * as markdown from './markdown.ts';
 import { validImageHash } from './images.ts';
 import { Backups, expired } from './backups.ts';
@@ -203,6 +204,20 @@ function repr(value: string): string {
   }
   return result + quote;
 }
+// Electron keeps its state beside the canonical database, including for a symlinked notes.db.
+function readTagBaseFolder(database: string): string | null {
+  const path = join(dirname(resolvePath(database)), 'electron', 'state.json');
+  try {
+    const file = statSync(path);
+    if (!file.isFile() || file.size > MAX_STATE_FILE_BYTES) return null;
+    const state = JSON.parse(decodeIdentity(readFileSync(path), 'Electron state'));
+    const base = state?.tagBaseFolder;
+    return typeof base === 'string' && validTagBaseFolder(base) ? base : null;
+  } catch {
+    // Absent or unreadable UI state cannot supply a default. Never log draft contents.
+    return null;
+  }
+}
 type PreparedImport = { source: string; entries: markdown.Entry[] };
 const needsDisplayLock = (args: Arguments) => MUTATIONS.has(args.command) || args.command === 'show' || args.command === 'agent' && ['select', 'start', 'update', 'done', 'add', 'tag'].includes(args.agent_action!);
 async function execute(args: Arguments, paths: Paths, imported: PreparedImport | undefined): Promise<number> {
@@ -212,7 +227,14 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
   const needsLock = needsDisplayLock(args);
   const run = async () => {
     checkCancelled();
-    const store = new Store(paths.database);
+    // Read the preference only on insertion, and once for the whole import.
+    let base: string | null | undefined;
+    const store = new Store(paths.database, {
+      folderForNewTag(tag) {
+        if (base === undefined) base = readTagBaseFolder(paths.database);
+        return base ? tagFolderPath(base, tag) : null;
+      },
+    });
     try {
       if (needsLock) store.activate_due();
       else if (!['events', 'field-events', 'task-events'].includes(args.command) && store.has_due()) await withDisplayLock(paths, true, () => { store.activate_due(); });
