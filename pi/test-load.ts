@@ -87,12 +87,47 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.match(image[0].text, /original 2200x520, displayed at 2000x473/);
     assert.equal(image[1].type, 'image'); assert.ok(image[1].data.length > 0 && image[1].data.length < png.length);
     assert.match((await call(first, 'get_image', { hash: '0'.repeat(64) }, ctx)).content[0].text, /not found/);
+    // Render Pi's actual rules, not just the tool registration. Policy and remotes can change between runs.
+    const { buildSystemPrompt } = await import(pathToFileURL(join(dirname(piEntry), 'core/system-prompt.js')).href);
+    const guidance = async (taskOfferPolicy?: string, overrides = {}) => {
+      writeFileSync(settingsPath, JSON.stringify({ ...settings, taskOfferPolicy }));
+      const systemPromptOptions = { cwd: temp, selectedTools: activeTools.get(otherEntries)!(), ...overrides };
+      await event(other, 'before_agent_start', otherCtx, { systemPromptOptions });
+      const prompt = buildSystemPrompt(systemPromptOptions);
+      assert.match(prompt, /pinote_propose.*explicitly/);
+      assert.doesNotMatch(prompt, /private-token/);
+      return prompt;
+    };
+    const eligible = /new multi-step work/, explicitOnly = /Do not offer Pinote tasks/;
+    assert.match(await guidance(), eligible);
+    assert.match(await guidance('always'), eligible);
+    assert.match(await guidance('never'), explicitOnly);
+    assert.match(await guidance('github-remote'), explicitOnly, 'Outside Git');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: temp });
+    git('init', '-q');
+    assert.match(await guidance('github-remote'), explicitOnly, 'No remote');
+    git('remote', 'add', 'origin', 'https://example.com/github.com/user/repo');
+    git('remote', 'add', 'upstream', 'https://example.org/user/repo');
+    for (const url of ['https://github.com.example.org/user/repo', '/tmp/github.com/user/repo', 'https://github.com@example.org/user/repo']) {
+      git('remote', 'set-url', 'upstream', url);
+      assert.match(await guidance('github-remote'), explicitOnly, url);
+    }
+    for (const url of ['https://private-token@github.com/user/repo', 'ssh://git@github.com:22/user/repo', 'git@github.com:user/repo']) {
+      git('remote', 'set-url', 'upstream', url);
+      assert.match(await guidance('github-remote'), eligible, url);
+    }
+    assert.match(await guidance('always'), eligible);
+    assert.match(await guidance('never', { forceSystemPrompt: 'Forced.' }), explicitOnly);
+    assert.match(await guidance('never', { customPrompt: 'Custom.' }), explicitOnly);
+    assert.doesNotMatch(await guidance('never'), eligible);
+    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose', 'pinote_list_tags'], 'Explicit requests remain possible');
     await assert.rejects(call(other, 'propose', { title: 'x'.repeat(61) }, otherCtx), /title/);
     assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), []);
     await assert.rejects(call(other, 'propose', { title: 'Task', tag: 'Later' }, otherCtx), /saved tag/);
     execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'add', '--text=Tagged task', '--tag=Later']);
     assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), ['Later'], 'Tags added after session start are available immediately');
-    await call(other, 'propose', { title: 'Review task formatting', tag: 'Later', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
+    const proposed = await call(other, 'propose', { title: 'Review task formatting', tag: 'Later', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
+    assert.match(parsed(proposed).status, /No task is created or selected until accepted/);
     assert.equal(otherEntries.at(-1).data.state.proposal.text, 'Review task formatting\n\nPreserve the full description.\n\n- Keep Markdown');
     assert.equal(otherEntries.at(-1).data.state.proposal.tag, 'Later');
     await assert.rejects(call(other, 'propose', { title: 'Replacement', tag: 'Unsaved' }, otherCtx), /saved tag/);
@@ -126,6 +161,18 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(await turnContext(), undefined);
     assert.deepEqual(await runner.emitContext(modelMessages), [modelMessages[1]], 'Pi sends only the newest snapshot in latest-only mode');
     assert.equal(modelMessages.length, 2, 'Both snapshots remain in session history');
+    const internal = { footer: { fields: [{ ...settings.footer.fields[0], internal: true }] } };
+    writeFileSync(settingsPath, JSON.stringify(internal));
+    assert.doesNotMatch(JSON.stringify(await runner.emitContext(modelMessages)), /Continue elsewhere/, 'Latest-only hides the old value before a fresh snapshot');
+    assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
+    assert.deepEqual(activeTools.get(entries)!(), ['read']);
+    const hidden = await runner.emitContext(modelMessages);
+    assert.equal(hidden.length, modelMessages.length);
+    assert.ok(hidden.every((message: any) => !message.content.includes('Continue elsewhere')));
+    assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere');
+    await assert.rejects(call(first, 'set_next', { value: 'Should not write' }, ctx));
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    assert.equal(JSON.parse((await turnContext()).content).task.fields.Next, 'Continue elsewhere');
     writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...settings.footer.fields[0], disabled: true }] } }));
     assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
     assert.deepEqual(activeTools.get(entries)!(), ['read'], 'A running Pi stops offering the disabled tool');

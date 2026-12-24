@@ -868,6 +868,37 @@ test('the context budget applies to the delivered, escaped message; an oversized
   assert.match(JSON.parse(h.sent[0].message.content).error, /^UNAVAILABLE/);
 });
 
+for (const mode of ['append-only', 'latest-only']) test(`${mode} rechecks agent visibility on every request in a run`, async (t) => {
+  const h = await extensionHarness(t, { taskContextUpdates: mode });
+  await h.emit('session_start', { reason: 'startup' });
+  const visibleCheck = { field: 'Notes', result: { summary: 'visible' } };
+  h.state.checks = { fields: [visibleCheck, { field: 'PR', result: { summary: 'private check' } }], omitted: 0 };
+  for (const id of [7, 8]) {
+    h.state.task = { ...h.state.task, id, fields: { PR: 'private link', PRs: ['private list'], Notes: String(id) } };
+    await h.select(id);
+  }
+  await h.emit('before_agent_start', { systemPromptOptions: {} });
+  const history = structuredClone(h.messages);
+  const request = async () => (await h.emit('context_with_system', { messages: h.messages }))?.messages ?? h.messages;
+  assert.match(JSON.stringify(await request()), /private list/);
+  const path = join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json');
+  writeFileSync(path, JSON.stringify({ taskContextUpdates: mode, footer: { fields: [{ name: 'PRs', internal: true }, { name: 'Notes', enabled: false }] } }));
+  const filtered = await request();
+  assert.equal(filtered.length, mode === 'append-only' ? 2 : 1);
+  for (const { content } of filtered) {
+    assert.doesNotMatch(content, /private/);
+    const { task, checks } = JSON.parse(content);
+    assert.deepEqual(task.fields, { Notes: String(task.id) });
+    assert.deepEqual(checks, { fields: [visibleCheck], omitted: 0 });
+  }
+  writeFileSync(path, '{');
+  for (const { content } of await request()) {
+    assert.deepEqual(JSON.parse(content).task.fields, {});
+    assert.equal(JSON.parse(content).checks, undefined);
+  }
+  assert.deepEqual(h.messages, history);
+});
+
 for (const mode of [undefined, 'latest-only'] as const) test(`${mode ?? 'default append-only'} model requests preserve history and other messages`, async (t) => {
   const h = await extensionHarness(t, mode ? { taskContextUpdates: mode } : {});
   await h.emit('session_start', { reason: 'startup' });

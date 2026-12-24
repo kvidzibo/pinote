@@ -2,8 +2,8 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { randomUUID } from 'node:crypto';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
-import { CONTEXT, RULES, fieldTools, hasImage, latestContext, registerTools } from './extension/tools.ts';
-import { disabledFieldNames, footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
+import { CONTEXT, RULES, fieldTools, hasImage, latestContext, proposalGuidance, registerTools } from './extension/tools.ts';
+import { footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
@@ -11,7 +11,7 @@ import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, redactDisabledContext } from './engine.ts';
+import { agentMessage, database, hiddenFields, redactDisabledContext } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -49,17 +49,17 @@ export default function pinote(pi: ExtensionAPI): void {
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
-  /** A selection change swaps the whole set. For an unchanged selection, enforce global disables
+  /** A selection change swaps the whole set. For an unchanged selection, enforce agent visibility
    * without restoring tools the user switched off. */
   let applied: { id: number | null; image: boolean } | undefined;
   const applyTools = () => {
     if (!tools || shownSelection === undefined) return;
     const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
     const same = applied?.id === id, imageTool = tools.image;
-    let disabled: Set<string>;
-    try { disabled = disabledFieldNames(readFooterDocument().config); }
-    catch { disabled = new Set(toolFields.values()); }
-    const allowed = (name: string) => !disabled.has(toolFields.get(name) ?? '');
+    let hidden: Set<string>;
+    try { hidden = hiddenFields(); }
+    catch { hidden = new Set(toolFields.values()); }
+    const allowed = (name: string) => !hidden.has(toolFields.get(name) ?? '');
     const kept = active.filter((name) => same ? allowed(name) && (name !== imageTool || image && applied!.image) : !ours.has(name));
     const next = [...kept, ...(same ? [] : id === null ? tools.unselected : tools.selected.filter(allowed)),
       ...(image && (!same || !applied!.image) ? [imageTool] : [])];
@@ -319,16 +319,16 @@ export default function pinote(pi: ExtensionAPI): void {
     let last = messages.length - 1;
     while (last >= 0 && !isSnapshot(messages[last])) last--;
     if (last === -1 && !messages.some(message => message.role === 'custom' && message.customType === AUTOSTART)) return;
-    let disabled: Set<string>;
-    try { disabled = disabledFieldNames(readFooterDocument().config); } catch { disabled = new Set(); }
+    let hidden: Set<string> | undefined;
+    try { hidden = hiddenFields(); } catch { /* Redact all fields until settings are readable. */ }
     let changed = false;
     const filtered = messages.flatMap((message, index) => {
       // The launch marker starts Pi but is not part of the model's input.
       if (message.role === 'custom' && message.customType === AUTOSTART) { changed = true; return []; }
       if (!isSnapshot(message)) return [message];
       if (latestContextOnly && index !== last) { changed = true; return []; }
-      if (!disabled.size || message.role !== 'custom' || typeof message.content !== 'string') return [message];
-      const content = redactDisabledContext(message.content, disabled);
+      if (hidden?.size === 0 || message.role !== 'custom' || typeof message.content !== 'string') return [message];
+      const content = redactDisabledContext(message.content, hidden);
       if (content === message.content) return [message];
       changed = true;
       return [{ ...message, content }];
@@ -343,15 +343,25 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Fallback for context that changed since the last sync. Every failed read is reported: an earlier failure says nothing about this run.
   // Sent during run preparation, Pi appends the message before the initiating prompt.
-  pi.on('before_agent_start', (event, ctx) => {
+  pi.on('before_agent_start', async (event, ctx) => {
     // Read once per run, not on each model request within its tool loop.
-    try { latestContextOnly = parseTaskContextUpdates(readConfigDocument().value) === 'latest-only'; }
-    catch { latestContextOnly = false; } // Use append-only for unreadable or invalid settings.
+    let settings: Record<string, unknown> = { taskOfferPolicy: 'never' };
+    try {
+      settings = readConfigDocument().value;
+      latestContextOnly = parseTaskContextUpdates(settings) === 'latest-only';
+    } catch { latestContextOnly = false; } // Use append-only for unreadable or invalid settings.
     // Pi skips rules the prompt already has. Unselected runs get them too: a task selected mid-run is shown in that run.
     const options = event.systemPromptOptions;
     (options.promptGuidelines ??= []).push(...RULES);
-    // A prompt an earlier handler forced was rendered without them.
-    const forced = options.forceSystemPrompt, missing = RULES.filter((rule) => !forced?.includes(rule));
+    // Keep the rule tied to the proposal tool as the selection changes during a run.
+    const proposal = await proposalGuidance(pi, ctx, settings);
+    options.toolGuidelines ??= {};
+    (options.toolGuidelines.pinote_propose ??= []).push(proposal);
+    // A custom prefix omits Pi's tool rules; a forced prompt omits all structured sections.
+    const proposing = options.selectedTools?.includes('pinote_propose');
+    if (proposing && options.customPrompt) (options.sections ??= {}).pinote_task_offers = proposal;
+    const rules = proposing ? [...RULES, proposal] : RULES;
+    const forced = options.forceSystemPrompt, missing = rules.filter((rule) => !forced?.includes(rule));
     if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {
       let content: string | undefined;
