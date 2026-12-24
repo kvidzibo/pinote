@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync, execFile, spawn } from 'node:child_process';
@@ -54,7 +54,7 @@ test('backup skips unchanged days and prunes only reviewed automatic copies', as
   assert.ok(!existsSync(first) && existsSync(manual));
   assert.equal(JSON.parse(f.ok('backup', 'stats')).count, 3);
 });
-test('damaged copies cannot displace intact backups during reviewed, CLI or automatic cleanup', async t => {
+async function weeklyBackups(t: import('node:test').TestContext) {
   const f = fixture(t);
   f.ok('--no-notify', 'add', 'Keep me');
   const backups = new Backups(realpathSync(f.database));
@@ -62,13 +62,17 @@ test('damaged copies cannot displace intact backups during reviewed, CLI or auto
   await backups.save(settings);
   const desktop = join(f.root, 'data/pinote/electron'); mkdirSync(desktop);
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
-  const copies: string[] = [];
-  for (const n of [1, 2, 3]) {
-    writeFileSync(join(desktop, 'state.json'), JSON.stringify({ n }));
-    copies.push((await backups.create(settings, true))!);
+  const save = async (n: number, cleanup = false) => {
     t.mock.timers.tick(7 * 86400000);
-  }
-  const [first, second, third] = copies, manual = (await backups.create(settings))!;
+    writeFileSync(join(desktop, 'state.json'), JSON.stringify({ n }));
+    return (await backups.create({ ...settings, cleanup }, true))!;
+  };
+  return { f, backups, settings, save };
+}
+test('damaged copies cannot displace intact backups during reviewed, CLI or automatic cleanup', async t => {
+  const { f, backups, settings, save } = await weeklyBackups(t);
+  const first = await save(1), second = await save(2), third = await save(3);
+  const manual = (await backups.create(settings))!;
   const reviewed = JSON.parse(f.ok('backup', 'cleanup')).remove;
   assert.equal(reviewed.length, 1);
   for (const dir of [second, third]) {
@@ -83,12 +87,22 @@ test('damaged copies cannot displace intact backups during reviewed, CLI or auto
     assert.equal(plan.remaining, 4);
   }
   // A new valid daily copy still needs the intact older weekly copy.
-  assert.ok(await backups.create({ ...settings, cleanup: true }, true));
+  assert.ok(await save(4, true));
   for (const dir of [first, manual]) {
     const db = new DatabaseSync(join(dir, 'notes.db'), { readOnly: true });
     try { assert.equal(db.prepare('SELECT text FROM notes').get()!.text, 'Keep me'); } finally { db.close(); }
   }
   assert.ok(existsSync(second) && existsSync(third));
+});
+test('an unreadable snapshot file does not block new backups or pruning healthy copies', { skip: !process.getuid?.() }, async t => {
+  const { backups, settings, save } = await weeklyBackups(t);
+  const first = await save(1), second = await save(2), unreadable = await save(3);
+  const file = join(unreadable, 'notes.db');
+  chmodSync(file, 0);
+  assert.deepEqual((await backups.planCleanup(settings)).remove, []);
+  const latest = await save(4, true);
+  assert.ok(existsSync(file) && existsSync(second) && existsSync(latest));
+  assert.ok(!existsSync(first));
 });
 test('automatic checks recover from destination damage without restarting or changing the source', async t => {
   const f = fixture(t);

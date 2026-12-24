@@ -33,6 +33,12 @@ function expired(entries: Snapshot[], settings: BackupSettings) {
   });
 }
 
+// An unreadable snapshot is not evidence of a good backup. Keep errors from
+// the backup root, live source and new snapshot outside this exception.
+function skipUnreadableSnapshot(error: unknown) {
+  if (!['ENOENT', 'EACCES', 'EPERM', 'EIO'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+}
+
 async function digest(dir: string, names: string[]) {
   const hash = createHash('sha256');
   for (const name of names) {
@@ -88,14 +94,16 @@ export class Backups {
       if (!name.startsWith(this.prefix)) continue;
       const match = /^(manual|auto)-(\d{13})-[\w-]{6}-[a-f0-9]{64}$/.exec(name.slice(this.prefix.length));
       if (!match) continue;
-      const info = await this.inspect(join(folder, name)).catch(error => { if (!missing(error)) throw error; });
+      const info = await this.inspect(join(folder, name)).catch(skipUnreadableSnapshot);
       if (info) entries.push({ name, manual: match[1] === 'manual', time: Number(match[2]), bytes: info.bytes });
     }
     return entries.sort((a,b) => b.time - a.time || a.name.localeCompare(b.name));
   }
   private async verified(dir: string) {
-    const info = await this.inspect(dir);
-    if (info && dir.endsWith(await digest(dir, info.names)) && (await lstat(dir)).ino === info.inode) return info;
+    try {
+      const info = await this.inspect(dir);
+      if (info && dir.endsWith(await digest(dir, info.names)) && (await lstat(dir)).ino === info.inode) return info;
+    } catch (error) { skipUnreadableSnapshot(error); }
   }
   async planCleanup(settings: BackupSettings) {
     const folder = this.folder(settings), entries = await this.list(settings);
