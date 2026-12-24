@@ -993,7 +993,7 @@ function configureKitty(modal: Pane): void {
     settingRow('Autostart', autostart, endings, endingsHint),
     settingRow('Autostart without prompt', autostartWithoutPrompt, 'Start with the task context alone instead of sending the autostart prompt.'),
     settingRow('Autostart prompt', autoPrompt, 'Sent as your first message on autostart when the switch is off. No placeholders. Leave empty to draft instead.'),
-    settingRow('Invoke command on start', commandOnStart, 'Runs the first available Pi command at the start of any task line instead of normal autostart. Only use with trusted tasks: arguments and code blocks count.'),
+    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command at the start of the last line runs instead of normal autostart. Pi omits that line from the agent’s task text. Only use with trusted tasks.'),
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.')),
   settingSection('Pi sessions',
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),

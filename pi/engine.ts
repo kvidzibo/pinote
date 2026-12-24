@@ -40,6 +40,7 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   // A saved suggestion of an existing task, which agents can no longer make, is ignored.
   proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128) }).strict().optional(),
+  launchCommandHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   selectedId: z.number().int().positive().safe().nullable().optional(), screen: z.enum(['tasks', 'settings', 'field']).optional(),
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
@@ -128,6 +129,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null, proposal };
+  if (state.launchCommandHash && (!task || state.launchCommandHash !== launchCommandHash(task))) delete state.launchCommandHash;
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;
   const disabled = disabledFieldNames(config.config);
@@ -440,6 +442,11 @@ function needsAttention(result: FieldResult): boolean {
   return result.state !== 'error' && (result.notification !== undefined || result.state === 'failed' || result.state === 'conflict'
     || result.display?.color === 'error' || result.display?.color === 'warning' && result.state !== 'pending');
 }
+// A fingerprint fits the session state budget even for long, heavily quoted arguments.
+// It lets reloads omit the same line for the same task, never replay the command.
+function launchCommandHash(task: Task) {
+  return createHash('sha256').update(String(task.id) + ':' + task.text.slice(task.text.lastIndexOf('\n') + 1)).digest('hex');
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<{ task: AgentTask | null; checks?: AgentChecks }> {
   const task = await selected(state, signal);
@@ -449,11 +456,13 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     return { task: null };
   }
   const hidden = hiddenFields();
-  let data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state,
+  const text = state.launchCommandHash && state.launchCommandHash === launchCommandHash(task)
+    ? task.text.slice(0, Math.max(0, task.text.lastIndexOf('\n'))) : task.text;
+  let data: AgentTask = { id: task.id, text, tag: task.tag, state: task.state,
     fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !hidden.has(name))) };
   if (!fitsContext({ task: data })) {
     // Keep the longest beginning of the text that fits, and say so beside it.
-    const characters = [...task.text];
+    const characters = [...text];
     const cut = (shown: number): AgentTask => ({ ...data, text: characters.slice(0, shown).join(''),
       textTruncated: `text holds the first ${shown} of ${characters.length} characters, as saved at ${task.updated_at}; \`note agent get ${task.id}\` prints the complete task.` });
     let shown = 0;
@@ -557,6 +566,7 @@ return {
     if (!candidate) staleAction();
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
     if (target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
+    if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
     if (next.proposal) await consume(next.proposal.id);
     await note(['agent', 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs], signal); next.selectedId = id; next.proposal = null;
   } else if (action === 'add') {

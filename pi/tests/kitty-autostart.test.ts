@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -105,42 +106,71 @@ test('Promptless autostart starts one turn after the card with only the task in 
   assert.ok(!other.entries.some(entry => entry.options?.triggerTurn));
 });
 
-test('Kitty Start sends the first eligible task command instead of autostart', async (t) => {
-  const { open, request, configure } = launchFixture(t);
+function contextTexts(client: { entries: { customType: string; content: string }[] }): string[] {
+  return client.entries.filter(entry => entry.customType === 'pinote-context').map(entry => JSON.parse(entry.content).task.text);
+}
+
+test('Kitty Start invokes only the last line and omits it from agent context, not the saved task', async (t) => {
+  const { open, request, configure, cli } = launchFixture(t);
   const enabled = { commandOnStart: true, autostartPrompt: 'Ordinary autostart' };
   const args = '  "two words" 日本語  --scope=task';
   configure({ ...enabled, autostart: 'always', autostartWithoutPrompt: true });
-  const start = request(`Task title\n /audit indented\n/missing not registered\n/review${args}\n/audit later`);
+  const body = 'Task title\n/audit earlier\nKeep this text.';
+  const text = `${body}\n/review${args}`;
+  const start = request(text);
   const launched = await open(start);
   assert.deepEqual(launched.sent, [`/review${args} after pinote-startup-task`]);
   assert.deepEqual(launched.userMessages[0]?.[1], { expandPromptTemplates: true, deliverAs: 'followUp' }, 'Queue templates or skills if Pi is already busy');
   assert.deepEqual(launched.editor.writes, []);
+  assert.deepEqual(contextTexts(launched), [body]);
+  assert.equal(cli('agent', 'get', String(start.task_id)).text, text);
+  assert.equal(launched.cards()[0].text, text);
+  await launched.handlers.get('before_agent_start')!({ systemPromptOptions: {} }, launched.ctx);
+  assert.deepEqual(contextTexts(launched), [body, body]);
   await launched.handlers.get('session_start')!({ reason: 'reload' }, launched.ctx);
   await launched.discover('reload');
   assert.equal(launched.userMessages.length, 1, 'Reload does not dispatch the command again');
+  assert.equal(contextTexts(launched).at(-1), body);
+
+  const edited = 'Edited task\n/review new arguments';
+  execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'edit', String(start.task_id), edited]);
+  await launched.handlers.get('before_agent_start')!({ systemPromptOptions: {} }, launched.ctx);
+  assert.equal(contextTexts(launched).at(-1), edited, 'Never hide a new command that was not invoked');
+  assert.equal(launched.userMessages.length, 1);
 
   configure({ ...enabled, commandPrefix: '!', autostart: 'never' });
-  const prefixed = await open({ ...request('Title\n/review wrong prefix\n!audit --only docs\n!review later'), prompt: '' });
+  const prefixed = await open({ ...request('Title\n/review wrong prefix\n!audit --only docs'), prompt: '' });
+  assert.deepEqual(contextTexts(prefixed), ['Title\n/review wrong prefix']);
   assert.deepEqual(prefixed.sent, ['/audit --only docs after pinote-startup-task']);
   assert.equal(prefixed.userMessages[0]?.[1]?.expandPromptTemplates, true);
   assert.deepEqual(prefixed.editor.writes, []);
 });
 
 test('Kitty Start does not dispatch commands without opt-in, registration, and column-one placement', async (t) => {
-  const { open, request, configure } = launchFixture(t);
+  const { open, request, configure, cli } = launchFixture(t);
   const audit = request('/audit task arguments');
-  const ineligible = request('Title\n/audit-extra\n/missing not registered\n\t/audit indented\nProse /audit inline\n/audit unsafe\u202eargument');
+  const ineligible = request('Title\n/audit earlier\nOrdinary last line');
   const enabled = { commandOnStart: true };
   for (const [label, config, launch] of [
     ['default off', {}, audit],
     ['explicitly off', { commandOnStart: false }, audit],
-    ['no eligible task line', enabled, ineligible],
+    ['earlier command only', enabled, ineligible],
+    ['unknown final command', enabled, request('Title\n/audit earlier\n/missing not registered')],
+    ['partial match', enabled, request('Title\n/audit-extra')],
+    ['indented', enabled, request('Title\n\t/audit indented')],
+    ['inline', enabled, request('Title\nProse /audit inline')],
+    ['unsafe', enabled, request('Title\n/audit unsafe\u202eargument')],
   ] as const) {
     configure({ ...config, autostart: 'never' });
     const client = await open({ ...launch, prompt: '/audit draft, not a task command' });
     assert.deepEqual(client.userMessages, [], label);
+    assert.deepEqual(contextTexts(client), [cli('agent', 'get', String(launch.task_id)).text], label);
     assert.deepEqual(client.editor.writes, ['/audit draft, not a task command'], label);
   }
+
+  const commandOnly = await open(audit);
+  assert.equal(commandOnly.userMessages[0]?.[0], '/audit task arguments');
+  assert.deepEqual(contextTexts(commandOnly), ['']);
 
   configure({ ...enabled, autostart: 'always', autostartPrompt: '/audit literal autostart' });
   const fallback = await open(ineligible);
@@ -156,6 +186,7 @@ test('Kitty task commands require a fresh, valid interactive Start handoff', asy
   const selectionOnly = await open({ ...launch, prompt: undefined });
   assert.equal(selectionOnly.selection().selectedId, launch.task_id);
   assert.deepEqual(selectionOnly.userMessages, [], 'A selection-only handoff is not Start');
+  assert.deepEqual(contextTexts(selectionOnly), ['Title\n/audit']);
   const carried = await open(undefined, [], 'new');
   assert.equal(carried.selection().selectedId, launch.task_id);
   assert.deepEqual(carried.userMessages, [], 'A new conversation with the same task is not Start');

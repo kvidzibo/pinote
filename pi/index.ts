@@ -20,14 +20,12 @@ const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map
 
 const AUTOSTART = 'pinote-autostart';
 
-function firstLaunchCommand(pi: ExtensionAPI, text: string, commandPrefix: string) {
-  const available = new Set(pi.getCommands().map(command => command.name));
-  for (const line of text.split(/[\r\n]/)) {
-    if (!line.startsWith(commandPrefix) || line.length > 4000 || /[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) continue;
-    const command = line.slice(commandPrefix.length).trimEnd();
-    const name = command.split(' ', 1)[0];
-    if (available.has(name)) return `/${command}`;
-  }
+function launchCommand(pi: ExtensionAPI, text: string, commandPrefix: string) {
+  const line = text.slice(text.lastIndexOf('\n') + 1);
+  if (!line.startsWith(commandPrefix) || line.length > 4000 || /[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) return;
+  const command = line.slice(commandPrefix.length).trimEnd();
+  const name = command.split(' ', 1)[0];
+  if (pi.getCommands().some(item => item.name === name)) return `/${command}`;
 }
 
 export default function pinote(pi: ExtensionAPI): void {
@@ -219,10 +217,10 @@ export default function pinote(pi: ExtensionAPI): void {
           if (settings?.commandOnStart) {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
             if (task.updated_at !== launch.updated_at) throw new Error('Launch task changed');
-            command = firstLaunchCommand(pi, task.text, settings.commandPrefix);
+            command = launchCommand(pi, task.text, settings.commandPrefix);
           }
         }
-        await session.action(view, control); // The directory chooser's Start click granted consent.
+        await session.action(view, control, command ? 'consume-command' : undefined);
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
           else {
