@@ -66,7 +66,8 @@ test('model archive stale restore, rollback and no postcommit read', async () =>
 test('model tags sorted by latest use; folder, tag, edit and schedule routes', async () => {
   await model.create_tag('Unused'); const a = await model.add('older', { tag: 'Z' }); await sleep(2); await model.add('newer', { tag: 'A' });
   assert.deepEqual((await model.snapshot('active')).tags.map(t => t.name), ['Unused', 'Z', 'A']);
-  assert.equal(await model.set_tag_folder('Z', root), true); assert.equal(model.tag_folder('Z'), root);
+  assert.equal(await model.set_tag_folder('Z', root), true);
+  assert.deepEqual((await model.snapshot('active')).tags.find(t => t.name === 'Z'), { name: 'Z', folder: root, available: true });
   assert.equal(await model.rename_tag('Z', 'Project'), true); assert.equal(await model.delete_tag('A'), true);
   let note = store(s => s.get(a)); assert.equal(await model.edit(note, 'edited'), true); note = store(s => s.get(a));
   assert.equal(await model.set_tag(note, 'Tag'), true); note = store(s => s.get(a));

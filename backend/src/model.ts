@@ -5,7 +5,7 @@ import { validate_tag } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
 import { resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 
-export function folder_available(folder: string | null | undefined): boolean {
+function folder_available(folder: string | null): boolean {
   try { if (!folder || !statSync(folder).isDirectory()) return false; accessSync(folder, constants.R_OK | constants.X_OK); return true; }
   catch { return false; }
 }
@@ -49,8 +49,6 @@ export class ReminderModel {
     if (note.state !== 'scheduled') throw new NoteError('Only scheduled reminders can be moved back early.');
     return this.write(s => s.transition(note.id, 'restore', { expected_states: new Set(['scheduled']), expected_updated_at: note.updated_at }));
   }
-  tag_folders(): Record<string, string | null> { return this.read(s => s.tag_folders()); }
-  tag_folder(tag: string | null): string | null { const folders = this.tag_folders(); const folder = tag !== null && Object.hasOwn(folders, tag) ? folders[tag] : null; return folder_available(folder) ? folder : null; }
   set_tag_folder(name: string, folder: string | null): Promise<boolean> { return this.write(s => s.set_tag_folder(name, folder)); }
   create_tag(name: string, options: { folder?: string | null; note?: Note } = {}): Promise<string> {
     const validated = validate_tag(name); if (validated === null) throw new NoteError('Tag name cannot be empty.');
