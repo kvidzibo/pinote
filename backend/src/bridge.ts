@@ -6,7 +6,7 @@ import { parse_reminder_time } from './reminders.ts';
 import { VERSION, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonStringify, configureLogging, log, checkCancelled, checkProfileIdentity, checkedEnv, type Paths } from './runtime.ts';
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
-import { ReminderModel, folder_available } from './model.ts';
+import { ReminderModel } from './model.ts';
 import { start_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT } from './kitty.ts';
 // Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
 export const PROTOCOL = 1, MAX_REQUEST = 12 * 1024 * 1024, MAX_ID = 9007199254740991;
@@ -146,10 +146,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const notes = p.view === 'active' ? await model.notes() : p.view === 'archive' ? model.archive() : model.reminders();
+    const { notes, tags } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    const folders = model.tag_folders();
-    return { notes, tags: model.tags().map(name => { const folder = Object.hasOwn(folders, name) ? folders[name] : null; return { name, folder, available: folder_available(folder) }; }), config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }

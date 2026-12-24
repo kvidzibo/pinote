@@ -10,6 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
+import { setAutosave } from './autosave.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -139,12 +141,60 @@ try {
   assert.equal(await poll({ ...old, port:pairing.port }), 404);
 
   // The application starts with the port closed. Switched on again, it serves the same pairing.
-  assert.ok(await closeApp(app)); page = await launch();
+  assert.ok(await closeApp(app));
+  // Lose the first live import's response after commit, then simulate a lost Kitty response
+  // without starting any external program. Count every attempt, including accidental retries.
+  const attempts = join(root,'attempts'), bridge = join(root,'bridge.mjs');
+  await writeFile(bridge, `#!${process.execPath}
+import { appendFileSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+const input = readFileSync(0), {operation, params} = JSON.parse(input);
+if (operation === 'phone_transfer' || operation === 'kitty') appendFileSync(${JSON.stringify(attempts)}, operation + '\\n');
+if (operation !== 'kitty') {
+  const result = execFileSync(${JSON.stringify(env.PINOTE_BRIDGE_COMMAND)}, [], {input});
+  if (params.batch !== ${JSON.stringify(action.run)}) process.stdout.write(result);
+}
+`, {mode:0o700});
+  env.PINOTE_BRIDGE_COMMAND = bridge;
+  page = await launch();
   await assert.rejects(poll());
-  const again = await switchOn(page);
+  const enabled = await switchOn(page);
   // The pairing is as saved, with the time of the last request taken under it.
   const kept = await saved();
   assert.deepEqual([kept.key, kept.port, kept.latest > 0], [pairing.key, pairing.port, true]);
+  const allow = enabled.pane.getByRole('checkbox',{name:'Allow live tasks'});
+  await allow.click(); await allow.and(page.locator(':enabled:checked')).waitFor();
+  await page.keyboard.press('Escape');
+  await setAutosave(page, false);
+  const composer = page.locator('#draft'), editor = page.locator('.cm-content[aria-label="Task text"]');
+  await composer.fill('Keep this new draft');
+  const id = open.result.notes[0].id;
+  await selectTaskAction(page, id, 'Edit text…');
+  const acknowledge = page.getByRole('button',{name:'I checked saved tasks; enable writes'});
+  for (const [run, text] of [[action.run, 'Unknown import'], ['cb2461d2-8c17-46ae-832d-b81c1cbe7503', 'Unknown Kitty']]) {
+    const edit = 'Unsaved edit during ' + text;
+    await editor.fill(edit);
+    const request = {...action, run, start:{id:2, tag:'Garden', text}};
+    const reply = await phone(pairing,request);
+    if (run === action.run) assert.match(reply.error, /may have succeeded/);
+    else assert.equal(reply.live.status, 'failed');
+    await acknowledge.waitFor({timeout:5000});
+    assert.equal(await composer.getAttribute('aria-readonly'),'true');
+    assert.equal(await editor.getAttribute('aria-readonly'),'true');
+    await answer(app, 0); await acknowledge.click();
+    assert.match((await page.evaluate(() => window.pinote.loadState())).warning, /may have succeeded/);
+    assert.equal(await editor.getAttribute('aria-readonly'),'true');
+    await answer(app, 1); await acknowledge.click();
+    await page.locator('#draft[aria-readonly="false"]').waitFor();
+    assert.equal(await editor.getAttribute('aria-readonly'),'false');
+    const state = JSON.parse(await readFile(join(dataDir,'state.json'),'utf8'));
+    assert.equal(state.warning,''); assert.equal(state.draft,'Keep this new draft'); assert.equal(state.edits[id].text,edit);
+    if (run !== action.run) assert.deepEqual(await phone(pairing,request),reply);
+  }
+  assert.equal(await readFile(attempts,'utf8'),'phone_transfer\nphone_transfer\nkitty\n');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog',{name:'Discard changes?'}).getByRole('button',{name:'Confirm',exact:true}).click();
+  const again = await openPhone(page);
   // Off and on again in the same session is confirmed again.
   await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(poll());

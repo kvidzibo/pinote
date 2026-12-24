@@ -27,7 +27,7 @@ function processRequest(data: Buffer | string, args: string[] = []) {
 }
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.45.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.45.1', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -267,6 +267,56 @@ test('bad config and unsupported database IDs return bounded errors', async () =
   rmSync(dir, { recursive: true }); const s = new Store(paths.database);
   try { s.add('large'); s.connection.exec('DELETE FROM events; UPDATE notes SET id=9007199254740992'); } finally { s.close(); }
   assert.equal((await respond(request('snapshot', { view: 'active' }), paths)).error.code, 'internal');
+});
+for (const [view, method] of [['active', 'notes'], ['archive', 'archived_notes'], ['scheduled', 'scheduled_notes']] as const) {
+  test(`${view} snapshot pins notes, tag order and folders across concurrent commits`, async t => {
+    const writer = new Store(paths.database, { timeout: 0 });
+    try {
+      writer.connection.exec('PRAGMA journal_mode=WAL');
+      writer.create_tag('A', { folder: root });
+      writer.create_tag('Unused');
+      const id = writer.add('original', { tag: 'A' });
+      if (view === 'archive') writer.transition(id, 'done');
+      if (view === 'scheduled') writer.schedule(id, '2999-01-01T00:00:00.000000+00:00');
+      writer.connection.exec("UPDATE notes SET created_at='2000-01-01T00:00:00.000000+00:00'");
+      const read = Store.prototype[method];
+      t.mock.method(Store.prototype, method, function (this: Store) {
+        const notes = read.call(this);
+        writer.rename_tag('A', 'B');
+        writer.add('newer', { tag: 'Unused' });
+        return notes;
+      }, { times: 1 });
+      const snapshot = await call('snapshot', { view });
+      assert.deepEqual(snapshot.notes.map((n: { tag: string }) => n.tag), ['A']);
+      const unused = { name: 'Unused', folder: null, available: false };
+      assert.deepEqual(snapshot.tags, [unused, { name: 'A', folder: root, available: true }]);
+      assert.deepEqual((await call('snapshot', { view })).tags, [{ name: 'B', folder: root, available: true }, unused]);
+    } finally { writer.close(); }
+  });
+}
+test('only active snapshots recover abandoned edits and activate due reminders; ordinary reads need no writer lock', async () => {
+  const store = new Store(paths.database);
+  try {
+    const edited = store.add('before'), due = store.add('due');
+    store.edit(edited, 'after', { expected_updated_at: store.get(edited).updated_at, autosave: true });
+    store.schedule(due, '2999-01-01T00:00:00.000000+00:00');
+    store.connection.exec("UPDATE pending_edits SET saved_at=0; UPDATE notes SET remind_at='2000-01-01T00:00:00.000000+00:00' WHERE state='scheduled'");
+    await withDisplayLock(paths, false, async () => {
+      await call('snapshot', { view: 'archive' });
+      assert.equal((await call('snapshot', { view: 'scheduled' })).notes[0].id, due);
+      assert.equal((await respond(request('snapshot', { view: 'active' }), paths)).error.code, 'busy');
+    });
+    const active = await call('snapshot', { view: 'active' });
+    assert.deepEqual(active.notes.map((n: { text: string }) => n.text), ['after', 'due']);
+    assert.equal(store.hasAbandonedEdits(), false);
+    assert.equal(store.history(edited).filter(e => e.action === 'edit').length, 1);
+    assert.equal(store.history(due).filter(e => e.action === 'remind').length, 1);
+    store.connection.exec('BEGIN IMMEDIATE');
+    await withDisplayLock(paths, false, async () => {
+      for (const view of ['active', 'archive', 'scheduled']) await call('snapshot', { view });
+    });
+    store.connection.exec('ROLLBACK');
+  } finally { store.close(); }
 });
 test('snapshots match the reference for schema8 metadata, config and ordering', async () => {
   // A frozen database and its expected snapshots; see fixtures/reference/README.md.
