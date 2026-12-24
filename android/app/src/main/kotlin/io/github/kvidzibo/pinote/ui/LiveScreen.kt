@@ -50,6 +50,7 @@ import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.imageRef
 import io.github.kvidzibo.pinote.editor.title
 import io.github.kvidzibo.pinote.link.LiveEvent
+import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.TaskState
 import java.util.Locale
 
@@ -78,7 +79,8 @@ internal fun ColumnScope.LiveScreen(model: Model) {
             if (current?.run == link.run && current.draftImages.isNotEmpty()) live.draft(id, current.draft)
         }
     }
-    val expanded = editor.expanded && !link.ended && link.pendingText == null
+    val closed = live.closed(id)
+    val expanded = editor.expanded && !closed && link.pendingText == null
     val attach = rememberAttachmentAction(model, editor::attach) { editor.attaching = it }
     val list = rememberLazyListState()
     val update = live.state(id)
@@ -114,7 +116,7 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     if (!output) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             item { Markdown(task.text, Modifier.padding(16.dp)) }
-            item { Text("This is the task sent to the PC. Add instructions in Output.", Modifier.padding(16.dp), style = Caption) }
+            item { Text(if (closed) "This is the task sent to the PC." else "This is the task sent to the PC. Add instructions in Output.", Modifier.padding(16.dp), style = Caption) }
             item {
                 TextButton({ model.setState(id, if (task.state == TaskState.DONE) TaskState.OPEN else TaskState.DONE); back() }) {
                     Text(if (task.state == TaskState.DONE) "Reopen on phone" else "Complete on phone")
@@ -157,6 +159,7 @@ internal fun ColumnScope.LiveScreen(model: Model) {
     }
     HorizontalDivider(color = Rule)
     when {
+        closed -> EndedSession(model, link)
         link.pendingText != null -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(link.pendingText.replace(imageRef, "▧"), style = Conversation, color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (!live.sending(id)) {
@@ -167,10 +170,39 @@ internal fun ColumnScope.LiveScreen(model: Model) {
                 }
             }
         }
-        link.ended -> Text("Session ended. Saved output is read-only.", Modifier.padding(16.dp), style = Caption)
         update?.status == "offline" || pc == null -> Text("Pi is disconnected. Check Kitty and the PC phone link.", Modifier.padding(16.dp), style = Caption)
         else -> CompactReply(model, editor, attach, canSend)
     }
+}
+
+@Composable
+private fun EndedSession(model: Model, link: LiveLink) {
+    var show by rememberSaveable(link.run) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Session ended. Saved output is read-only.", Modifier.weight(1f).padding(16.dp), style = Caption)
+        if (link.draft.isNotEmpty() || link.pendingText != null) {
+            TextButton({ show = true }) { Text("Saved replies") }
+        }
+    }
+    if (show) Sheet({ show = false }) {
+        if (link.draft.isNotEmpty()) {
+            Text("Unsent draft", fontWeight = FontWeight.Bold)
+            SavedReply(model, link.draft, link.draftImages)
+        }
+        link.pendingText?.let { text ->
+            Text("Reply not confirmed", fontWeight = FontWeight.Bold)
+            Text("Pi may already have received this reply. Check the PC before reusing it.", style = Caption)
+            SavedReply(model, text, link.pendingImages)
+        }
+        TextButton({ show = false }) { Text("Close") }
+    }
+}
+
+@Composable
+private fun SavedReply(model: Model, text: String, attachments: Set<String>) {
+    // Keep the source selectable, including Markdown. Pasted hashes don't authorize photos.
+    SelectionContainer { Text(text, style = Conversation) }
+    Thumbnails(model, text, format = null, allowed = attachments)
 }
 
 @Composable

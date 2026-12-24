@@ -1,11 +1,16 @@
 package io.github.kvidzibo.pinote
 
 import android.Manifest
+import android.app.Activity
 import android.app.ActivityManager
+import android.app.Instrumentation.ActivityResult
 import android.app.NotificationManager
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -39,6 +44,8 @@ import io.github.kvidzibo.pinote.store.digest
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.ZonedDateTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -203,6 +210,120 @@ class ScreensTest : AppTest() {
         assertEquals(id, app.model.id)
     }
 
+    @Test fun closingDuringCompositionKeepsAReadOnlyDraftWithItsPhotoAfterRestart() {
+        FakeComputer().use { computer ->
+            liveTask(computer)
+            fun page(status: String) = """{"ok":true,"live":{"run":"run","status":"$status","draft":"Pi streaming","more":false,"queued":false,"events":[]}}"""
+            computer.answer = { page("working") }
+            launch()
+            tap("Tasks")
+            val bytes = replyPhoto()
+            val hash = bytes.digest()
+            val ref = "![image](pinote:sha256-$hash)"
+            screen.runOnIdle { app.model.live.draft(1, ref, bytes, hash) }
+            tap("Device check")
+            await("Pi streaming")
+            tap("Expand reply")
+            val text = "\n**Check** the cable"
+            screen.onNode(hasSetTextAction()).performTextInput(text)
+            computer.answer = { page("closed") }
+            await("Session ended.")
+            tap("Saved replies")
+            await("Unsent draft")
+            await(ref + text)
+            tap("Attached image")
+            await("Save image")
+            assertFalse(shown(hasText("Remove image")))
+            back()
+            back()
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            tap("Saved replies")
+            await(ref + text)
+            tap("Attached image")
+            // Supply a local destination without relying on the system document picker UI.
+            val file = File(dir, "saved.webp")
+            val destination = ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+            val filter = IntentFilter(Intent.ACTION_CREATE_DOCUMENT, "image/webp").apply { addCategory(Intent.CATEGORY_OPENABLE) }
+            val monitor = instrumentation.addMonitor(filter, destination, true)
+            try {
+                tap("Save image")
+                screen.waitUntil("photo exported", 5_000) { file.exists() && file.readBytes().contentEquals(bytes) }
+            } finally {
+                instrumentation.removeMonitor(monitor)
+            }
+            assertFalse(shown(hasContentDescription("Send reply")))
+            assertFalse(computer.requests.any { "reply" in it })
+            val saved = TaskStore(dir).read()
+            assertEquals("# Device check", saved.tasks.single().text)
+            assertEquals(ref + text, saved.live.getValue(1).draft)
+            assertTrue(bytes.contentEquals(saved.images.getValue(hash).read()))
+        }
+    }
+
+    @Test fun failedSessionShowsFullUncertainReplyAlongsideNewerDraftWithoutRetrying() {
+        FakeComputer().use { computer ->
+            liveTask(computer)
+            val store = TaskStore(dir)
+            val bytes = replyPhoto()
+            val hash = bytes.digest()
+            val text = "One\nTwo\nThree\nFour\n![image](pinote:sha256-$hash)"
+            val saved = store.read().withLiveDraft(1, text, bytes, hash)!!
+            val pending = saved.live.getValue(1).stageReply("receipt", text)!!.copy(draft = "Later draft")
+            store.write(saved.copy(live = mapOf(1L to pending)))
+            val finish = CountDownLatch(1)
+            computer.answer = {
+                if (it["after"]?.toString() == "0") {
+                    val event = """{"seq":1,"kind":"notice","text":"Stopped","detail":"","at":1}"""
+                    """{"ok":true,"live":{"run":"run","status":"failed","draft":"","more":true,"queued":false,"events":[$event]}}"""
+                } else {
+                    if ("after" in it) finish.await(10, TimeUnit.SECONDS)
+                    """{"ok":true,"live":{"run":"run","status":"failed","draft":"","more":false,"queued":false,"events":[]}}"""
+                }
+            }
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            try {
+                await("Stopped")
+                assertFalse(shown(hasText("Retry reply")))
+                screen.runOnIdle {
+                    assertFalse(app.model.live.links.getValue(1).ended)
+                    app.model.live.reply(1, text)
+                    assertFalse(app.model.live.sending(1))
+                }
+            } finally {
+                finish.countDown()
+            }
+            screen.waitUntil("final page", 10_000) { app.model.live.links[1L]?.ended == true }
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            assertFalse(shown(hasText("Retry reply")))
+            assertFalse(shown(hasText("Dismiss")))
+            tap("Saved replies")
+            await("Later draft")
+            await("Pi may already have received")
+            await(text)
+            tap("Attached image")
+            await("Save image")
+            assertFalse(computer.requests.any { "reply" in it })
+            val reopened = TaskStore(dir).read()
+            assertEquals(pending.copy(cursor = 1, ended = true), reopened.live.getValue(1))
+            assertTrue(bytes.contentEquals(reopened.images.getValue(hash).read()))
+        }
+    }
+
+    private fun replyPhoto(): ByteArray {
+        val out = ByteArrayOutputStream()
+        Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply {
+            compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, out)
+            recycle()
+        }
+        return out.toByteArray()
+    }
+
     @Test fun movingAnImageAndEditingARejectedReplyPreserveItsBytes() {
         FakeComputer().use { computer ->
             liveTask(computer)
@@ -212,12 +333,7 @@ class ScreensTest : AppTest() {
             }
             launch()
             tap("Tasks")
-            val out = ByteArrayOutputStream()
-            Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply {
-                compress(Bitmap.CompressFormat.PNG, 100, out)
-                recycle()
-            }
-            val bytes = out.toByteArray()
+            val bytes = replyPhoto()
             val hash = bytes.digest()
             val ref = "![image](pinote:sha256-$hash)"
             screen.runOnIdle { app.model.live.draft(1, "Check $ref", bytes, hash) }
