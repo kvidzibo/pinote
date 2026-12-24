@@ -25,7 +25,8 @@ function fixture(t: {after(fn:()=>void):void}) {
 test('backup skips unchanged days and prunes only reviewed automatic copies', async t => {
   const f = fixture(t);
   f.ok('--no-notify', 'add', 'Keep me');
-  const backups = new Backups(f.database), defaults = await backups.settings();
+  // Backup names use the CLI's canonical database path, even when TMPDIR is a symlink on macOS.
+  const backups = new Backups(realpathSync(f.database)), defaults = await backups.settings();
   assert.equal(defaults.cleanup || defaults.automatic, false);
   const settings = { ...defaults, folder: join(f.root, 'copies'), daily: 1, weekly: 1, automatic: true };
   await backups.save(settings);
