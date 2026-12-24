@@ -185,6 +185,13 @@ When a live session ends, a task marked done on the PC also moves from
 **In Progress** to **Completed** on the phone. Just quitting Pi or losing
 the connection doesn't complete it. Use **Tasks → More → Show completed**
 to read the saved output of a completed task.
+
+If Pi exits while you’re composing, open **Output → Saved replies**. Long-press
+to copy draft text, or tap a photo and choose **Save image**. A reply marked
+**Reply not confirmed** may already have reached Pi. Check the PC before
+reusing it. Neither viewing nor saving sends a reply or changes the original
+task. Ended sessions no longer accept retries.
+
 Completing or deleting the phone copy does not stop Pi on the PC.
 
 See [Phone link](phone-link.md#live-tasks) for setup, privacy and retry details.
@@ -204,7 +211,12 @@ Off by default. Requires Google Play services, a Google account and a build
    Pick a timestamp and confirm. This **replaces** phone tasks, not a merge.
    Pinote first verifies the selected backup and saves the current tasks to
    Drive. If that fails or tasks change meanwhile, it won't replace them.
-   Look for **Before restore** to undo a restore.
+   **Before restore** lets you recover the previous tasks, not everything
+   on the phone.
+
+**Restoring permanently erases phone-only live conversations, pending replies,
+unsent drafts and reply photos.** Neither regular Drive backups nor **Before
+restore** include them. Cancel and save anything you need first.
 
 Backups contain all tasks, including completed ones, their attached images, timestamps and
 saved tags, not deleted tasks, reminders, computer pairings or settings. Restoring

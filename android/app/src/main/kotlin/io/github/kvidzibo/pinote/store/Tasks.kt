@@ -12,7 +12,11 @@ data class Pairing(val hosts: List<String>, val port: Int, val name: String, val
 /** Local composer and receipt state. Attachment sets authorize only explicitly added photos, not pasted hashes. */
 data class LiveLink(val pc: String, val run: String, val cursor: Long = 0, val unread: Boolean = false,
     val ended: Boolean = false, val pendingId: String? = null, val pendingText: String? = null,
-    val draft: String = "", internal val draftImages: Set<String> = emptySet(), internal val pendingImages: Set<String> = emptySet()) {
+    val draft: String = "", internal val draftImages: Set<String> = emptySet(), internal val pendingImages: Set<String> = emptySet(),
+    val closing: Boolean = false) {
+    // A closed run is read-only even while its remaining output pages are being fetched.
+    internal val closed get() = closing || ended
+
     internal fun stageReply(key: String, text: String): LiveLink? {
         if (pendingId != null) return this
         if (text.isBlank() || text.length > LIVE_REPLY_LIMIT) return null
@@ -24,7 +28,7 @@ data class LiveLink(val pc: String, val run: String, val cursor: Long = 0, val u
     }
 
     // A retry must keep its receipt. Returning to the editor instead starts a new message.
-    internal val canEditPending get() = !ended && draft.isEmpty() && pendingText != null
+    internal val canEditPending get() = !closed && draft.isEmpty() && pendingText != null
 
     internal fun dismissPending() = if (canEditPending)
         clearPending().copy(draft = pendingText.orEmpty(), draftImages = pendingImages)

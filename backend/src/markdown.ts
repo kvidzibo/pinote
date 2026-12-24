@@ -5,7 +5,7 @@ export function parse(text: string): Entry[] {
   const entries: Entry[] = [];
   let parent: string | null = null, tag: string | null = null;
   let childIndent: number | null = null, continuationIndent: number | null = null;
-  for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
+  for (const line of text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n').split('\n')) {
     if (continuationIndent !== null && line.startsWith(' '.repeat(continuationIndent))) {
       entries[entries.length - 1][0] += '\n' + line.slice(continuationIndent);
       continue;

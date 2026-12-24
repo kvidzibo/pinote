@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
@@ -120,20 +121,24 @@ private fun Picture(photo: Photo?, side: Int, modifier: Modifier) {
 }
 
 @Composable
-internal fun Thumbnails(model: Model, text: String = model.editor.text, format: ((Edit) -> Edit) -> Unit = model::format) {
-    val hashes = remember(text) { imageRef.findAll(text).map { it.groupValues[1] }.distinct().toList() }
+internal fun Thumbnails(model: Model, text: String = model.editor.text, format: (((Edit) -> Edit) -> Unit)? = model::format,
+    allowed: Set<String>? = null) {
+    val hashes = remember(text, allowed) {
+        imageRef.findAll(text).map { it.groupValues[1] }.filter { allowed == null || it in allowed }.distinct().toList()
+    }
     if (hashes.isEmpty()) return
-    var preview by remember(model.id) { mutableStateOf<String?>(null) }
+    var preview by rememberSaveable(model.id) { mutableStateOf<String?>(null) }
     LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
         items(hashes, key = { it }) { hash ->
             Picture(model.images[hash], 180, Modifier.height(64.dp).widthIn(64.dp, 144.dp).clickable { preview = hash }.padding(3.dp))
         }
     }
-    preview?.let { hash ->
+    preview?.takeIf { it in hashes }?.let { hash ->
         Sheet({ preview = null }) {
             Picture(model.images[hash], 2048, Modifier.fillMaxWidth().fillMaxHeight(0.65f))
             Row {
-                TextButton({
+                if (format == null) SaveReplyImage(model.images[hash])
+                else TextButton({
                     format { edit ->
                         val match = imageRef.findAll(edit.text).firstOrNull { it.groupValues[1] == hash }
                         if (match == null) edit else Edit(edit.text.removeRange(match.range), match.range.first)
@@ -143,5 +148,29 @@ internal fun Thumbnails(model: Model, text: String = model.editor.text, format: 
                 TextButton({ preview = null }) { Text("Close") }
             }
         }
+    }
+}
+
+// Phone reply attachments are encoded as WebP by rememberAttachmentAction.
+@Composable
+private fun SaveReplyImage(photo: Photo?) {
+    val resolver = LocalContext.current.contentResolver
+    val scope = rememberCoroutineScope()
+    var failed by remember(photo) { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(CreateDocument("image/webp")) { uri ->
+        if (uri != null && photo != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(resolver.openOutputStream(uri)).use { it.write(photo.read()) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
+            }
+        }
+    }
+    TextButton({ failed = false; save.launch("reply.webp") }, enabled = photo != null) {
+        Text(if (failed) "Save failed. Try again" else "Save image")
     }
 }

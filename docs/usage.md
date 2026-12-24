@@ -189,9 +189,10 @@ exec --no-startup-id /home/your-user/.local/bin/note show
 note import ~/Documents/reminders.md
 ```
 
-Import is explicit, never runs during installation, and only reads the file. Use
-top-level bullets for untagged notes, or a plain parent bullet for a tag with
-indented child notes:
+Import is explicit, never runs during installation, and only reads the file.
+Save the file as UTF-8, with or without a byte order mark. Use top-level
+bullets for untagged notes, or a plain parent bullet for a tag with indented
+child notes:
 
 ```markdown
 - untagged note

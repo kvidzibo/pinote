@@ -150,7 +150,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.45.2\n');
+  assert.equal(f.ok('--version'),'pinote 0.45.3\n');
   assert.match(f.ok('--help'),/durable history/);
   for(const args of [['done','0'],['show','unexpected'],['done'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','add','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
@@ -168,6 +168,21 @@ test('help/version/invalid input are side effect free',t=>{
     assert.equal(db.prepare('SELECT state FROM notes WHERE id=1').get()!.state,'scheduled');
     assert.equal(db.prepare('SELECT count(*) AS n FROM events').get()!.n,before);
   } finally {db.close();}
+});
+test('Markdown import with or without a UTF-8 BOM imports tagged children and the final bullet once', t => {
+  const markdown = '- Work\r\n  - [ ] first\r\n  - [~] next\r\n- [x] last\r\n';
+  for (const prefix of ['', '\ufeff']) {
+    const f = fixture(t), source = join(f.root, 'notes.md');
+    writeFileSync(source, prefix + markdown);
+    assert.equal(f.ok('--no-notify', 'import', source), 'Imported 3 notes. Tags created: 1.\n');
+    assert.equal(f.ok('--no-notify', 'import', source), 'Source already imported; nothing added.\n');
+    const store = new Store(f.database);
+    try {
+      assert.deepEqual(store.notes({ all_states: true }).map(({ text, state, tag }) => [text, state, tag]), [
+        ['first', 'active', 'Work'], ['next', 'in_progress', 'Work'], ['last', 'done', null],
+      ]);
+    } finally { store.close(); }
+  }
 });
 // macOS file systems reject non-UTF-8 names.
 test('Markdown import rejects a non-UTF-8 canonical path without importing its U+FFFD sibling',{skip:process.platform==='darwin'},t=>{

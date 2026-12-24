@@ -90,7 +90,7 @@ class StoreTest {
         assertEquals(linked, TaskStore(dir).read())
     }
 
-    @Test fun endedSessionsSleepUntilExplicitRetryOrNewSession() = runBlocking(Dispatchers.Main) {
+    @Test fun endedSessionsKeepUnconfirmedRepliesWithoutSendingOrPolling() = runBlocking(Dispatchers.Main) {
         val store = TaskStore(dir)
         val pc = Pairing(listOf("localhost"), 1234, "Desk", "pc")
         val ended = LiveLink(pc.key, "old", ended = true, pendingId = "receipt", pendingText = "original")
@@ -99,7 +99,7 @@ class StoreTest {
         // Posted Runnables have what=0. Check the live Handler for ticks, not just network silence.
         val handler = Handler(Looper.getMainLooper())
         val sent = CopyOnWriteArrayList<String>()
-        val retry = liveRequest(1, "old", 0, replyId = "receipt", text = "original")
+        val retry = liveRequest(1, "new", 0, replyId = "receipt", text = "original")
         val poll = liveRequest(1, "new", 0)
         fun page(run: String, status: String) = Outcome.Answered(Reply.Live(run, status, emptyList(), false, false, ""), "localhost")
         var answer: Outcome = Outcome.NoUsableAnswer
@@ -113,8 +113,9 @@ class StoreTest {
             live.foreground(true)
             assertFalse(handler.hasMessages(0))
             live.reply(1, "ignored")
-            await { !live.sending(1) && !handler.hasMessages(0) }
-            assertEquals(listOf(retry), sent)
+            live.dismiss(1)
+            assertFalse(live.sending(1))
+            assertTrue(sent.isEmpty())
             assertEquals(ended, data.live[1L])
 
             // The selected thread is still the ended one, on the same computer.
@@ -125,18 +126,21 @@ class StoreTest {
             assertTrue(handler.hasMessages(0))
             live.foreground(false)
             assertFalse(handler.hasMessages(0))
-            answer = page("new", "closed")
+            // An explicit retry still checks the original receipt on an active run.
+            val pending = ended.copy(run = "new", ended = false)
+            data = data.copy(live = data.live + (2L to pending))
+            store.write(data)
             live.foreground(true)
+            await { live.state(2)?.status == "idle" }
+            assertEquals(pending, data.live[2L])
+            answer = page("new", "closed")
+            live.reply(2, "ignored")
             await { data.live[2L]?.ended == true && !handler.hasMessages(0) }
-            assertEquals(listOf(retry, poll, poll), sent)
-
-            answer = page("old", "closed")
-            live.reply(1, "ignored")
-            await { !live.sending(1) && !handler.hasMessages(0) }
-            assertEquals(listOf(retry, poll, poll, retry), sent)
-            assertEquals(ended.clearPending(), store.read().live[1L])
-            live.reply(1, "not a retry")
-            assertFalse(live.sending(1))
+            assertEquals(listOf(poll, poll, retry), sent)
+            assertEquals(ended, store.read().live[1L])
+            assertEquals(pending.clearPending().copy(ended = true), store.read().live[2L])
+            live.reply(2, "not a retry")
+            assertFalse(live.sending(2))
         } finally {
             live.foreground(false)
         }

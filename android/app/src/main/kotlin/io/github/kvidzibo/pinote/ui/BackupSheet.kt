@@ -7,6 +7,8 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -86,9 +88,19 @@ internal fun BackupSheet(close: () -> Unit) {
         }
     }
     selected?.let { copy ->
-        AlertDialog({ selected = null }, title = { Text("Replace all phone tasks?") },
-            text = { Text("Restore ${date(copy.time.toEpochMilli())}? Pinote will first save your current tasks to Drive. Paired computers stay, but sent history is cleared.") },
-            confirmButton = { TextButton({ selected = null; backups.restoreCopy(copy) }, enabled = idle) { Text("Restore") } },
-            dismissButton = { TextButton({ selected = null }) { Text("Cancel") } })
+        RestoreDialog(date(copy.time.toEpochMilli()), idle, dismiss = { selected = null }) { backups.restoreCopy(copy) }
     }
+}
+
+@Composable
+internal fun RestoreDialog(date: String, idle: Boolean, dismiss: () -> Unit, restore: () -> Unit) {
+    AlertDialog(dismiss, title = { Text("Replace all phone tasks?") },
+        text = {
+            Text("Restore $date? This permanently deletes phone-only live conversations, pending replies, and unsent drafts and photos. " +
+                "The “Before restore” backup can’t recover them.\n\n" +
+                "Pinote will first save your current tasks to Drive. Paired computers stay, but sent history is cleared.",
+                Modifier.verticalScroll(rememberScrollState()))
+        },
+        confirmButton = { TextButton({ dismiss(); restore() }, enabled = idle) { Text("Restore") } },
+        dismissButton = { TextButton(dismiss) { Text("Cancel") } })
 }
