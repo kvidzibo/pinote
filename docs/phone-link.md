@@ -39,6 +39,17 @@ Reminders, agent fields, Pi sessions and history stay behind. Later edits,
 completion and deletion never propagate. Cancel stops waiting but cannot
 recall a copy already delivered. Check the destination if unsure.
 
+## Slash suggestions
+
+When the phone connects, it requests personal Pi prompt names from the
+paired computer. Type `/` in the [Android task editor](android.md#writing-a-task)
+to see suggestions, even offline. Forgetting the computer removes its cached
+names. **Anyone with the
+pairing code can request these names even when Live tasks is off.** Names
+can reveal private project details. Electron shares the same suggestions as
+its editor, not file paths or template contents. Looking up names does not
+run Pi or transfer tasks.
+
 ## Live tasks
 
 1. Update Android, Electron, its backend and the Pinote Pi extension. Make sure
@@ -167,6 +178,12 @@ the computer's clock by more than five minutes is refused, and so is one whose
 `ts` is not greater than that of the last request taken: a later attempt must
 carry a later `ts`, so that an earlier one arriving after it changes nothing. A failure is
 `{"ok":false,"error":"<message for the user>"}`.
+
+For slash suggestions send exactly `{"v":2,"ts":1765000000000,"op":"prompts"}`.
+No other fields are accepted. The reply is, for example,
+`{"ok":true,"prompts":["check.v2","review"]}`: up to 4096 sorted, distinct
+names without the leading slash or file extension. The list may be empty.
+Filter on the phone; do not send the draft or typed prefix.
 
 The copy operation is `transfer`. An explicit phone send includes a batch
 UUID and a nonempty list of tasks with distinct positive safe integer IDs:

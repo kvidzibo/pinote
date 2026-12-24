@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -122,6 +123,7 @@ import io.github.kvidzibo.pinote.editor.indent
 import io.github.kvidzibo.pinote.editor.imageRef
 import io.github.kvidzibo.pinote.editor.link
 import io.github.kvidzibo.pinote.editor.outdent
+import io.github.kvidzibo.pinote.editor.slash
 import io.github.kvidzibo.pinote.editor.styles
 import io.github.kvidzibo.pinote.editor.title
 import io.github.kvidzibo.pinote.editor.wrap
@@ -341,6 +343,7 @@ internal fun Named(name: String, content: @Composable () -> Unit) =
     TooltipBox(TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above), { PlainTooltip { Text(name) } }, rememberTooltipState(), content = content)
 
 internal fun BarItem.markdown(): (Edit) -> Edit = when (this) {
+    BarItem.SLASH -> ::slash
     BarItem.OUTDENT -> ::outdent
     BarItem.INDENT -> ::indent
     BarItem.HEADING -> ::heading
@@ -547,6 +550,15 @@ private fun ColumnScope.EditorScreen(model: Model) {
                 Text(label, Modifier.padding(start = 10.dp), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             IconAction(R.drawable.ic_close, "Cancel reminder") { reminders.cancel(model.id) }
+        }
+    }
+    model.promptQuery?.let { prefix ->
+        val names = model.promptNames
+        val matches = remember(names, prefix) { names.filter { it.startsWith(prefix, ignoreCase = true) } }
+        if (matches.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().background(Panel)) {
+            items(matches, key = { it }) { name ->
+                TextButton({ model.choosePrompt(name) }) { Text("/$name", maxLines = 1) }
+            }
         }
     }
     val attach = rememberAttachmentAction(model)

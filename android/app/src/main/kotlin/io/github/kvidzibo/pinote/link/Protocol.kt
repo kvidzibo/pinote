@@ -32,9 +32,16 @@ fun transferRequest(ts: Long, tasks: List<Task> = emptyList(), batch: String? = 
     }
 }.toString()
 
+internal fun promptsRequest(ts: Long): String = buildJsonObject {
+    put("v", PROTOCOL); put("ts", ts); put("op", "prompts")
+}.toString()
+
+private val promptName = Regex("""[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]{0,127}""")
+
 sealed interface Reply {
     data class Failed(val error: String) : Reply
     data object Accepted : Reply
+    data class Prompts(val names: List<String>) : Reply
     data class Live(val run: String, val status: String, val events: List<LiveEvent>, val more: Boolean,
         val queued: Boolean, val draft: String, val turn: String? = null, val activity: String? = null,
         val stopping: Boolean = false, val taskDone: Boolean = false) : Reply
@@ -53,6 +60,11 @@ fun parseReply(text: String): Reply? {
         false -> return Reply.Failed(body["error"].string() ?: "")
         true -> if (body.size == 1) return Reply.Accepted
         null -> return null
+    }
+    if ("prompts" in body) {
+        val names = body["prompts"] as? JsonArray ?: return null
+        if (body.size != 2 || names.size > 4096) return null
+        return Reply.Prompts(names.map { it.string()?.takeIf(promptName::matches) ?: return null })
     }
     fun hashes(value: JsonArray): Set<String>? = value.map { it.string() ?: return null }.toSet()
     if ("missing" in body) return Reply.Missing(hashes(body["missing"] as? JsonArray ?: return null) ?: return null)

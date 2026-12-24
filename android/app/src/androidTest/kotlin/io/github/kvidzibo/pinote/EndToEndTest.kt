@@ -35,12 +35,20 @@ class EndToEndTest : AppTest() {
         val picture = ByteArray(size * size) { if (rows.getOrNull(it / size / 8 - 4)?.getOrNull(it % size / 8 - 4) == '1') 0 else -1 }
         // Only the address differs: an emulator reaches its host at this one.
         pair(decodeQr(picture, size, size)!!.replace(Regex("&h=[^&]*"), "&h=10.0.2.2"))
+        // The ordinary link shares prompt names even without Live tasks.
+        val editor = screen.onNode(hasContentDescription("Task") and hasSetTextAction())
+        editor.performTextInput("Local draft")
+        tap("Slash command")
+        tap("/review")
+        editor.performTextInput("\n")
+        await("Task added")
+        check(app.model.all.any { it.text == "# Local draft\n/review" })
         // A task under a tag the computer does not have.
         tap("Tag")
         tap("New tag…")
         screen.onNode(hasSetTextAction() and !hasContentDescription("Task")).performTextInput("Phone tag")
         tap("Use")
-        screen.onNode(hasContentDescription("Task") and hasSetTextAction()).performTextInput(note)
+        editor.performTextInput(note)
         val out = ByteArrayOutputStream()
         // Larger than the 2 MiB cursor window: send the saved photo, not just a pending byte array.
         val random = kotlin.random.Random(775)

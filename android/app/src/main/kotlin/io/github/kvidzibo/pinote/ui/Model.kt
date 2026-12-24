@@ -17,6 +17,7 @@ import io.github.kvidzibo.pinote.editor.backspace
 import io.github.kvidzibo.pinote.editor.isEmptyTask
 import io.github.kvidzibo.pinote.editor.lineStart
 import io.github.kvidzibo.pinote.editor.newline
+import io.github.kvidzibo.pinote.editor.promptPrefix
 import io.github.kvidzibo.pinote.editor.typed
 import io.github.kvidzibo.pinote.link.BadPairingCode
 import io.github.kvidzibo.pinote.link.KeystoreVault
@@ -25,6 +26,8 @@ import io.github.kvidzibo.pinote.link.RequestOrder
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_TASKS
 import io.github.kvidzibo.pinote.link.Outcome
+import io.github.kvidzibo.pinote.link.PromptSync
+import io.github.kvidzibo.pinote.link.promptsRequest
 import io.github.kvidzibo.pinote.link.Reply
 import io.github.kvidzibo.pinote.link.SEND_REPLY_MS
 import io.github.kvidzibo.pinote.link.parsePairingCode
@@ -122,6 +125,10 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     val computers get() = saved?.computers.orEmpty()
+    private val prompts = PromptSync(computers.map { it.key },
+        { options.getStringSet("prompts:$it", null).orEmpty() },
+        { key, names -> options.edit { putStringSet("prompts:$key", names) } })
+    var promptNames: List<String> by mutableStateOf(prompts.names); private set
     var selected by mutableStateOf(emptySet<Long>())
     var sending by mutableStateOf<Pairing?>(null); private set
     var pickingReminder by mutableStateOf<Long?>(null)
@@ -154,16 +161,40 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     fun foreground(on: Boolean) {
         visible = on
+        if (!on) prompts.reset()
         live.foreground(on)
         main.removeCallbacks(poll)
         if (on) poll.run()
     }
 
-    /** What the text field reports: a moved caret, or typing, where Enter, `#`, `-` and Backspace follow the desktop editor's rules. */
+    internal var promptQuery by mutableStateOf<String?>(null); private set
+    private var saveAfterPrompt = false
+
+    private fun clearPrompt() {
+        promptQuery = null
+        saveAfterPrompt = false
+    }
+
+    internal fun choosePrompt(name: String) {
+        val prefix = promptQuery ?: return
+        if (name !in promptNames || !name.startsWith(prefix, ignoreCase = true)) return
+        format { edit ->
+            val from = edit.start - prefix.length
+            Edit(edit.text.replaceRange(from, edit.start, name), from + name.length)
+        }
+        promptQuery = null
+        saveAfterPrompt = editor.selection.start == editor.text.length
+    }
+
+    /** What the text field reports: a moved caret, or typing, including the desktop editor's Markdown rules. */
     fun type(next: TextFieldValue) {
         val before = editor
         val (old, new) = Pair(before.text, next.text)
-        if (old == new) { editor = next; return }
+        if (old == new) {
+            if (before.selection != next.selection) clearPrompt()
+            editor = next
+            return
+        }
         val was = Edit(old, before.selection.min, before.selection.max)
         val caret = next.selection.start
         // Typing replaces the selection and leaves the caret after it. Read so, and not by comparing the texts, a
@@ -174,6 +205,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         val ruled = when {
             !next.selection.collapsed -> null
             inserted == "\n" -> {
+                if (saveAfterPrompt) return finishTask()
                 if (saveOnEmptyLine && was.start == was.end && lineStart(old, was.start) == was.start &&
                     (was.start == old.length || old[was.start] == '\n') && written) return finishTask()
                 newline(was)
@@ -215,11 +247,12 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         val before = editor
         val next = change(Edit(before.text, before.selection.min, before.selection.max))
         editor = TextFieldValue(next.text, TextRange(next.start, next.end))
-        if (next.text != before.text) changed(before, true)
+        if (next.text != before.text) changed(before, true) else clearPrompt()
     }
 
     fun undo() {
         editor = undone.removeLastOrNull() ?: return
+        clearPrompt()
         canUndo = undone.isNotEmpty()
         typedAt = 0
         saveSoon()
@@ -240,7 +273,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         screen = Screen.EDITOR
     }
 
-    /** Only the editor's + and empty-line shortcut confirm a new task. */
+    /** The editor's + and explicit save shortcuts confirm a new task. */
     fun finishTask() {
         val added = newTask
         val previous = id
@@ -409,6 +442,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     fun forget(pc: Pairing) {
+        prompts.forget(pc.key)
+        promptNames = prompts.names
         commit(saved?.copy(computers = computers.filterNot { it.key == pc.key }))
         files.execute { if (store?.read()?.computers?.none { it.key == pc.key } == true) KeystoreVault.delete(pc.key) }
     }
@@ -436,6 +471,16 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         }
     } catch (_: Exception) { Outcome.NoUsableAnswer }
 
+    private fun refreshPrompts(pc: Pairing) {
+        thread(isDaemon = true) {
+            val outcome = order.send(pc.key) { exchange(pc, promptsRequest(it), 3000) }
+            main.post {
+                prompts.update(pc.key, (outcome as? Outcome.Answered)?.reply)
+                promptNames = prompts.names
+            }
+        }
+    }
+
     // Only acknowledge a committed batch, never an optimistic UI update.
     private fun receive(pc: Pairing) {
         files.execute {
@@ -459,7 +504,9 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                     main.post received@{
                         polling.remove(pc.key)
                         val current = computers.find { it.key == pc.key } ?: return@received
-                        if (!visible || restoring || pairing || reply !is Reply.Delivery || reply.batch == current.received) return@received
+                        if (!visible || restoring || pairing) return@received
+                        if (prompts.shouldRefresh(pc.key, reply)) refreshPrompts(current)
+                        if (reply !is Reply.Delivery || reply.batch == current.received) return@received
                         if (received == null || received.keys != missing || !(images.keys + missing).containsAll(reply.hashes)) return@received
                         val at = System.currentTimeMillis()
                         val added = reply.tasks.map { it.copy(id = newId(), created = at, updated = at) }
@@ -570,6 +617,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     private fun start(task: Task? = null) {
         if (erased != null && all.none { it.id == id }) cancelReminder(id)
+        clearPrompt()
         newTask = task == null
         taskAdded = false
         id = task?.id ?: newId()
@@ -582,6 +630,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     private fun changed(before: TextFieldValue, whole: Boolean) {
+        saveAfterPrompt = false
+        promptQuery = promptPrefix(Edit(editor.text, editor.selection.min, editor.selection.max))
         val at = SystemClock.uptimeMillis()
         // Typing without a pause is undone as one step; a rule or a button is a step of its own.
         if (whole || undone.isEmpty() || at - typedAt > pauseMs) {
