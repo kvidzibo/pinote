@@ -358,10 +358,10 @@ export default function pinote(pi: ExtensionAPI): void {
     options.toolGuidelines ??= {};
     (options.toolGuidelines.pinote_propose ??= []).push(proposal);
     // A custom prefix omits Pi's tool rules; a forced prompt omits all structured sections.
-    const proposing = options.selectedTools?.includes('pinote_propose');
-    if (proposing && options.customPrompt) (options.sections ??= {}).pinote_task_offers = proposal;
-    const rules = proposing ? [...RULES, proposal] : RULES;
-    const forced = options.forceSystemPrompt, missing = rules.filter((rule) => !forced?.includes(rule));
+    // Either can outlive the selected task, so guard the rule in words, not by the initial tool set.
+    const conditional = `While no Pinote task is selected: ${proposal}`;
+    if (options.customPrompt) (options.sections ??= {}).pinote_task_offers = conditional;
+    const forced = options.forceSystemPrompt, missing = [...RULES, conditional].filter((rule) => !forced?.includes(rule));
     if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {
       let content: string | undefined;

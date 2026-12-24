@@ -740,6 +740,21 @@ async function extensionHarness(t: any, config: unknown) {
   return { calls, state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
 }
 
+test('custom and forced prompts keep the offer policy when a task is deselected mid-run', async (t) => {
+  const h = await extensionHarness(t, { taskOfferPolicy: 'never' });
+  await h.emit('session_start', { reason: 'startup' });
+  for (const prompt of ['customPrompt', 'forceSystemPrompt']) {
+    await h.select(7);
+    const options = { selectedTools: h.active(), sections: {} as Record<string, string>, [prompt]: 'Earlier prompt.' };
+    assert.ok(!options.selectedTools.includes('pinote_propose'));
+    await h.emit('before_agent_start', { systemPromptOptions: options });
+    await h.select(null);
+    assert.ok(h.active().includes('pinote_propose'));
+    const rule = prompt === 'customPrompt' ? options.sections.pinote_task_offers : options.forceSystemPrompt;
+    assert.match(String(rule), /While no Pinote task is selected: Do not offer Pinote tasks.*explicitly/);
+  }
+});
+
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {
   const rule = 'Save it.';
   const fields = [{ name: 'PRs', enabled: true }, { name: 'Next step', instructions: 'Save the next step.' }, { name: 'Links', type: 'list', instructions: 'Add each link.' },
@@ -767,10 +782,12 @@ test('tool sets follow the selection; field tools come from the configuration fr
   assert.deepEqual(prompt.systemPromptOptions.promptGuidelines, ['Other rule.', taskRule, 'The latest Pinote context message is the active task.']);
   const bare = { systemPromptOptions: { forceSystemPrompt: 'Forced earlier.' } };
   await h.emit('before_agent_start', bare);
-  assert.equal(bare.systemPromptOptions.forceSystemPrompt, `Forced earlier.\n\n- ${taskRule}\n- The latest Pinote context message is the active task.`);
+  const offerRule = bare.systemPromptOptions.forceSystemPrompt.split('\n- ').at(-1);
+  assert.match(offerRule!, /While no Pinote task is selected: .*pinote_propose/);
+  assert.equal(bare.systemPromptOptions.forceSystemPrompt, `Forced earlier.\n\n- ${taskRule}\n- The latest Pinote context message is the active task.\n- ${offerRule}`);
   const forced = { systemPromptOptions: { forceSystemPrompt: 'Forced earlier. The latest Pinote context message is the active task.' } };
   await h.emit('before_agent_start', forced); await h.emit('before_agent_start', forced);
-  assert.equal(forced.systemPromptOptions.forceSystemPrompt, `Forced earlier. The latest Pinote context message is the active task.\n\n- ${taskRule}`, 'Only the missing rule, once');
+  assert.equal(forced.systemPromptOptions.forceSystemPrompt, `Forced earlier. The latest Pinote context message is the active task.\n\n- ${taskRule}\n- ${offerRule}`, 'Only the missing rules, once');
   assert.deepEqual(h.tools.get('pinote_add_prs').promptGuidelines, ['pinote_add_prs: Append each PR URL right after creating it.']);
   assert.equal(h.tools.get('pinote_add_prs').description, 'Add one entry to PRs. Existing entries are skipped.');
   assert.equal(h.tools.get('pinote_add_prs').promptSnippet, "Add an entry to the active task's PRs field");
