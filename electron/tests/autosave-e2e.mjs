@@ -78,20 +78,24 @@ try {
   const templateText = templates.getByRole('textbox',{name:'Template text',exact:true});
   const editorPane = page.locator('#settings-pane-editor'), autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true});
   const stored = async name => (await load()).templates?.find(t => t.name === name);
-  // Exercise the window-close handshake, answering only the final native confirmation.
+  // Exercise the window-close handshake, controlling each native confirmation.
   const quit = () => app.evaluate(({ BrowserWindow, dialog }) => {
     dialog.showMessageBox = (_window, options) => new Promise(resolve => {
       globalThis.__quit = { options, answer: response => { delete globalThis.__quit; resolve({response}); } };
     });
     BrowserWindow.getAllWindows()[0].close();
   });
+  const confirmation = async () => {
+    await until(() => app.evaluate(() => !!globalThis.__quit), 'Quit waits for confirmation');
+    return app.evaluate(() => globalThis.__quit.options);
+  };
+  const answer = response => app.evaluate((_electron, response) => globalThis.__quit.answer(response), response);
   const confirmQuit = async (tab, discard = false) => {
-    await until(() => app.evaluate(() => !!globalThis.__quit), 'Quit waits for explicit discard');
-    const options = await app.evaluate(() => globalThis.__quit.options);
+    const options = await confirmation();
     assert.deepEqual(options.buttons, ['Cancel','Discard and quit']);
     assert.equal(options.defaultId, 0); assert.equal(options.cancelId, 0);
     assert.equal(options.detail, `Unsaved changes in ${tab} will be lost.`);
-    await app.evaluate((_electron, response) => globalThis.__quit.answer(response), discard ? 1 : 0);
+    await answer(discard ? 1 : 0);
     if (!discard) await page.waitForFunction(() => !document.body.inert);
   };
 
@@ -365,8 +369,25 @@ try {
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:`Edit task ${untouched.id}`,exact:true}).waitFor({state:'detached'});
   await page.waitForTimeout(400);
   assert.deepEqual((await load()).edits[String(untouched.id)], untouchedDraft, 'Closing without Autosave keeps the draft as it was');
-  // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.
+  // Even with Autosave on, a Watchers save queued behind Fields needs its own confirmation during quit.
   await setAutosave(page,true);
+  await openTab('fields'); await hold('save-field-settings'); await label.fill('Before Watchers'); await held();
+  await openTab('watchers');
+  const watchers = page.locator('#settings-pane-watchers');
+  await watchers.getByRole('button',{name:'Worktree cleanup: disabled',exact:true}).click();
+  const limit = watchers.getByRole('spinbutton',{name:'Time limit (seconds)',exact:true});
+  await limit.fill('45'); await watchers.getByRole('button',{name:'Save watcher settings…',exact:true}).click();
+  await quit(); await page.locator('body[inert]').waitFor({state:'attached'});
+  assert.equal(await app.evaluate(() => !!globalThis.__quit),false,'Watchers waits for Fields');
+  await release();
+  assert.equal((await confirmation()).message,'Save watcher settings?');
+  await answer(0); await confirmQuit('Watchers');
+  assert.equal(await limit.inputValue(),'45');
+  assert.equal((await saved()).fieldWatchers,undefined,'Declining the Watchers confirmation writes no scripts');
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await settings.waitFor({state:'detached'});
+
+  // Quitting within the debounce writes the pending Settings autosaves, and an entry typed in an open editor.
   // Drive the renderer's long deadlines without delaying the real 650 ms save.
   const edited = () => note('task-events','--after','0').events.filter(e => e.taskId === task.id && e.event === 'edited').length;
   const fieldChanges = () => note('field-events','--after','0').events.filter(e => e.taskId === task.id);

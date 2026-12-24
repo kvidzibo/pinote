@@ -721,9 +721,10 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   };
   const drain = async () => {
     leaving = false; drainingSettings = true;
-    if (autosave()) for (const flush of flushers.values()) flush();
-    await new Promise<void>(resolve => { settled.push(resolve); next(); });
-    drainingSettings = false;
+    try {
+      if (autosave()) for (const flush of flushers.values()) flush();
+      await new Promise<void>(resolve => { settled.push(resolve); next(); });
+    } finally { drainingSettings = false; }
   };
   settingsForClose = { drain, unsaved };
   const panels = settingsTabs.map(([id]) => {
@@ -4236,7 +4237,7 @@ function updateEditors(): void {
   for (const modal of layers) if (modal.kind === 'edit') modal.update?.();
 }
 function setClosing(value: boolean): void {
-  closing = value; if (!value) drainingSettings = false;
+  closing = value;
   document.body.inert = value;
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();
