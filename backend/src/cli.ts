@@ -44,7 +44,7 @@ export interface Arguments {
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
-  pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
+  pi_session_id?: string; role?: 'manager' | 'worker' | 'reviewer'; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
   help?: boolean; version?: boolean; agent_text?: string; hash?: string;
 }
 export function arguments_(input: string[]): Arguments {
@@ -69,7 +69,7 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'agent') {
     if (['-h', '--help'].includes(argv[0])) { args.help = true; return args; }
     args.agent_action = argv.shift();
-    if (!['get', 'selected', 'select', 'start', 'update', 'done', 'add', 'tag', 'tags', 'image'].includes(args.agent_action ?? '')) throw new ArgumentError('the following arguments are required: agent_action');
+    if (!['get', 'queue', 'selected', 'select', 'start', 'update', 'done', 'add', 'tag', 'tags', 'image'].includes(args.agent_action ?? '')) throw new ArgumentError('the following arguments are required: agent_action');
   }
   const positionals: string[] = [];
   const allowed = new Set<string>(args.command === 'agent' ? [] : ['--no-notify']);
@@ -82,7 +82,7 @@ export function arguments_(input: string[]): Arguments {
     const action = args.agent_action!;
     if (['selected', 'select', 'add'].includes(action)) allowValue('--cwd');
     if (['start', 'update', 'done', 'tag'].includes(action)) allowValue('--expected-updated-at');
-    if (action === 'start') allowValue('--pi-session-id');
+    if (action === 'start') allowValue('--pi-session-id', '--role');
     if (action === 'update') allowValue('--set-json', '--remove');
     if (action === 'add' || action === 'tag') allowValue('--tag', '--folder');
     if (action === 'add') allowValue('--text');
@@ -126,7 +126,11 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'import') count = 1;
   if (args.command === 'agent') {
     const action = args.agent_action!;
-    count = ['selected', 'add', 'tags'].includes(action) ? 0 : 1;
+    count = ['selected', 'add', 'tags', 'queue'].includes(action) ? 0 : 1;
+    if (args.role !== undefined) {
+      if (!['manager', 'worker', 'reviewer'].includes(args.role)) throw new ArgumentError('--role must be manager, worker or reviewer');
+      if (args.pi_session_id === undefined) throw new ArgumentError('--role requires --pi-session-id');
+    }
     if (['select', 'selected'].includes(action)) requireOption('cwd', '--cwd');
     if (['start', 'update', 'done', 'tag'].includes(action)) requireOption('expected_updated_at', '--expected-updated-at');
     if (action === 'add') requireOption('agent_text', '--text');
@@ -145,7 +149,12 @@ export function arguments_(input: string[]): Arguments {
 }
 export { arguments_ as arguments };
 export function agent_task(note: Note | null): unknown {
-  return note === null ? null : { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
+  return note === null ? null : {
+    id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at,
+    agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note),
+    agentManaged: note.agentManaged, agentCompleted: note.agentCompleted,
+    managerSessionIds: note.managerSessionIds, workerSessionIds: note.workerSessionIds, reviewerSessionIds: note.reviewerSessionIds,
+  };
 }
 function explicitTag(value: string): string {
   const tag = validate_tag(value);
@@ -174,6 +183,10 @@ export function execute_agent(args: Arguments, store: Store): void {
   const action = args.agent_action!;
   if (['select', 'selected'].includes(action) && !isAbsolute(args.cwd!)) throw new NoteError('--cwd must be an absolute project directory.');
   if (action === 'tags') { print(jsonStringify(store.tags())); return; }
+  if (action === 'queue') {
+    print(jsonStringify(store.notes().filter(task => task.state === 'active' && task.agentManaged).map(agent_task)));
+    return;
+  }
   if (action === 'image') {
     const image = store.image(args.hash!);
     print(JSON.stringify(image && { mime: image.mime, data: Buffer.from(image.bytes).toString('base64') })); return;
@@ -185,7 +198,10 @@ export function execute_agent(args: Arguments, store: Store): void {
     const fields = parseAgentFields(args.set_json);
     note = store.update_agent(args.id!, fields as AgentNotes, args.remove, { expected_updated_at: args.expected_updated_at! });
   } else if (action === 'start' || action === 'done') {
-    if (!store.transition(args.id!, action, { expected_states: new Set(['active', 'in_progress']), expected_updated_at: args.expected_updated_at!, allow_unchanged: action === 'start', pi_session_id: action === 'start' ? args.pi_session_id : undefined })) throw new NoteError('This task changed elsewhere. Read it again before acting.');
+    if (!store.transition(args.id!, action === 'done' ? 'agent_done' : 'start', {
+      expected_states: new Set(['active', 'in_progress']), expected_updated_at: args.expected_updated_at!,
+      allow_unchanged: action === 'start', pi_session_id: args.pi_session_id, role: args.role,
+    })) throw new NoteError('This task changed elsewhere. Read it again before acting.');
     note = store.get(args.id!);
   } else if (action === 'add') note = store.add_note(args.agent_text!, { tag: args.tag === undefined ? null : explicitTag(args.tag), cwd: args.cwd });
   else if (action === 'tag') {
@@ -265,7 +281,8 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
         }
         case 'done': case 'start': case 'rm': case 'restore': {
           const changed = store.transition(args.id!, args.command);
-          const state = { done: 'done', start: 'in progress', rm: 'removed', restore: 'active' }[args.command];
+          const state = args.command === 'restore' && changed ? store.get(args.id!).state.replaceAll('_', ' ')
+            : { done: 'done', start: 'in progress', rm: 'removed', restore: 'active' }[args.command];
           print(changed ? `Note ${args.id}: ${state}.` : `Note ${args.id} is already ${state}.`); break;
         }
         case 'list': {
@@ -330,7 +347,7 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
+    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,queue,selected,select,start,update,done,add,tag,tags,image}\n  get ID\n  queue  list active managed tasks awaiting pickup\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION [--role manager|worker|reviewer]]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION  (managed tasks await human sign-off)\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `usage: note [--version] [--no-notify] COMMAND ...\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: note lists active notes; note "some text" adds a note. Use note add "done" for text matching a command name.`;
 }

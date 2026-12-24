@@ -27,7 +27,7 @@ function processRequest(data: Buffer | string, args: string[] = []) {
 }
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.45.3', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.46.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -334,6 +334,9 @@ test('snapshots match the reference for schema8 metadata, config and ordering', 
   for (const task of expected.active.result.notes) task.reminder_event_at = null;
   expected.scheduled.result.notes[0].reminder_event_at = '2026-11-22T00:28:57.236337+00:00';
   for (const view of ['active', 'archive', 'scheduled']) {
+    for (const task of expected[view].result.notes) Object.assign(task, {
+      agentManaged: false, agentCompleted: false, managerSessionIds: [], workerSessionIds: [], reviewerSessionIds: [],
+    });
     assert.deepEqual(JSON.parse(jsonStringify(await respond(request('snapshot', { view }), paths))), expected[view]);
   }
 });

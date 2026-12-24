@@ -374,6 +374,13 @@ the same button in the task editor exports the text as edited, saved or not.
   [custom actions](#custom-actions). Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with **Close**, the Actions button, **Escape**, **Tab** or a click outside.
+- **Assign to agent** puts a task in the [manager queue](usage.md#agent-handoffs).
+  Assigning an in-progress task resets progress first. This requires Pinote
+  0.46.0+ and an external manager; Pinote doesn't launch agents or merge PRs.
+  **Stop agent management** removes the assignment, not the session history.
+  **Agent completed** stays on the checklist. Choose **Sign off** to preview
+  the result and sessions, then confirm to complete it. **Reset progress**
+  requeues the task. Managed tasks can't be completed in bulk.
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
   a new, unstarted task with the saved text, tag, fields and pictures. It has
   its own history and no reminders or Pi sessions. Older action menus get

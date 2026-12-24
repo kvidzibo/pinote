@@ -176,6 +176,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .task-content > .icon-only .field-icon { margin: 0; }
 .task-field.small { font-size: 11px; }
 .task-field.small .field-icon { width: 11px; height: 11px; margin-right: 3px; }
+.task-content .agent-status { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #a6d99b; font-size: 11px; }
 .more-lines { flex-shrink: 0; margin: 0 2px; color: #8f9bb0; font-size: 11px; }
 .task-list-options { padding-left: 22px; }
 @media (max-width: 455px) {

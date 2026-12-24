@@ -52,6 +52,9 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     notes: [{ ...task, pi_sessions }], tags: [],
     config: { maxVisibleNotes: 10, markdownPreview: true },
   } });
+  assert.ok(validPreviewData({ ...data, task: { ...task, agentManaged: true, agentCompleted: false, managerSessionIds: ['manager-1'] } }));
+  for (const invalid of [{ agentManaged: 'false' }, { agentCompleted: 1 }, { managerSessionIds: ['bad id'] }, { workerSessionIds: null }, { reviewerSessionIds: 'review' }])
+    assert.ok(!validPreviewData({ ...data, task: { ...task, ...invalid } }));
   for (const pi_sessions of [[], ['abc-123', 'a.b_c'], ['a'.repeat(256)]]) {
     assert.ok(validPreviewData({ ...data, task: { ...task, pi_sessions } }));
     assert.ok(validEnvelope('snapshot', snapshot(pi_sessions)));
@@ -135,8 +138,8 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
 });
 
 // Formats saved before Preview, Export and Duplicate existed.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate');
-const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'duplicate', 'export'] : [id]);
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'manage');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'duplicate', 'export', 'manage'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -244,7 +247,7 @@ test('row fields are bounded, independently placed and styled, and never become 
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview']);
+  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','duplicate','export','manage','start','done','archive','edit','schedule','tag','preview']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {

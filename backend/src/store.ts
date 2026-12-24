@@ -9,7 +9,9 @@ import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
-export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[] }
+export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[];
+  agentManaged:boolean; agentCompleted:boolean; managerSessionIds:string[]; workerSessionIds:string[]; reviewerSessionIds:string[];
+}
 export interface ImportSummary { notes:number; tags:number }
 export interface PhoneTransfer {
   images?:Record<string,string|null>;
@@ -18,11 +20,17 @@ export interface PhoneTransfer {
 }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
-type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null};
+type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null;role?:'manager'|'worker'|'reviewer'};
 const live=(state:string)=>state==='active'||state==='in_progress';
 const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
-function noteFromRow(row:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
+function noteFromRow({agent_status,agent_sessions,...row}:Row):Note {
+  const roles=JSON.parse(agent_sessions);
+  return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,
+    agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions),
+    agentManaged:agent_status!==null,agentCompleted:agent_status==='completed',
+    managerSessionIds:roles.manager??[],workerSessionIds:roles.worker??[],reviewerSessionIds:roles.reviewer??[]} as Note;
+}
 
 export class Store {
   public connection:DatabaseSync;
@@ -38,14 +46,19 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==9n) {
+      if(this.row('PRAGMA user_version')!.user_version!==10n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===9) return;
-          if(version<0||version>8) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===10) return;
+          if(version<0||version>9) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
-          migrateHistory(this.connection);
+          if(version<9) migrateHistory(this.connection);
+          this.connection.exec(`
+            ALTER TABLE notes ADD COLUMN agent_status TEXT CHECK(agent_status IN ('managed','completed'));
+            ALTER TABLE notes ADD COLUMN agent_sessions TEXT NOT NULL DEFAULT '{}';
+            PRAGMA user_version=10;
+          `);
         });
       }
       this.append=eventWriter(this.connection);
@@ -164,6 +177,11 @@ export class Store {
   private changeState(id:Id,action:string,previous:string,target:string,remind_at:string|null=null):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
     this.flushPending(id);
+    // Undo/restore must not put finished work back in the manager queue. Only an explicit reset does that.
+    if(target==='active'&&r.agent_status==='completed') {
+      if(action==='reset') this.run("UPDATE notes SET agent_status='managed' WHERE id=?",id);
+      else target='in_progress';
+    }
     this.run('UPDATE notes SET state=?,updated_at=?,remind_at=? WHERE id=?',target,when,remind_at,id);
     this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
       remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
@@ -194,20 +212,49 @@ export class Store {
   transition(note_id:Id,action:string,options:TransitionOptions={}):boolean { return this.transition_with_revision(note_id,action,options)!==null; }
   transition_with_revision(note_id:Id,action:string,options:TransitionOptions={}):string|null {
     const session=validatePiSession(options.pi_session_id);
-    if(session!==null) {
-      if(action!=='start') throw new NoteError('Pi sessions can only be recorded when starting a task.');
-    }
-    const target=({start:'in_progress',reset:'active',done:'done',rm:'removed',restore:'active'} as Record<string,string>)[action];
-    if(!target) throw new NoteError(`Unknown action ${action}.`);
+    const role=options.role;
+    if(session!==null&&action!=='start') throw new NoteError('Pi sessions can only be recorded when starting a task.');
+    if(role!==undefined&&(session===null||!['manager','worker','reviewer'].includes(role))) throw new NoteError('Invalid agent session role or missing session ID.');
     return this.transaction(()=>{
-      const r=this.row('SELECT state,updated_at,pi_sessions FROM notes WHERE id=?',note_id);
+      const r=this.row('SELECT state,updated_at,pi_sessions,agent_status,agent_sessions FROM notes WHERE id=?',note_id);
       if(options.expected_states!=null&&(!r||!options.expected_states.has(r.state))) return null;
       if(!r) throw new NoteError(`No note with ID ${note_id}.`);
       if(options.expected_updated_at!=null&&r.updated_at!==options.expected_updated_at) return null;
+      if(action==='manage'||action==='unmanage'||(action==='agent_done'&&r.agent_status!==null)) {
+        if(!live(r.state)) return null;
+        const status=action==='manage'?'managed':action==='unmanage'?null:'completed';
+        if(status===r.agent_status) return action==='agent_done'?r.updated_at:null;
+        this.flushPending(note_id);
+        let when=timestamp(r.updated_at);
+        if(action==='manage'&&r.state==='in_progress') when=this.changeState(note_id,'reset',r.state,'active');
+        if(action==='agent_done'&&r.state==='active') when=this.changeState(note_id,'start',r.state,'in_progress');
+        this.run('UPDATE notes SET agent_status=?,updated_at=? WHERE id=?',status,when,note_id);
+        return when;
+      }
+      // Only the review dialog supplies the revision the user is signing off.
+      if(action==='done'&&live(r.state)&&r.agent_status!==null&&(r.agent_status!=='completed'||options.expected_updated_at==null))
+        throw new NoteError('Review and sign off this agent-managed task in Electron.');
+      if(action==='agent_done') action='done';
+      if(role&&r.agent_status!=='managed') throw new NoteError('Role sessions require an unfinished agent-managed task.');
+      const target=({start:'in_progress',reset:'active',done:'done',rm:'removed',restore:'active'} as Record<string,string>)[action];
+      if(!target) throw new NoteError(`Unknown action ${action}.`);
       if(r.state===target&&!options.allow_unchanged) return null;
       if((['start','reset'].includes(action)&&['done','removed','scheduled'].includes(r.state))||(action==='done'&&['removed','scheduled'].includes(r.state))) throw new NoteError(`Note ${note_id} is ${r.state}; restore it first.`);
       const revision=r.state===target?r.updated_at:this.changeState(note_id,action,r.state,target);
-      if(session!==null) { const sessions:string[]=JSON.parse(r.pi_sessions); if(!sessions.includes(session)) { sessions.push(session); this.run('UPDATE notes SET pi_sessions=? WHERE id=?',JSON.stringify(sessions).replaceAll(',',', '),note_id); } }
+      if(session!==null) {
+        const sessions:string[]=JSON.parse(r.pi_sessions);
+        if(!sessions.includes(session)) {
+          sessions.push(session);
+          this.run('UPDATE notes SET pi_sessions=? WHERE id=?',JSON.stringify(sessions).replaceAll(',',', '),note_id);
+        }
+        if(role) {
+          const roles=JSON.parse(r.agent_sessions), ids:string[]=roles[role]??=[];
+          if(!ids.includes(session)) {
+            ids.push(session);
+            this.run('UPDATE notes SET agent_sessions=? WHERE id=?',JSON.stringify(roles),note_id);
+          }
+        }
+      }
       return revision;
     });
   }

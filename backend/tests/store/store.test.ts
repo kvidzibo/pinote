@@ -84,6 +84,41 @@ test('agent validation, literal protected labels, sessions, selections and field
  for(const l of [0,1001,1.5,true as any]) assert.throws(()=>s.completion_events(0n,l),/Limit/);
 });
 
+test('agent assignment, claim, review and reset respect revisions without premature completion',t=>{
+ const {store:s,dir}=fixture(t);
+ const {id,updated_at}=s.add_note('review me',{cwd:dir});
+ const claim={role:'manager',pi_session_id:'m1',allow_unchanged:true} as const;
+ assert.throws(()=>s.transition(id,'start',claim),/agent-managed/);
+ assert(s.transition(id,'manage',{expected_updated_at:updated_at}));
+ const queued=s.get(id);
+ assert.equal(queued.state,'active');
+ assert(!s.transition(id,'unmanage',{expected_updated_at:updated_at}));
+ assert(s.transition(id,'start',{...claim,expected_updated_at:queued.updated_at}));
+ assert(!s.transition(id,'start',{...claim,pi_session_id:'stale',expected_updated_at:queued.updated_at}));
+ assert(s.transition(id,'start',claim));
+ assert.deepEqual(s.get(id).managerSessionIds,['m1']);
+ const started=s.get(id);
+ assert.throws(()=>s.transition(id,'done',{expected_updated_at:started.updated_at}),/sign off/);
+ assert(s.transition(id,'agent_done',{expected_updated_at:started.updated_at}));
+ const pending=s.get(id);
+ assert(pending.agentCompleted);
+ assert.equal(s.selected(dir)?.id,id);
+ assert.deepEqual(s.completion_events(0n).events,[]);
+ assert(!s.transition(id,'done',{expected_updated_at:started.updated_at}));
+ assert(s.transition(id,'done',{expected_updated_at:pending.updated_at}));
+ assert.equal(s.completion_events(0n).events.length,1);
+ assert(s.transition(id,'restore'));
+ assert.equal(s.get(id).state,'in_progress');
+ assert(s.get(id).agentCompleted);
+ assert(s.transition(id,'reset'));
+ assert.equal(s.get(id).state,'active');
+ assert(!s.get(id).agentCompleted);
+ assert(s.get(id).agentManaged);
+ assert.deepEqual(s.get(id).managerSessionIds,['m1']);
+ const copy=s.get(s.duplicate(id,s.get(id).updated_at));
+ assert(!copy.agentManaged); assert.deepEqual(copy.managerSessionIds,[]);
+});
+
 test('import idempotency, rollback, bigint IDs and bounded cursors',t=>{
  const {store:s}=fixture(t);
  assert.deepEqual(s.import_notes('/empty',[]),{notes:0,tags:0});
@@ -159,7 +194,7 @@ test('recovery checkpoints a task whose event log was cleared',t=>{
  assert.ok(s.transition(id,'done'));
 });
 
-test('schema9 opens and ordinary polls without acquiring a SQLite write lock',t=>{
+test('schema10 opens and ordinary polls without acquiring a SQLite write lock',t=>{
  const {store:s,path}=fixture(t); const holder=new DatabaseSync(path); t.after(()=>holder.close()); holder.exec('BEGIN IMMEDIATE');
  const reader=new Store(path,{timeout:0}); try { assert.deepEqual(reader.notes(),[]); assert.equal(reader.activate_due(),0); assert.deepEqual(reader.history(),[]); assert.throws(()=>reader.add('blocked'),/locked/); } finally {reader.close();holder.exec('ROLLBACK');}
  assert.equal(s.notes().length,0);
@@ -189,7 +224,10 @@ for(let version=0;version<=8;version++) test(`migration schema/data/sequence mat
  assert.deepEqual(snapshot(path),after);
  const s=new Store(path); try {
   const migrated=snapshot(path);
-  assert.equal(migrated.version,9);
+  assert.equal(migrated.version,10);
+  migrated.data.notes=migrated.data.notes.map(({agent_status,agent_sessions,...original})=>{
+   assert.equal(agent_status,null); assert.equal(agent_sessions,'{}'); return original;
+  });
   migrated.data.events=s.connection.prepare('SELECT * FROM event_history ORDER BY id').all().map(r=>({...r}));
   assert.deepEqual(migrated.data,(after as typeof migrated).data);
   assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]); assert.equal(s.row('PRAGMA integrity_check')!.integrity_check,'ok');

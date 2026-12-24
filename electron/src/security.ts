@@ -31,7 +31,7 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable }, edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
   duplicate: { id, revision: str }, checkpoint: { id, revision: str },
-  transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
+  transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['manage','unmanage','start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
   rename_tag: { name: str, newName: str }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
@@ -96,9 +96,9 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
   if (!record(value) || !exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...(!legacy && Object.hasOwn(value, 'styles') ? ['styles'] : [])])) return false;
-  // Older orders can predate Duplicate and Export.
+  // Older orders can predate Duplicate, Export and Assign to agent.
   const order = value.order;
-  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
+  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'manage' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
   if (!Array.isArray(value.row) || value.row.length > ids.length + 3 + MAX_LAYOUT_FIELDS) return false;
   const fields = value.row.filter(validLayoutField);
@@ -109,11 +109,11 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
-  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate'), true);
+  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'manage'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
   return Object.keys(value).length === TASK_ACTION_STATES.length && TASK_ACTION_STATES.every(state =>
-    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate'), legacy, legacy ? [] : custom));
+    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'manage'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
@@ -172,8 +172,12 @@ function validTask(value: unknown): boolean {
   if (!str(value.created_at,128) || !str(value.updated_at,128) || !value.updated_at || !nullable(value.tag)) return false;
   if (value.reminder_event_at !== undefined && value.reminder_event_at !== null && !str(value.reminder_event_at,128)) return false;
   if (!['remind_at','reminder_due_at','archived_at'].every(k => nullable(value[k]))) return false;
-  if (!Array.isArray(value.pi_sessions) ||
-    ![...value.pi_sessions].every(session => str(session,256) && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(session as string))) return false;
+  const sessions = (ids: unknown) => Array.isArray(ids) &&
+    [...ids].every(session => str(session,256) && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(session as string));
+  if (!sessions(value.pi_sessions)) return false;
+  // External backends before 0.46 have none of these properties.
+  for (const key of ['agentManaged', 'agentCompleted']) if (Object.hasOwn(value, key) && typeof value[key] !== 'boolean') return false;
+  for (const key of ['managerSessionIds', 'workerSessionIds', 'reviewerSessionIds']) if (Object.hasOwn(value, key) && !sessions(value[key])) return false;
   return typeof value.agent_event_id === 'number' && Number.isSafeInteger(value.agent_event_id) && value.agent_event_id >= 0 && record(value.agent_notes) && Object.entries(value.agent_notes).every(([k,v]) => str(k,256) && fieldValue(v));
 }
 export function validEnvelope(operation: Operation, value: unknown): boolean {

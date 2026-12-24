@@ -460,7 +460,8 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
 - `backend/` is the only CLI and backend implementation: Node/TypeScript on
   `node:sqlite`, bundled into self-contained ES modules. Keep released migrations
   intact. Schema 9 stores event text and fields by reference; read
-  `event_history` for the original snapshot columns. One temporary
+  `event_history` for the original snapshot columns. Schema 10 adds agent management status and
+  role-specific sessions to tasks. One temporary
   `pending_edits` row per edited task holds its pre-autosave values until
   the next checkpoint. Only published events advance watcher cursors.
 - Writers are serialized by an exclusive transaction on the empty SQLite file

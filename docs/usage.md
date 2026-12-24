@@ -85,6 +85,17 @@ note agent tag 2 --expected-updated-at 'REVISION' --clear
 Use the returned `updated_at` for guarded starts, updates, tagging, and
 completion; a stale revision fails without changing anything.
 
+- **`queue`** returns a JSON array of active managed tasks awaiting pickup.
+  Opt tasks in or out in Electron only. To claim a task, use its `updated_at`
+  from `note agent queue`, for example:
+  `note agent start 2 --expected-updated-at 'REVISION' --pi-session-id 'SESSION' --role manager`.
+  On unfinished managed tasks, `--role` requires `--pi-session-id` and accepts `manager`,
+  `worker`, or `reviewer`. Task JSON includes `agentManaged`, `agentCompleted`,
+  and the arrays `managerSessionIds`, `workerSessionIds`, and `reviewerSessionIds`.
+- **`agent done`** finishes ordinary tasks. For managed tasks it sets
+  `agentCompleted` and leaves the task in progress for human review. Use
+  Electron's **Sign off** to preview and confirm; `note done ID` cannot bypass
+  this review. Reset progress in Electron to requeue it.
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,
   removal and scheduling clear selections; restoring does not reselect.
@@ -284,10 +295,10 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 9 requires `note` 0.41.0+ and Electron 0.64.0+. Older clients cannot open the upgraded database.
+- Schema 10 requires `note` 0.46.0+ and Electron 0.86.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schema 1–8 to **9** atomically, keeping note
+- The first database open upgrades schema 1–9 to **10** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged.
 - History keeps the original event IDs and values. Events reference shared text
@@ -298,7 +309,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 9. Before upgrading the database, run
+`note` cannot open schema 10. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `note` resolves to the
 Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits

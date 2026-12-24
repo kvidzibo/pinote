@@ -1407,6 +1407,11 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (sample) node.tabIndex = -1;
     content.append(node);
     if (node === title && !sample) {
+      if (task.agentManaged) {
+        const badge = el('span', task.agentCompleted ? 'Agent completed' : 'Agent managed', 'agent-status');
+        badge.title = task.agentCompleted ? 'Preview the result and sign off, or reset to requeue' : 'Managed by an agent';
+        content.append(badge);
+      }
       // The row shows the first line only: say how many more the preview holds.
       const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
       if (lines > 0) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
@@ -1485,6 +1490,9 @@ function bulkNodes(settings: BulkActions): HTMLElement[] {
 function transitionSelected(action: 'done' | 'rm'): void {
   if (!active || readonly || !selectedTasks.size) return;
   const tasks = active.notes.filter(task => selectedTasks.has(task.id));
+  if (action === 'done' && tasks.some(task => task.agentManaged)) {
+    report('Review and sign off agent-managed tasks individually.'); return;
+  }
   const verb = action === 'done' ? 'Complete' : 'Archive';
   const modal = layer(`${verb} ${tasks.length} selected task${tasks.length === 1 ? '' : 's'}?`), close = modal.close;
   const status = el('p', 'You can restore these tasks from the archive.');
@@ -1854,7 +1862,7 @@ function animateDone(id: number): void {
   const check = row.querySelector('[data-row-element="done"], [data-row-element="start"]'); if (check) { check.setAttribute('aria-checked', 'true'); const image = check.querySelector('img'); if (image) image.src = `icons/${icons.done}-symbolic.svg`; }
   leaveRow(id, row, 'completed');
 }
-type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
+type Transition = Operations['transition']['params']['action'];
 async function changeState(task: Task, action: Transition): Promise<boolean> {
   const result = await call('transition', { ...target(task), action, state: task.state });
   if (!result) return false;
@@ -1930,7 +1938,8 @@ function actionsVersion(): number {
 }
 /** The custom action placed as `id`; for `kitty`, Start in Kitty as saved or as shipped. */
 const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
-const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: Icon; label: string }> = {
+const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
+  manage: { icon: { src: customIconUrl('pi-child') }, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
@@ -1943,14 +1952,19 @@ function taskActionState(task: Task): TaskActionState {
 }
 const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
+  if (id === 'manage' && shown === 'in_progress') return { ...actionChoices.manage, label: 'Reset and assign to agent' };
   if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
+  if (id === 'manage' && task.agentManaged) return { id, icon: actionChoices.manage.icon, label: 'Stop agent management' };
+  if (id === 'done' && task.agentCompleted) return { id, icon: 'done', label: 'Sign off' };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
+  if (id === 'manage' && task.agentManaged === undefined) return true;
+  if (id === 'done' && task.agentManaged && !task.agentCompleted) return true;
   return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
 }
 // Settings lists share one keyboard and pointer interaction: drag a handle, or press the arrow keys on it. `moved` runs
@@ -2465,6 +2479,20 @@ function chooseActionIcon(current: string, choose: (icon: string) => void, files
   }
   search.focus();
 }
+function inlinePreview(task: Task): HTMLElement {
+  const body = el('div', undefined, 'preview');
+  fillPreview(body, previewTask(task), { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task),
+    openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
+  return body;
+}
+function reviewTask(task: Task): void {
+  const modal = layer(`Review task ${task.id}`, 'review', task.id);
+  modal.panel.append(inlinePreview(task));
+  // Complete exactly the revision shown, even if polling refreshes the row underneath.
+  controls(modal.panel).append(textButton('Cancel', modal.close), textButton('Sign off', async () => {
+    modal.close(); await transition(task, 'done');
+  }));
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   const point = event.detail ? { x: Math.round(event.clientX), y: Math.round(event.clientY) } : menuPoint(source);
@@ -2485,7 +2513,9 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'export': await exportNote(task); break;
     case 'preview': await preview(task, point, source); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
-    case 'start': case 'reset': case 'done': await transition(task, action); break;
+    case 'manage': await transition(task, task.agentManaged ? 'unmanage' : 'manage'); break;
+    case 'done': if (task.agentCompleted) reviewTask(task); else await transition(task, action); break;
+    case 'start': case 'reset': await transition(task, action); break;
     case 'archive': await transition(task, 'rm'); break;
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
@@ -4150,7 +4180,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) row.append(inlinePreview(task));
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));

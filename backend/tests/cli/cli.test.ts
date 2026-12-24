@@ -150,7 +150,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.45.3\n');
+  assert.equal(f.ok('--version'),'pinote 0.46.0\n');
   assert.match(f.ok('--help'),/durable history/);
   for(const args of [['done','0'],['show','unexpected'],['done'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','add','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
@@ -334,6 +334,36 @@ test('failed or stale CLI tag creation leaves the task and tags unchanged', t =>
   assert.deepEqual(JSON.parse(f.ok('agent', 'get', '1')), task);
   assert.equal(JSON.parse(f.ok('list', '--json')).length, 1);
 });
+test('agent queue, role sessions and managed completion pending human sign-off', t => {
+  const f = fixture(t);
+  f.ok('agent', 'add', '--text=Managed');
+  const ordinary = JSON.parse(f.ok('agent', 'add', '--text=Ordinary'));
+  assert.equal(ordinary.agentManaged, false);
+  const store = new Store(f.database);
+  try { assert.ok(store.transition(1n, 'manage')); } finally { store.close(); }
+  let task = JSON.parse(f.ok('agent', 'get', '1'));
+  assert.equal(task.agentManaged, true);
+  assert.equal(task.agentCompleted, false);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'queue')), [task]);
+  const start = ['agent', 'start', '1', '--expected-updated-at'];
+  assert.equal(f.cli(...start, task.updated_at, '--role', 'manager').status, 2);
+  assert.equal(f.cli(...start, task.updated_at, '--pi-session-id=s', '--role=unknown').status, 2);
+  for (const role of ['manager', 'worker', 'reviewer']) {
+    task = JSON.parse(f.ok(...start, task.updated_at, '--pi-session-id', `${role}-1`, '--role', role));
+  }
+  assert.deepEqual(task.managerSessionIds, ['manager-1']);
+  assert.deepEqual(task.workerSessionIds, ['worker-1']);
+  assert.deepEqual(task.reviewerSessionIds, ['reviewer-1']);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'queue')), []);
+  task = JSON.parse(f.ok('agent', 'done', '1', '--expected-updated-at', task.updated_at));
+  assert.equal(task.agentCompleted, true);
+  assert.equal(task.state, 'in_progress');
+  const bypass = f.cli('--no-notify', 'done', '1');
+  assert.notEqual(bypass.status, 0);
+  assert.match(bypass.stdout + bypass.stderr, /sign off/);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', '1')), task);
+});
+
 test('agent revisions, selection, prototype-safe fields, sessions and field pagination',t=>{
   const f=fixture(t);
   let task=JSON.parse(f.ok('agent','add','--text=Task','--tag=Work','--cwd',f.root));
@@ -351,7 +381,7 @@ test('agent revisions, selection, prototype-safe fields, sessions and field pagi
   assert.deepEqual([created.taskId,created.event,created.fields],[1,'created',{}]);
   task=JSON.parse(f.ok('agent','tag','1','--expected-updated-at',task.updated_at,'--clear'));
   assert.equal(task.tag,null);
-  f.ok('agent','done','1','--expected-updated-at',task.updated_at);
+  assert.equal(JSON.parse(f.ok('agent','done','1','--expected-updated-at',task.updated_at)).state,'done');
   assert.equal(f.ok('agent','selected','--cwd',f.root),'null\n');
 });
 test('bigint output is exact and save precedes notifier failure',t=>{

@@ -85,6 +85,10 @@ function fieldChips(items: string[], display: FieldDisplay | undefined, options:
 }
 export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOptions): void {
   parent.replaceChildren(); markdownDOM(task.text, parent, options);
+  if (task.agentManaged) {
+    const pending = task.agentCompleted && task.state === 'in_progress';
+    parent.append(el('p', pending ? 'Agent completed — awaiting sign-off' : task.agentCompleted ? 'Agent completed' : 'Agent managed', 'agent-status'));
+  }
   if (Object.keys(task.agent_notes).length || task.agent_event_id > 0) {
     const agent = el('section', undefined, 'agent'); agent.append(el('h3', 'Agent'));
     if (!Object.keys(task.agent_notes).length) agent.append(el('p', 'Agent fields were removed.'));
@@ -100,10 +104,16 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
     }
     parent.append(agent);
   }
-  if (task.pi_sessions.length) {
+  const shown = new Set<string>();
+  function showSessions(heading: string, ids?: string[]) {
+    if (!ids?.length) return;
     const sessions = el('section', undefined, 'sessions');
-    sessions.append(el('h3', 'Pi sessions'));
-    for (const session of task.pi_sessions) sessions.append(el('pre', session, 'literal'));
+    sessions.append(el('h3', heading));
+    for (const id of ids) { sessions.append(el('pre', id, 'literal')); shown.add(id); }
     parent.append(sessions);
   }
+  showSessions('Manager sessions', task.managerSessionIds);
+  showSessions('Worker sessions', task.workerSessionIds);
+  showSessions('Reviewer sessions', task.reviewerSessionIds);
+  showSessions('Pi sessions', task.pi_sessions.filter(id => !shown.has(id)));
 }

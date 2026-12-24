@@ -8,6 +8,7 @@ export type Task = {
   id: number; text: string; state: string; created_at: string; updated_at: string;
   tag: string | null; remind_at: string | null; reminder_due_at: string | null; reminder_event_at?: string | null;
   archived_at: string | null; agent_notes: Record<string, FieldValue>; agent_event_id: number; pi_sessions: string[];
+  agentManaged?: boolean; agentCompleted?: boolean; managerSessionIds?: string[]; workerSessionIds?: string[]; reviewerSessionIds?: string[];
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
@@ -26,7 +27,7 @@ export type Operations = {
   duplicate: { params: Target; result: Mutation & { id: number } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
-  transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
+  transition: { params: Target & { action: 'manage' | 'unmanage' | 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
   tag: { params: Target & { tag: string | null }; result: Mutation };
   agent: { params: Target & { autosave?: boolean; fields: Record<string, FieldValue | null> }; result: Mutation };
   schedule: { params: Target & { when: string }; result: Mutation };
@@ -58,7 +59,7 @@ export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
-export const TASK_ACTION_IDS = ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview'] as const;
+export const TASK_ACTION_IDS = ['kitty','copy','duplicate','export','manage','start','done','archive','edit','schedule','tag','preview'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -131,7 +132,7 @@ export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'manage'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -166,7 +167,7 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
     const order = known(preferences.order);
     // Insert missing built-ins after Copy without moving actions already placed.
-    const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
+    const missing = (['duplicate', 'export', 'manage'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
     // New fields join the last visible field, initially just after the title. Keep disabled
     // fields in their saved slots, including when the definitions are temporarily unreadable.
