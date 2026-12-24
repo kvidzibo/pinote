@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { LiveStore } from '../../pi/extension/live-store.ts';
 import { chmod, mkdtemp, mkdir, readdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
@@ -2519,6 +2521,19 @@ try {
   assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).draft,'','Reducing the draft to fit must allow a successful close');
   // A renderer failure must retain state adopted by main even when its disk save failed.
   reopened=await reopen();
+  // Keep a Pi connection alive across the crash, with an undelivered phone reply.
+  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
+  assert.ok((await reopened.evaluate(()=>window.pinote.setPhoneLink(true,false))).listening);
+  assert.ok((await reopened.evaluate(()=>window.pinote.setLiveTasks(true))).live);
+  const {key}=JSON.parse(await readFile(join(stateDir,'phone.json'),'utf8'));
+  const peer=createHash('sha256').update(key).digest('hex'), run=randomUUID();
+  const client=await LiveStore.open(call('handshake',{}).database);
+  const token=client.reserve(peer,run,'signature',added.id,'revision','prompt');
+  assert.equal(client.claim(token,added.id,'revision','session'),'prompt');
+  assert.equal(client.beat(token,'working','partial answer'),true);
+  client.append(token,'pi','Before crash');
+  assert.equal(client.enqueue(peer,run,randomUUID(),'Pending reply'),undefined);
+  assert.equal(client.page(peer,run,0).queued,true);
   const failedSaveDraft='New draft retained after renderer failure';
   const failedSaveState=await reopened.evaluate(()=>window.pinote.loadState());
   failedSaveState.edits={}; failedSaveState.draft=failedSaveDraft;
@@ -2548,6 +2563,15 @@ try {
   };
   await waitForRecoveryPrompt(1);
   assert.equal(app.process().exitCode,null,'Failed crash recovery save must keep main alive');
+  // Check revocation while recovery is still waiting for the user, not after quit.
+  assert.equal(client.beat(token,'idle',''),false);
+  client.append(token,'pi','After crash');
+  assert.equal(client.take(token),undefined);
+  const livePage=client.page(peer,run,0);
+  assert.equal(livePage.status,'closed');
+  assert.equal(livePage.queued,false);
+  assert.deepEqual(livePage.events.filter(event=>event.kind==='pi').map(event=>event.text),['Before crash']);
+  client.close();
   assert.equal(await readFile(join(stateDir,'state.json'),'utf8'),beforeFailedSave,'Failed crash recovery must not change disk state');
   const recoveryOptions=await app.evaluate(()=>globalThis.__e2eRecoveryPromptOptions);
   assert.deepEqual(recoveryOptions.buttons,['Retry saving','Copy recovered state','Quit without saving']);

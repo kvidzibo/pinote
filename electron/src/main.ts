@@ -336,8 +336,9 @@ async function boot() {
     log('Renderer exited unexpectedly; drafts and any uncertain operation were preserved.');
     state.warning = warning; uncertain = true; closing = true;
     void (async () => {
+      // Revoke Pi's database access before recovery can block on tasks or a draft prompt.
+      await stopPhone();
       await tasks;
-      const server = phoneServer; phoneServer = undefined; await server?.close();
       await phoneWrites.catch(() => {});
       if (!readonly) for (;;) {
         try { await persist(); break; }
