@@ -202,7 +202,7 @@ test('PRs resume at the first unqueried URL across repeated deadlines without re
       if (number === 9) return { state: 'merged' };
       if (number === 17) return { state: 'failed', notification };
       if (calls.length === 8) deadline.abort();
-      throw new Error('slow check');
+      return { state: 'passing' };
     }, error);
   }
   const first = await batch({ items: [{ url: requests[16].url, state: 'failed', notification }] });
@@ -218,6 +218,27 @@ test('PRs resume at the first unqueried URL across repeated deadlines without re
     assert.deepEqual(result.items?.map((item) => item.url), requests.map(({ url }) => url));
     assert.equal(result.notification?.key, third.notification?.key);
   }
+});
+
+test('a deadline interrupting the last wave gives it a full check on retry even with no queued PRs', async (t) => {
+  const requests = Array.from({ length: 12 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
+  let deadline: AbortController;
+  t.mock.method(AbortSignal, 'timeout', () => (deadline = new AbortController()).signal);
+  function batch(previousResult?: FieldResult) {
+    let started = 0;
+    return checkPRBatch({ previousResult }, requests, async () => {
+      if (++started <= 8) return { state: 'passing' };
+      // All four workers in the third wave are in flight when the batch expires.
+      if (started === 12) deadline.abort();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      deadline.signal.throwIfAborted();
+      return { state: 'passing' };
+    }, () => ({ state: 'error' }));
+  }
+  const first = await batch();
+  assert.deepEqual(first.items?.slice(8).map((item) => item.state), Array(4).fill('error'));
+  const retry = await batch(first);
+  assert.deepEqual(retry.items?.slice(8).map((item) => item.state), Array(4).fill('passing'));
 });
 
 test('PRs deadline bounds concurrency and returns queued errors without losing success', (t) => {

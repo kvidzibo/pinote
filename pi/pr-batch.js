@@ -10,7 +10,7 @@ export function withInterval(event, result) {
     const seconds = recheckSeconds(event);
     return { ...result, recheckAfterSeconds: result.state === 'error' ? Math.max(result.recheckAfterSeconds, seconds) : seconds };
 }
-// Carry the retry cursor by URL in the first unstarted item's error summary.
+// Carry the retry cursor by URL in the interrupted or skipped item's error summary.
 // Both watchers run in fresh processes and the result schema has no private fields.
 const resumeSummary = 'PR check deferred by batch deadline; first on retry';
 /** Shared bounded execution and alert identity for the two trusted PR watchers.
@@ -25,25 +25,31 @@ export async function checkPRBatch(event, requests, check, errorResult) {
         // Retain failure identity through outages, never an actionable error.
         return { url, ...errorResult(), ...(previous?.notification ? { notification: previous.notification } : {}) };
     }
-    let next = 0;
+    const workers = Math.min(4, requests.length);
+    let next = 0, interrupted = requests.length;
     async function worker() {
         while (!signal.aborted && next < requests.length) {
-            const index = (start + next++) % requests.length;
+            const position = next++;
+            const index = (start + position) % requests.length;
             const request = requests[index];
             try {
                 items[index] = { url: request.url, ...await check(request, signal) };
             }
             catch {
                 items[index] = unavailable(request.url);
+                // The first wave already had the full budget. Give later checks cut short
+                // by the deadline priority in launch order, not abort callback order.
+                if (signal.aborted && position >= workers) interrupted = Math.min(interrupted, position);
             }
         }
     }
-    await Promise.all(Array.from({ length: Math.min(4, requests.length) }, worker));
+    await Promise.all(Array.from({ length: workers }, worker));
     for (let i = next; i < requests.length; i++) {
         const index = (start + i) % requests.length;
         items[index] = unavailable(requests[index].url);
-        if (i === next) items[index].summary = resumeSummary;
     }
+    const retry = Math.min(interrupted, next);
+    if (retry < requests.length) items[(start + retry) % requests.length].summary = resumeSummary;
     const result = { state: 'multiple', items };
     if (items.some((item) => !['merged', 'closed'].includes(item.state ?? '')))
         result.recheckAfterSeconds = recheckSeconds(event);

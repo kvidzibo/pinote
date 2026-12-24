@@ -232,8 +232,8 @@ must be executable (`chmod u+x`).
   default 60, limited to 10–86,400) until every entry is closed or merged.
   Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
-  entries retry without repeating alerts. If the deadline leaves PRs unqueried,
-  the next batch starts with the first one skipped.
+  entries retry without repeating alerts. If the deadline cuts later checks
+  short or leaves them queued, the next batch starts with the first affected PR.
 - To see how often GitHub is polled, follow `github-requests.log` beside
   `watchers.log` in `$XDG_STATE_HOME/pinote/field-events/<database-path-hash>/`
   (by default under `~/.local/state`).
