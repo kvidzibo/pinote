@@ -11,7 +11,7 @@ import { parsePullRequests, pullRequestValues } from './pull-requests.js';
 import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveFooterConfig } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
 import { proposalText } from './proposal.ts';
 import type { FieldAutomation, FieldResult, FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
@@ -116,8 +116,7 @@ function settings() {
   const root = document.raw === null ? {} : JSON.parse(document.raw);
   const handoffPrompt = 'handoffPrompt' in root ? parseHandoffPrompt(root.handoffPrompt) : defaultHandoffPrompt;
   const newSessionPrompt = 'newSessionPrompt' in root ? parseNewSessionPrompt(root.newSessionPrompt) : defaultNewSessionPrompt;
-  const policy = Object.hasOwn(root, 'taskOfferPolicy') ? root.taskOfferPolicy : 'always';
-  if (!['always', 'github-remote', 'never'].includes(policy)) throw new Error('Invalid taskOfferPolicy in pi-note.json');
+  const policy = parseTaskOfferPolicy(root);
   return { ...document, handoffPrompt, newSessionPrompt, policy, oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
 }
 async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
@@ -231,7 +230,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     for (const [id, label, value] of [['handoffPrompt', 'Task prompt', config.handoffPrompt], ['newSessionPrompt', 'New session prompt', config.newSessionPrompt]] as const) {
       controls.push({ id, label, value, kind: 'text', multiline: true, description: id === 'newSessionPrompt' ? 'Stored for compatibility; /new does not insert this prompt. Tabs/newlines allowed; editor limit 20000 characters.' : 'Inserted into the composer only on request; never submitted. Must be nonblank; tabs/newlines allowed; editor limit 20000 characters.', confirm: 'Save this global prompt?' });
     }
-    controls.push({ id: 'taskOfferPolicy', label: 'Task offers', kind: 'select', value: config.policy, options: ['always', 'github-remote', 'never'].map((value) => ({ label: value, value })), confirm: 'Save this global task-offer policy?' });
+    controls.push({ id: 'taskOfferPolicy', label: 'Task offers', kind: 'select', value: config.policy, options: taskOfferPolicies.map((value) => ({ label: value, value })), confirm: 'Save this global task-offer policy?' });
     controls.push({ id: 'kittyOneTaskPerTab', label: 'One task per Kitty tab', kind: 'toggle', value: config.oneTaskPerTab, description: 'When another pane in the Kitty tab has a different task, selecting a task moves this pane to a new tab beside it. Off renames the shared tab.', confirm: 'Save this global Kitty tab setting?' });
     for (const [key, label, description] of [['titleWidth', 'Task title width', '3–1000 terminal cells.'], ['fieldWidth', 'Default field width', '3–1000 terminal cells; inherited by fields without a width override.'], ['maxFields', 'Maximum visible fields', '0–64 fields; 0 hides all task fields.']] as const) controls.push({ id: key, label, description, kind: 'number', value: config.config[key], confirm: 'Save this global footer setting?' });
     controls.push({ id: 'fieldIcons', label: 'Field icons', kind: 'toggle', value: config.config.fieldIcons === true, description: 'Show the desktop icon of a field that has one instead of its label. Needs the Pinote Icons font; see pi-note\'s README.', confirm: 'Save this global footer setting?' });
@@ -416,13 +415,14 @@ export function agentMessage(context: { task: AgentTask | null; checks?: AgentCh
   return content;
 }
 /** Redact structured snapshots for a model request without rewriting saved session history. */
-export function redactDisabledContext(content: string, disabled: ReadonlySet<string>): string {
+export function redactDisabledContext(content: string, hidden: ReadonlySet<string> | undefined): string {
   let snapshot: { service: string; task?: AgentTask | null; checks?: AgentChecks };
   try { snapshot = JSON.parse(content); } catch { return content; }
   if (snapshot?.service !== 'pinote' || !snapshot.task?.fields) return content;
   const original = Object.entries(snapshot.task.fields);
-  const fields = original.filter(([name]) => !disabled.has(name));
-  const checks = snapshot.checks?.fields.filter(({ field }) => !disabled.has(field));
+  // If settings could not be read, no field or check is known to be visible.
+  const fields = original.filter(([name]) => hidden && !hidden.has(name));
+  const checks = snapshot.checks?.fields.filter(({ field }) => hidden && !hidden.has(field));
   if (fields.length === original.length && checks?.length === snapshot.checks?.fields.length) return content;
   snapshot.task.fields = Object.fromEntries(fields);
   if (checks?.length) snapshot.checks!.fields = checks;
@@ -431,7 +431,7 @@ export function redactDisabledContext(content: string, disabled: ReadonlySet<str
 }
 /** Fields kept from agents: globally disabled or marked internal, saved or preset. PR goes with PRs, which a saved PR is
  * shown as. Unreadable settings throw, so nothing is sent rather than a hidden value. */
-function hiddenFields(config = readFooterDocument().config): Set<string> {
+export function hiddenFields(config = readFooterDocument().config): Set<string> {
   const names = [...(config.fields ?? []), ...fields(config)].filter((field) => field.internal).map((field) => field.name);
   return new Set([...disabledFieldNames(config), ...names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name])]);
 }
@@ -592,7 +592,7 @@ return {
       watchers = parseFieldWatchers({ fieldWatchers: watchers });
     } else if (action === 'handoffPrompt') handoff = z.string().parse(value);
     else if (action === 'newSessionPrompt') newSession = z.string().parse(value);
-    else if (action === 'taskOfferPolicy') policy = z.enum(['always', 'github-remote', 'never']).parse(value);
+    else if (action === 'taskOfferPolicy') policy = z.enum(taskOfferPolicies).parse(value);
     else if (action === 'kittyOneTaskPerTab') oneTaskPerTab = z.boolean().parse(value);
     else if (action === 'fieldIcons') cfg.fieldIcons = z.boolean().parse(value);
     else if (['titleWidth', 'fieldWidth', 'maxFields'].includes(action)) cfg[action as 'titleWidth'] = z.number().int().parse(value);
@@ -666,17 +666,7 @@ return {
       // A list type appends one entry; the others replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
       const args = z.object({ task_id: TaskId, field: z.string().min(1).max(64), type: z.enum(fieldTypes), value: z.string() }).strict().parse(input);
-      const config = readFooterDocument().config;
-      const definition = fields(config).find((field) => field.name === args.field) ?? { name: args.field };
-      const type = fieldType(definition);
-      if (hiddenFields(config).has(args.field)) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
-      if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
       const add = isListType(args.type), entry = args.value.trim();
-      // The options as saved now, not as the tool listed them at session start; read again for each attempt.
-      const offered = (current: typeof config) => {
-        const now = fields(current).find((field) => field.name === args.field);
-        return now?.type === type && fieldOptions(now)?.some((option) => option.value === args.value);
-      };
       if (add && (!entry || /[\r\n]/.test(args.value))) throw new Error('value must be one nonblank line');
       {
         // An earlier CLI reads no lists, so even its text update would rewrite the task without them.
@@ -690,8 +680,13 @@ return {
         if (task.id !== args.task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
         const current = readFooterDocument().config;
         if (hiddenFields(current).has(args.field)) throw new Error(`Field ${JSON.stringify(args.field)} is now hidden from agents; reload Pi to refresh its tools.`);
-        if (type === 'checkbox' && !offered(current)) throw new Error(`value must match the checked value of ${JSON.stringify(args.field)}; reload Pi if it changed.`);
-        if (type === 'choice' && !offered(current)) throw new Error(`value must be one of the options of ${JSON.stringify(args.field)}; reload Pi if they changed.`);
+        // The definition can change during either task read, including the one after a conflict.
+        const definition = fields(current).find((field) => field.name === args.field) ?? defaultFooterField(args.field);
+        const type = fieldType(definition);
+        if (type !== args.type) throw new Error(`Field ${JSON.stringify(args.field)} is now ${type}; reload Pi to refresh its tools.`);
+        const offered = fieldOptions(definition)?.some((option) => option.value === args.value);
+        if (type === 'checkbox' && !offered) throw new Error(`value must match the checked value of ${JSON.stringify(args.field)}; reload Pi if it changed.`);
+        if (type === 'choice' && !offered) throw new Error(`value must be one of the options of ${JSON.stringify(args.field)}; reload Pi if they changed.`);
         const existing = Object.hasOwn(task.agent_notes, args.field) ? task.agent_notes[args.field] : undefined;
         // Text saved before a field became a list is split into lines here; a unique list skips an existing entry.
         const value: FieldValue = add ? fieldItems([...fieldItems(existing), entry], args.type === 'unique-list') : args.value;

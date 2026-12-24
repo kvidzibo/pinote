@@ -33,6 +33,13 @@ export function parseTaskCompletion(root: Record<string, unknown>): TaskCompleti
   if (!taskCompletionActions.includes(value as TaskCompletionAction)) throw new Error(`onTaskComplete in pi-note.json must be one of ${taskCompletionActions.join(", ")}.`);
   return value as TaskCompletionAction;
 }
+export const taskOfferPolicies = ["always", "github-remote", "never"] as const;
+export type TaskOfferPolicy = typeof taskOfferPolicies[number];
+export function parseTaskOfferPolicy(root: Record<string, unknown>): TaskOfferPolicy {
+  const value = Object.hasOwn(root, "taskOfferPolicy") ? root.taskOfferPolicy : "always";
+  if (!taskOfferPolicies.includes(value as TaskOfferPolicy)) throw new Error("Invalid taskOfferPolicy in pi-note.json");
+  return value as TaskOfferPolicy;
+}
 /** Whether model requests retain all Pinote snapshots still in context, or just the latest. */
 export function parseTaskContextUpdates(root: Record<string, unknown>): "append-only" | "latest-only" {
   const value = Object.hasOwn(root, "taskContextUpdates") ? root.taskContextUpdates : "append-only";
@@ -251,7 +258,7 @@ function replaceConfigDocument(expectedRaw: string | null, change: (root: Record
   return raw;
 }
 export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, taskOfferPolicy?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
-  if (taskOfferPolicy !== undefined && !["always", "github-remote", "never"].includes(taskOfferPolicy)) throw new Error("Invalid taskOfferPolicy");
+  if (taskOfferPolicy !== undefined) parseTaskOfferPolicy({ taskOfferPolicy });
   if (kittyOneTaskPerTab !== undefined) parseKittyOneTaskPerTab({ kittyOneTaskPerTab });
   const checked = parseFooterConfig({ footer: config });
   if (checked.bar == null) delete checked.bar;

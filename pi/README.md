@@ -99,6 +99,14 @@ saved only after review and confirmation. A malformed file fails closed: fix it
 rather than replacing it with defaults. **New session prompt** is stored for
 compatibility only; `/new` does not insert it.
 
+**Task offers** (`taskOfferPolicy`) guides the agent when no task is selected.
+With `always` (default), it may suggest a task for new multi-step implementation
+work, not questions, research or trivial edits. With `github-remote`, it may do
+so only if Git reports an HTTPS or SSH remote hosted on `github.com` in Pi’s
+working directory. Pi checks locally at the start of each run, without contacting
+GitHub. With `never`, the agent should not offer tasks. You can explicitly ask for
+a proposal in all three modes; creating the task still requires your acceptance.
+
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and
 **Max fields** caps the bar. Until an order is saved, enabled fields appear in
@@ -242,7 +250,8 @@ The agent sees one of two tool sets, swapped when the selection changes:
   field names taken from task data never become tools. Fields without a
   distinct name of at most 64 characters get no tool; Pi warns once.
   Writes use the task's current revision; one rejected by a concurrent edit is
-  retried once on a fresh read. A write goes only to the task in the latest
+  retried once on a fresh read. Pi rechecks the field’s visibility, type and
+  allowed values after each read. A write goes only to the task in the latest
   context message the model has seen: if the selection changed since, it is
   refused until the model has the new context message.
 
@@ -256,10 +265,14 @@ hides a field from Pi’s footer (even in an explicit layout), task preview, age
 tools and structured task context. Definitions, layout and saved task values are
 retained. Unlike global disable, turning off `enabled` only turns off automatic
 agent maintenance and default footer placement. Reload Pi after re-enabling to
-restore its tool. Disabled fields are omitted from model requests even in older
-Pinote snapshots still in context; this does not erase session history, past tool
-results or compaction summaries. The CLI and trusted local integrations can still
-read the stored values.
+restore its tool.
+
+Before each model request, Pi removes globally disabled fields and fields marked
+**Hide from agents** from every Pinote snapshot it sends, including earlier
+snapshots and their field checks. If Pi cannot read the settings, it omits all
+fields and checks. This does not erase session history, past tool results or
+compaction summaries. The CLI and trusted local integrations can still read the
+stored values.
 
 The selected task (text, tag, state, field values and [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability))
 is stored as a hidden conversation message when a session starts, the

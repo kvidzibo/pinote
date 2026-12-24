@@ -198,6 +198,44 @@ test('Field icons shows a field\'s icon glyph in place of its label', async (t) 
   assert.throws(() => parseFooterConfig({ footer: { fieldIcons: 'yes' } }), /fieldIcons must be a boolean/);
 });
 
+for (const timing of ['initial read', 'retry read after a revision conflict']) {
+  test(`a stale text tool cannot replace a list created during the ${timing}`, async (t) => {
+    const dir = await profile(t), command = join(dir, 'note'), updates = join(dir, 'updates');
+    await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Notes', type: 'text' }] } }));
+    await writeFile(updates, '');
+    await writeFile(command, `#!${process.execPath}
+const fs = require('node:fs'), args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('pinote 0.31.0'); process.exit(0); }
+const notes = __dirname + '/notes.json';
+function changeToList() {
+  fs.writeFileSync(__dirname + '/pi-note.json', JSON.stringify({ footer: { fields: [{ name: 'Notes', type: 'list' }] } }));
+  fs.writeFileSync(notes, JSON.stringify({ Notes: ['first', 'second'] }));
+}
+const updates = __dirname + '/updates';
+if (args[2] === 'get' && (${timing === 'initial read'} || fs.statSync(updates).size > 0) && !fs.existsSync(notes)) changeToList();
+if (args[2] === 'update') {
+  fs.appendFileSync(updates, args[5] + '\\n');
+  if (!fs.existsSync(notes)) {
+    console.error('ERROR: This task changed elsewhere. Read it again before updating.'); process.exit(1);
+  }
+  fs.writeFileSync(notes, args[7]);
+}
+const changed = fs.existsSync(notes);
+console.log(JSON.stringify({ id: 1, text: 'Task', state: 'in_progress', tag: null, updated_at: changed ? 'r1' : 'r0',
+  agent_notes: changed ? JSON.parse(fs.readFileSync(notes, 'utf8')) : { Notes: 'first' }, 'pi-sessions': [] }));
+`, { mode: 0o700 });
+    process.env.PINOTE_NOTE_COMMAND = command;
+    const client = connectEngine();
+    t.after(() => client.close());
+    const result = await client.callTool({ name: 'update_field', arguments: { task_id: 1, field: 'Notes', type: 'text', value: 'stale' },
+      _meta: { 'native-ui/context': { conversationId: 'conversation', piSessionId: '12345678-1234-4234-8234-123456789012', state: { selectedId: 1 } } } });
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'notes.json'), 'utf8')), { Notes: ['first', 'second'] });
+    assert.equal(await readFile(updates, 'utf8'), timing === 'initial read' ? '' : 'r0\n', 'No update targets the list revision');
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Field "Notes" is now list; reload Pi/);
+  });
+}
+
 test('field updates need a note CLI that keeps lists, and retry once after a concurrent edit', async (t) => {
   const dir = await profile(t), command = join(dir, 'note'), counter = join(dir, 'gets');
   await writeFile(command, `#!${process.execPath}
