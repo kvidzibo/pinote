@@ -451,19 +451,11 @@ jobs:
             !/tmp/pinote-electron-package-*/i3.sock
           if-no-files-found: ignore
 
-  # Basic macOS checks on a disposable runner session: backend unit tests, the
-  # Electron workflow and Start in Kitty. Platform-neutral Pi unit tests run only on Linux. Hosted runners
-  # lack the OpenGL Kitty needs, so a stand-in implements the Kitty remote-control
-  # subset Pinote uses. Pull requests only: a hosted macOS runner may take longer to arrive than the job may wait, and
-  # that would hold back or fail the release.
-  # Reassessment on this PR only: repeat the full job on three disposable runners.
+  # PRs only: waiting for a hosted Mac must not delay or fail a release.
+  # The disposable runner lacks the OpenGL support needed by real Kitty.
   macos:
     needs: changes
-    if: github.event_name == 'pull_request' && github.head_ref == 'ci/macos-advisory-1265' && needs.changes.outputs.electron == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        sample: [1, 2, 3]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -495,7 +487,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-screenshots-${{ matrix.sample }}
+          name: macos-screenshots
           path: |
             ${{ runner.temp }}/*.png
             ${{ runner.temp }}/failure*.txt

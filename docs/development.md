@@ -47,8 +47,8 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
-`macos` is currently [disabled](#macos). The launch benchmark and comment are
-[opt-in](#launch-time) on PRs only.
+[`macos`](#macos) runs only on PRs that trigger `electron`. The launch benchmark
+and comment are [opt-in](#launch-time) on PRs only.
 
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
@@ -69,7 +69,7 @@ When changing CI:
 | `desktop` | 24 | Real Dunst test |
 | `pi` | 22.19.0, 24 | Tests in two shards per Node version; type check and package dry-run once on Node 24 |
 | `electron` | 24 | Full E2E at 1280×900, display-sensitive suites at 800×600 |
-| `macos` | 24 | [Disabled](#macos); pull requests only: backend unit tests and two smoke tests |
+| `macos` | 24 | [Backend unit tests and two smoke tests](#macos) on affected PRs only |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
 | `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
@@ -103,8 +103,18 @@ in place because copying its root-owned SUID sandbox helper would lose ownership
 
 ### macOS
 
-The `macos` job was disabled on 2026-12-07 because it was flaky. Around
-2026-12-21, re-enable it and check whether it runs more reliably.
+On 2026-12-24, [three isolated macos-26 runners](https://github.com/kvidzibo/pinote/actions/runs/51473655665)
+passed both smoke tests but failed the same backend backup test. With a symlink
+in `TMPDIR`, the fixture and CLI derived different backup names from the same
+database. After the fixture started using the CLI's canonical path,
+[two fresh runners](https://github.com/kvidzibo/pinote/actions/runs/51474231751)
+passed all three checks on Node 24.24.0 (80 backend passes, six platform skips).
+The third job was queued when results were collected and is not counted.
+
+Keep `macos` advisory and off release runs: on 2026-12-07, some jobs
+[expired without a runner](https://github.com/kvidzibo/pinote/actions/runs/47889076380/job/146885274770).
+On 2026-12-31, check affected PRs for runner acquisition failures separately
+from test failures.
 
 The `macos` job covers basic behavior only; the other suites run on Linux. It runs
 the backend unit tests (skipping non-UTF-8 file-name checks, which macOS file
