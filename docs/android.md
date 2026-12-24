@@ -157,10 +157,14 @@ Pi prompt.
 **More → Send to PC** still defaults to sending a copy. You can also select
 one unfinished task in the list, tap **Send to PC** and turn on **Live task**.
 
-**Task** shows the original task. **Output** renders the conversation as
-Markdown. New output scrolls into view automatically. Scroll up to pause
-and return to the bottom to resume. Tap a tool row for previews; the time is
-the sum of reported tool durations, including parallel calls.
+**Task** shows the read-only original. Tapping a reminder for a live task
+opens the conversation. If you go from a live task to **Tasks**, pressing
+Back from the list opens a blank task.
+
+**Output** renders the conversation as Markdown. New output scrolls into
+view automatically. Scroll up to pause and return to the bottom to resume.
+Tap a tool row for previews; the time is the sum of reported tool durations,
+including parallel calls.
 
 Type a follow-up at the bottom. **Expand reply** opens a full-screen editor
 with Undo and the Markdown bar in your chosen order. Enter adds a line,

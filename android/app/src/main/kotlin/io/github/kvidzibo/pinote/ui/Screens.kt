@@ -599,7 +599,7 @@ private fun CheckboxMenuItem(label: String, checked: Boolean, onClick: () -> Uni
 @Composable
 private fun TasksScreen(model: Model) {
     val selecting = model.selected.isNotEmpty()
-    BackHandler { if (selecting) model.selected = emptySet() else model.screen = Screen.EDITOR }
+    BackHandler { model.backFromTasks() }
     var customize by rememberSaveable { mutableStateOf(false) }
     if (customize) CustomizeBar(model) { customize = false }
     var backups by rememberSaveable { mutableStateOf(false) }

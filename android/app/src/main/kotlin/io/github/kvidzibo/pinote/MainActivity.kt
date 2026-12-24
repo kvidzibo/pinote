@@ -50,11 +50,7 @@ class MainActivity : ComponentActivity() {
         model.pickingReminder = null
         val id = intent.getLongExtra(REMINDER_TASK, 0)
         if (id == 0L) return model.next()
-        if (id == model.id) {
-            // Return to the live editor, including an erased title that can still be undone.
-            model.screen = Screen.EDITOR
-            return
-        }
+        if (id == model.id) return model.showCurrentTask()
         model.save()
         val task = model.reminderTask(id) ?: return model.next()
         model.open(task)

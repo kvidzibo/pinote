@@ -264,14 +264,32 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
             newTask = wasNew
             if (selection.max <= it.text.length) editor = editor.copy(selection = selection)
         }
-        screen = if (on == Screen.LIVE && id !in live.links) Screen.TASKS else on
+        when {
+            on == Screen.EDITOR -> showCurrentTask()
+            on == Screen.LIVE && id !in live.links -> screen = Screen.TASKS
+            else -> screen = on
+        }
     }
 
     fun open(task: Task) {
         save()
         start(task)
         tag = task.tag
-        screen = if (task.id in live.links) Screen.LIVE else Screen.EDITOR
+        showCurrentTask()
+    }
+
+    /** Keep the current editor and its Undo history when returning to an ordinary task. */
+    fun showCurrentTask() {
+        screen = if (id in live.links) Screen.LIVE else Screen.EDITOR
+    }
+
+    fun backFromTasks() {
+        when {
+            selected.isNotEmpty() -> selected = emptySet()
+            // Live itself backs out to Tasks. Don't loop back to it or edit its original.
+            id in live.links -> next()
+            else -> screen = Screen.EDITOR
+        }
     }
 
     /** A task completed or deleted while in the editor leaves it empty for a new one. */
@@ -299,7 +317,8 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         val text = editor.text
         val at = System.currentTimeMillis()
         val next = when {
-            !unsaved -> saved
+            // A late editor callback must not overwrite or erase a task once it is linked.
+            !unsaved || id in live.links -> saved
             // Only what was erased here: the computer may have sent a task with nothing but a marker.
             isEmptyTask(text) && saved?.tasks?.find { it.id == id }?.text != text -> { erased = saved?.tasks?.find { it.id == id } ?: erased; saved?.delete(id) }
             else -> saved?.put(id, text, tag, at, erased?.state ?: TaskState.OPEN, erased?.created ?: at)

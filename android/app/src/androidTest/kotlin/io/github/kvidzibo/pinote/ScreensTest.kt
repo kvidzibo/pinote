@@ -128,6 +128,81 @@ class ScreensTest : AppTest() {
         }
     }
 
+    private fun tapReminder(id: Long) {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        screen.runOnIdle { app.reminders.schedule(id, System.currentTimeMillis()) }
+        val notices = app.getSystemService(NotificationManager::class.java)
+        fun reminder() = notices.activeNotifications.find { it.tag == id.toString() }?.notification
+        screen.waitUntil("reminder posted", 20_000) { reminder() != null }
+        reminder()!!.contentIntent.send()
+        screen.runOnIdle { app.reminders.cancel(id) }
+    }
+
+    private fun awaitAutosave(query: String) {
+        screen.waitUntil("autosaved before leaving", 5_000) {
+            SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READONLY).use {
+                DatabaseUtils.longForQuery(it, query, null) > 0
+            }
+        }
+    }
+
+    @Test fun reminderAndTasksBackKeepTheLiveOriginalOutOfTheEditor() {
+        FakeComputer().use { computer ->
+            liveTask(computer, messages = 2)
+            computer.answer = {
+                """{"ok":true,"live":{"run":"run","status":"idle","draft":"","more":false,"queued":false,"events":[]}}"""
+            }
+            fun reopen(draft: String) {
+                launch()
+                tap("Tasks")
+                tap("Device check")
+                await("Message 1")
+                await("Message 2")
+                assertEquals("# Device check", app.model.all.single { it.id == 1L }.text)
+                val link = app.model.live.links.getValue(1L)
+                assertEquals("run", link.run)
+                assertEquals(draft, link.draft)
+                editor.assertDoesNotExist()
+            }
+
+            reopen("")
+            screen.onNode(hasSetTextAction()).performTextInput("Check")
+            tap("Tasks")
+            tapReminder(1)
+            await("Output")
+            editor.assertDoesNotExist()
+            screen.onNode(hasSetTextAction()).performTextInput(" cable")
+            awaitAutosave("SELECT COUNT(*) FROM live_drafts WHERE text = 'Check cable'")
+            reopen("Check cable")
+
+            tap("Tasks")
+            tap("Select Device check")
+            await("1 selected")
+            back()
+            await("IN PROGRESS")
+            assertTrue(app.model.selected.isEmpty())
+            back()
+            written("# ")
+            assertTrue(app.model.id != 1L)
+            type("Buy batteries")
+            awaitAutosave("SELECT COUNT(*) FROM tasks WHERE text = '# Buy batteries'")
+            reopen("Check cable")
+        }
+    }
+
+    @Test fun reminderForTheCurrentOrdinaryTaskKeepsUndoAfterErasing() {
+        type("Call Alex")
+        val id = app.model.id
+        tap("Tasks")
+        tap("Call Alex")
+        editor.performTextReplacement("# ")
+        tap("Tasks")
+        tapReminder(id)
+        tap("Undo")
+        written("# Call Alex")
+        assertEquals(id, app.model.id)
+    }
+
     @Test fun movingAnImageAndEditingARejectedReplyPreserveItsBytes() {
         FakeComputer().use { computer ->
             liveTask(computer)
@@ -371,11 +446,7 @@ class ScreensTest : AppTest() {
         screen.onNodeWithContentDescription("Next task").assertIsEnabled()
         shot("editor-writing")
         // Saved by typing alone, before anything closes.
-        screen.waitUntil("the task is in the database", 5_000) {
-            SQLiteDatabase.openDatabase(File(dir, "tasks.db").path, null, SQLiteDatabase.OPEN_READONLY).use {
-                DatabaseUtils.longForQuery(it, "SELECT COUNT(*) FROM tasks WHERE text LIKE '%100 mm duct%'", null) > 0
-            }
-        }
+        awaitAutosave("SELECT COUNT(*) FROM tasks WHERE text LIKE '%100 mm duct%'")
         launch()
         written("# ")
         tap("Tasks")
