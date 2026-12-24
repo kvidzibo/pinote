@@ -18,6 +18,7 @@ export interface PhoneTransfer {
 }
 type Row=Record<string,any>;
 type Revision={expected_updated_at:string; autosave?:boolean};
+type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null};
 const live=(state:string)=>state==='active'||state==='in_progress';
 const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
@@ -160,13 +161,14 @@ export class Store {
       return [true,when];
     });
   }
-  private changeState(id:Id,action:string,previous:string,target:string,remind_at:string|null=null):void {
+  private changeState(id:Id,action:string,previous:string,target:string,remind_at:string|null=null):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
     this.flushPending(id);
     this.run('UPDATE notes SET state=?,updated_at=?,remind_at=? WHERE id=?',target,when,remind_at,id);
     this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
       remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
     if(!live(target)) this.run('DELETE FROM agent_selections WHERE note_id=?',id);
+    return when;
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/.test(due)) throw new NoteError('Reminder time must include a timezone.');
@@ -189,7 +191,8 @@ export class Store {
     if(!this.has_due()) return 0;
     return this.transaction(()=>{ const rows=this.query("SELECT id FROM notes WHERE state='scheduled' AND remind_at<=? ORDER BY remind_at,id",timestamp()); for(const r of rows) this.changeState(r.id,'remind','scheduled','active'); return rows.length; });
   }
-  transition(note_id:Id,action:string,options:{expected_states?:Set<string>|null;expected_updated_at?:string|null;allow_unchanged?:boolean;pi_session_id?:string|null}={}):boolean {
+  transition(note_id:Id,action:string,options:TransitionOptions={}):boolean { return this.transition_with_revision(note_id,action,options)!==null; }
+  transition_with_revision(note_id:Id,action:string,options:TransitionOptions={}):string|null {
     const session=validatePiSession(options.pi_session_id);
     if(session!==null) {
       if(action!=='start') throw new NoteError('Pi sessions can only be recorded when starting a task.');
@@ -198,14 +201,14 @@ export class Store {
     if(!target) throw new NoteError(`Unknown action ${action}.`);
     return this.transaction(()=>{
       const r=this.row('SELECT state,updated_at,pi_sessions FROM notes WHERE id=?',note_id);
-      if(options.expected_states!=null&&(!r||!options.expected_states.has(r.state))) return false;
+      if(options.expected_states!=null&&(!r||!options.expected_states.has(r.state))) return null;
       if(!r) throw new NoteError(`No note with ID ${note_id}.`);
-      if(options.expected_updated_at!=null&&r.updated_at!==options.expected_updated_at) return false;
-      if(r.state===target&&!options.allow_unchanged) return false;
+      if(options.expected_updated_at!=null&&r.updated_at!==options.expected_updated_at) return null;
+      if(r.state===target&&!options.allow_unchanged) return null;
       if((['start','reset'].includes(action)&&['done','removed','scheduled'].includes(r.state))||(action==='done'&&['removed','scheduled'].includes(r.state))) throw new NoteError(`Note ${note_id} is ${r.state}; restore it first.`);
-      if(r.state!==target) this.changeState(note_id,action,r.state,target);
+      const revision=r.state===target?r.updated_at:this.changeState(note_id,action,r.state,target);
       if(session!==null) { const sessions:string[]=JSON.parse(r.pi_sessions); if(!sessions.includes(session)) { sessions.push(session); this.run('UPDATE notes SET pi_sessions=? WHERE id=?',JSON.stringify(sessions).replaceAll(',',', '),note_id); } }
-      return true;
+      return revision;
     });
   }
   archived_notes():Note[] { return this.query("WITH archived_events AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('done','rm','import') AND state IN ('done','removed') GROUP BY note_id) SELECT notes.*,COALESCE(events.occurred_at,notes.updated_at) AS archived_at FROM notes LEFT JOIN archived_events ON archived_events.note_id=notes.id LEFT JOIN events ON events.id=archived_events.event_id WHERE notes.state IN ('done','removed') ORDER BY archived_at DESC,notes.id DESC").map(noteFromRow); }
@@ -215,6 +218,13 @@ export class Store {
   get(note_id:Id):Note {
     const row=this.row("SELECT notes.*, COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id FROM notes WHERE id=?",note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`); return noteFromRow(row);
+  }
+  // Read the task and its project in one SQLite snapshot, including for untagged tasks.
+  get_with_folder(note_id:Id):[Note,string|null] {
+    const row=this.row('SELECT notes.*,tags.default_folder FROM notes LEFT JOIN tags ON tags.name=notes.tag WHERE notes.id=?',note_id);
+    if(!row) throw new NoteError(`No note with ID ${note_id}.`);
+    const {default_folder,...note}=row;
+    return [noteFromRow(note),default_folder];
   }
   private saveSelection(id:Id,cwd:string):void { this.run('INSERT INTO agent_selections(cwd,note_id) VALUES (?,?) ON CONFLICT(cwd) DO UPDATE SET note_id=excluded.note_id',resolvePath(cwd),id); }
   selected(cwd:string):Note|null { const r=this.row("SELECT notes.* FROM agent_selections JOIN notes ON notes.id=note_id WHERE cwd=? AND state IN ('active','in_progress')",resolvePath(cwd)); return r?noteFromRow(r):null; }

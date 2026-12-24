@@ -16,11 +16,11 @@ import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, valid
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
-import { backendCommand } from './backend-command.ts';
+import { backendCommand, supportsActionProjects } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -202,7 +202,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || typeof identity.version !== 'string' || !/^0\.(4[1-9]|[5-9]\d|\d{3,})\./.test(identity.version) && !/^[1-9]\d*\./.test(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.41.0+ with protocol 1.'); // Earlier backends lack editor checkpoints.
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsActionProjects(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.45.0+ with protocol 1.');
   const database = identity.database;
   const hash = createHash('sha256').update(database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
@@ -447,7 +447,7 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { directory: string; settled: number }>();
+  let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; settled: number }>();
   // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
   const actionFieldMask = async (command: string[], prompt?: string) => {
     // Ordinary launches don't need the fields settings and should still work when those settings are invalid.
@@ -455,14 +455,14 @@ async function boot() {
     const { disabledFields } = (await watcherHost()).fieldSettings() as { disabledFields: string[] };
     return disabledFields.length ? { disabledFields } : {};
   };
-  // The folder of an open task's tag, when it has one that is there.
+  // Remember the saved path even when it is unavailable and a native pick is needed.
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
     if (!snapshot.ok) throw new Error(snapshot.error.message);
     const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
-    const tag = tags.find(saved => saved.name === note.tag);
-    return tag?.folder && tag.available !== false ? tag.folder : undefined;
+    const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
+    return { tag: note.tag, folder, directory: tag?.available === false ? null : folder };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
@@ -686,25 +686,27 @@ async function boot() {
     'action-folder': async (_event, id: unknown) => {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
       actionFolders.delete(id);
-      let directory = await tagFolder(id);
+      const project = await tagFolder(id);
+      let directory = project.directory;
       if (!directory) {
         const result = await dialog.showOpenDialog(window!, { title: 'Folder to run the action in', properties: ['openDirectory'] });
-        directory = result.canceled ? undefined : result.filePaths[0];
+        directory = result.canceled ? null : result.filePaths[0];
       }
       if (!directory) return false;
-      actionFolders.set(id, { directory, settled: Date.now() }); return true;
+      actionFolders.set(id, { ...project, directory, settled: Date.now() }); return true;
     },
     'run-action': async (_event, id: unknown, target: unknown) => {
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
-      if (!action || closing || !validParams('edit', { ...target as object, text: '' }) || Object.keys(target as object).length !== 2) throw new Error('Invalid action');
+      if (!action || closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
       // A folder is settled for the run that follows it, not for one much later.
-      const task = (target as { id: number }).id, settled = actionFolders.get(task), directory = settled?.directory;
+      const task = (target as { id: number }).id, settled = actionFolders.get(task);
       actionFolders.delete(task);
-      if (!directory || Date.now() - settled!.settled > 60000) throw new Error('Invalid action');
+      if (!settled || Date.now() - settled.settled > 60000 || !actionForTag(action, settled.tag)) throw new Error('Invalid action');
+      const { tag, folder, directory } = settled;
       const prompt = action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle;
       const mask = await actionFieldMask(action.command, action.handoff ? prompt : undefined);
       if (closing) throw new Error('Invalid action');
-      const run = { ...target as { id: number; revision: string }, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }), ...mask };
+      const run = { ...target as { id: number; revision: string }, tag, folder, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }), ...mask };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
@@ -718,12 +720,12 @@ async function boot() {
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
       // A command is held to what could be saved.
       if (!validCustomActions([{ ...KITTY_ACTION, id: 'preview', command }])) throw new Error('This command cannot be saved: check its length and characters.');
-      const directory = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
+      const { directory } = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
       if (!directory && (command as string[]).some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
       if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');
       const expanded = await backend.call('action_command', { ...params, ...await actionFieldMask(command as string[]) });
       if (!expanded.ok) throw new Error(expanded.error.message);
-      return { command: (expanded.result as Operations['action_command']['result']).command, directory: directory ?? null };
+      return { command: (expanded.result as Operations['action_command']['result']).command, directory };
     },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {

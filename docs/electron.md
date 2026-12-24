@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests.
+  diagnostics and tests. It must support protocol 1 and be version 0.45.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -494,7 +494,10 @@ you set.
     output when there is none). Closing Pinote asks the background commands
     still running, and the processes they started, to end (`SIGTERM`).
 - **Start the task first** marks an unstarted task in progress before the
-  command runs, as **Start in Kitty…** does.
+  command runs, as **Start in Kitty…** does. When preparing the command,
+  Pinote checks that the task still has the revision saved by Start and
+  the original tag and folder. A mismatch skips the command and handoff
+  without undoing Start. Later edits don't redirect or cancel a prepared command.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
   environment variable, for commands that start Pi: Pi then selects the task
   and drafts the start prompt or starts a turn according to the autostart settings.

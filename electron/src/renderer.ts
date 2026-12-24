@@ -2524,8 +2524,11 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
       if (!next) return;
       active = next; marked.delete(task.id);
       renderTasks(); renderToolbar();
-      const current = next.notes.find(t => t.id === task.id);
-      if (!current || !isProgress(current)) { report(`Task changed before ${what} could start. Check its current state before retrying.`); return; }
+      // Only Start's own revision can inherit the folder settled before it.
+      const current = next.notes.find(t => t.id === task.id && t.updated_at === started.revision);
+      if (!current) {
+        report(`Task changed before ${what} could start. Check its current state before retrying.`); return;
+      }
       launchTask = current;
     }
     // Progress is already saved and visible, even if launching fails.
