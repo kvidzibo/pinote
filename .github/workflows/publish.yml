@@ -50,7 +50,13 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm publish --ignore-scripts --access public --provenance
+      # A previous push's release can become visible on npm while the tests run.
+      - name: Recheck npm before publishing
+        id: npm
+        working-directory: .
+        run: bash .github/pending-npm-version.sh
+      - if: steps.npm.outputs.version != ''
+        run: npm publish --ignore-scripts --access public --provenance
 
   android:
     needs: test-android
