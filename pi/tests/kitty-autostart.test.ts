@@ -146,6 +146,21 @@ test('Kitty Start invokes only the last line and omits it from agent context, no
   assert.deepEqual(prefixed.editor.writes, []);
 });
 
+test('Kitty command arguments keep image access, and /new gets the full task without invoking it', async (t) => {
+  const { open, request, configure } = launchFixture(t);
+  configure({ commandOnStart: true });
+  const command = `/review ![image](pinote:sha256-${'a'.repeat(64)})`;
+  const text = `Fix layout\n${command}`;
+  const launched = await open(request(text));
+  assert.equal(launched.userMessages[0]?.[0], command);
+  assert.deepEqual(contextTexts(launched), ['Fix layout']);
+  assert.ok(launched.activeTools().includes('pinote_get_image'));
+
+  const carried = await open(undefined, [], 'new');
+  assert.deepEqual(carried.userMessages, []);
+  assert.deepEqual(contextTexts(carried), [text]);
+});
+
 test('Kitty Start does not dispatch commands without opt-in, registration, and column-one placement', async (t) => {
   const { open, request, configure, cli } = launchFixture(t);
   const audit = request('/audit task arguments');

@@ -406,6 +406,9 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
 /** `textTruncated` is present only when `text` was cut from its end to fit the context message. */
 export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>; textTruncated?: string };
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
+/** Only task and checks go in the message. Command image references also enable pinote_get_image. */
+export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; commandHasImage?: boolean };
+export const hasImage = (text: string) => /pinote:sha256-[0-9a-f]{64}/.test(text);
 const encodeContext = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
   (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const fitsContext = (value: object) => encodeContext({ service: 'pinote', ...value }).length <= 64_000;
@@ -448,7 +451,7 @@ function launchCommandHash(task: Task) {
   return createHash('sha256').update(String(task.id) + ':' + task.text.slice(task.text.lastIndexOf('\n') + 1)).digest('hex');
 }
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
-async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<{ task: AgentTask | null; checks?: AgentChecks }> {
+async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<AgentContext> {
   const task = await selected(state, signal);
   if (!task) {
     // Read storage anyway: unreadable storage must report unavailable context, not no task.
@@ -483,14 +486,17 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
       const { notification: _notification, ...result } = status.result;
       return items.length ? [{ ...status, result: { ...result, items } }] : [];
     });
-  if (!statuses.length) return { task: data };
+  const result: AgentContext = { task: data };
+  if (text !== task.text && hasImage(task.text.slice(text.length))) result.commandHasImage = true;
+  if (!statuses.length) return result;
   // Values already appear in the task's fields. Preserve the complete task
   // ahead of optional automation details, with an explicit omission count.
   // A successful poll with unchanged results must not change the context.
   const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, ...status }) => status), omitted: 0 };
   const fits = () => fitsContext({ task: data, checks });
   while (checks.fields.length && !fits()) { checks.fields.pop(); checks.omitted++; }
-  return fits() ? { task: data, checks } : { task: data };
+  if (fits()) result.checks = checks;
+  return result;
 }
 export interface EngineOptions { fieldAutomation?: FieldAutomation; watcherLogPath?: string; onChanged?: () => void }
 /** In-process task engine for one Pi session: views, agent context, UI actions and agent tools.

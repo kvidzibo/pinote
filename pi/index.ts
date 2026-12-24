@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { randomUUID } from 'node:crypto';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
-import { CONTEXT, RULES, fieldTools, hasImage, latestContext, proposalGuidance, registerTools } from './extension/tools.ts';
+import { CONTEXT, RULES, fieldTools, latestContext, proposalGuidance, registerTools } from './extension/tools.ts';
 import { footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
@@ -11,7 +11,7 @@ import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hiddenFields, redactDisabledContext } from './engine.ts';
+import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -35,7 +35,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let autostart: 'context' | { text: string; command?: boolean } | undefined;
   let latestContextOnly = false, turnStarted = false;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
-  // The image tool is offered only for the task whose text, as last read for the model, references an image.
+  // Image references can come from the visible task text or the command arguments.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
   const ours = new Set<string>();
   let toolFields = new Map<string, string>();
@@ -67,7 +67,7 @@ export default function pinote(pi: ExtensionAPI): void {
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
   const dueContext = async (ctx: ExtensionContext, signal?: AbortSignal) => {
     try {
-      const { task, checks } = await getSession().context(signal);
+      const { task, checks, commandHasImage } = await getSession().context(signal);
       const last = latestContext(ctx), pending = deferred;
       if (pending && (ctx.isIdle() || ctx.sessionManager.getBranch().slice(pending.since).some((entry) =>
         entry.type === 'custom_message' && entry.customType === CONTEXT && entry.content === pending.content))) deferred = undefined; // Appended by now.
@@ -76,7 +76,7 @@ export default function pinote(pi: ExtensionAPI): void {
       // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
       // agentMessage measures the delivered string; an oversized task throws like a failed read.
       const content = task ? agentMessage({ task, checks }) : seen === undefined ? undefined : agentMessage({ task: null });
-      imageTask = task && hasImage(task.text) ? task.id : undefined;
+      imageTask = task && (commandHasImage || hasImage(task.text)) ? task.id : undefined;
       return content === seen ? undefined : content;
     } finally { applyTools(); } // Once, after the read: removing a tool only to add it back drops the tools Pi is still restoring.
   };
@@ -301,6 +301,8 @@ export default function pinote(pi: ExtensionAPI): void {
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
       if (transfers.size >= 32) transfers.delete(transfers.keys().next().value!);
+      // /new carries the selection, not a command invocation from the previous conversation.
+      delete saved.state.launchCommandHash;
       transfers.set(file, saved);
     }
     ui?.detach();

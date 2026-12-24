@@ -41,6 +41,7 @@ export function kittySession(t: TestContext) {
       name, source: 'prompt', sourceInfo: { path: join(temp, `${name}.md`), source: 'local', scope: 'user', origin: 'top-level' },
     }));
     let shutdowns = 0, idle = true;
+    let activeTools: string[] = [];
     const pi: any = {
       exec: (command: string, args: string[]) => exec(command, args),
       on: (name: string, handler: Function) => {
@@ -54,7 +55,7 @@ export function kittySession(t: TestContext) {
         userMessages.push(args);
         sent.push(`${args[0]} after ${entries.at(-1)?.customType}`);
       },
-      getCommands, getActiveTools: () => [], setActiveTools() {},
+      getCommands, getActiveTools: () => activeTools, setActiveTools: (names: string[]) => { activeTools = names; },
     };
     pinote(pi);
     assert.equal(process.env.PINOTE_LAUNCH_TASK, undefined);
@@ -105,7 +106,7 @@ export function kittySession(t: TestContext) {
         t.mock.timers.tick(1);
       } finally { t.mock.timers.reset(); }
     };
-    const client = { handlers, ctx, entries, notices, editor, sent, userMessages, cards, discover,
+    const client = { handlers, ctx, entries, notices, editor, sent, userMessages, cards, discover, activeTools: () => activeTools,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };

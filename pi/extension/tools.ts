@@ -34,8 +34,6 @@ export async function proposalGuidance(pi: ExtensionAPI, ctx: ExtensionContext, 
     ? 'Use pinote_propose when explicitly asked for a task. Otherwise offer one only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. Keep working meanwhile where possible.'
     : 'Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.';
 }
-/** Whether task text references a pasted image, which pinote_get_image can show. */
-export const hasImage = (text: string) => /pinote:sha256-[0-9a-f]{64}/.test(text);
 const CHANGED = 'The active Pinote task changed; wait for the updated Pinote context message.';
 /** The id of the task in the latest context message, if it shows one. */
 function shownTask(ctx: ExtensionContext): number | undefined {
