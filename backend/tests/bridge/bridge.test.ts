@@ -206,6 +206,10 @@ test('actions require the settled project even when given a fresh revision', asy
   await refuses(); // Changing the folder alone leaves the task revision unchanged.
   rmSync(offline, { recursive: true });
   await call('action_command', { ...run, folder: offline }); // Native pick while the saved path is unavailable.
+  mkdirSync(offline);
+  const picked = await call('action_command', { ...run, folder: offline });
+  assert.equal(picked.directory, root); // Remounting the same path doesn't cancel or redirect a pick.
+  rmSync(offline, { recursive: true });
   await call('tag_folder', { name: 'A', folder: null });
   await refuses(offline); // The saved path was cleared while the picker was open.
   await call('create_tag', { ...target(id), name: 'B', folder: root });

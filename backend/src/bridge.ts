@@ -130,11 +130,9 @@ const agentPatch = (fields: Record<string, AgentValue | null>): [AgentNotes, str
 function actionNote(store: Store, p: Record<string, any>): Note {
   const [note, folder] = store.get_with_folder(BigInt(p.id));
   if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
-  // Saved actions bind the directory to the original tag. Changing a tag's folder doesn't bump the task revision.
-  if (Object.hasOwn(p, 'tag')) {
-    if (note.tag !== p.tag || folder !== p.folder) conflict();
-    if (folder_available(folder) && folder !== p.directory) conflict();
-  }
+  // Changing a tag's folder doesn't bump the task revision. Compare the saved path, not its
+  // availability: the main process may have settled a native pick while the path was offline.
+  if (Object.hasOwn(p, 'tag') && (note.tag !== p.tag || folder !== p.folder)) conflict();
   const disabled = p.disabledFields;
   if (!disabled?.length) return note;
   const agent_notes = { ...note.agent_notes };
