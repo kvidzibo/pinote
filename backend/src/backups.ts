@@ -20,11 +20,10 @@ export function validateSettings(value: BackupSettings) {
   return { folder, automatic, cleanup, daily, weekly };
 }
 
-// Newest first. Manual snapshots neither expire nor consume a retention slot.
-export function expired(entries: Snapshot[], settings: BackupSettings) {
+// Verified automatic snapshots, newest first.
+function expired(entries: Snapshot[], settings: BackupSettings) {
   const days = new Set<string>(), weeks = new Set<string>();
-  return entries.filter(({ time, manual }) => {
-    if (manual) return false;
+  return entries.filter(({ time }) => {
     const date = day(time);
     if (days.has(date)) return true;
     if (days.size < settings.daily) { days.add(date); return false; }
@@ -32,6 +31,12 @@ export function expired(entries: Snapshot[], settings: BackupSettings) {
     if (weeks.has(monday) || weeks.size >= settings.weekly) return true;
     weeks.add(monday); return false;
   });
+}
+
+// An unreadable snapshot is not evidence of a good backup. Keep errors from
+// the backup root, live source and new snapshot outside this exception.
+function skipUnreadableSnapshot(error: unknown) {
+  if (!['ENOENT', 'EACCES', 'EPERM', 'EIO'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
 }
 
 async function digest(dir: string, names: string[]) {
@@ -89,26 +94,47 @@ export class Backups {
       if (!name.startsWith(this.prefix)) continue;
       const match = /^(manual|auto)-(\d{13})-[\w-]{6}-[a-f0-9]{64}$/.exec(name.slice(this.prefix.length));
       if (!match) continue;
-      const info = await this.inspect(join(folder, name)).catch(error => { if (!missing(error)) throw error; });
+      const info = await this.inspect(join(folder, name)).catch(skipUnreadableSnapshot);
       if (info) entries.push({ name, manual: match[1] === 'manual', time: Number(match[2]), bytes: info.bytes });
     }
     return entries.sort((a,b) => b.time - a.time || a.name.localeCompare(b.name));
   }
-  async cleanup(settings: BackupSettings, candidates: Snapshot[]) {
-    const allowed = new Set(candidates.map(item => item.name));
-    for (const item of expired(await this.list(settings), settings)) {
-      if (!allowed.has(item.name)) continue;
-      const dir = join(this.folder(settings), item.name), info = await this.inspect(dir);
+  private async verified(dir: string) {
+    try {
+      const info = await this.inspect(dir);
+      if (info && dir.endsWith(await digest(dir, info.names)) && (await lstat(dir)).ino === info.inode) return info;
+    } catch (error) { skipUnreadableSnapshot(error); }
+  }
+  async planCleanup(settings: BackupSettings) {
+    const folder = this.folder(settings), entries = await this.list(settings);
+    // Manual and damaged copies neither expire nor consume retention slots.
+    const intact: Snapshot[] = [];
+    for (const item of entries) {
+      if (!item.manual && await this.verified(join(folder, item.name))) intact.push(item);
+    }
+    return { entries, remove: expired(intact, settings) };
+  }
+  async cleanup(settings: BackupSettings, candidates?: Snapshot[]) {
+    // A retained copy may have changed since review. Never expand the approved set.
+    const plan = await this.planCleanup(settings);
+    if (candidates) {
+      const allowed = new Set(candidates.map(item => item.name));
+      plan.remove = plan.remove.filter(item => allowed.has(item.name));
+    }
+    for (const item of plan.remove) {
+      const dir = join(this.folder(settings), item.name), info = await this.verified(dir);
       // Never recursively remove a published directory or delete changed contents.
-      if (!info || !item.name.endsWith(await digest(dir, info.names)) || (await lstat(dir)).ino !== info.inode)
-        throw new Error(`Changed backup: ${item.name}`);
+      if (!info) throw new Error(`Changed backup: ${item.name}`);
       for (const name of info.names) await unlink(join(dir, name));
       await rmdir(dir);
     }
+    return plan;
   }
   async create(settings: BackupSettings, automatic = false) {
     const folder = this.folder(settings), time = Date.now();
-    const previous = automatic ? (await this.list(settings)).find(item => !item.manual) : undefined;
+    const latest = automatic ? (await this.list(settings)).find(item => !item.manual) : undefined;
+    // Source stamps alone cannot establish that the destination is still intact.
+    const previous = latest && await this.verified(join(folder, latest.name)) ? latest : undefined;
     if (previous && day(previous.time) === day(time)) return;
     // After an unchanged check, avoid copying a large database every timer tick.
     let signature: string | undefined;
@@ -137,15 +163,15 @@ export class Backups {
       if (!info) throw new Error('Incomplete backup');
       const hash = await digest(temp, info.names);
       if (previous?.name.endsWith(hash)) {
-        const dir = join(folder, previous.name), existing = await this.inspect(dir);
-        if (existing && await digest(dir, existing.names) === hash) { this.unchanged = signature; return; }
+        this.unchanged = signature;
+        return;
       }
       const path = join(folder, `${this.prefix}${automatic ? 'auto' : 'manual'}-${time}-${temp.slice(-6)}-${hash}`);
       await rename(temp, path);
       destination = path;
     } finally { if (!destination) await rm(temp, { recursive: true, force: true }); }
     if (settings.cleanup) {
-      try { await this.cleanup(settings, expired(await this.list(settings), settings)); }
+      try { await this.cleanup(settings); }
       catch (error) { throw new Error(`Backup saved at ${destination}, but cleanup failed: ${error}`); }
     }
     return destination;
