@@ -78,6 +78,22 @@ try {
   const templateText = templates.getByRole('textbox',{name:'Template text',exact:true});
   const editorPane = page.locator('#settings-pane-editor'), autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true});
   const stored = async name => (await load()).templates?.find(t => t.name === name);
+  // Exercise the window-close handshake, answering only the final native confirmation.
+  const quit = () => app.evaluate(({ BrowserWindow, dialog }) => {
+    dialog.showMessageBox = (_window, options) => new Promise(resolve => {
+      globalThis.__quit = { options, answer: response => { delete globalThis.__quit; resolve({response}); } };
+    });
+    BrowserWindow.getAllWindows()[0].close();
+  });
+  const confirmQuit = async (tab, discard = false) => {
+    await until(() => app.evaluate(() => !!globalThis.__quit), 'Quit waits for explicit discard');
+    const options = await app.evaluate(() => globalThis.__quit.options);
+    assert.deepEqual(options.buttons, ['Cancel','Discard and quit']);
+    assert.equal(options.defaultId, 0); assert.equal(options.cancelId, 0);
+    assert.equal(options.detail, `Unsaved changes in ${tab} will be lost.`);
+    await app.evaluate((_electron, response) => globalThis.__quit.answer(response), discard ? 1 : 0);
+    if (!discard) await page.waitForFunction(() => !document.body.inert);
+  };
 
   // Startup focuses the new-task input only if nothing else took focus before the tasks first loaded.
   // Armed once the reload commits, so the old page's poll cannot take the hold.
@@ -190,6 +206,34 @@ try {
   await page.keyboard.press('Control+s');
   await settingsSaved(page,'Kitty');
   assert.equal((await load()).kittyStartPrompt, 'Saved from the tab strip');
+  // Autosave off: queue a shared Kitty change behind Fields, then quit with a different, unsubmitted edit.
+  await openTab('templates'); await templateName.fill('Not submitted');
+  await openTab('fields'); await hold('save-field-settings');
+  await label.fill('Manual label'); await page.keyboard.press('Control+s'); await held();
+  await openTab('kitty'); await perTab.check();
+  await kitty.getByRole('button',{name:'Save Kitty settings',exact:true}).click();
+  await quit(); await page.locator('body[inert]').waitFor({state:'attached'});
+  assert.equal(!!(await saved()).kittyOneTaskPerTab,false,'Kitty waits for Fields');
+  await release(); await confirmQuit('Templates');
+  assert.equal((await saved()).footer.fields[0].label,'Manual label');
+  assert.equal((await saved()).kittyOneTaskPerTab,true);
+  assert.equal(await tabLabel('fields'),'Fields'); assert.equal(await tabLabel('kitty'),'Kitty');
+  assert.equal(await page.getByText(stale).count(),0);
+  assert.equal(await stored('Not submitted'),undefined);
+  await openTab('templates'); assert.equal(await templateName.inputValue(),'Not submitted');
+  await templateName.fill('Gamma2');
+  // Only Fields' own write advances Kitty's revision, not an external edit before the read-back finishes.
+  await openTab('fields'); await label.fill('Before external edit'); await hold('field-settings');
+  await fields.getByRole('button',{name:'Save field settings',exact:true}).click(); await held();
+  await openTab('kitty'); await perTab.uncheck(); await page.keyboard.press('Control+s');
+  await writeSettings(value => { value.handoffPrompt = 'Edited elsewhere'; }); await release();
+  await kitty.getByText(stale).waitFor({timeout:5000});
+  assert.equal((await saved()).handoffPrompt,'Edited elsewhere');
+  assert.equal((await saved()).kittyOneTaskPerTab,true);
+  await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
+  await settings.waitFor({state:'detached'});
+  await openTab('kitty'); await perTab.uncheck(); await page.keyboard.press('Control+s');
+  await settingsSaved(page,'Kitty');
   // Turning Autosave on saves Fields and Kitty, which share pi-note.json, one after the other.
   await openTab('fields'); await label.fill('Shared label');
   await openTab('kitty'); assert.equal(await perTab.isChecked(), false); await perTab.check();
@@ -220,6 +264,10 @@ try {
   await perTab.uncheck();
   await kitty.getByText(stale).waitFor({timeout:5000});
   assert.deepEqual(await kittyFile(), [true, other], 'The external choice is kept');
+  await quit(); await confirmQuit('Kitty');
+  assert.equal(await perTab.isChecked(),false,'Cancel keeps the rejected change');
+  assert.equal(await kitty.getByText(stale).isVisible(),true);
+  assert.deepEqual(await kittyFile(), [true, other], 'Quit did not overwrite the external edit');
   await page.keyboard.press('Escape'); await discard.getByRole('button',{name:'Confirm',exact:true}).click();
   await settings.waitFor({state:'detached'});
 
@@ -360,6 +408,13 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).dispatchEvent('click');
   await openTab('fields'); await label.waitFor();
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
+  // An unnamed template survives Cancel. Leave it invalid while making other, valid changes.
+  await openTab('templates'); await templates.getByRole('button',{name:'New template',exact:true}).click();
+  await templateText.fill('# Unsaved on quit');
+  await quit(); await confirmQuit('Templates');
+  assert.equal(await templateText.inputValue(),'# Unsaved on quit');
+  assert.equal(await templates.getByText(/needs a name/).isVisible(),true);
+  await templateText.fill('# Still editable');
   // Both edits at once, then quit before their pause ends.
   await page.evaluate(() => {
     const label = document.getElementById([...document.querySelectorAll('#settings-pane-fields label')].find(node => node.textContent === 'Label').htmlFor);
@@ -368,13 +423,15 @@ try {
     }
   });
   const closed = app.waitForEvent('close');
-  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].close());
+  await quit(); await confirmQuit('Templates',true);
   await closed; app = undefined;
-  assert.equal(JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).kittyStartPrompt, 'Saved on quit', 'Kitty is saved on quit');
+  const final = JSON.parse(await readFile(join(stateDir,'state.json'),'utf8'));
+  assert.deepEqual(final.templates.map(t => t.name), ['Beta','Gamma2']);
+  assert.equal(final.kittyStartPrompt, 'Saved on quit', 'Kitty is saved on quit');
   assert.equal((await saved()).footer.fields[0].label, 'Quit label', 'Fields is saved on quit');
   assert.equal(current().agent_notes.Links.includes('https://example.test/quit'), true, 'The typed entry is saved on quit');
   assert.ok(fieldChanges().at(-1).value.includes('https://example.test/quit'),'Quit publishes the field');
-  const drafts = JSON.parse(await readFile(join(stateDir,'state.json'),'utf8')).edits, kept = drafts[String(paused.id)];
+  const drafts = final.edits, kept = drafts[String(paused.id)];
   assert.deepEqual(drafts[String(untouched.id)], untouchedDraft, 'A paused editor left alone keeps its draft as it was');
   assert.deepEqual([kept.text, kept.fields?.Links], ['Paused task edited', ['https://example.test/quit']], 'A paused editor keeps the typed entry in its draft');
   assert.equal(note('agent','get',String(paused.id)).text, 'Paused task', 'and writes nothing');
@@ -386,7 +443,10 @@ try {
   throw error;
 } finally {
   // A failed case may leave a write held: closing waits for it.
-  await app?.evaluate(() => { const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); } }).catch(()=>{});
+  await app?.evaluate(({dialog}) => {
+    globalThis.__quit?.answer(1); dialog.showMessageBox = async () => ({response:1});
+    const gate = globalThis.__gate; if (gate) { gate.hold.clear(); for (const resume of gate.held.splice(0)) resume(); }
+  }).catch(()=>{});
   const closed = await closeApp(app);
   // A failure keeps its artifacts for inspection and CI upload.
   if (passed && closed && !process.env.PINOTE_E2E_KEEP) await rm(root,{recursive:true,force:true});

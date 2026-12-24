@@ -31,7 +31,7 @@ let state: UIState = initialState();
 let active: Snapshot | null = null;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
-let fieldDefinitions: FieldDefinition[] = [];
+let fieldDefinitions: FieldDefinition[] = [], fieldRevision = 0;
 let disabledFields = new Set<string>();
 // Keep the full task for edits and revision checks, but don't send disabled values to previews.
 function previewTask(task: Task): Task {
@@ -51,7 +51,7 @@ async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   // An unreadable settings file gives none, a readable one always lists the presets: the last definitions read stay.
   const read = await api.agentFields().catch(() => []);
   if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) {
-    fieldDefinitions = read;
+    fieldDefinitions = read; fieldRevision++;
     disabledFields = new Set(read.filter(field => field.disabled).map(field => field.name));
     if (disabledFields.has('PRs')) disabledFields.add('PR');
     rowFields = new Map(read.filter(field => !field.disabled && field.taskList).map(field => [layoutFieldId(field.name), field]));
@@ -69,7 +69,8 @@ window.addEventListener('focus', () => void api.agentFields().then(read => {
   if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) void loadFieldDefinitions();
 }, () => undefined));
 let readonly = false, closing = false, collapsed = false, polling = false, baseline = false, stateLoaded = false;
-// While closing, only the Settings autosaves pending then still run (see openSettings).
+// While closing, finish requested Settings saves and pending autosaves before checking for unsaved tabs.
+let settingsForClose: { drain: () => Promise<void>; unsaved: Set<SettingsTab> } | undefined;
 let drainingSettings = false;
 const stopped = () => closing && !drainingSettings;
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -682,7 +683,7 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // the other tabs: one holding the replaced revision takes the new one and keeps its draft, any other stays stale.
 // `saveWith` registers a tab's Save button (Ctrl+S anywhere on the page clicks the selected tab's). With Autosave on it is
 // hidden and clicked after `edited`, unless `manual`; a disabled button (an invalid value) is not clicked. A save covers the
-// edits made before it started. Autosaves run one at a time, so each gets the revision the previous one wrote.
+// edits made before it started. Saves run one at a time, so each gets the revision the previous one wrote.
 // Every tab ends in one footer: its state on the left, or what the tab reports with `note`, and its buttons on the right.
 // `saveWith` puts Save there, after `discard`, which drops the unsaved changes; other buttons join `footer` before them.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
@@ -708,7 +709,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
   const panes = new Map<SettingsTab, Pane>(), unsaved = new Set<SettingsTab>(), saving = new Set<SettingsTab>();
   // Autosave: each tab's pending save, its Save button's visibility, and stopping them on leaving.
   const flushers = new Map<SettingsTab, () => void>(), shows: (() => void)[] = [], stops: (() => void)[] = [];
-  // Tabs whose autosave waits for the save in flight, and what waits for every save to settle.
+  // Tabs waiting for the save in flight, and what waits for every save to settle.
   const waiting = new Set<SettingsTab>(), settled: (() => void)[] = [], buttons = new Map<SettingsTab, HTMLButtonElement>();
   let focused: HTMLElement | null = null, leaving = false, automatic = autosave(), current = tab;
   // Once a save has settled: the next waiting tab saves, or the page is idle.
@@ -718,13 +719,13 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     for (const done of settled.splice(0)) done();
     if (leaving) page.close();
   };
-  // Closing the application lets a save in flight finish and, with Autosave, writes the pending edits first, like
-  // pending task edits.
   const drain = async () => {
-    if (autosave()) { drainingSettings = true; for (const flush of flushers.values()) flush(); }
+    leaving = false; drainingSettings = true;
+    if (autosave()) for (const flush of flushers.values()) flush();
     await new Promise<void>(resolve => { settled.push(resolve); next(); });
+    drainingSettings = false;
   };
-  editFlushers.add(drain);
+  settingsForClose = { drain, unsaved };
   const panels = settingsTabs.map(([id]) => {
     const panel = el('div', undefined, 'settings-pane'); panel.id = `settings-pane-${id}`; panel.hidden = true;
     panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', `settings-tab-${id}`); return panel;
@@ -770,8 +771,8 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
       const flush = () => {
         clearTimeout(timer); timer = undefined;
         if (!button || stopped() || !asked && (!autosave() || manual || edits === tried || !unsaved.has(chosen))) return;
-        if (autosave() && saving.size) { waiting.add(chosen); return; }
-        asked = false; button.click();
+        if (saving.size) { waiting.add(chosen); return; }
+        asked = false; panels[index].inert = false; button.click();
       };
       const show = () => {
         if (button) button.hidden = autosave() && !manual;
@@ -790,10 +791,15 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
           button = save; drop = discard; manual = always; buttons.set(chosen, save); save.classList.add('primary');
           if (discard) bar.append(labelled(discard, 'Discard'));
           bar.append(labelled(save, 'Save')); show();
-          // With Autosave a save asked for by hand (Save, Ctrl+S) also waits for the save in flight.
+          // Save and Ctrl+S share the autosave queue. Hold a manual draft from the request, not just
+          // from the eventual click: later typing must not become part of a submitted change.
           save.addEventListener('click', event => {
-            if (!autosave() || !saving.size || saving.has(chosen)) return;
+            if (!saving.size || saving.has(chosen)) return;
             event.stopImmediatePropagation(); asked = true; waiting.add(chosen);
+            if (!autosave() || manual) {
+              if (panels[index].contains(document.activeElement)) tabs[index].focus();
+              panels[index].inert = true;
+            }
           }, { capture: true });
         },
         saved: (from, to) => { for (const other of panes.values()) if (other !== own) other.rebase?.(from, to); },
@@ -805,7 +811,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
           status();
           // Edits made while saving are saved next, once the tab has settled; leaving waits for every save.
           if (autosave() && timer === undefined && edits !== tried) waiting.add(chosen);
-          setTimeout(next);
+          queueMicrotask(next);
           if (layers[layers.length - 1] === page && !page.panel.contains(document.activeElement))
             (focused?.isConnected && !(focused as HTMLButtonElement).disabled && focused.getClientRects().length ? focused : tabs[index]).focus();
           if (!saving.size) delete page.panel.dataset.saving;
@@ -836,7 +842,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     event.preventDefault(); save.click();
   });
   const close = page.close, leave = () => {
-    observer.disconnect(); leaving = false; waiting.clear(); for (const stop of stops) stop(); editFlushers.delete(drain); close(); for (const pane of panes.values()) pane.close();
+    observer.disconnect(); leaving = false; waiting.clear(); for (const stop of stops) stop(); settingsForClose = undefined; close(); for (const pane of panes.values()) pane.close();
     for (const done of settled.splice(0)) done();
   };
   page.close = () => {
@@ -4123,7 +4129,9 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     const query = search.value.trim().toLocaleLowerCase();
     const notes = source.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
       && (!query || t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query)));
-    const nextKey = JSON.stringify([view, notes, [...expanded], days, query, readonly]); if (signature === nextKey) return; signature = nextKey;
+    const markdown = active?.config.markdownPreview !== false;
+    const nextKey = JSON.stringify([view, notes, [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
+    if (signature === nextKey) return; signature = nextKey;
     const top = list.scrollTop; list.replaceChildren();
     for (const task of notes) {
       const row = el('article', undefined, 'aux-row');
@@ -4141,7 +4149,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
@@ -4286,6 +4294,7 @@ api.onCloseRequested(() => {
 function finishClosing(): void {
   if (closing) return;
   const focused = document.activeElement as HTMLElement | null;
+  if (settingsForClose) void track(settingsForClose.drain());
   for (const flush of editFlushers) void track(flush());
   setClosing(true); clearTimeout(persistTimer);
   void (async () => {
@@ -4293,7 +4302,10 @@ function finishClosing(): void {
     while (pending.size) await Promise.allSettled([...pending]);
     // Read-only recovery may still contain newer, unsaved text. A failed save must block close.
     await persist(draftSaveFailed); await persistChain;
-    await api.finishClose();
+    if (!await api.finishClose([...(settingsForClose?.unsaved ?? [])])) {
+      setClosing(false);
+      if (focused?.isConnected) focused.focus();
+    }
   })().catch(async e => {
     setClosing(false);
     let detail = message(e);
