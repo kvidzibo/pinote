@@ -255,12 +255,15 @@ Changing folders does not move old backups. Only this database's Pinote snapshot
 in the selected folder count; updater copies and unrelated files are left alone.
 
 - **Auto backup** (off by default) checks when enabled, at Electron startup and
-  every 15 minutes while running. It saves at most once per UTC day, skipping
-  unchanged data. No background service runs while Electron is closed.
+  every 15 minutes while running. It skips unchanged data and saves at most once
+  per UTC day unless the latest automatic copy is missing or damaged. No
+  background service runs while Electron is closed.
 - **Cleanup** (off by default) runs only after a successful new backup. By
   default it keeps the newest automatic copy from each of seven distinct UTC
-  days, then one per earlier week (Monday start) for four weeks. Manual copies
-  never expire. With cleanup off, the folder can grow indefinitely.
+  days, then one per earlier week (Monday start) for four weeks. Only automatic
+  copies that match their original checksums count toward these limits. Cleanup
+  leaves damaged and manual copies untouched. With cleanup off, the folder can
+  grow indefinitely.
 
 Snapshots are **not encrypted**. Each contains an online SQLite copy of
 `notes.db` (including stored images), plus Electron's saved `state.json` and

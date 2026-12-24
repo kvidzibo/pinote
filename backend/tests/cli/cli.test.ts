@@ -54,6 +54,64 @@ test('backup skips unchanged days and prunes only reviewed automatic copies', as
   assert.ok(!existsSync(first) && existsSync(manual));
   assert.equal(JSON.parse(f.ok('backup', 'stats')).count, 3);
 });
+test('damaged copies cannot displace intact backups during reviewed, CLI or automatic cleanup', async t => {
+  const f = fixture(t);
+  f.ok('--no-notify', 'add', 'Keep me');
+  const backups = new Backups(realpathSync(f.database));
+  const settings = { ...await backups.settings(), daily: 1, weekly: 1, automatic: true };
+  await backups.save(settings);
+  const desktop = join(f.root, 'data/pinote/electron'); mkdirSync(desktop);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const copies: string[] = [];
+  for (const n of [1, 2, 3]) {
+    writeFileSync(join(desktop, 'state.json'), JSON.stringify({ n }));
+    copies.push((await backups.create(settings, true))!);
+    t.mock.timers.tick(7 * 86400000);
+  }
+  const [first, second, third] = copies, manual = (await backups.create(settings))!;
+  const reviewed = JSON.parse(f.ok('backup', 'cleanup')).remove;
+  assert.equal(reviewed.length, 1);
+  for (const dir of [second, third]) {
+    const file = join(dir, 'notes.db');
+    writeFileSync(file, Buffer.alloc(statSync(file).size, 1));
+  }
+  await backups.cleanup(settings, reviewed);
+  assert.ok(existsSync(first), 'stale approval cannot delete the last intact automatic copy');
+  for (const flags of [[], ['--yes']]) {
+    const plan = JSON.parse(f.ok('backup', 'cleanup', ...flags));
+    assert.deepEqual(plan.remove, []);
+    assert.equal(plan.remaining, 4);
+  }
+  // A new valid daily copy still needs the intact older weekly copy.
+  assert.ok(await backups.create({ ...settings, cleanup: true }, true));
+  for (const dir of [first, manual]) {
+    const db = new DatabaseSync(join(dir, 'notes.db'), { readOnly: true });
+    try { assert.equal(db.prepare('SELECT text FROM notes').get()!.text, 'Keep me'); } finally { db.close(); }
+  }
+  assert.ok(existsSync(second) && existsSync(third));
+});
+test('automatic checks recover from destination damage without restarting or changing the source', async t => {
+  const f = fixture(t);
+  f.ok('--no-notify', 'add', 'Keep me');
+  const backups = new Backups(realpathSync(f.database)), settings = await backups.settings();
+  const desktop = join(f.root, 'data/pinote/electron'); mkdirSync(desktop);
+  writeFileSync(join(desktop, 'window.json'), '{"x":1}');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const first = (await backups.create(settings, true))!;
+  t.mock.timers.tick(86400000);
+  assert.equal(await backups.create(settings, true), undefined);
+  assert.equal(await backups.create(settings, true), undefined);
+  writeFileSync(join(first, 'window.json'), '{"x":2}');
+  const replacement = await backups.create(settings, true);
+  assert.ok(replacement);
+  assert.equal(readFileSync(join(replacement, 'window.json'), 'utf8'), '{"x":1}');
+  t.mock.timers.tick(15 * 60000);
+  writeFileSync(join(replacement, 'notes.db'), 'damaged');
+  const repaired = await backups.create(settings, true);
+  assert.ok(repaired);
+  assert.deepEqual(readFileSync(join(repaired, 'notes.db')), readFileSync(join(first, 'notes.db')));
+  assert.equal(await backups.create(settings, true), undefined);
+});
 test('agent update accepts a list and reports it as an array, as Markdown and in text form to watchers',t=>{
   const f=fixture(t); let task=JSON.parse(f.ok('agent','add','--text','listed'));
   task=JSON.parse(f.ok('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":["one","two"]}'));
@@ -78,7 +136,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.45.1\n');
+  assert.equal(f.ok('--version'),'pinote 0.45.2\n');
   assert.match(f.ok('--help'),/durable history/);
   for(const args of [['done','0'],['show','unexpected'],['done'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','add','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);

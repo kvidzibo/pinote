@@ -7,7 +7,7 @@ import { parse_reminder_time, local_reminder_time } from './reminders.ts';
 import { VERSION, decodeIdentity, discoverPaths, configureLogging, log, jsonStringify, withDisplayLock, checkCancelled, realpathUtf8, resolvePath, expandHome, checkProfileIdentity, checkedEnv, InputEncodingError, type Paths } from './runtime.ts';
 import * as markdown from './markdown.ts';
 import { validImageHash } from './images.ts';
-import { Backups, expired } from './backups.ts';
+import { Backups } from './backups.ts';
 import * as notify from './notify.ts';
 
 const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'import', 'export', 'schedule', 'reminders', 'backup', 'agent']);
@@ -362,16 +362,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (args.backup) {
       const backups = new Backups(resolvePath(paths.database)), settings = await backups.settings();
       if (args.backup === 'create') print((await backups.create(settings))!);
-      else {
-        const entries = await backups.list(settings), folder = backups.folder(settings);
-        if (args.backup === 'list') print(JSON.stringify(entries));
-        else if (args.backup === 'stats') print(JSON.stringify({ folder, settings, count: entries.length,
+      else if (args.backup === 'list') print(JSON.stringify(await backups.list(settings)));
+      else if (args.backup === 'stats') {
+        const entries = await backups.list(settings);
+        print(JSON.stringify({ folder: backups.folder(settings), settings, count: entries.length,
           bytes: entries.reduce((n, item) => n + item.bytes, 0), latest: entries[0]?.time ?? null, oldest: entries.at(-1)?.time ?? null }));
-        else {
-          const remove = expired(entries, settings);
-          if (args.backup === 'apply') await backups.cleanup(settings, remove);
-          print(JSON.stringify({ folder, applied: args.backup === 'apply', remove, remaining: entries.length - remove.length }));
-        }
+      } else {
+        const applied = args.backup === 'apply';
+        const { entries, remove } = applied ? await backups.cleanup(settings) : await backups.planCleanup(settings);
+        print(JSON.stringify({ folder: backups.folder(settings), applied, remove, remaining: entries.length - remove.length }));
       }
       return 0;
     }
