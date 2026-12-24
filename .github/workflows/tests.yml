@@ -456,10 +456,14 @@ jobs:
   # lack the OpenGL Kitty needs, so a stand-in implements the Kitty remote-control
   # subset Pinote uses. Pull requests only: a hosted macOS runner may take longer to arrive than the job may wait, and
   # that would hold back or fail the release.
-  # Disabled 2026-12-07 as flaky; re-enable around 2026-12-21 (see AGENTS.md).
+  # Reassessment on this PR only: repeat the full job on three disposable runners.
   macos:
     needs: changes
-    if: false && github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
+    if: github.event_name == 'pull_request' && github.head_ref == 'ci/macos-advisory-1265' && needs.changes.outputs.electron == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -491,7 +495,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-screenshots
+          name: macos-screenshots-${{ matrix.sample }}
           path: |
             ${{ runner.temp }}/*.png
             ${{ runner.temp }}/failure*.txt
