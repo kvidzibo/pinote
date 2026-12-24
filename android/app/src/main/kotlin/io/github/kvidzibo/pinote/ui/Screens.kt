@@ -117,6 +117,7 @@ import io.github.kvidzibo.pinote.PinoteApp
 import io.github.kvidzibo.pinote.R
 import io.github.kvidzibo.pinote.editor.Style
 import io.github.kvidzibo.pinote.editor.bullet
+import io.github.kvidzibo.pinote.editor.commandPrefix
 import io.github.kvidzibo.pinote.editor.Edit
 import io.github.kvidzibo.pinote.editor.heading
 import io.github.kvidzibo.pinote.editor.indent
@@ -455,6 +456,10 @@ private fun ColumnScope.EditorScreen(model: Model) {
         over = sheet
     }
     val text = model.editor.text
+    val at = model.editor.selection.min
+    val capitalization = remember(text, at) {
+        if (commandPrefix(text, at) != null) KeyboardCapitalization.None else KeyboardCapitalization.Sentences
+    }
     val written = model.written
     val reminders = (context.applicationContext as PinoteApp).reminders
     val due = if (written) reminders.scheduled(model.id) else null
@@ -513,7 +518,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
         BasicTextField(
             model.editor, model::type, Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus).semantics { contentDescription = "Task" },
             textStyle = Source, cursorBrush = SolidColor(Accent), visualTransformation = Styled,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            keyboardOptions = KeyboardOptions(capitalization = capitalization),
             decorationBox = { field ->
                 Box {
                     if (text == "# ") Text(Hint, Modifier.clearAndSetSemantics {}, style = Source, color = Dim)

@@ -110,14 +110,19 @@ fun slash(edit: Edit): Edit {
     return Edit(next, next.length)
 }
 
+/** The command name up to the caret, even when editing an existing name. */
+fun commandPrefix(text: String, at: Int): String? {
+    val from = lineStart(text, at)
+    if (from == at || text[from] != '/') return null
+    val prefix = text.substring(from + 1, at)
+    return prefix.takeUnless { it.any { c -> c == '/' || c.isWhitespace() } || inFencedCode(text, at) }
+}
+
 /** Only a whole command token is replaceable, never an argument, path or the start of a longer name. */
 fun promptPrefix(edit: Edit): String? {
     val (text, start, end) = edit
     if (start != end || start < text.length && !text[start].isWhitespace()) return null
-    val from = lineStart(text, start)
-    if (from == start || text[from] != '/') return null
-    val prefix = text.substring(from + 1, start)
-    return prefix.takeUnless { it.any { c -> c == '/' || c.isWhitespace() } || inFencedCode(text, start) }
+    return commandPrefix(text, start)
 }
 
 /**

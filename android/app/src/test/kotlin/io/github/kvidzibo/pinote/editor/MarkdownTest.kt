@@ -56,6 +56,14 @@ class MarkdownTest {
         slash("# T\n~~~\na\n~~~\n/|", "# T|\n~~~\na\n~~~")
     }
 
+    @Test fun commandPrefixFollowsTheCaretWithinAName() {
+        fun prefix(from: String) = edit(from).let { commandPrefix(it.text, it.start) }
+        assertEquals("", prefix("# T\n/|review"))
+        assertEquals("re", prefix("# T\n/re|view"))
+        for (from in listOf("# T\n/review |", "# T\nhttps://|", "# T\n/review src/|", "~~~\n/|"))
+            assertEquals(from, null, prefix(from))
+    }
+
     @Test fun onlyCompleteCommandPrefixesOfferSuggestions() {
         assertEquals("", promptPrefix(edit("# T\n/|")))
         assertEquals("rev", promptPrefix(edit("# T\n/rev| args")))

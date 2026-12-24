@@ -11,7 +11,9 @@ import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.net.Uri
+import android.text.InputType
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -34,6 +36,8 @@ import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import io.github.kvidzibo.pinote.link.KeystoreVault
 import io.github.kvidzibo.pinote.link.LiveEvent
 import io.github.kvidzibo.pinote.store.LiveLink
@@ -594,6 +598,28 @@ class ScreensTest : AppTest() {
         editor.performTextInputSelection(TextRange(2, 3))
         type("New\n")
         written("# New\n\n- one\n- \n- two")
+    }
+
+    @Test fun typedAndTappedSlashDisableSentenceCapsWithoutPairedPrompts() {
+        fun sentenceCaps() = screen.runOnIdle {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
+            val info = EditorInfo()
+            checkNotNull(activity.currentFocus?.onCreateInputConnection(info))
+            info.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
+        }
+
+        type("Check")
+        assertTrue(sentenceCaps())
+        type("/")
+        assertFalse(sentenceCaps())
+        type("review")
+        assertFalse(sentenceCaps())
+        type(" ")
+        assertTrue(sentenceCaps())
+        type("\n")
+        assertTrue(sentenceCaps())
+        tap("Slash command")
+        assertFalse(sentenceCaps())
     }
 
     @Test fun slashSuggestsPairedNamesOfflineAndEnterSavesOnlyAnExplicitChoice() {
