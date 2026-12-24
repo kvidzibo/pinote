@@ -26,6 +26,7 @@ const agentFields = (v: unknown, removable = false) => record(v) && Object.keys(
 const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= CUSTOM_ACTION_LIMITS.arguments && [...v].every(part => str(part, CUSTOM_ACTION_LIMITS.command) && part !== '');
 const disabledFields = (v: unknown) => v === undefined || Array.isArray(v) && v.length <= 65 &&
   [...v].every(name => typeof name === 'string' && /^[^\x00-\x1f\x7f-\x9f\p{Cs}]{1,64}$/u.test(name));
+const actionProject = { tag: (v: unknown) => v === undefined || nullable(v), folder: (v: unknown) => v === undefined || nullable(v) };
 const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable }, edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
@@ -35,10 +36,10 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
   rename_tag: { name: str, newName: str }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
-  kitty: { id, revision: str, directory: str, disabledFields, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
+  kitty: { id, revision: str, ...actionProject, directory: str, disabledFields, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
-  action_command: { id, revision: str, directory: str, disabledFields, command: v => command(v), handoff: v => typeof v === 'boolean',
+  action_command: { id, revision: str, ...actionProject, directory: str, disabledFields, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
   image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {},

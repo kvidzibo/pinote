@@ -44,7 +44,8 @@ call('create_tag',{name:'work',folder:project});
 let task = note('agent','add','--text=Run me','--tag=work');
 task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1', Hidden:'saved value' }));
 const current = () => note('agent','get',String(task.id));
-call('create_tag',{name:'misc',folder:null});
+const elsewhereProject = join(root,'elsewhere'); await mkdir(elsewhereProject);
+call('create_tag',{name:'misc',folder:elsewhereProject});
 const other = note('agent','add','--text=Elsewhere','--tag=misc');
 
 let app, passed = false; const errors = [];
@@ -140,13 +141,58 @@ try {
     { id:task.id, revision:current().updated_at }),/Invalid command/);
   // Nor name the folder a saved one runs in: without one settled by the main process nothing runs.
   await assert.rejects(page.evaluate(({action,id,revision})=>window.pinote.runAction(action,{id,revision}),{action:action.id,id:task.id,revision:current().updated_at}),/Invalid action/);
+  // Settling a real folder for a different project cannot bypass Only for tags.
+  await assert.rejects(page.evaluate(async({action,id,revision})=>{
+    await window.pinote.actionFolder(id);
+    return window.pinote.runAction(action,{id,revision});
+  },{action:action.id,id:other.id,revision:other.updated_at}),/Invalid action/);
   await page.evaluate(async()=>{ const state = await window.pinote.loadState(); state.customActions[0].command=['touch','direct']; await window.pinote.saveState(state); });
   assert.equal((await saved()).customActions[0].command[0],'/bin/sh');
 
-  // Kitty tab with the task started first and handed over, and an icon from a file.
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
-  await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  // Hold a real Start reply until another frontend has committed a retag, before launch reads its snapshot.
+  const retagDuringStart = async () => {
+    const {id} = note('agent','add','--text=Retag during Start','--tag=work');
+    await app.evaluate(({ipcMain},id)=>{
+      const backend = ipcMain._invokeHandlers.get('backend');
+      ipcMain.removeHandler('backend');
+      ipcMain.handle('backend',async(event,op,params)=>{
+        const reply = await backend(event,op,params);
+        if (op==='transition' && params.id===id && params.action==='start' && reply.ok) {
+          ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend);
+          await new Promise(resolve=>{globalThis.__releaseStart=resolve;});
+        }
+        return reply;
+      });
+    },id);
+    await selectTaskAction(page,id,'Fail loudly');
+    await until(()=>app.evaluate(()=>!!globalThis.__releaseStart),'The committed Start reply is held');
+    const started = note('agent','get',String(id));
+    assert.equal(started.state,'in_progress');
+    const {revision} = call('tag',{id,revision:started.updated_at,tag:'misc'});
+    await app.evaluate(()=>{globalThis.__releaseStart(); delete globalThis.__releaseStart;});
+    await page.locator('#notice').getByText(/Task changed before Fail loudly could start/).waitFor();
+    await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
+    const changed = note('agent','get',String(id));
+    assert.deepEqual([changed.state,changed.tag,changed.updated_at],['in_progress','misc',revision]);
+    assert.equal(await readFile(join(project,'out.txt'),'utf8'),'T-1|Run me; $(touch bad)\n');
+    await assert.rejects(readFile(join(elsewhereProject,'out.txt')),{code:'ENOENT'});
+    assert.equal(await readFile(kittyLog,'utf8'),'');
+  };
+  const editAction = async () => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
+    await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  };
   const editing = page.getByRole('region',{name:'Edit Fail loudly',exact:true});
+  await editAction();
+  await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
+  await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
+  await editing.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
+  await writeFile(kittyLog,'');
+  await retagDuringStart();
+
+  // Kitty tab with the task started first and handed over, and an icon from a file.
+  await editAction();
   // The editor takes the place of the lists in a narrow window and sits beside them in a wide one.
   const stateTab = pane.getByRole('tab',{name:'Not started',exact:true});
   const resize = async width => { await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,640),width); await page.waitForFunction(width=>innerWidth===width,width); };
@@ -162,7 +208,6 @@ try {
   await icons.getByRole('button',{name:'Use an SVG or PNG file…',exact:true}).click();
   await editing.getByText('Your own image',{exact:true}).waitFor();
   await editing.getByRole('radio',{name:'Kitty tab',exact:true}).click();
-  await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
   await editing.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/}).check();
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
   // The list under the editor already names the action: only the editor closing shows the save is done. An Escape
@@ -172,6 +217,7 @@ try {
   assert.equal((await confirmations()).length,2);
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await until(()=>rowButton.locator('img').evaluate(image=>/action-icons\/[0-9a-f]{64}\.svg$/.test(image.src) && image.naturalWidth>0),'The icon file is shown');
+  await retagDuringStart();
   await selectTaskAction(page,task.id,'Fail loudly');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab');
   const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
@@ -199,8 +245,7 @@ try {
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
   // A saved action is tried from its editor, and duplicated as a new one that is confirmed like any other.
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
-  await pane.getByRole('button',{name:'Edit Fail loudly…',exact:true}).click();
+  await editAction();
   await writeFile(kittyLog,'');
   await editing.getByRole('button',{name:`Test run: run the saved action for task #${task.id} now, without starting the task`,exact:true}).click();
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The test run asked Kitty for a tab');

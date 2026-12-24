@@ -27,7 +27,7 @@ function processRequest(data: Buffer | string, args: string[] = []) {
 }
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.44.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.44.1', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -185,6 +185,29 @@ test('stale writes preserve history and create no tags; display and SQLite busy'
     try { assert.equal((await respond(request('add', { text: 'blocked', tag: null }), paths)).error.code, 'busy'); } finally { s.connection.exec('ROLLBACK'); }
     assert.equal(s.notes().length, 1);
   } finally { s.close(); }
+});
+test('actions require the settled project even when given a fresh revision', async () => {
+  await call('create_tag', { name: 'A', folder: root });
+  const { id } = await call('add', { text: 'task', tag: 'A' });
+  const started = await call('transition', { ...target(id), state: 'active', action: 'start' });
+  assert.equal(started.revision, target(id).revision);
+  const run = { ...target(id), tag: 'A', folder: root, directory: root, command: ['pi', '{tag}', '{folder}'], handoff: true };
+  const expanded = await call('action_command', run);
+  assert.deepEqual(expanded.command, ['pi', 'A', root]);
+  assert.equal(JSON.parse(expanded.launch).updated_at, started.revision);
+  const refuses = async () => {
+    for (const op of ['action_command', 'kitty']) {
+      const result = await respond(request(op, { ...run, ...target(id) }), paths);
+      assert.equal(result.error?.code, 'conflict', jsonStringify(result));
+    }
+  };
+  await call('tag_folder', { name: 'A', folder: null });
+  await refuses(); // Changing the folder alone leaves the task revision unchanged.
+  await call('create_tag', { ...target(id), name: 'B', folder: root });
+  await refuses(); // Even a tag sharing A's folder is a different project.
+  await call('tag', { ...target(id), tag: null });
+  await refuses();
+  await call('action_command', { ...run, ...target(id), tag: null, folder: null }); // Native picker.
 });
 test('no postcommit reads, exact revisions even after an external writer', async () => {
   const originalGet = Store.prototype.get, originalNotes = Store.prototype.notes;

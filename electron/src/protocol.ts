@@ -14,6 +14,11 @@ export type Tag = { name: string; folder: string | null; available?: boolean };
 export type Snapshot = { notes: Task[]; tags: Tag[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
+// Saved actions include the original tag and its available folder (null for a native folder pick).
+type ActionParams = Target & {
+  tag?: string | null; folder?: string | null; directory: string;
+  disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean;
+};
 export type Operations = {
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
@@ -31,9 +36,9 @@ export type Operations = {
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: Target & { directory: string; disabledFields?: string[]; tabTitle?: string; live?: string; prompt?: string; command: string[]; handoff: boolean }; result: Mutation };
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
-  action_command: { params: Target & { directory: string; disabledFields?: string[]; command: string[]; handoff: boolean; prompt?: string }; result: Mutation & { command: string[]; directory: string; launch?: string } };
+  action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
   // Read by the main process for pinote-app://ui/images/<hash>; not exposed to renderers.
   image: { params: { hash: string }; result: { found: true; mime: string; data: string } | { found: false } };

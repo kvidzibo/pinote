@@ -494,7 +494,9 @@ you set.
     output when there is none). Closing Pinote asks the background commands
     still running, and the processes they started, to end (`SIGTERM`).
 - **Start the task first** marks an unstarted task in progress before the
-  command runs, as **Start in Kitty…** does.
+  command runs, as **Start in Kitty…** does. If the task changes again or
+  its tag's folder changes before launch, Pinote skips the command and
+  handoff without undoing Start.
 - **Pass PINOTE_LAUNCH_TASK** hands the task to the command in that
   environment variable, for commands that start Pi: Pi then selects the task
   and drafts the start prompt or starts a turn according to the autostart settings.

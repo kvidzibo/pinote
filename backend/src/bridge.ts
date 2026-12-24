@@ -77,7 +77,10 @@ export function validate(request: any): [string, Record<string, any>] {
   if ((op === 'edit' || op === 'agent') && Object.hasOwn(p, 'autosave')) allowed = [...allowed, 'autosave'];
   if (op === 'create_tag' && (Object.hasOwn(p, 'id') || Object.hasOwn(p, 'revision'))) allowed = [...allowed, 'id', 'revision'];
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live'].filter(key => Object.hasOwn(p, key))];
-  if (op === 'kitty' || op === 'action_command') allowed = [...allowed, ...['prompt', 'disabledFields'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty' || op === 'action_command') {
+    allowed = [...allowed, ...['prompt', 'disabledFields'].filter(key => Object.hasOwn(p, key))];
+    if (Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
+  }
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
   if (op === 'delete_tag' && Object.hasOwn(p, 'archive')) allowed = [...allowed, 'archive'];
   if (!exact(p, allowed)) invalid();
@@ -123,7 +126,15 @@ const agentPatch = (fields: Record<string, AgentValue | null>): [AgentNotes, str
   return [Object.fromEntries(entries.filter(([, v]) => v !== null)) as AgentNotes, entries.filter(([, v]) => v === null).map(([k]) => k)];
 };
 // Expand commands and prompts against the same revision without changing the stored task.
-function actionNote(note: Note, disabled?: string[]): Note {
+function actionNote(store: Store, p: Record<string, any>): Note {
+  const [note, folder] = store.get_with_folder(BigInt(p.id));
+  if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
+  // Saved actions bind the directory to the original tag. Changing a tag's folder doesn't bump the task revision.
+  if (Object.hasOwn(p, 'tag')) {
+    if (note.tag !== p.tag || (folder_available(folder) ? folder : null) !== p.folder) conflict();
+    if (p.folder !== null && p.folder !== p.directory) conflict();
+  }
+  const disabled = p.disabledFields;
   if (!disabled?.length) return note;
   const agent_notes = { ...note.agent_notes };
   for (const name of disabled) delete agent_notes[name];
@@ -153,8 +164,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   if (op === 'action_command') {
     const store = new Store(paths.database, { timeout: 0.1 });
     try {
-      const note = actionNote(store.get(BigInt(p.id)), p.disabledFields);
-      if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
+      const note = actionNote(store, p);
       const directory = validate_directory(p.directory);
       return { changed: false, id: p.id, command: expand_command(p.command, note, directory), directory,
         ...(p.handoff ? { launch: launch_request(note, p.prompt ?? DEFAULT_START_PROMPT, directory) } : {}) };
@@ -186,8 +196,12 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       if (op === 'phone_transfer') return store.phone_transfer(p as PhoneTransfer);
       if (op === 'image_add') { const { changed, hash, mime, width, height } = store.add_image(decodeImage(p.data)); return { changed, hash, mime, width, height }; }
       if (op === 'image_prune') { const removed = store.prune_images(p.keep); return { changed: removed.length > 0, removed }; }
-      if (op === 'transition') { changed = store.transition(id!, p.action, { ...options, expected_states: new Set([p.state]) }); if (!changed) conflict(); }
-      else if (op === 'edit' || op === 'tag') { const [changed, revision] = op === 'edit' ? store.edit_with_revision(id!, p.text, options) : store.set_tag_with_revision(id!, p.tag, options); return { changed, ...target, revision }; }
+      if (op === 'transition') {
+        const revision = store.transition_with_revision(id!, p.action, { ...options, expected_states: new Set([p.state]) });
+        if (revision === null) conflict();
+        return { changed: true, ...target, revision };
+      }
+      if (op === 'edit' || op === 'tag') { const [changed, revision] = op === 'edit' ? store.edit_with_revision(id!, p.text, options) : store.set_tag_with_revision(id!, p.tag, options); return { changed, ...target, revision }; }
       else if (op === 'agent') {
         const note = store.update_agent(id!, ...agentPatch(p.fields), options);
         return { changed: note.updated_at !== p.revision, ...target, revision: note.updated_at, agentEvent: note.agent_event_id };
@@ -204,8 +218,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       else if (op === 'delete_tag') changed = store.delete_tag(p.name, p.archive === true);
       else if (op === 'tag_folder') changed = store.set_tag_folder(p.name, p.folder);
       else if (op === 'kitty') {
-        const note = actionNote(store.get(id!), p.disabledFields);
-        if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
+        const note = actionNote(store, p);
         const title = tab_title(note, p.tabTitle);
         // Expanded before anything starts: a command that cannot run for this task launches nothing.
         const directory = validate_directory(p.directory);
