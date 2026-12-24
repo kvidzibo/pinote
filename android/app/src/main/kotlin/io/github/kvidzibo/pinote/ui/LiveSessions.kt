@@ -44,9 +44,6 @@ internal class LiveSessions(
     var earlier by mutableStateOf(false); private set
 
     fun state(id: Long) = states[id]
-
-    // A closed run can still have pages to fetch before we persist the final cursor.
-    fun closed(id: Long) = links[id]?.ended == true || states[id]?.status in listOf("closed", "failed")
     fun sending(id: Long) = id in staging || id in requests
     fun stopping(id: Long) = id in stops || states[id]?.stopping == true
 
@@ -63,7 +60,7 @@ internal class LiveSessions(
         return when {
             link.pendingId != null -> if (sending(id)) "Sending…" else "Reply not confirmed"
             link.unread -> "New reply from Pi"
-            link.ended -> "Session ended"
+            link.closed -> "Session ended"
             update?.queued == true -> "Reply queued"
             update?.status == "starting" -> "Starting Pi…"
             update?.status == "working" -> "Pi working"
@@ -128,7 +125,7 @@ internal class LiveSessions(
                 val order = if (turn % 2 == 0) listOfNotNull(current(), next) else listOfNotNull(next, current())
                 for (id in stops.keys.toList() + requests.keys.toList() + order) {
                     val link = links[id] ?: continue
-                    if (link.ended || states[id]?.turn != stops[id]) stops.remove(id)
+                    if (link.closed || states[id]?.turn != stops[id]) stops.remove(id)
                     if (link.ended) continue
                     val pc = saved()?.computers?.find { it.key == link.pc }
                     if (pc == null) { states.remove(id); requests.remove(id); stops.remove(id); continue }
@@ -152,7 +149,7 @@ internal class LiveSessions(
     /** Persist the retry ID, text and photos together before sending. Never auto-submit after process death. */
     fun reply(id: Long, text: String) {
         val link = links[id] ?: return
-        if (!ready() || closed(id) || sending(id)) return
+        if (!ready() || link.closed || sending(id)) return
         if (link.pendingId == null && (text.isBlank() || text.length > LIVE_REPLY_LIMIT)) return
         val key = link.pendingId ?: UUID.randomUUID().toString()
         val pending = link.stageReply(key, text) ?: return warn("Attach reply images before sending.")
@@ -162,20 +159,21 @@ internal class LiveSessions(
             val stored = store?.read()?.live?.get(id)?.pendingId == key
             main.post {
                 staging.remove(id)
+                val current = links[id]
                 if (!stored) warn("Reply not saved. Retry before sending.")
-                else if (visible && !closed(id) && links[id]?.pendingId == key) { requests[id] = key; refresh() }
+                else if (visible && current?.pendingId == key && !current.closed) { requests[id] = key; refresh() }
             }
         }
     }
 
     fun dismiss(id: Long) {
         val link = links[id] ?: return
-        if (ready() && !closed(id) && !sending(id)) update(id, link.dismissPending())
+        if (ready() && !link.closed && !sending(id)) update(id, link.dismissPending())
     }
 
     private fun fetch(id: Long, link: LiveLink, pc: Pairing) {
         val stop = stops[id]
-        val sending = requests[id].takeIf { stop == null }
+        val sending = requests[id].takeIf { stop == null && !link.closed }
         val available = if (sending != null) saved()?.images.orEmpty() else emptyMap()
         thread(isDaemon = true) {
             fun send(images: JsonObject?) = (exchange(pc) {
@@ -194,7 +192,11 @@ internal class LiveSessions(
                     if (sending != null && requests[id] == sending) requests.remove(id)
                     val now = links[id] ?: return@apply
                     if (now.run != link.run || saved()?.computers?.none { it.key == pc.key } != false || !ready()) return@apply
+                    // A poll can overtake a staged reply. Keep the receipt, never submit it after closure.
+                    val closed = now.closed || page?.status == "closed" || page?.status == "failed"
+                    if (closed) requests.remove(id)
                     if (!stored || page == null) {
+                        if (closed && !now.closed) update(id, now.copy(closing = true))
                         states.remove(id)
                         if (stop != null) warn((reply as? Reply.Failed)?.error ?: "Stop not confirmed. Check Pi before retrying.")
                         if (sending != null) warn((reply as? Reply.Failed)?.error ?: "Reply not confirmed. Retry to check or deliver it once.")
@@ -206,13 +208,10 @@ internal class LiveSessions(
                         else { loaded = null; history = emptyList() }
                     }
                     val confirmed = sending != null && sending == now.pendingId
-                    // A poll can overtake a staged reply. Keep the receipt, never submit it after closure.
-                    val closed = closed(id)
-                    if (closed) requests.remove(id)
                     val ended = closed && !page.more
                     val unread = now.unread || ((current() != id || !visible) && page.events.any { it.kind == "pi" || it.kind == "error" })
                     val next = (if (confirmed) now.clearPending() else now).copy(
-                        cursor = page.events.lastOrNull()?.seq ?: now.cursor, unread = unread, ended = ended)
+                        cursor = page.events.lastOrNull()?.seq ?: now.cursor, unread = unread, ended = ended, closing = closed && page.more)
                     // Apply completion once with the last saved page, without leaving the open conversation.
                     if (next != now) update(id, next, complete = !now.ended && ended && page.status == "closed" && page.taskDone)
                     if (page.more || id in requests || id in stops) refresh()

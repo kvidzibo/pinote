@@ -44,8 +44,7 @@ import io.github.kvidzibo.pinote.store.digest
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.ZonedDateTime
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -272,30 +271,40 @@ class ScreensTest : AppTest() {
             val saved = store.read().withLiveDraft(1, text, bytes, hash)!!
             val pending = saved.live.getValue(1).stageReply("receipt", text)!!.copy(draft = "Later draft")
             store.write(saved.copy(live = mapOf(1L to pending)))
-            val finish = CountDownLatch(1)
+            val finish = AtomicBoolean(false)
             computer.answer = {
                 if (it["after"]?.toString() == "0") {
                     val event = """{"seq":1,"kind":"notice","text":"Stopped","detail":"","at":1}"""
                     """{"ok":true,"live":{"run":"run","status":"failed","draft":"","more":true,"queued":false,"events":[$event]}}"""
+                } else if (!finish.get()) {
+                    """{"ok":false,"error":"PC unavailable"}"""
                 } else {
-                    if ("after" in it) finish.await(10, TimeUnit.SECONDS)
                     """{"ok":true,"live":{"run":"run","status":"failed","draft":"","more":false,"queued":false,"events":[]}}"""
                 }
             }
             launch()
             tap("Tasks")
             tap("Device check")
-            try {
-                await("Stopped")
-                assertFalse(shown(hasText("Retry reply")))
-                screen.runOnIdle {
-                    assertFalse(app.model.live.links.getValue(1).ended)
-                    app.model.live.reply(1, text)
-                    assertFalse(app.model.live.sending(1))
-                }
-            } finally {
-                finish.countDown()
+            await("Stopped")
+            screen.waitUntil("next fetch failed", 10_000) {
+                computer.requests.any { it["after"]?.toString() == "1" } && app.model.live.state(1) == null
             }
+            await("Saved replies")
+            // Discard all in-memory state while the final page is unavailable.
+            launch()
+            tap("Tasks")
+            tap("Device check")
+            await("Saved replies")
+            assertFalse(shown(hasText("Retry reply")))
+            screen.runOnIdle {
+                val closing = pending.copy(cursor = 1, closing = true)
+                assertEquals(closing, app.model.live.links[1L])
+                app.model.live.reply(1, text)
+                app.model.live.dismiss(1)
+                assertFalse(app.model.live.sending(1))
+                assertEquals(closing, app.model.live.links[1L])
+            }
+            finish.set(true)
             screen.waitUntil("final page", 10_000) { app.model.live.links[1L]?.ended == true }
             launch()
             tap("Tasks")

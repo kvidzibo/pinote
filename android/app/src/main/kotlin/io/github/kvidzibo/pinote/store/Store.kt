@@ -19,6 +19,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 private const val VERSION = 3
+// live_links.ended: 0 active, 1 final page saved. Older clients treat 2 (closed, more pages) as ended.
+private const val CLOSING = 2
 /** The bytes of a text that a cursor returns for certain: its window has 2 MB. */
 private const val WINDOW_TEXT = 1_000_000
 
@@ -62,8 +64,8 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 buildMap {
                     fun refs(column: Int) = rows.getString(column)?.takeIf { it.isNotEmpty() }?.split(' ')?.toSet().orEmpty()
                     while (rows.moveToNext()) put(rows.getLong(0), LiveLink(rows.getString(1), rows.getString(2), rows.getLong(3),
-                        rows.getInt(4) != 0, rows.getInt(5) != 0, rows.getString(6), rows.getString(7),
-                        rows.getString(8).orEmpty(), refs(9), refs(10)))
+                        rows.getInt(4) != 0, rows.getInt(5) == 1, rows.getString(6), rows.getString(7),
+                        rows.getString(8).orEmpty(), refs(9), refs(10), closing = rows.getInt(5) == CLOSING))
                 }
             }
             val used = hashes.intersect(saved.tasks.hashes() + links.attachmentHashes())
@@ -249,7 +251,8 @@ class TaskStore(dir: File, private val now: () -> Long = System::currentTimeMill
                 val old = from.live[id]?.takeIf { it.run == link.run }
                 if (old?.copy(draft = link.draft, draftImages = link.draftImages, pendingImages = link.pendingImages) != link) db.execSQL(
                     "INSERT OR REPLACE INTO live_links VALUES (?,?,?,?,?,?,?,?)",
-                    arrayOf<Any?>(id, link.pc, link.run, link.cursor, if (link.unread) 1 else 0, if (link.ended) 1 else 0, link.pendingId, link.pendingText))
+                    arrayOf<Any?>(id, link.pc, link.run, link.cursor, if (link.unread) 1 else 0,
+                        when { link.closing -> CLOSING; link.ended -> 1; else -> 0 }, link.pendingId, link.pendingText))
                 if (old?.draft != link.draft || old.draftImages != link.draftImages || old.pendingImages != link.pendingImages ||
                     old.pendingId != link.pendingId) db.execSQL(
                     "INSERT OR REPLACE INTO live_drafts VALUES (?,?,?,?,?)",

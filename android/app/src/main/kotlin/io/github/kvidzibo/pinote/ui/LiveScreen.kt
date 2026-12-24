@@ -79,12 +79,12 @@ internal fun ColumnScope.LiveScreen(model: Model) {
             if (current?.run == link.run && current.draftImages.isNotEmpty()) live.draft(id, current.draft)
         }
     }
-    val closed = live.closed(id)
+    val closed = link.closed
     val expanded = editor.expanded && !closed && link.pendingText == null
     val attach = rememberAttachmentAction(model, editor::attach) { editor.attaching = it }
     val list = rememberLazyListState()
     val update = live.state(id)
-    val working = update?.status == "working" && !link.ended && pc != null
+    val working = update?.status == "working" && !closed && pc != null
     val status = live.label(id)
     val canSend = !model.saveFailed && pc != null && update?.status in listOf("idle", "working")
     LaunchedEffect(link.run, output, link.unread) { if (output) live.open(id) }
@@ -99,7 +99,7 @@ internal fun ColumnScope.LiveScreen(model: Model) {
             Text(title(task.text), style = Conversation, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (working) Pulse()
-                Text(status, style = Caption, color = if (update == null || update.status == "offline" || link.ended) Muted else Marker, maxLines = 1)
+                Text(status, style = Caption, color = if (update == null || update.status == "offline" || closed) Muted else Marker, maxLines = 1)
                 Text("· ${pc?.name ?: "Unpaired"} · ${task.tag}", style = Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
