@@ -31,9 +31,11 @@ On `main`, `.github/workflows/publish.yml` calls the same workflow twice, in
 parallel: once for npm (backend, desktop, Pi and Electron) and once for Android.
 Each checks for an unpublished version even on unrelated pushes. A pending release
 runs all checks in its group, including any advisory Android build, before
-publishing. A failure in one group doesn't block the other. Otherwise only the
-jobs affected by the push run. An unavailable base commit means all checks for
-that group. Mondays at 03:23 UTC the full Linux suite runs without publishing.
+publishing. The npm publisher rechecks the version after validation because
+a previous release may have become visible during the tests. A failure in one
+group doesn't block the other. Without a pending release, only the jobs affected
+by the push run. An unavailable base commit means all checks for that group.
+Mondays at 03:23 UTC the full Linux suite runs without publishing.
 
 The `changes` job in `.github/workflows/tests.yml` uses these paths:
 
