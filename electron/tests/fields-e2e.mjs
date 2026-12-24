@@ -494,6 +494,60 @@ try {
   assert.equal(otherTask().state,'done');
   assert.equal(note('agent','get',String(chosen)).state,'done');
   assert.equal(note('agent','get',String(firstId)).state,'active');
+
+  // F21: the task stays unchanged while each external setting invalidates its expanded preview.
+  await resize(760);
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.locator('#settings-tab-editor').click();
+  for (const name of ['Later','Archive']) await page.getByLabel(`Show ${name} in the toolbar`,{exact:true}).check();
+  await settingsSaved(page,'Editor');
+  await page.keyboard.press('Escape');
+  const sample = note('agent','add',`--text=Refresh preview\n\n**Formatted**\n\n${'Long paragraph.\n\n'.repeat(40)}`);
+  note('agent','update',String(sample.id),'--expected-updated-at',sample.updated_at,'--set-json',JSON.stringify({Notes:'External field'}));
+  const config = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
+  await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
+  const definitions = await saved(), disabled = structuredClone(definitions);
+  disabled.footer.fields.find(field => field.name === 'Notes').disabled = true;
+  const refocus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const auxList = page.locator('.aux-list');
+  const article = auxList.getByRole('article').filter({hasText:'Refresh preview'});
+  const checkRefresh = async view => {
+    const body = article.locator('.preview'), formatted = body.locator('strong:text-is("Formatted")');
+    const field = body.getByText('External field',{exact:true});
+    await formatted.waitFor(); await field.waitFor();
+    await auxList.evaluate(node => { node.scrollTop = 80; });
+    const checkScroll = async () => assert.equal(await auxList.evaluate(node => node.scrollTop),80,`${view} keeps its scroll position`);
+    await checkScroll();
+    await writeFile(settingsFile,JSON.stringify(disabled)); await refocus();
+    await field.waitFor({state:'detached'});
+    assert.ok(await formatted.isVisible(),`${view} stays expanded with Markdown`);
+    await checkScroll();
+    await writeFile(config,'[gui]\nmarkdown_preview = false\n'); await refocus();
+    await body.locator('pre.literal').filter({hasText:'**Formatted**'}).waitFor();
+    assert.equal(await field.count(),0);
+    await checkScroll();
+    await writeFile(settingsFile,JSON.stringify(definitions)); await rm(config); await refocus();
+    await formatted.waitFor(); await field.waitFor();
+  };
+  await selectTaskAction(page,sample.id,'Later or reminder…');
+  await page.getByRole('button',{name:'Move to Later',exact:true}).click();
+  await page.getByRole('button',{name:'Later',exact:true}).click();
+  await article.getByRole('button',{name:'Expand/collapse full text'}).click();
+  await checkRefresh('No date');
+  await article.getByRole('button',{name:'Set reminder…'}).click();
+  await page.getByLabel('When (local time)',{exact:true}).fill('2099-01-02T12:00');
+  await page.getByRole('button',{name:'Set reminder',exact:true}).click();
+  await article.waitFor({state:'detached'});
+  await page.getByRole('radio',{name:'Scheduled',exact:true}).check();
+  // Later retains the expanded task across its two tabs.
+  await checkRefresh('Scheduled');
+  await article.getByRole('button',{name:'Release reminder now'}).click();
+  await article.waitFor({state:'detached'}); await page.keyboard.press('Escape');
+  await selectTaskAction(page,sample.id,'Complete');
+  await page.locator(`.task-row[data-id="${sample.id}"]`).waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Archive',exact:true}).click();
+  await article.getByRole('button',{name:'Expand/collapse full text'}).click();
+  await checkRefresh('Archive');
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;
 } catch (error) {
