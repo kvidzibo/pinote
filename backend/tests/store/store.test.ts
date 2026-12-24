@@ -102,6 +102,10 @@ test('agent assignment, claim, review and reset respect revisions without premat
  assert(s.transition(id,'agent_done',{expected_updated_at:started.updated_at}));
  const pending=s.get(id);
  assert(pending.agentCompleted);
+ const cursor=s.task_events().cursor;
+ assert(!s.transition(id,'restore'));
+ assert.deepEqual(s.task_events(cursor),{cursor,events:[]});
+ assert.equal(s.get(id).updated_at,pending.updated_at);
  assert.equal(s.selected(dir)?.id,id);
  assert.deepEqual(s.completion_events(0n).events,[]);
  assert(!s.transition(id,'done',{expected_updated_at:started.updated_at}));

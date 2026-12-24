@@ -177,11 +177,9 @@ export class Store {
   private changeState(id:Id,action:string,previous:string,target:string,remind_at:string|null=null):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
     this.flushPending(id);
-    // Undo/restore must not put finished work back in the manager queue. Only an explicit reset does that.
-    if(target==='active'&&r.agent_status==='completed') {
-      if(action==='reset') this.run("UPDATE notes SET agent_status='managed' WHERE id=?",id);
-      else target='in_progress';
-    }
+    // Only an explicit reset puts finished work back in the manager queue.
+    if(r.agent_status==='completed'&&action==='reset') this.run("UPDATE notes SET agent_status='managed' WHERE id=?",id);
+    if(r.agent_status==='completed'&&action==='remind') target='in_progress';
     this.run('UPDATE notes SET state=?,updated_at=?,remind_at=? WHERE id=?',target,when,remind_at,id);
     this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
       remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
@@ -236,7 +234,8 @@ export class Store {
         throw new NoteError('Review and sign off this agent-managed task in Electron.');
       if(action==='agent_done') action='done';
       if(role&&r.agent_status!=='managed') throw new NoteError('Role sessions require an unfinished agent-managed task.');
-      const target=({start:'in_progress',reset:'active',done:'done',rm:'removed',restore:'active'} as Record<string,string>)[action];
+      const restore=r.agent_status==='completed'?'in_progress':'active';
+      const target=({start:'in_progress',reset:'active',done:'done',rm:'removed',restore} as Record<string,string>)[action];
       if(!target) throw new NoteError(`Unknown action ${action}.`);
       if(r.state===target&&!options.allow_unchanged) return null;
       if((['start','reset'].includes(action)&&['done','removed','scheduled'].includes(r.state))||(action==='done'&&['removed','scheduled'].includes(r.state))) throw new NoteError(`Note ${note_id} is ${r.state}; restore it first.`);

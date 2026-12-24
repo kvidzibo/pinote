@@ -358,6 +358,7 @@ test('agent queue, role sessions and managed completion pending human sign-off',
   task = JSON.parse(f.ok('agent', 'done', '1', '--expected-updated-at', task.updated_at));
   assert.equal(task.agentCompleted, true);
   assert.equal(task.state, 'in_progress');
+  assert.equal(f.ok('--no-notify', 'restore', '1'), 'Note 1 is already in progress.\n');
   const bypass = f.cli('--no-notify', 'done', '1');
   assert.notEqual(bypass.status, 0);
   assert.match(bypass.stdout + bypass.stderr, /sign off/);

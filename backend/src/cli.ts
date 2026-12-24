@@ -281,8 +281,8 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
         }
         case 'done': case 'start': case 'rm': case 'restore': {
           const changed = store.transition(args.id!, args.command);
-          const state = args.command === 'restore' && changed ? store.get(args.id!).state.replaceAll('_', ' ')
-            : { done: 'done', start: 'in progress', rm: 'removed', restore: 'active' }[args.command];
+          const state = args.command === 'restore' ? store.get(args.id!).state.replaceAll('_', ' ')
+            : { done: 'done', start: 'in progress', rm: 'removed' }[args.command];
           print(changed ? `Note ${args.id}: ${state}.` : `Note ${args.id} is already ${state}.`); break;
         }
         case 'list': {
