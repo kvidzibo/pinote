@@ -53,35 +53,37 @@ test('model transitions compare displayed states and preserve stale history', as
   assert.throws(() => model.transition(id, 'done', { expected_state: 'done' }), /not available/);
 });
 test('model archive stale restore, rollback and no postcommit read', async () => {
-  const id = await model.add('task'); await model.transition(id, 'rm'); const note = model.archive()[0];
+  const id = await model.add('task'); await model.transition(id, 'rm'); const note = (await model.snapshot('archive')).notes[0];
   assert.equal(await model.restore(note), true); assert.equal(await model.restore(note), false);
   assert.throws(() => model.restore(store(s => s.get(id))), /Only completed or removed/);
-  await model.transition(id, 'rm'); const archived = model.archive()[0];
+  await model.transition(id, 'rm'); const archived = (await model.snapshot('archive')).notes[0];
   store(s => s.connection.exec("CREATE TRIGGER fail_restore BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'failed restore'); END"));
-  await assert.rejects(() => model.restore(archived), /failed restore/); assert.deepEqual(model.archive(), [archived]);
+  await assert.rejects(() => model.restore(archived), /failed restore/); assert.deepEqual((await model.snapshot('archive')).notes, [archived]);
   store(s => s.connection.exec('DROP TRIGGER fail_restore'));
   const original = Store.prototype.notes; Store.prototype.notes = () => { throw new Error('read failed'); };
   try { assert.equal(await model.restore(archived), true); assert.ok(await model.add('saved')); } finally { Store.prototype.notes = original; }
 });
 test('model tags sorted by latest use; folder, tag, edit and schedule routes', async () => {
   await model.create_tag('Unused'); const a = await model.add('older', { tag: 'Z' }); await sleep(2); await model.add('newer', { tag: 'A' });
-  assert.deepEqual(model.tags(), ['Unused', 'Z', 'A']);
-  assert.equal(await model.set_tag_folder('Z', root), true); assert.equal(model.tag_folder('Z'), root);
+  assert.deepEqual((await model.snapshot('active')).tags.map(t => t.name), ['Unused', 'Z', 'A']);
+  assert.equal(await model.set_tag_folder('Z', root), true);
+  assert.deepEqual((await model.snapshot('active')).tags.find(t => t.name === 'Z'), { name: 'Z', folder: root, available: true });
   assert.equal(await model.rename_tag('Z', 'Project'), true); assert.equal(await model.delete_tag('A'), true);
   let note = store(s => s.get(a)); assert.equal(await model.edit(note, 'edited'), true); note = store(s => s.get(a));
   assert.equal(await model.set_tag(note, 'Tag'), true); note = store(s => s.get(a));
   assert.equal(await model.create_tag('new', { folder: root, note }), 'new'); note = store(s => s.get(a));
   assert.equal(await model.schedule(note, '2099-01-01T00:00:00.123456+00:00'), true);
-  assert.equal(model.reminders().length, 1); assert.equal(await model.release(model.reminders()[0]), true);
+  const scheduled = await model.snapshot('scheduled');
+  assert.equal(scheduled.notes.length, 1); assert.equal(await model.release(scheduled.notes[0]), true);
   assert.throws(() => model.release(store(s => s.get(a))), /Only scheduled/);
 });
 test('due activation uses nonblocking lock; reads do not require the lock', async () => {
   const id = await model.add('reminder'); store(s => s.schedule(id, '2099-01-01T00:00:00.000000+00:00'));
   store(s => s.connection.exec("UPDATE notes SET remind_at='2000-01-01T00:00:00.000000+00:00'"));
-  await withDisplayLock(paths, false, async () => { await assert.rejects(() => model.notes(), BusyError); await assert.rejects(() => model.add('blocked'), BusyError); });
-  assert.equal((await model.notes())[0].id, id); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
-  await model.notes(); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
-  await withDisplayLock(paths, false, async () => { assert.equal((await model.notes())[0].id, id); });
+  await withDisplayLock(paths, false, async () => { await assert.rejects(() => model.snapshot('active'), BusyError); await assert.rejects(() => model.add('blocked'), BusyError); });
+  assert.equal((await model.snapshot('active')).notes[0].id, id); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
+  await model.snapshot('active'); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
+  await withDisplayLock(paths, false, async () => { assert.equal((await model.snapshot('active')).notes[0].id, id); });
 });
 test('application id uses canonical database without exposing paths', () => {
   mkdirSync(paths.data, { recursive: true }); const alias = join(root, 'alias'); symlinkSync(paths.data, alias);

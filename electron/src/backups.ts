@@ -1,6 +1,6 @@
 import { dialog, shell, type BrowserWindow } from 'electron';
 import { mkdir, stat } from 'node:fs/promises';
-import { Backups, expired, validateSettings } from '../../backend/src/backups.ts';
+import { Backups, validateSettings } from '../../backend/src/backups.ts';
 import type { BackupAction, BackupInfo, BackupPolicy } from './protocol.ts';
 
 export function desktopBackups(database: string, parent: () => BrowserWindow, locked: () => boolean, log: (text: string) => void) {
@@ -47,7 +47,7 @@ export function desktopBackups(database: string, parent: () => BrowserWindow, lo
       } else if (action === 'create') {
         await backups.create(settings);
       } else if (action === 'cleanup') {
-        const all = await backups.list(settings), remove = expired(all, settings);
+        const { entries: all, remove } = await backups.planCleanup(settings);
         if (!remove.length || JSON.stringify(reviewed) !== JSON.stringify(remove.map(item => item.name)))
           throw new Error('Backup history changed. Review cleanup again.');
         reviewed = undefined;
@@ -59,9 +59,14 @@ export function desktopBackups(database: string, parent: () => BrowserWindow, lo
         if (result.response === 1) await backups.cleanup(settings, remove);
       } else if (action !== 'stats' && action !== 'review') throw new Error('Invalid backup action');
       const info: BackupInfo = { settings, folder: backups.folder(settings), entries: [], error: failure };
-      try { info.entries = await backups.list(settings); }
-      catch (error) { if (action === 'review') throw error; info.error = String(error); }
-      if (action === 'review') info.remove = reviewed = expired(info.entries, settings).map(item => item.name);
+      if (action === 'review') {
+        const { entries, remove } = await backups.planCleanup(settings);
+        info.entries = entries;
+        info.remove = reviewed = remove.map(item => item.name);
+      } else {
+        try { info.entries = await backups.list(settings); }
+        catch (error) { info.error = String(error); }
+      }
       return info;
     });
     pending = work.catch(error => {

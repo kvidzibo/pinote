@@ -5,7 +5,7 @@ import { validate_tag } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
 import { resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 
-export function folder_available(folder: string | null | undefined): boolean {
+function folder_available(folder: string | null): boolean {
   try { if (!folder || !statSync(folder).isDirectory()) return false; accessSync(folder, constants.R_OK | constants.X_OK); return true; }
   catch { return false; }
 }
@@ -20,33 +20,35 @@ export class ReminderModel {
   constructor(paths: Paths) { this.paths = paths; }
   private read<T>(action: (store: Store) => T): T { const store = new Store(this.paths.database, { timeout: 0.1 }); try { return action(store); } finally { store.close(); } }
   private write<T>(action: (store: Store) => T): Promise<T> { return withDisplayLock(this.paths, false, () => this.read(action)); }
-  async notes(): Promise<Note[]> {
+  async snapshot(view: 'active' | 'archive' | 'scheduled') {
     const store = new Store(this.paths.database, { timeout: 0.1 });
     try {
-      if (store.hasAbandonedEdits()) await withDisplayLock(this.paths, false, () => store.recoverEdits());
-      if (store.has_due()) await withDisplayLock(this.paths, false, () => store.activate_due());
-      return store.notes();
-    }
-    finally { store.close(); }
+      if (view === 'active') {
+        if (store.hasAbandonedEdits()) await withDisplayLock(this.paths, false, () => store.recoverEdits());
+        if (store.has_due()) await withDisplayLock(this.paths, false, () => store.activate_due());
+      }
+      // Pin one version after any active-view writes, without reserving the writer
+      // lock. Release it before sorting or probing folders; close rolls back on error.
+      store.connection.exec('BEGIN DEFERRED');
+      const notes = view === 'active' ? store.notes() : view === 'archive' ? store.archived_notes() : store.scheduled_notes();
+      const folders = store.tag_folders();
+      const latest = new Map(store.query('SELECT tag, MAX(created_at) AS latest FROM notes WHERE tag IS NOT NULL GROUP BY tag').map(r => [r.tag, r.latest]));
+      store.connection.exec('COMMIT');
+      const tags = Object.keys(folders)
+        .sort((a, b) => compare(latest.get(a) ?? '', latest.get(b) ?? '') || compare(caseFold(a), caseFold(b)) || compare(a, b))
+        .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
+      return { notes, tags };
+    } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {
     if (!ids.size) return new Set();
     return this.read(s => new Set(s.query(`SELECT id FROM notes WHERE state = 'done' AND id IN (${[...ids].map(() => '?').join(',')})`, ...ids).map(r => r.id)));
   }
-  reminders(): Note[] { return this.read(s => s.scheduled_notes()); }
   schedule(note: Note, when: string): Promise<boolean> { return this.write(s => s.schedule(note.id, when, { expected_updated_at: note.updated_at })); }
   release(note: Note): Promise<boolean> {
     if (note.state !== 'scheduled') throw new NoteError('Only scheduled reminders can be moved back early.');
     return this.write(s => s.transition(note.id, 'restore', { expected_states: new Set(['scheduled']), expected_updated_at: note.updated_at }));
   }
-  tags(): string[] {
-    return this.read(s => {
-      const latest = new Map(s.query('SELECT tag, MAX(created_at) AS latest FROM notes WHERE tag IS NOT NULL GROUP BY tag').map(r => [r.tag, r.latest]));
-      return s.tags().sort((a, b) => compare(latest.get(a) ?? '', latest.get(b) ?? '') || compare(caseFold(a), caseFold(b)) || compare(a, b));
-    });
-  }
-  tag_folders(): Record<string, string | null> { return this.read(s => s.tag_folders()); }
-  tag_folder(tag: string | null): string | null { const folders = this.tag_folders(); const folder = tag !== null && Object.hasOwn(folders, tag) ? folders[tag] : null; return folder_available(folder) ? folder : null; }
   set_tag_folder(name: string, folder: string | null): Promise<boolean> { return this.write(s => s.set_tag_folder(name, folder)); }
   create_tag(name: string, options: { folder?: string | null; note?: Note } = {}): Promise<string> {
     const validated = validate_tag(name); if (validated === null) throw new NoteError('Tag name cannot be empty.');
@@ -67,7 +69,6 @@ export class ReminderModel {
     }
     return this.write(s => { const changed = s.transition(id, action, { expected_states: states[action] }); return { notes: s.notes(), changed, completed_ids: new Set() }; });
   }
-  archive(): Note[] { return this.read(s => s.archived_notes()); }
   restore(note: Note): Promise<boolean> {
     if (!['done', 'removed'].includes(note.state)) throw new NoteError('Only completed or removed tasks can be restored from the archive.');
     return this.write(s => s.transition(note.id, 'restore', { expected_states: new Set([note.state]), expected_updated_at: note.updated_at }));

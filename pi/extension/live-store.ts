@@ -1,8 +1,8 @@
 // Shared by the Electron main process and the Pi extension. This is not a task field:
 // a transcript must never be interpolated into another agent's context, export or transfer.
-import { closeSync, lstatSync, openSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readlinkSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 type Kind = 'you' | 'pi' | 'tool' | 'error' | 'notice';
@@ -16,6 +16,20 @@ export const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9
 const active = "status IN ('working','idle')";
 const START_MS = 120_000, OFFLINE_MS = 20_000;
 const closed = 'Pi is no longer connected. Check the Kitty tab.';
+
+// Electron's handshake names the canonical database. Pi starts from the profile
+// path, which may end in a file symlink. Follow those links even on first use
+// when the file doesn't exist yet; let the OS resolve directories before '..'.
+function databaseDirectory(database: string) {
+  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  let links = 0;
+  while (lstatSync(database, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    if (++links > 40) throw new Error('Too many symbolic links');
+    const target = utf8.decode(readlinkSync(database, { encoding: 'buffer' }));
+    database = isAbsolute(target) ? target : `${dirname(database)}/${target}`;
+  }
+  return utf8.decode(realpathSync.native(dirname(database), { encoding: 'buffer' }));
+}
 
 export class LiveStore {
   private db: DatabaseSync;
@@ -44,7 +58,7 @@ export class LiveStore {
   }
 
   static async open(database: string) {
-    const path = join(dirname(database), 'electron', 'live.db');
+    const path = join(databaseDirectory(database), 'electron', 'live.db');
     try { closeSync(openSync(path, 'wx', 0o600)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) throw new Error('Unsafe live database');
