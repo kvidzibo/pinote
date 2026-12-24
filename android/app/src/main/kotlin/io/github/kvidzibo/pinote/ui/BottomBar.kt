@@ -65,6 +65,7 @@ internal enum class BarItem(val label: String, @DrawableRes val icon: Int = 0, v
     CAMERA("Take photo", R.drawable.ic_camera),
     REMINDER("Set reminder", R.drawable.ic_bell),
     KITTY("Start in Kitty", R.drawable.ic_kitty),
+    SLASH("Slash command", letter = "/"),
     OUTDENT("Outdent", R.drawable.ic_outdent),
     INDENT("Indent", R.drawable.ic_indent),
     HEADING("Heading", letter = "#"),
@@ -80,6 +81,7 @@ internal enum class BarItem(val label: String, @DrawableRes val icon: Int = 0, v
             val known = saved.split(',').mapNotNullTo(mutableListOf()) { name -> entries.find { it.name == name } }
             // Upgrade a custom order without moving any of the user's existing buttons.
             if (KITTY !in known && REMINDER in known) known.add(known.indexOf(REMINDER) + 1, KITTY)
+            if (SLASH !in known && KITTY in known) known.add(known.indexOf(KITTY) + 1, SLASH)
             return (known + entries).distinct()
         }
     }

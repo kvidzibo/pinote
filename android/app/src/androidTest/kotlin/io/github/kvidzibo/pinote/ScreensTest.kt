@@ -596,6 +596,48 @@ class ScreensTest : AppTest() {
         written("# New\n\n- one\n- \n- two")
     }
 
+    @Test fun slashSuggestsPairedNamesOfflineAndEnterSavesOnlyAnExplicitChoice() {
+        FakeComputer().use { computer ->
+            computer.answer = { request ->
+                if (request["op"].toString() == "\"prompts\"") """{"ok":true,"prompts":["go","review","retry"]}"""
+                else """{"ok":true}"""
+            }
+            pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+            type("Check")
+            type("/")
+            written("# Check\n/")
+            await("/go")
+            type("re")
+            gone("/go")
+            shot("slash-suggestions")
+            tap("/review")
+            written("# Check\n/review")
+            type("\n")
+            written("# ")
+            await("Task added")
+            assertEquals("# Check\n/review", app.model.all.single().text)
+        }
+        launch()
+        type("Offline")
+        type("\n")
+        tap("Slash command")
+        written("# Offline\n/")
+        tap("/retry")
+        type(" later")
+        type("\n")
+        written("# Offline\n/retry later\n")
+        type("/")
+        type("\n")
+        written("# Offline\n/retry later\n/\n")
+        type("/")
+        tap("/go")
+        tap("Undo")
+        written("# Offline\n/retry later\n/\n/")
+        screen.runOnIdle { app.model.forget(app.model.computers.single()) }
+        type("g")
+        screen.onNodeWithText("/go").assertDoesNotExist()
+    }
+
     @Test fun enterOnAnEmptyLineStartsTheNextTaskOnlyWhenEnabled() {
         type("First")
         repeat(3) { type("\n") }
@@ -797,7 +839,7 @@ class ScreensTest : AppTest() {
             pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
             computer.answer = { request ->
                 // A protocol-2 desktop before attachment support rejects the capability flag.
-                if ("attachments" in request) """{"ok":false,"error":"Invalid operation."}"""
+                if ("attachments" in request || "tasks" !in request) """{"ok":false,"error":"Invalid operation."}"""
                 else if ((request["tasks"] as JsonArray).isEmpty())
                     """{"ok":true,"delivery":{"batch":"5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11","tasks":[{"id":5,"text":"# From the desk","tag":"Desk","state":"open"}]}}"""
                 else """{"ok":true}"""
@@ -845,7 +887,7 @@ class ScreensTest : AppTest() {
                 gone("From the desk")
                 await("Keep")
                 for (pc in listOf(computer, other)) {
-                    val sent = pc.requests.map { it["tasks"] as JsonArray }.single { it.isNotEmpty() }
+                    val sent = pc.requests.mapNotNull { it["tasks"] as? JsonArray }.single { it.isNotEmpty() }
                     assertEquals(2, sent.size)
                     assertFalse(sent.toString().contains("Keep"))
                 }

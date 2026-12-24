@@ -41,6 +41,28 @@ class MarkdownTest {
         check("# T\n```\nx\n```\nkeys:\n- |", "# T\n```\nx\n```\nkeys:|", ::newline)
     }
 
+    @Test fun slashJumpsFromTitleOrBodyAndReusesOnlyEmptyFinalMarkers() {
+        fun slash(expected: String, from: String) = assertEquals(expected, marked(typed(edit(from), '/')!!))
+        slash("# Task\n/|", "# Ta|sk")
+        slash("# Task\n/|", "# Task\n- |")
+        slash("# Task\n/|", "# T|ask\n   ### ")
+        slash("# Task\n- text\n/|", "# Task\n- te|xt\n  ")
+        slash("# T\n- first\n- next\n/|", "# T\n- fi|rst\n- next")
+        slash("# T\n/one src/|", "# T\n/one src|")
+        slash("# T\nhttps:/|", "# T\nhttps:|")
+        slash("# T\nHTTP://example/|", "# T\nHTTP://example|")
+        slash("# T\n~~~\na/|\n~~~", "# T\n~~~\na|\n~~~")
+        slash("# T/|\n~~~\na", "# T|\n~~~\na")
+        slash("# T\n~~~\na\n~~~\n/|", "# T|\n~~~\na\n~~~")
+    }
+
+    @Test fun onlyCompleteCommandPrefixesOfferSuggestions() {
+        assertEquals("", promptPrefix(edit("# T\n/|")))
+        assertEquals("rev", promptPrefix(edit("# T\n/rev| args")))
+        for (from in listOf("# T\n /|", "# T\n/re|v", "# T\n//|", "/x a|", "/|ab|", "~~~\n/r|"))
+            assertEquals(from, null, promptPrefix(edit(from)))
+    }
+
     @Test fun hashTypedMakesAHeadingAndAddsLevels() {
         fun hash(expected: String?, from: String) = assertEquals(expected, typed(edit(from), '#')?.let(::marked))
         hash("# T\n## |", "# T\n- |")

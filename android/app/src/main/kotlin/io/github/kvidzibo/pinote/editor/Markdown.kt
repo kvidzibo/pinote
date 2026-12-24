@@ -15,6 +15,8 @@ private fun lineEnd(text: String, at: Int) = text.indexOf('\n', at).let { if (it
 private class Fences {
     private var opening: String? = null
 
+    val inside get() = opening != null
+
     /** Whether [line], the next one, is code: inside a block, or one of its fences. */
     fun code(line: String): Boolean {
         val fence = FENCE.find(line)?.groupValues?.get(1)
@@ -26,13 +28,13 @@ private class Fences {
 }
 
 /** Whether the line holding [at] is inside a fenced code block, its fence lines included. */
-private fun inFencedCode(text: String, at: Int): Boolean {
+private fun inFencedCode(text: String, at: Int, afterLine: Boolean = false): Boolean {
     val fences = Fences()
     var from = 0
     while (true) {
         val to = lineEnd(text, from)
         val code = fences.code(text.substring(from, to))
-        if (at <= to) return code
+        if (at <= to) return if (afterLine) fences.inside else code
         from = to + 1
     }
 }
@@ -92,6 +94,32 @@ fun newline(edit: Edit): Edit {
     return Edit(mark + text.replaceRange(cut, if (colon) lastEnd else end, insert), mark.length + cut + insert.length)
 }
 
+private val ADDRESS = Regex("""\bhttps?:\S*$""", RegexOption.IGNORE_CASE)
+private val EMPTY_MARKER = Regex("-|#{1,6}")
+
+/** Start a command below the title, reusing an empty final body line. Never jump into an unclosed fence. */
+fun slash(edit: Edit): Edit {
+    val (text, start, end) = edit
+    val before = text.substring(lineStart(text, start), start)
+    if (start != end || before.startsWith('/') || ADDRESS.containsMatchIn(before) ||
+        inFencedCode(text, start) || inFencedCode(text, text.length, afterLine = true))
+        return Edit(text.replaceRange(start, end, "/"), start + 1)
+    val last = lineStart(text, text.length)
+    val tail = text.substring(last).trim()
+    val next = if (last > 0 && (tail.isEmpty() || EMPTY_MARKER.matches(tail))) text.take(last) + "/" else "$text\n/"
+    return Edit(next, next.length)
+}
+
+/** Only a whole command token is replaceable, never an argument, path or the start of a longer name. */
+fun promptPrefix(edit: Edit): String? {
+    val (text, start, end) = edit
+    if (start != end || start < text.length && !text[start].isWhitespace()) return null
+    val from = lineStart(text, start)
+    if (from == start || text[from] != '/') return null
+    val prefix = text.substring(from + 1, start)
+    return prefix.takeUnless { it.any { c -> c == '/' || c.isWhitespace() } || inFencedCode(text, start) }
+}
+
 /**
  * A character typed at the caret, where the desktop editor does more than insert it; otherwise nothing. `#` at the
  * start of a line below the title, before its bullet or anywhere in an empty bullet makes the line a heading, at the
@@ -99,6 +127,7 @@ fun newline(edit: Edit): Edit {
  * bullet.
  */
 fun typed(edit: Edit, char: Char): Edit? {
+    if (char == '/') return slash(edit)
     val (text, start, end) = edit
     val from = lineStart(text, start)
     val line = text.substring(from, lineEnd(text, start))

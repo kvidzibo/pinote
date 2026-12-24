@@ -135,7 +135,7 @@ internal fun ColumnScope.ExpandedReply(model: Model, editor: ReplyEditor, title:
             field()
         } })
     Thumbnails(model, editor.value.text, editor::format)
-    BottomBar(model.barOrder - BarItem.REMINDER - BarItem.KITTY) { item ->
+    BottomBar(model.barOrder - BarItem.REMINDER - BarItem.KITTY - BarItem.SLASH) { item ->
         val photo = item == BarItem.PHOTO || item == BarItem.CAMERA
         Action(item.label, enabled = !photo || !editor.attaching, onClick = {
             if (photo) attach(item)

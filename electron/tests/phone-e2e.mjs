@@ -2,7 +2,7 @@
 // The phone below implements docs/phone-link.md on its own, as a phone client must.
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -93,7 +93,24 @@ try {
   assert.equal(await pane.locator('.phone-code path').count(), status.hosts.length ? 1 : 0);
   if (status.hosts.length) await page.screenshot({ path: join(root,'phone-link.png') });
 
-  // Pairing alone grants no access to Pi. Only a second, native consent enables it.
+  // The ordinary link exposes personal slash names, not templates or paths.
+  const prompts = join(env.PI_CODING_AGENT_DIR, 'prompts');
+  await mkdir(prompts);
+  await writeFile(join(prompts, 'review.md'), 'Private template');
+  await writeFile(join(env.PI_CODING_AGENT_DIR, 'extra.md'), 'Another private template');
+  await writeFile(join(env.PI_CODING_AGENT_DIR, 'settings.json'), JSON.stringify({prompts:['extra.md']}));
+  assert.deepEqual(await phone(pairing,{op:'prompts'}), {ok:true, prompts:['extra','review']});
+
+  // Explicit files can take discovery past its directory-entry budget.
+  await writeFile(join(env.PI_CODING_AGENT_DIR, 'check.md'), 'Private');
+  await writeFile(join(env.PI_CODING_AGENT_DIR, 'settings.json'), JSON.stringify({prompts:['extra.md','check.md']}));
+  for (let i = 0; i < 4094; i++) await link(join(prompts, 'review.md'), join(prompts, `p${i}.md`));
+  const capped = await phone(pairing,{op:'prompts'});
+  assert.equal(capped.prompts.length, 4096);
+  assert.deepEqual(capped.prompts.slice(0,2), ['check','extra']);
+  assert.ok(!capped.prompts.includes('review'));
+
+  // Pairing alone cannot run Pi. Only a second, native consent enables it.
   const live = pane.getByRole('checkbox', {name:'Allow live tasks'});
   const action = {op:'live',run:'2955e788-a81b-4a7e-9889-ed40b79beab2',after:0};
   assert.match((await phone(pairing,action)).error, /Enable Live tasks/);

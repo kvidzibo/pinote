@@ -57,6 +57,17 @@ being written.
   below the title or in an empty bullet to make it a heading, **-** in a heading
   without text, and **Backspace** at the start of a bullet's text or after a
   heading's marker, which steps one level out.
+- Type `/` or tap **Slash command** (`/`) on the bottom bar to start a
+  command on the last line, even from the title. An empty final body line,
+  bullet or heading is reused. Slashes in HTTP(S) addresses, commands and
+  fenced code stay literal, as do slashes when the task ends inside a fence.
+- Swipe through the suggestions above the bar, or type to narrow them. Tap
+  a name to insert it. **Enter** immediately after choosing a name at the
+  end saves the task and starts the next one, like **+**. Otherwise, including
+  after typing arguments, Enter works normally. Choosing a name never runs Pi.
+  Suggestions come from paired computers over [Phone Link](phone-link.md).
+  The phone keeps the names offline until you forget the computer. Without
+  suggestions you can still type a command.
 - The bar above the keyboard has what a phone keyboard lacks. **Outdent** and
   **Indent** move a bullet one level, or change the level of a heading below the
   title. **Heading** and **Bullet** turn the line into one, or back into text.
