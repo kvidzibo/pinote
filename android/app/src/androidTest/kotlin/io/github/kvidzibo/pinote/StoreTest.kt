@@ -3,9 +3,14 @@ package io.github.kvidzibo.pinote
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.link.LiveEvent
+import io.github.kvidzibo.pinote.link.Outcome
+import io.github.kvidzibo.pinote.link.Reply
+import io.github.kvidzibo.pinote.link.liveRequest
 import io.github.kvidzibo.pinote.store.LiveLink
 import io.github.kvidzibo.pinote.store.Pairing
 import io.github.kvidzibo.pinote.store.Photo
@@ -18,11 +23,15 @@ import io.github.kvidzibo.pinote.store.Saved
 import io.github.kvidzibo.pinote.store.Task
 import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.store.TaskStore
+import io.github.kvidzibo.pinote.ui.LiveSessions
 import io.github.kvidzibo.pinote.ui.Model
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -64,6 +73,58 @@ class StoreTest {
         reopened.write(two.delete(1))
         assertTrue(reopened.history("run").isEmpty())
         assertTrue(TaskStore(dir).read().live.isEmpty())
+    }
+
+    @Test fun endedSessionsSleepUntilExplicitRetryOrNewSession() = runBlocking(Dispatchers.Main) {
+        val store = TaskStore(dir)
+        val pc = Pairing(listOf("localhost"), 1234, "Desk", "pc")
+        val ended = LiveLink(pc.key, "old", ended = true, pendingId = "receipt", pendingText = "original")
+        var data = two.copy(computers = listOf(pc), live = mapOf(1L to ended))
+        store.write(data)
+        // Posted Runnables have what=0. Check the live Handler for ticks, not just network silence.
+        val handler = Handler(Looper.getMainLooper())
+        val sent = CopyOnWriteArrayList<String>()
+        val retry = liveRequest(1, "old", 0, replyId = "receipt", text = "original")
+        val poll = liveRequest(1, "new", 0)
+        fun page(run: String, status: String) = Outcome.Answered(Reply.Live(run, status, emptyList(), false, false, ""), "localhost")
+        var answer: Outcome = Outcome.NoUsableAnswer
+        val live = LiveSessions(store, { it.run() }, handler, { data }, { data = checkNotNull(it); store.write(data) },
+            {}, {}, {}, current = { 1L }, ready = { true }) { _, request ->
+            sent.add(request(1))
+            answer
+        }
+        suspend fun await(condition: () -> Boolean) = withTimeout(5_000) { while (!condition()) delay(10) }
+        try {
+            live.foreground(true)
+            assertFalse(handler.hasMessages(0))
+            live.reply(1, "ignored")
+            await { !live.sending(1) && !handler.hasMessages(0) }
+            assertEquals(listOf(retry), sent)
+            assertEquals(ended, data.live[1L])
+
+            // The selected thread is still the ended one, on the same computer.
+            data = data.copy(live = data.live + (2L to LiveLink(pc.key, "new")))
+            answer = page("new", "idle")
+            live.refresh()
+            await { live.state(2)?.status == "idle" }
+            assertTrue(handler.hasMessages(0))
+            live.foreground(false)
+            assertFalse(handler.hasMessages(0))
+            answer = page("new", "closed")
+            live.foreground(true)
+            await { data.live[2L]?.ended == true && !handler.hasMessages(0) }
+            assertEquals(listOf(retry, poll, poll), sent)
+
+            answer = page("old", "closed")
+            live.reply(1, "ignored")
+            await { !live.sending(1) && !handler.hasMessages(0) }
+            assertEquals(listOf(retry, poll, poll, retry), sent)
+            assertEquals(ended.clearPending(), store.read().live[1L])
+            live.reply(1, "not a retry")
+            assertFalse(live.sending(1))
+        } finally {
+            live.foreground(false)
+        }
     }
 
     @Test fun liveDraftAndPendingPhotoSurviveModelWritesAndReopen() = runBlocking(Dispatchers.Main) {
