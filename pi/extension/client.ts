@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { createPinoteEngine, StaleAction, type AgentChecks, type AgentTask } from '../engine.ts';
+import { createPinoteEngine, StaleAction, type AgentContext } from '../engine.ts';
 import { FieldAutomation } from '../field-events.ts';
 
 export class PinoteFailure extends Error {
@@ -11,8 +11,7 @@ export class PinoteFailure extends Error {
     this.uncertain = uncertain && !stale; this.stale = stale;
   }
 }
-/** What the model is told about the selected task; `task` is null when none is selected. */
-export type AgentContext = { task: AgentTask | null; checks?: AgentChecks };
+export type { AgentContext };
 /** Local task storage as one session sees it. Every call carries the conversation's saved state. */
 export interface Peer {
   view(meta: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;

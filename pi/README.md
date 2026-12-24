@@ -203,18 +203,21 @@ In **Settings → Kitty → Autostart**, enable **Invoke command on start**
 (`"commandOnStart": true` in `pi-note.json`). It is off by default.
 `commandPrefix` defaults to `/`.
 
-On an explicit desktop **Start in Kitty**, the first matching line anywhere
-in the displayed task revision wins, even when ordinary autostart is set to
-**Never**. The prefix must start in column one. For example, with prefix
-`!`, a line `!audit security` invokes `/audit security`. Pi must list the
-name as an extension command, prompt template or skill (e.g. `skill:review`).
-If nothing matches, normal autostart or draft behavior applies. Resuming or
-reloading a session does not run the command again.
+On an explicit desktop **Start in Kitty**, Pi checks only the **last line**
+of the displayed task. The prefix must start in column one. For example,
+with prefix `!`, a final line `!audit security` invokes `/audit security`,
+even when ordinary autostart is **Never**. Pi must list the name as an
+extension command, prompt template or skill (e.g. `skill:review`).
 
-Only enable this for trusted tasks. Any available command can run with
-arguments from the task. Matching includes
-lines inside code blocks. Lines over 4000 UTF-16 code units or containing
-control characters other than tabs are skipped.
+Pi omits the invoked line from the agent’s task text, not from the saved
+note or startup card. Earlier lines stay as written. If the last line
+doesn’t match, the agent gets the full text and normal autostart or draft
+behavior applies. Resuming or reloading does not run the command again.
+A new conversation (`/new`) gets the full text without invoking the command.
+
+Only enable this for trusted tasks. A command can take arguments from the
+task, even inside a code block. Lines over 4000 UTF-16 code units or
+containing control characters other than tabs are skipped.
 
 ### After completing a task
 
@@ -241,8 +244,8 @@ The agent sees one of two tool sets, swapped when the selection changes:
   **`pinote_list_tags`** lists saved tags on demand. A tagged proposal must
   match a saved tag at the time of the proposal, without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
-- **Task selected:** **`pinote_get_image`** while the task text the model was
-  given references a pasted image, and one tool per enabled
+- **Task selected:** **`pinote_get_image`** while the task text or launch
+  command arguments reference a pasted image, and one tool per enabled
   [field](#field-types) with **Agent instructions**:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
   replaces text, chooses an option or checks a checkbox. `<name>` is the field name in lowercase, with other

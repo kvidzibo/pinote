@@ -40,6 +40,7 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   // A saved suggestion of an existing task, which agents can no longer make, is ignored.
   proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128) }).strict().optional(),
+  launchCommandHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   selectedId: z.number().int().positive().safe().nullable().optional(), screen: z.enum(['tasks', 'settings', 'field']).optional(),
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
@@ -128,6 +129,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null, proposal };
+  if (state.launchCommandHash && (!task || state.launchCommandHash !== launchCommandHash(task))) delete state.launchCommandHash;
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;
   const disabled = disabledFieldNames(config.config);
@@ -404,6 +406,9 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
 /** `textTruncated` is present only when `text` was cut from its end to fit the context message. */
 export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>; textTruncated?: string };
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
+/** Only task and checks go in the message. Command image references also enable pinote_get_image. */
+export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; commandHasImage?: boolean };
+export const hasImage = (text: string) => /pinote:sha256-[0-9a-f]{64}/.test(text);
 const encodeContext = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
   (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const fitsContext = (value: object) => encodeContext({ service: 'pinote', ...value }).length <= 64_000;
@@ -440,8 +445,13 @@ function needsAttention(result: FieldResult): boolean {
   return result.state !== 'error' && (result.notification !== undefined || result.state === 'failed' || result.state === 'conflict'
     || result.display?.color === 'error' || result.display?.color === 'warning' && result.state !== 'pending');
 }
+// A fingerprint fits the session state budget even for long, heavily quoted arguments.
+// It lets reloads omit the same line for the same task, never replay the command.
+function launchCommandHash(task: Task) {
+  return createHash('sha256').update(String(task.id) + ':' + task.text.slice(task.text.lastIndexOf('\n') + 1)).digest('hex');
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
-async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<{ task: AgentTask | null; checks?: AgentChecks }> {
+async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<AgentContext> {
   const task = await selected(state, signal);
   if (!task) {
     // Read storage anyway: unreadable storage must report unavailable context, not no task.
@@ -449,11 +459,13 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     return { task: null };
   }
   const hidden = hiddenFields();
-  let data: AgentTask = { id: task.id, text: task.text, tag: task.tag, state: task.state,
+  const text = state.launchCommandHash && state.launchCommandHash === launchCommandHash(task)
+    ? task.text.slice(0, Math.max(0, task.text.lastIndexOf('\n'))) : task.text;
+  let data: AgentTask = { id: task.id, text, tag: task.tag, state: task.state,
     fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !hidden.has(name))) };
   if (!fitsContext({ task: data })) {
     // Keep the longest beginning of the text that fits, and say so beside it.
-    const characters = [...task.text];
+    const characters = [...text];
     const cut = (shown: number): AgentTask => ({ ...data, text: characters.slice(0, shown).join(''),
       textTruncated: `text holds the first ${shown} of ${characters.length} characters, as saved at ${task.updated_at}; \`note agent get ${task.id}\` prints the complete task.` });
     let shown = 0;
@@ -474,14 +486,17 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
       const { notification: _notification, ...result } = status.result;
       return items.length ? [{ ...status, result: { ...result, items } }] : [];
     });
-  if (!statuses.length) return { task: data };
+  const result: AgentContext = { task: data };
+  if (text !== task.text && hasImage(task.text.slice(text.length))) result.commandHasImage = true;
+  if (!statuses.length) return result;
   // Values already appear in the task's fields. Preserve the complete task
   // ahead of optional automation details, with an explicit omission count.
   // A successful poll with unchanged results must not change the context.
   const checks: AgentChecks = { fields: statuses.map(({ value: _value, checkedAt: _checkedAt, ...status }) => status), omitted: 0 };
   const fits = () => fitsContext({ task: data, checks });
   while (checks.fields.length && !fits()) { checks.fields.pop(); checks.omitted++; }
-  return fits() ? { task: data, checks } : { task: data };
+  if (fits()) result.checks = checks;
+  return result;
 }
 export interface EngineOptions { fieldAutomation?: FieldAutomation; watcherLogPath?: string; onChanged?: () => void }
 /** In-process task engine for one Pi session: views, agent context, UI actions and agent tools.
@@ -557,6 +572,7 @@ return {
     if (!candidate) staleAction();
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
     if (target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
+    if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
     if (next.proposal) await consume(next.proposal.id);
     await note(['agent', 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs], signal); next.selectedId = id; next.proposal = null;
   } else if (action === 'add') {
