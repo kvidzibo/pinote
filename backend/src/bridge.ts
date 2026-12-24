@@ -110,7 +110,8 @@ export function validate(request: any): [string, Record<string, any>] {
     if (validate_tag(p.name) === null) throw new NoteError('Tag name cannot be empty.');
     if (op === 'rename_tag' && validate_tag(p.newName) === null) throw new NoteError('Tag name cannot be empty.');
   }
-  if (Object.hasOwn(p, 'folder')) validate_folder(p.folder);
+  // An action's folder is a precondition, not the chosen directory: it may be offline.
+  if (op === 'create_tag' || op === 'tag_folder') validate_folder(p.folder);
   if (Object.hasOwn(p, 'folderIfNew')) validate_new_folder(p.folderIfNew);
   if (op === 'kitty' || op === 'action_command') validate_directory(p.directory);
   if (Object.hasOwn(p, 'tabTitle')) validate_tab_title(p.tabTitle);
@@ -131,8 +132,8 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   if (note.updated_at !== p.revision || !['active', 'in_progress'].includes(note.state)) conflict();
   // Saved actions bind the directory to the original tag. Changing a tag's folder doesn't bump the task revision.
   if (Object.hasOwn(p, 'tag')) {
-    if (note.tag !== p.tag || (folder_available(folder) ? folder : null) !== p.folder) conflict();
-    if (p.folder !== null && p.folder !== p.directory) conflict();
+    if (note.tag !== p.tag || folder !== p.folder) conflict();
+    if (folder_available(folder) && folder !== p.directory) conflict();
   }
   const disabled = p.disabledFields;
   if (!disabled?.length) return note;

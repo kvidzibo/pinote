@@ -14,7 +14,7 @@ export type Tag = { name: string; folder: string | null; available?: boolean };
 export type Snapshot = { notes: Task[]; tags: Tag[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
-// Saved actions include the original tag and its available folder (null for a native folder pick).
+// Saved actions include the original tag and configured folder; directory may be a native pick.
 type ActionParams = Target & {
   tag?: string | null; folder?: string | null; directory: string;
   disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean;

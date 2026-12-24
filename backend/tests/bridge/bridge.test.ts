@@ -27,7 +27,7 @@ function processRequest(data: Buffer | string, args: string[] = []) {
 }
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.44.1', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.45.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -195,14 +195,19 @@ test('actions require the settled project even when given a fresh revision', asy
   const expanded = await call('action_command', run);
   assert.deepEqual(expanded.command, ['pi', 'A', root]);
   assert.equal(JSON.parse(expanded.launch).updated_at, started.revision);
-  const refuses = async () => {
+  const refuses = async (folder = root) => {
     for (const op of ['action_command', 'kitty']) {
-      const result = await respond(request(op, { ...run, ...target(id) }), paths);
+      const result = await respond(request(op, { ...run, ...target(id), folder }), paths);
       assert.equal(result.error?.code, 'conflict', jsonStringify(result));
     }
   };
-  await call('tag_folder', { name: 'A', folder: null });
+  const offline = join(root, 'offline'); mkdirSync(offline);
+  await call('tag_folder', { name: 'A', folder: offline });
   await refuses(); // Changing the folder alone leaves the task revision unchanged.
+  rmSync(offline, { recursive: true });
+  await call('action_command', { ...run, folder: offline }); // Native pick while the saved path is unavailable.
+  await call('tag_folder', { name: 'A', folder: null });
+  await refuses(offline); // The saved path was cleared while the picker was open.
   await call('create_tag', { ...target(id), name: 'B', folder: root });
   await refuses(); // Even a tag sharing A's folder is a different project.
   await call('tag', { ...target(id), tag: null });
