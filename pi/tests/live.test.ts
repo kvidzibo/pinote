@@ -1,11 +1,45 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { test } from 'node:test';
 import { LiveStore } from '../extension/live-store.ts';
 import { kittySession } from './kitty-session.ts';
+
+test('Pi claims a desktop launch exactly once through a notes.db file symlink', async t => {
+  const { cli, open, temp } = kittySession(t);
+  const profile = join(temp, 'data/pinote'), target = join(temp, 'actual');
+  for (const dir of [profile, target]) mkdirSync(join(dir, 'electron'), { recursive: true });
+  symlinkSync('../../actual/notes.db', join(profile, 'notes.db'));
+  const text = '# Linked task';
+  const task = cli('agent', 'add', '--text=' + text);
+  cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
+  const revision = cli('agent', 'get', String(task.id)).updated_at;
+  const store = await LiveStore.open(join(target, 'notes.db'));
+  t.after(() => store.close());
+  const token = store.reserve(randomUUID(), randomUUID(), 'signature', task.id, revision, text);
+  const launch = { task_id: task.id, updated_at: revision, live: token };
+  const first = await open(launch);
+  await wait(30);
+  assert.deepEqual(first.sent, [text + ' after pinote-startup-task']);
+  const replay = await open(launch);
+  await wait(30);
+  assert.deepEqual(replay.sent, []);
+  assert.equal(existsSync(join(profile, 'electron/live.db')), false);
+});
+
+test('first use follows links before .. even when notes.db does not exist yet', async t => {
+  const { temp } = kittySession(t);
+  mkdirSync(join(temp, 'actual/subdir'), { recursive: true });
+  mkdirSync(join(temp, 'actual/electron'));
+  symlinkSync('actual/subdir', join(temp, 'dir'));
+  symlinkSync('dir/../notes.db', join(temp, 'notes.db'));
+  const store = await LiveStore.open(join(temp, 'notes.db'));
+  t.after(() => store.close());
+  assert.ok(existsSync(join(temp, 'actual/electron/live.db')));
+  assert.equal(existsSync(join(temp, 'actual/notes.db')), false);
+});
 
 test('live startup consumes one handoff, publishes visible output only, and waits for idle before a reply', async t => {
   const { cli, open, temp } = kittySession(t);

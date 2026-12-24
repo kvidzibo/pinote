@@ -70,6 +70,9 @@ recall a copy already delivered. Check the destination if unsure.
 If a launch response is lost, send the **same unchanged live task** to the
 same computer. Pinote reuses its launch ID. If interrupted between import and
 launch, it will not risk starting twice; check the task and Kitty on the PC.
+If the desktop cannot confirm the import or launch, it pauses writes and
+keeps your drafts. After checking, use the desktop notice to enable writes.
+Acknowledging the notice does not retry the import or launch.
 **Retry reply** uses the same reply ID. **Edit reply** returns the text and
 photos to the composer so you can fix a rejected reply. Editing or dismissing
 an uncertain reply does not cancel delivery. Check Kitty before sending an
@@ -83,7 +86,8 @@ Unsent drafts, including their photos, stay on the phone.
 Only live sessions publish visible user and assistant text and tool previews,
 not hidden reasoning, system prompts or the saved Pi session file. Output may
 include secrets. It is stored unencrypted in `electron/live.db` beside the
-desktop task database and cached in Android app storage. The cache is not
+desktop task database (beside the target if `notes.db` is a symlink) and
+cached in Android app storage. The cache is not
 included in Drive backups. Delete a phone task to remove its local history;
 the PC and Pi keep their own records.
 

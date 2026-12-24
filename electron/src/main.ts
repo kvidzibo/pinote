@@ -413,9 +413,7 @@ async function boot() {
     }
     if (Buffer.byteLength(JSON.stringify(request.tasks ?? [])) > 4 * 1024 * 1024 || Buffer.byteLength(JSON.stringify(request.images ?? {})) > 8 * 1024 * 1024)
       return { ok: false, error: 'Select fewer tasks or images.' };
-    const before = state.warning, response = await callBackend('phone_transfer', request), done = 'result' in response ? response.result as Operations['phone_transfer']['result'] : undefined;
-    const warning = state.warning === before ? '' : state.warning;
-    if ((done?.report || warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', done?.report ?? null, warning);
+    const response = await callBackend('phone_transfer', request), done = 'result' in response ? response.result as Operations['phone_transfer']['result'] : undefined;
     if (done?.missing) return { ok: true, missing: done.missing };
     return done ? { ok: true } : { ok: false, error: (response as { error: { message: string } }).error.message };
   };
@@ -494,6 +492,12 @@ async function boot() {
           uncertain = !response.ok && response.error.code === 'unknown';
           if (uncertain) state.warning = warning;
           await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
+          // Phone-initiated writes have no renderer awaiting their result. Live starts
+          // need the same recovery controls, but not an ordinary transfer report.
+          if (grant || op === 'phone_transfer') {
+            const report = !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
+            if ((report || state.warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', report, state.warning);
+          }
         }
         return journaled && response.ok && state.warning ? { ...response, warning: state.warning } : response;
       });
