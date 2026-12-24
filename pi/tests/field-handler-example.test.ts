@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parsePullRequests, pullRequestValues } from '../pull-requests.js';
+import { checkPRBatch } from '../pr-batch.js';
+import { FieldResult } from '../field-events.ts';
 
 test('published watchers run from node_modules, where Node refuses to strip types', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'field-handler-package-'));
@@ -183,6 +185,61 @@ test('PR parser canonicalizes safe bounded links and combines notes without muta
   assert.equal(parsePullRequests(pullRequestValues({ PRs: url, PR: `[Review](${url})` }))[0].label, 'Review', 'A bare alias does not discard the legacy Markdown label');
 });
 
+
+test('PRs resume at the first unqueried URL across repeated deadlines without reordering results', async (t) => {
+  const requests = Array.from({ length: 18 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
+  const notification = { key: 'failed', message: 'checks failed' };
+  const error = () => ({ state: 'error', summary: 'Unavailable' });
+  let deadline: AbortController;
+  t.mock.method(AbortSignal, 'timeout', () => (deadline = new AbortController()).signal);
+  const starts: number[][] = [];
+  async function batch(previousResult?: FieldResult) {
+    const calls: number[] = [];
+    starts.push(calls);
+    return checkPRBatch({ previousResult }, requests, async ({ url }: { url: string }) => {
+      const number = Number(url.split('/').at(-1));
+      calls.push(number);
+      if (number === 9) return { state: 'merged' };
+      if (number === 17) return { state: 'failed', notification };
+      if (calls.length === 8) deadline.abort();
+      return { state: 'passing' };
+    }, error);
+  }
+  const first = await batch({ items: [{ url: requests[16].url, state: 'failed', notification }] });
+  assert.equal(first.items?.[8].state, 'error');
+  const second = await batch(FieldResult.parse(JSON.parse(JSON.stringify(first))));
+  assert.equal(second.items?.[8].state, 'merged');
+  assert.equal(second.items?.[16].state, 'error');
+  const third = await batch(second);
+  assert.equal(third.items?.[16].state, 'failed');
+  assert.deepEqual(starts.map((calls) => calls[0]), [1, 9, 17]);
+  assert.deepEqual(starts[2].slice(0, 3), [17, 18, 1]);
+  for (const result of [first, second, third]) {
+    assert.deepEqual(result.items?.map((item) => item.url), requests.map(({ url }) => url));
+    assert.equal(result.notification?.key, third.notification?.key);
+  }
+});
+
+test('a deadline interrupting the last wave gives it a full check on retry even with no queued PRs', async (t) => {
+  const requests = Array.from({ length: 12 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
+  let deadline: AbortController;
+  t.mock.method(AbortSignal, 'timeout', () => (deadline = new AbortController()).signal);
+  function batch(previousResult?: FieldResult) {
+    let started = 0;
+    return checkPRBatch({ previousResult }, requests, async () => {
+      if (++started <= 8) return { state: 'passing' };
+      // All four workers in the third wave are in flight when the batch expires.
+      if (started === 12) deadline.abort();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      deadline.signal.throwIfAborted();
+      return { state: 'passing' };
+    }, () => ({ state: 'error' }));
+  }
+  const first = await batch();
+  assert.deepEqual(first.items?.slice(8).map((item) => item.state), Array(4).fill('error'));
+  const retry = await batch(first);
+  assert.deepEqual(retry.items?.slice(8).map((item) => item.state), Array(4).fill('passing'));
+});
 
 test('PRs deadline bounds concurrency and returns queued errors without losing success', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'field-handler-deadline-'));

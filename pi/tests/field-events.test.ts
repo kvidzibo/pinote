@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { Store } from '../../backend/src/store.ts';
 import { connectEngine } from './host.ts';
 import { FieldAutomation, runFieldHandler, type WatcherFailureLog } from '../field-events.ts';
 import { discoverFieldWatchers } from '../field-watchers.ts';
@@ -80,6 +81,33 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.deepEqual(automation.notices(task, 'session-b'), []);
     forceDue(); await automation.tick();
     assert.deepEqual(automation.notices(task, 'session-a'), notices, 'identical failure has a stable receipt ID');
+
+    // A draft is visible through `agent get` but Undo before checkpoint emits no field event.
+    const beforeUndo = await callLog();
+    const store = new Store(join(dir, 'pinote/notes.db'));
+    try {
+      const id = BigInt(task.id), { cursor } = store.field_events();
+      const draft = store.update_agent(id, { PR: `${pr}0` }, [], { expected_updated_at: task.updated_at, autosave: true });
+      forceDue(); await automation.tick();
+      assert.deepEqual(automation.notices({ ...task, agent_notes: draft.agent_notes }, 'session-a'), []);
+      const restored = store.update_agent(id, { PR: pr }, [], { expected_updated_at: draft.updated_at, autosave: true });
+      assert.equal(store.checkpoint(id, restored.updated_at), false);
+      assert.deepEqual(store.field_events(cursor).events, []);
+    } finally { store.close(); }
+    task = await note('agent', 'get', String(task.id));
+    await automation.close(); automation = await open();
+    assert.deepEqual(await callLog(), beforeUndo);
+    assert.deepEqual(automation.notices(task, 'session-a'), notices, 'Undo retains the receipt across restart');
+    const state = new DatabaseSync(path, { readOnly: true });
+    try {
+      const jobs = state.prepare("SELECT json_extract(job, '$.due') AS due FROM fw_jobs").all();
+      assert.equal(jobs.length, 1);
+      assert.ok(Number(jobs[0].due) > 0, 'the mismatch deferred the check without stopping it');
+    } finally { state.close(); }
+    forceDue(); await automation.tick(); await automation.tick();
+    assert.deepEqual((await callLog()).slice(beforeUndo.length).map(({ event, eventId, value }) => [event, eventId, value]),
+      [['check', beforeUndo[0].eventId, pr]], 'only the original scheduled check resumes');
+    assert.deepEqual(automation.notices(task, 'session-a'), notices);
 
     // Disabling the canonical definition pauses the legacy PR job and hides its notices.
     const configPath = join(dir, 'pi-note.json'), originalConfig = await readFile(configPath, 'utf8');

@@ -10,30 +10,51 @@ export function withInterval(event, result) {
     const seconds = recheckSeconds(event);
     return { ...result, recheckAfterSeconds: result.state === 'error' ? Math.max(result.recheckAfterSeconds, seconds) : seconds };
 }
+// Watchers run in fresh processes. Keep the retry position in the batch summary,
+// not the per-PR summaries used to confirm consecutive observations of a head.
+const resumeSummary = (index) => `Batch deadline reached; next check starts with item ${index + 1}`;
 /** Shared bounded execution and alert identity for the two trusted PR watchers.
  * @returns {Promise<import('./field-events.ts').FieldResult>} */
 export async function checkPRBatch(event, requests, check, errorResult) {
     const signal = AbortSignal.timeout(25_000);
     const items = new Array(requests.length);
-    let next = 0;
+    const resume = event.previousResult?.items?.find((item, index) =>
+        item.state === 'error' && event.previousResult.summary === resumeSummary(index));
+    const start = Math.max(0, requests.findIndex((request) => request.url === resume?.url));
+    function unavailable(url, deferred) {
+        const previous = event.previousResult?.items?.find((item) => item.url === url);
+        // A deadline isn't a new observation. Keep confirmation evidence, but don't
+        // present a stale state or make a retained failure notification actionable.
+        return { url, ...errorResult(),
+            ...(deferred && previous?.summary ? { summary: previous.summary } : {}),
+            ...(previous?.notification ? { notification: previous.notification } : {}) };
+    }
+    const workers = Math.min(4, requests.length);
+    let next = 0, interrupted = requests.length;
     async function worker() {
-        while (next < requests.length) {
-            const index = next++;
+        while (!signal.aborted && next < requests.length) {
+            const position = next++;
+            const index = (start + position) % requests.length;
             const request = requests[index];
             try {
-                signal.throwIfAborted();
                 items[index] = { url: request.url, ...await check(request, signal) };
             }
             catch {
-                const previous = event.previousResult?.items?.find((item) => item.url === request.url);
-                // Retain failure identity through outages, never an actionable error.
-                items[index] = { url: request.url, ...errorResult(),
-                    ...(previous?.notification ? { notification: previous.notification } : {}) };
+                items[index] = unavailable(request.url, signal.aborted);
+                // The first wave already had the full budget. Give later checks cut short
+                // by the deadline priority in launch order, not abort callback order.
+                if (signal.aborted && position >= workers) interrupted = Math.min(interrupted, position);
             }
         }
     }
-    await Promise.all(Array.from({ length: Math.min(4, requests.length) }, worker));
+    await Promise.all(Array.from({ length: workers }, worker));
+    for (let i = next; i < requests.length; i++) {
+        const index = (start + i) % requests.length;
+        items[index] = unavailable(requests[index].url, true);
+    }
+    const retry = Math.min(interrupted, next);
     const result = { state: 'multiple', items };
+    if (retry < requests.length) result.summary = resumeSummary((start + retry) % requests.length);
     if (items.some((item) => !['merged', 'closed'].includes(item.state ?? '')))
         result.recheckAfterSeconds = recheckSeconds(event);
     const failures = items.filter((item) => ['failed', 'conflict'].includes(item.state ?? ''));

@@ -10,6 +10,7 @@ import { disabledFieldNames, parseFooterConfig, readConfigDocument } from './foo
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
+import { getStateDir } from './config-path.js';
 import { fieldText, type FieldValue } from './field-values.ts';
 
 const exec = promisify(execFile);
@@ -201,7 +202,7 @@ export class FieldAutomation {
     const dataHome = process.env.XDG_DATA_HOME;
     const database = join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db');
     const namespace = createHash('sha256').update(database).digest('hex').slice(0, 16);
-    const path = options.path ?? join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'pinote/field-events', namespace, 'state.db');
+    const path = options.path ?? join(getStateDir(), 'field-events', namespace, 'state.db');
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const directory = lstatSync(dirname(path));
     if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077)) throw new Error('Unsafe field automation directory');
@@ -622,7 +623,11 @@ export class FieldAutomation {
     if (!this.current(signal) || this.disabled.has(event.field) || !unchanged()) return;
     const currentValue = task && ['active', 'in_progress'].includes(task.state) ? noteText(task, event.field) ?? null : null;
     if (event.value !== currentValue) {
-      if (this.transaction(() => unchanged() && (this.clear(job.watcherId, event.taskId, event.field), this.prunePRNotices(job.watcherId, event.taskId), true))) this.changed();
+      // agent get sees autosaves. Undo may restore this value without any event, so only
+      // committed field history supersedes the job. Yield to other due checks meanwhile.
+      this.transaction(() => {
+        if (unchanged()) this.save({ ...job, due: Date.now() + 10_000 });
+      });
       return;
     }
     const run = await this.invoke(watcher, {
