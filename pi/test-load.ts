@@ -120,6 +120,11 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.match(await guidance('never', { forceSystemPrompt: 'Forced.' }), explicitOnly);
     assert.match(await guidance('never', { customPrompt: 'Custom.' }), explicitOnly);
     assert.doesNotMatch(await guidance('never'), eligible);
+    // A later extension can freeze this prompt before the user deselects the task.
+    const selected = { cwd: temp, selectedTools: activeTools.get(entries)!() };
+    assert.ok(!selected.selectedTools.includes('pinote_propose'));
+    await event(first, 'before_agent_start', ctx, { systemPromptOptions: selected });
+    assert.match(buildSystemPrompt(selected), /While no Pinote task is selected: Do not offer Pinote tasks/);
     assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose', 'pinote_list_tags'], 'Explicit requests remain possible');
     await assert.rejects(call(other, 'propose', { title: 'x'.repeat(61) }, otherCtx), /title/);
     assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), []);

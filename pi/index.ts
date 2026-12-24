@@ -350,18 +350,15 @@ export default function pinote(pi: ExtensionAPI): void {
       settings = readConfigDocument().value;
       latestContextOnly = parseTaskContextUpdates(settings) === 'latest-only';
     } catch { latestContextOnly = false; } // Use append-only for unreadable or invalid settings.
-    // Pi skips rules the prompt already has. Unselected runs get them too: a task selected mid-run is shown in that run.
+    // Selection can change mid-run, even after another extension freezes the rendered prompt.
+    // Keep both sets of rules independent of which tools were active at the start.
     const options = event.systemPromptOptions;
-    (options.promptGuidelines ??= []).push(...RULES);
-    // Keep the rule tied to the proposal tool as the selection changes during a run.
-    const proposal = await proposalGuidance(pi, ctx, settings);
-    options.toolGuidelines ??= {};
-    (options.toolGuidelines.pinote_propose ??= []).push(proposal);
-    // A custom prefix omits Pi's tool rules; a forced prompt omits all structured sections.
-    // Either can outlive the selected task, so guard the rule in words, not by the initial tool set.
-    const conditional = `While no Pinote task is selected: ${proposal}`;
-    if (options.customPrompt) (options.sections ??= {}).pinote_task_offers = conditional;
-    const forced = options.forceSystemPrompt, missing = [...RULES, conditional].filter((rule) => !forced?.includes(rule));
+    const proposal = `While no Pinote task is selected: ${await proposalGuidance(pi, ctx, settings)}`;
+    const rules = [...RULES, proposal];
+    (options.promptGuidelines ??= []).push(...rules);
+    // A custom prefix omits Pi's rules; a forced prompt omits all structured sections.
+    if (options.customPrompt) (options.sections ??= {}).pinote_task_offers = proposal;
+    const forced = options.forceSystemPrompt, missing = rules.filter((rule) => !forced?.includes(rule));
     if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {
       let content: string | undefined;
