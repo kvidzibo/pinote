@@ -108,29 +108,32 @@ internal class LiveSessions(
         refresh()
     }
 
+    // A saved receipt needs an explicit retry: an ordinary poll cannot confirm it.
+    private fun hasWork() = links.values.any { !it.ended } || requests.keys.any { it in links }
+
     fun refresh() {
         main.removeCallbacks(poll)
-        if (visible && links.isNotEmpty()) main.post(poll)
+        if (visible && hasWork()) main.post(poll)
     }
 
     private val poll = object : Runnable {
         override fun run() {
             if (!visible) return
             if (ready()) {
-                val active = links.filterValues { !it.ended || it.pendingId != null }.keys.toList()
+                val active = links.filterValues { !it.ended }.keys.toList()
                 // A single request at a time per PC. Prioritize explicit replies, then the open thread.
                 val next = if (active.isEmpty()) null else active[(turn++ / 2) % active.size]
                 val order = if (turn % 2 == 0) listOfNotNull(current(), next) else listOfNotNull(next, current())
                 for (id in stops.keys.toList() + requests.keys.toList() + order) {
                     val link = links[id] ?: continue
                     if (link.ended || states[id]?.turn != stops[id]) stops.remove(id)
-                    if (link.ended && link.pendingId == null) continue
+                    if (link.ended && id !in requests) continue
                     val pc = saved()?.computers?.find { it.key == link.pc }
                     if (pc == null) { states.remove(id); requests.remove(id); stops.remove(id); continue }
                     if (busy.add(pc.key)) fetch(id, link, pc)
                 }
             }
-            if (links.isNotEmpty()) main.postDelayed(this, if (current() != null) 1200 else 3000)
+            if (hasWork()) main.postDelayed(this, if (current() != null) 1200 else 3000)
         }
     }
 
@@ -148,7 +151,7 @@ internal class LiveSessions(
     fun reply(id: Long, text: String) {
         val link = links[id] ?: return
         if (!ready() || sending(id)) return
-        if (link.pendingId == null && (text.isBlank() || text.length > LIVE_REPLY_LIMIT)) return
+        if (link.pendingId == null && (link.ended || text.isBlank() || text.length > LIVE_REPLY_LIMIT)) return
         val key = link.pendingId ?: UUID.randomUUID().toString()
         val pending = link.stageReply(key, text) ?: return warn("Attach reply images before sending.")
         staging[id] = key
