@@ -213,7 +213,9 @@ properties are rejected.
   condition followed by another failure alerts again.
 - With `items`, top-level recheck settings control polling and each item styles
   and notifies only its URL, with its own notification key. The bundled PR
-  watchers return `state: "multiple"` with one item per PR.
+  watchers return `state: "multiple"` with one item per PR. When a batch hits
+  its deadline, skipped or interrupted items report `error` but retain the last
+  observation for checks that require confirmation on the same commit.
 - Do not put secrets in results: they may be displayed and sent to the model.
 
 ## Bundled watchers

@@ -17,10 +17,17 @@ test('Forgejo executable trusts configured instances only and checks complete cu
   writeFileSync(preload, `import { writeFileSync } from 'node:fs';
 const defaults = JSON.parse(process.env.SCENARIO);
 const requests = []; const pulls = {};
+const deadline = new AbortController(), repos = new Set();
+const timeout = AbortSignal.timeout;
+if (defaults.batchLimit) AbortSignal.timeout = ms => ms === 25000 ? deadline.signal : timeout(ms);
 globalThis.fetch = async (url, options) => {
   requests.push({url, headers:options.headers, redirect:options.redirect, timed:!!options.signal});
   writeFileSync(process.env.REQUESTS_FILE, JSON.stringify(requests));
   const repo = /\\/repos\\/owner\\/([^/]+)/.exec(url)?.[1] ?? 'repo';
+  if (defaults.batchLimit && !repos.has(repo) && repos.size >= defaults.batchLimit) {
+    deadline.abort(); throw new Error('Deadline');
+  }
+  repos.add(repo);
   const scenario = { ...defaults, ...defaults.routes?.[repo] };
   if (scenario.fail) throw new Error('SECRET credential');
   if (scenario.httpStatus) return new Response('SECRET credential', {status:scenario.httpStatus});
@@ -262,6 +269,21 @@ globalThis.fetch = async (url, options) => {
   assert.equal(outage.output.items?.[1].notification?.key, batch.output.items?.[1].notification?.key);
   assert.equal(outage.output.notification?.key, confirmedBatch.notification?.key);
   assert.equal(outage.output.items?.[0].state, 'passing');
+  // Four PRs fit per batch. The first two need a second observation of this head
+  // after being queued in batch 2 and cut short or queued in batch 3.
+  const slow = { batchLimit: 4, routes: { conflict: routes.conflict, empty: { pages: [], repository: { has_actions: true } } } };
+  const slowURLs = ['conflict', 'empty', ...Array.from({ length: 10 }, (_, i) => `repo${i}`)]
+    .map((repo) => `${base}/owner/${repo}/pulls/42`).join('\n');
+  const rotate = (previousResult?: FieldResult) => run(slow, { field: 'PRs', value: slowURLs, previousResult }).output;
+  const initial = rotate();
+  assert.deepEqual(initial.items?.slice(0, 2).map((item) => item.state), ['pending', 'pending']);
+  const deferred = rotate(rotate(initial));
+  assert.deepEqual(deferred.items?.slice(0, 2).map((item) => item.state), ['error', 'error']);
+  assert.equal(deferred.notification, undefined);
+  const resumed = rotate(deferred);
+  assert.deepEqual(resumed.items?.slice(0, 2).map((item) => item.state), ['conflict', 'passing']);
+  assert.match(resumed.notification?.message ?? '', /owner\/conflict\/pulls\/42: PR is not mergeable/);
+
   const missingTokenURL = 'https://no-token.example/owner/repo/pulls/42';
   const missingToken = run({}, { field: 'PRs', value: `${batchURLs[0]}\n${missingTokenURL}` }, [
     ...trusted, { url: 'https://no-token.example', tokenEnv: 'TEST_FORGEJO_TOKEN' },
