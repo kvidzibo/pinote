@@ -20,7 +20,7 @@ import { backendCommand, supportsActionProjects } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -608,7 +608,7 @@ async function boot() {
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),
     // Pi validates the footer and rejects a file changed since it was read. Settings saves still run while the renderer
-    // drains its pending autosaves on close; finish-close follows them.
+    // drains requested saves and pending autosaves on close; finish-close follows them.
     'save-field-settings': async (_event, footer: unknown, raw: unknown) => {
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing fields.');
       if (exiting || footer === null || typeof footer !== 'object' || Array.isArray(footer) || !(raw === null || typeof raw === 'string') ||
@@ -739,7 +739,7 @@ async function boot() {
     // The running scheduler rereads pi-note.json: saved changes apply to its next check.
     'save-watchers': async (_event, entries: unknown, raw: unknown) => {
       if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing watchers.');
-      if (closing || watcherSaving || !Array.isArray(entries) || !(raw === null || typeof raw === 'string') || Buffer.byteLength(JSON.stringify([entries, raw])) > 2 * 1024 * 1024) throw new Error('Invalid watcher settings');
+      if (exiting || watcherSaving || !Array.isArray(entries) || !(raw === null || typeof raw === 'string') || Buffer.byteLength(JSON.stringify([entries, raw])) > 2 * 1024 * 1024) throw new Error('Invalid watcher settings');
       watcherSaving = true;
       try {
         // Validated first: the confirmation names every enabled script and each shared value, such as a
@@ -864,12 +864,19 @@ async function boot() {
     },
     collapse: (_event, value: unknown) => { if (typeof value !== 'boolean') throw new Error('Invalid collapse'); if (value === collapsed) return; fixedTop = undefined; if (value && window) { const [width,height] = window.getSize(); fullSize = {width,height}; } collapsed = value; window?.setMinimumSize(280, value ? COLLAPSED.least : 120); resize(fullSize.width,value ? collapsedHeight : fullSize.height,!state.composerAtTop); },
     'cancel-close': () => { if (!exiting) closing = false; },
-    'finish-close': async () => {
+    'finish-close': async (_event, unsaved: unknown) => {
       if (!closing) throw new Error('Close was not requested.');
+      if (!Array.isArray(unsaved) || unsaved.length > SETTINGS_TABS.length || !unsaved.every(id => SETTINGS_TABS.includes(id))) throw new Error('Invalid Settings tabs.');
+      if (unsaved.length) {
+        const names = unsaved.map(id => id[0].toUpperCase() + id.slice(1)).join(', ');
+        const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Discard unsaved Settings changes and quit?',
+          detail: `Unsaved changes in ${names} will be lost.`, buttons: ['Cancel', 'Discard and quit'], defaultId: 0, cancelId: 0 });
+        if (result.response !== 1) { closing = false; return false; }
+      }
       // After a close that fails, the link stays off.
       await stopPhone();
       await tasks; await stateWrites; await backups.idle(); await saveGeometry(); await phoneWrites.catch(() => {});
-      exiting = true; window?.destroy(); app.quit();
+      exiting = true; window?.destroy(); app.quit(); return true;
     },
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });

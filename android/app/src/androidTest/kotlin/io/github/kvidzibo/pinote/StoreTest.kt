@@ -5,6 +5,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.link.LiveEvent
@@ -25,6 +27,7 @@ import io.github.kvidzibo.pinote.store.TaskState
 import io.github.kvidzibo.pinote.store.TaskStore
 import io.github.kvidzibo.pinote.ui.LiveSessions
 import io.github.kvidzibo.pinote.ui.Model
+import io.github.kvidzibo.pinote.ui.Screen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -73,6 +76,18 @@ class StoreTest {
         reopened.write(two.delete(1))
         assertTrue(reopened.history("run").isEmpty())
         assertTrue(TaskStore(dir).read().live.isEmpty())
+    }
+
+    @Test fun staleEditorStateAndLateEditsCannotEraseALinkedTask() = runBlocking(Dispatchers.Main) {
+        val linked = two.copy(live = mapOf(2L to LiveLink("pc", "run", draft = "Follow up", ended = true)))
+        TaskStore(dir).write(linked)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val model = Model(dir, context.getSharedPreferences(dir.name, android.content.Context.MODE_PRIVATE))
+        model.reopen(2, false, Screen.EDITOR, TextRange.Zero)
+        assertEquals(Screen.LIVE, model.screen)
+        model.type(TextFieldValue("# "))
+        model.leave()
+        assertEquals(linked, TaskStore(dir).read())
     }
 
     @Test fun endedSessionsSleepUntilExplicitRetryOrNewSession() = runBlocking(Dispatchers.Main) {

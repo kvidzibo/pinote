@@ -131,10 +131,10 @@ last tabs. Settings reopens on the tab used last.
   says. The **Phone** switch is not a saved setting: it is off whenever Pinote
   starts.
 - The back arrow or **Escape** returns to the tasks. Autosave saves pending
-  changes first, also when Pinote quits; Pinote asks before discarding only
-  changes that are not saved. Tabs save one after another, also a save asked
-  for with **Ctrl+S** or a Save button, so tabs sharing `pi-note.json` never
-  refuse each other's save as stale.
+  changes first, also when Pinote quits. If any Settings changes remain unsaved,
+  you can cancel to keep editing or discard them. Tabs save one after another,
+  including saves requested with **Ctrl+S** or a Save button, so tabs sharing
+  `pi-note.json` never refuse each other's save as stale.
 - **Data** sets the **Export** folder (see [Export](#export)), saved when chosen
   or cleared. **Backups** shares its folder and policy with [note backup](usage.md#desktop-backups).
   The icons in the folder field open, choose or reset it.
