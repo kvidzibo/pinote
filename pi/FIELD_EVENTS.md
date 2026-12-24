@@ -232,7 +232,8 @@ must be executable (`chmod u+x`).
   default 60, limited to 10–86,400) until every entry is closed or merged.
   Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
-  entries retry without repeating alerts; other PRs keep their results.
+  entries retry without repeating alerts. If the deadline leaves PRs unqueried,
+  the next batch starts with the first one skipped.
 - To see how often GitHub is polled, follow `github-requests.log` beside
   `watchers.log` in `$XDG_STATE_HOME/pinote/field-events/<database-path-hash>/`
   (by default under `~/.local/state`).
@@ -337,14 +338,17 @@ the scheduler cannot restrict what they read directly from `note` or elsewhere.
 
 **State.** The scheduler keeps its cursor, scheduled checks, results and alert
 owner in `$XDG_STATE_HOME/pinote/field-events/<database-path-hash>/state.db`
-(default `~/.local/state`). Keep it private and local, like `notes.db`. Run one
+(default `~/.local/state`; relative `XDG_STATE_HOME` values are ignored).
+Keep it private and local, like `notes.db`. Run one
 desktop per notes database. Restoring an older notes backup can invalidate the
 cursor: close the desktop and back up or reset this state before restarting.
 
 **Intake.** Monitoring needs no open Pi session; it pauses while the desktop is
 closed and catches up on the next start. History is read after `notes.db`
 changes and at least once a minute, at most 25 rows per tick, and superseded
-pending changes are coalesced. This is a **current-field automation API, not a
+pending changes are coalesced. A due check that sees a different autosaved
+value waits for the original value to return or a committed change to replace
+the job. This is a **current-field automation API, not a
 lossless audit hook**: intermediate values may never reach the script. A
 `PINOTE_NOTE_COMMAND` wrapper selecting another database delays events by up to
 a minute.

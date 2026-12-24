@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFileSync, watchFile, unwatchFile } from 'node:fs';
-import { getAgentDir } from './config-path.js';
+import { getAgentDir, getStateDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues } from './pull-requests.js';
 import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
@@ -62,7 +62,7 @@ function context(meta: Record<string, unknown> | undefined) { return Context.par
 // Consent receipts are not selection storage. Tombstones prevent old branch state
 // or a reconnect from creating the same proposed task twice, even after a crash.
 // The directory name predates the in-process engine; existing tombstones stay valid.
-const receiptDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'pinote/mcp-proposals');
+const receiptDir = () => join(getStateDir(), 'mcp-proposals');
 async function consumed(id: string): Promise<boolean> {
   try { await fs.lstat(join(receiptDir(), id)); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }

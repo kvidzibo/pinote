@@ -1,6 +1,11 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// Like the backend, ignore relative XDG paths so state never depends on the project.
+export function getStateDir() {
+    const home = process.env.XDG_STATE_HOME;
+    return join(home && isAbsolute(home) ? home : join(homedir(), '.local/state'), 'pinote');
+}
 // Same personal configuration location in Pi, the desktop and watchers.
 /** @returns {string} */
 export function getAgentDir() {

@@ -10,29 +10,40 @@ export function withInterval(event, result) {
     const seconds = recheckSeconds(event);
     return { ...result, recheckAfterSeconds: result.state === 'error' ? Math.max(result.recheckAfterSeconds, seconds) : seconds };
 }
+// Carry the retry cursor by URL in the first unstarted item's error summary.
+// Both watchers run in fresh processes and the result schema has no private fields.
+const resumeSummary = 'PR check deferred by batch deadline; first on retry';
 /** Shared bounded execution and alert identity for the two trusted PR watchers.
  * @returns {Promise<import('./field-events.ts').FieldResult>} */
 export async function checkPRBatch(event, requests, check, errorResult) {
     const signal = AbortSignal.timeout(25_000);
     const items = new Array(requests.length);
+    const resume = event.previousResult?.items?.find((item) => item.state === 'error' && item.summary === resumeSummary);
+    const start = Math.max(0, requests.findIndex((request) => request.url === resume?.url));
+    function unavailable(url) {
+        const previous = event.previousResult?.items?.find((item) => item.url === url);
+        // Retain failure identity through outages, never an actionable error.
+        return { url, ...errorResult(), ...(previous?.notification ? { notification: previous.notification } : {}) };
+    }
     let next = 0;
     async function worker() {
-        while (next < requests.length) {
-            const index = next++;
+        while (!signal.aborted && next < requests.length) {
+            const index = (start + next++) % requests.length;
             const request = requests[index];
             try {
-                signal.throwIfAborted();
                 items[index] = { url: request.url, ...await check(request, signal) };
             }
             catch {
-                const previous = event.previousResult?.items?.find((item) => item.url === request.url);
-                // Retain failure identity through outages, never an actionable error.
-                items[index] = { url: request.url, ...errorResult(),
-                    ...(previous?.notification ? { notification: previous.notification } : {}) };
+                items[index] = unavailable(request.url);
             }
         }
     }
     await Promise.all(Array.from({ length: Math.min(4, requests.length) }, worker));
+    for (let i = next; i < requests.length; i++) {
+        const index = (start + i) % requests.length;
+        items[index] = unavailable(requests[index].url);
+        if (i === next) items[index].summary = resumeSummary;
+    }
     const result = { state: 'multiple', items };
     if (items.some((item) => !['merged', 'closed'].includes(item.state ?? '')))
         result.recheckAfterSeconds = recheckSeconds(event);
