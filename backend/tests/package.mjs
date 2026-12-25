@@ -19,6 +19,8 @@ try {
   delete env.TZDIR;
   assert.equal(spawnSync('date',['--version'],{env}).error?.code,'ENOENT');
   const pinote=join(root,'install/node_modules/.bin/pinote');
+  const bundled=join(root,'install/node_modules/pinote-backend/dist/bin/pinote');
+  assert.equal(run(bundled,['--version'],{env,cwd:root}),run(pinote,['--version'],{env,cwd:root}));
   const note=join(root,'install/node_modules/.bin/note');
   const cli=(...args)=>JSON.parse(run(pinote,['--no-notify',...args],{env,cwd:root}));
   assert.equal(run(note,['--version'],{env,cwd:root}),run(pinote,['--version'],{env,cwd:root}));

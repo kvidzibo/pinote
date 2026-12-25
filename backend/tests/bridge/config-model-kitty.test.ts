@@ -22,6 +22,7 @@ beforeEach(() => {
   env = { ...process.env }; root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-model-')));
   process.env.HOME = join(root, 'home'); process.env.XDG_DATA_HOME = join(root, 'data'); process.env.XDG_STATE_HOME = join(root, 'state'); process.env.XDG_CONFIG_HOME = join(root, 'config');
   delete process.env.DISPLAY; delete process.env.KITTY_LISTEN_ON;
+  delete process.env.PINOTE_MANAGER_LEASE;
   paths = discoverPaths(); model = new ReminderModel(paths);
 });
 afterEach(() => { Object.defineProperty(process, 'platform', platform); restoreEnv(env); rmSync(root, { force: true, recursive: true }); });
@@ -34,6 +35,9 @@ test('config defaults, ignored relative XDG and precise integer/boolean types', 
   for (const limit of [1, 3, 25]) { writeFileSync(file, `[gui]\nmax_visible_notes=${limit}\nmarkdown_preview=false\n`); const config = GuiConfig.load(); assert.equal(config.max_visible_notes, BigInt(limit)); assert.equal(config.markdown_preview, false); }
   for (const value of ['0', '-1', 'true', '1.0', '1.5', '"3"', '[]', '{}']) { writeFileSync(file, `[gui]\nmax_visible_notes=${value}`); assert.throws(() => GuiConfig.load(), /max_visible_notes must be a positive integer/); }
   for (const contents of ['[gui', 'gui=3', 'gui=[]', '[gui]\nmarkdown_preview=1']) { writeFileSync(file, contents); assert.throws(() => GuiConfig.load(), ConfigError); }
+  for (const value of ['false', '""', '"   "', '"Default"', '"name\\nother"']) {
+    writeFileSync(file, `[gui]\nmanager_preset=${value}`); assert.throws(() => GuiConfig.load(), /manager_preset/);
+  }
   writeFileSync(file, Buffer.from([255])); assert.throws(() => GuiConfig.load(), ConfigError);
   rmSync(file); mkdirSync(file); assert.throws(() => GuiConfig.load(), ConfigError);
   process.env.XDG_CONFIG_HOME = 'relative'; const fallback = join(process.env.HOME!, '.config/pinote'); mkdirSync(fallback, { recursive: true }); writeFileSync(join(fallback, 'config.toml'), '[gui]\nmax_visible_notes=2'); assert.equal(GuiConfig.load().max_visible_notes, 2n);

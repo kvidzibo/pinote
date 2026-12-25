@@ -8,6 +8,10 @@ const builds = await Promise.all(['cli', 'bridge'].map(name => build({
   platform: 'node', format: 'esm', target: 'node22.19',
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
 })));
+// Electron copies dist without the npm bin links. Give queue sessions the
+// matching CLI even when the desktop was launched without a shell profile.
+await mkdir('dist/bin');
+await writeFile('dist/bin/pinote', '#!/usr/bin/env -S node --disable-warning=ExperimentalWarning\nimport("../cli.mjs");\n', { mode: 0o755 });
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
 const bundled = new Set(builds.flatMap(result => Object.keys(result.metafile.inputs).map(path => /^(node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(path)?.[1]).filter(Boolean)));
 const notices = [];
