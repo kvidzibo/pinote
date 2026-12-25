@@ -93,6 +93,9 @@ if (process.argv[5] === 'kitten') {
   await worker.handlers.get('input')!({ source: 'interactive', text: 'manual takeover' }, worker.ctx);
   assert.equal(response().status, 'closed');
   assert.deepEqual(worker.userMessages, []);
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  assert.equal(response().events.at(-1).outcome, 'settled');
   let choices: string[] = [];
   worker.ctx.ui.select = async (_title: string, options: string[]) => { choices = options; return 'Cancel'; };
   await worker.handlers.get('session_before_switch')!({ reason: 'new' }, worker.ctx);
@@ -108,7 +111,7 @@ if (process.argv[5] === 'kitten') {
   assert.equal(replay.selection().selectedId, null);
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
   assert.equal(title, '🤖 [Project] Review this', 'Takeover and disconnect leave the original title alone');
-  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed');
+  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed\nVerification: Checked final branch.');
   const next = cli('add', '--json', '--', 'Follow up manually');
   const manual = await open(undefined);
   assert.equal(title, '🤖 [Project] Review this', 'Completion leaves the tab marked');
@@ -207,8 +210,10 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   assert.equal(response.worker_cost_label, 'Estimated worker cost: $0.12345 USD');
   assert.equal(cli('response', id, '--json').worker_cost_label, response.worker_cost_label);
   const rev = cli('agent', 'get', id).updated_at;
-  const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\nPreview: Open demo.');
-  assert.equal(report.agent_report, 'Fixed. Estimated worker cost: $0.12345 USD\n\nPreview: Open demo.');
+  assert.equal(response.events.at(-1).outcome, 'exited', 'opening the resumed Manager quit the test worker');
+  const details = 'Preview: Open demo.\nVerification: Checked delivery, tests and review; no CI.';
+  const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\n' + details);
+  assert.equal(report.agent_report, 'Fixed. Estimated worker cost: $0.12345 USD\n\n' + details);
   const accepted = execFileSync(join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend'), [], {
     input: JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: task.id, revision: report.updated_at, action: 'accept' } }),
     encoding: 'utf8',
