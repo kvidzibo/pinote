@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { Store } from '../../backend/src/store.ts';
-import { LocalStore } from '../../pi/extension/local-store.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { chmod, mkdtemp, mkdir, readdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -560,10 +558,9 @@ try {
     assert.equal(task(review),undefined);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
     // A sidecar settlement alone (no task edit) must refresh both open surfaces.
-    const { database } = call('handshake', {});
-    const store = new Store(database), inbox = LocalStore.open(database, true);
+    const workerStore = new Store(database), workerInbox = LocalStore.open(database, true);
     const checkWorkerEstimate = async fullReview => {
-      const id = store.add('Check worker estimate', { assign: true }), rev = () => store.get(id).updated_at;
+      const id = workerStore.add('Check worker estimate', { assign: true }), rev = () => workerStore.get(id).updated_at;
       const target = row(Number(id));
       const preview = fullReview ? null : await openPreview(() => target.getByRole('button',{name:'Preview full task'}).click());
       const surface = fullReview ? details : preview.locator('#body');
@@ -577,10 +574,10 @@ try {
       if (preview) assert.equal(await cost.count(), 0);
       for (const manager of ['original', 'replacement']) {
         const key = { launch_id: randomUUID(), worker_session: randomUUID() };
-        store.reserveDispatch(id, rev(), key.launch_id, manager);
-        inbox.reserve(key.launch_id, Number(id), rev(), manager, true);
-        assert.ok(inbox.bind(key, Number(id), rev()));
-        store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+        workerStore.reserveDispatch(id, rev(), key.launch_id, manager);
+        workerInbox.reserve(key.launch_id, Number(id), rev(), manager, true);
+        assert.ok(workerInbox.bind(key, Number(id), rev()));
+        workerStore.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
         const first = manager === 'original';
         if (first && fullReview) {
           await target.locator('.agent-status.working').waitFor();
@@ -590,22 +587,22 @@ try {
         await checkCost('usage unavailable.');
         const revision = rev();
         if (first) {
-          inbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
-          inbox.finish(key, 'response', 'Progress', rev(), 0.25);
+          workerInbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
+          workerInbox.finish(key, 'response', 'Progress', rev(), 0.25);
           await checkCost('$0.25 USD');
           if (fullReview) {
             await metrics.locator('.child-cost').filter({ hasText: '≈$0.125 USD' }).waitFor();
             await page.screenshot({path:join(root,'worker-review-progress.png')});
           }
-          assert.ok(inbox.beginWatcher(key));
+          assert.ok(workerInbox.beginWatcher(key));
           await checkCost('usage unavailable.');
         }
-        inbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : null);
+        workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : null);
         const expected = first ? '$0.75 USD' : 'usage unavailable.';
         await checkCost(expected);
         assert.equal(rev(), revision);
         const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
-        inbox.settle(key.launch_id, true, () => store.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
+        workerInbox.settle(key.launch_id, true, () => workerStore.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
         await surface.getByText('Agent complete', { exact: true }).waitFor();
         await checkCost(expected);
         if (first) {
@@ -618,20 +615,20 @@ try {
             await accept.waitFor();
             await checkCost(expected);
           }
-          store.agentAction(id, 'changes', rev(), 'Try again');
+          workerStore.agentAction(id, 'changes', rev(), 'Try again');
           await surface.getByText('Assigned', { exact: true }).waitFor();
           assert.equal(await cost.count(), 0);
         }
       }
       if (fullReview) await back.click();
       else await dismissPreview(preview);
-      store.agentAction(id, 'accept', rev());
+      workerStore.agentAction(id, 'accept', rev());
       await target.waitFor({ state: 'detached' });
     };
     try {
       await checkWorkerEstimate(true);
       await checkWorkerEstimate(false);
-    } finally { inbox.close(); store.close(); }
+    } finally { workerInbox.close(); workerStore.close(); }
     // The unsharded run continues with other workflows on this same database.
     if (!handoffOnly && !part) {
       for (const id of [suggested,follow]) {
