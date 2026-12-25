@@ -49,7 +49,7 @@ exec "${note}" "$@"
   await writeFile(watcher, '#!/bin/sh\necho "{}"\n', { mode: 0o700 });
   await writeFile(join(home, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path: watcher, enabled: true }] }));
   const automation = await FieldAutomation.open({ noteCommand: command });
-  try { await assert.rejects(automation.tick(), /Watcher database changed/); }
+  try { await assert.rejects(automation.tick(), { code: 1, stdout: /Watcher database changed/ }); }
   finally { await automation.close(); }
 });
 
