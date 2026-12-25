@@ -134,6 +134,15 @@ test('a worker can receive its own dispatch notices, including after manual take
   await w.settle();
   await tick();
   assert.equal(w.branch.length, 1);
+  // An idle triggerTurn custom message starts a new low-level Pi run.
+  w.emit('agent_start');
+  assert.equal(w.read().status, 'running');
+  w.assistant('Processed nested result');
+  await w.settle();
+  const processed = w.read();
+  assert.equal(processed.status, 'idle');
+  assert.equal(processed.events.at(-1)?.text, 'Processed nested result');
+  assert.ok(store.queue(1, processed.manager_session, 'working', 'parent reply'));
   w.emit('input', { source: 'interactive', text: 'manual takeover' });
   respond(3);
   await tick();

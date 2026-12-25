@@ -149,17 +149,15 @@ export function localSessions(pi: ExtensionAPI) {
         // after a restart between dispatch and acknowledgement.
         const delivered = new Set(ctx.sessionManager.getBranch().flatMap(entry =>
           entry.type === 'custom_message' && entry.customType === NOTICE ? (entry.details as string[]) : []));
-        const inbox = listener;
-        const fresh = events.filter(({ event_id }) => {
-          if (!delivered.has(event_id)) return inbox.claimNotice(manager, event_id);
-          inbox.notified(manager, event_id);
-          return false;
-        });
+        for (const { event_id } of events) if (delivered.has(event_id)) listener.notified(manager, event_id);
+        const fresh = listener.claimNotices(manager, events.filter(e => !delivered.has(e.event_id)), worker?.key);
         if (!fresh.length) return;
+        if (worker) worker.pending = Date.now();
         pi.sendMessage({ customType: NOTICE, display: true, details: fresh.map(e => e.event_id),
           content: 'Local Pi worker events (pinote response ID --json): ' + JSON.stringify(fresh),
         }, { triggerTurn: true, deliverAs: 'followUp' });
       } catch {
+        if (worker?.pending) stop('error');
         stopListening();
         ctx.ui.notify('Pinote worker notifications unavailable. Check responses with the CLI.', 'warning');
       }

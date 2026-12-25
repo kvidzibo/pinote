@@ -112,10 +112,20 @@ export class LocalStore {
 
   // Two copies of the same manager session must not both wake for a result.
   // A crash before Pi journals the message leaves a short, recoverable lease.
-  claimNotice(manager: string, id: string) {
-    const now = Date.now();
-    return !!this.db.prepare(`UPDATE responses SET lease=? WHERE event_id=? AND lease<=? AND seen=0 AND notified=0
-      AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`).run(now + 30000, id, now, manager).changes;
+  claimNotices(manager: string, events: Notice[], worker?: Binding) {
+    if (!events.length) return [];
+    return this.write(() => {
+      // A nested dispatch can wake an idle worker. Reserve its next response
+      // atomically with the notices, without racing a queued parent reply.
+      if (worker && !this.db.prepare("SELECT 1 FROM executions WHERE launch_id=? AND worker_session=? AND status='idle'")
+        .get(worker.launch_id, manager)) return [];
+      const now = Date.now();
+      const claim = this.db.prepare(`UPDATE responses SET lease=? WHERE event_id=? AND lease<=? AND seen=0 AND notified=0
+        AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
+      const fresh = events.filter(event => claim.run(now + 30000, event.event_id, now, manager).changes);
+      if (worker && fresh.length) this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=?").run(worker.launch_id);
+      return fresh;
+    });
   }
 
   notified(manager: string, id: string) {
