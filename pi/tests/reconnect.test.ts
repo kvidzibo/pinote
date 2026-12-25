@@ -17,16 +17,24 @@ async function until(condition: () => boolean, message: string, timeout = 12_000
   }
 }
 
+const note = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+function useProfile(dir: string) {
+  // Node 24 can inherit the original environment for execFile without an explicit env.
+  // Mutate its keys so fixture commands and the engine use the same temporary database.
+  const profile = { PINOTE_NOTE_COMMAND: note, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: pathToFileURL(dir).href };
+  const names = Object.keys(profile), previous = names.map(name => process.env[name]);
+  Object.assign(process.env, profile);
+  return () => names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; });
+}
+
 test('an explicit retry recovers a committed follow-up after losing the CLI response', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-retry-'));
-  const env = process.env, note = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  const restore = useProfile(dir);
   const session = new PinoteSession(() => {});
   t.after(async () => {
-    await session.stop();
-    process.env = env;
-    await rm(dir, { recursive: true, force: true });
+    try { await session.stop(); }
+    finally { restore(); await rm(dir, { recursive: true, force: true }); }
   });
-  process.env = { ...env, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir, PINOTE_NOTE_COMMAND: note };
   const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
   const parent = await cli('agent', 'create', '--text=Parent', '--tag=Docs');
   await session.start([], 'conversation', { scope: 'local', contextId: 'retry', state: { selectedId: parent.id } }, 'creator');
@@ -57,12 +65,7 @@ process.stdout.write(output);
 
 test('two sessions automatically recover from an unavailable CLI without replaying writes', { timeout: 40_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-reconnect-'));
-  const names = ['PINOTE_NOTE_COMMAND', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];
-  const previous = names.map(name => process.env[name]);
-  Object.assign(process.env, {
-    PINOTE_NOTE_COMMAND: fileURLToPath(new URL('../../backend/bin/note', import.meta.url)),
-    XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: pathToFileURL(dir).href,
-  });
+  const restore = useProfile(dir);
   const exec = promisify(execFile);
   const cli = async (...args: string[]) => JSON.parse((await exec(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', ...args], { timeout: 5000 })).stdout);
   const sessions: PinoteSession[] = [];
@@ -130,7 +133,7 @@ test('two sessions automatically recover from an unavailable CLI without replayi
   } finally {
     try { await Promise.allSettled(sessions.map(session => session.stop())); }
     finally {
-      names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; });
+      restore();
       await rm(dir, { recursive: true, force: true });
     }
   }
