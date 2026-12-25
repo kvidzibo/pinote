@@ -286,16 +286,13 @@ try {
     return JSON.parse(result.stdout);
   };
   const comparison = agent('create', '--text=Compare options');
-  const implementation = agent('create', '--text=Implement Option 1\n\nKeep the sidebar.', '--related-task-id', String(comparison.id));
-  const svg = spawnSync('rsvg-convert', ['--version'], { env }).status === 0;
-  const file = join(root, svg ? 'option 1.svg' : 'option 1.png');
-  await writeFile(file, svg
-    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
+  const implementation = agent('create', '--text=Implement Option 1\n\nKeep the sidebar.\n\n```css\nwidth: 80px;', '--related-task-id', String(comparison.id));
+  const file = join(root, 'option 1.svg');
+  await writeFile(file, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
         <rect width="400" height="200" fill="#f4f6fb"/><rect width="80" height="200" fill="#367be2"/>
         <text x="110" y="60" font-family="sans-serif" font-size="24">Option 1</text>
         <path stroke="#c0cbe0" stroke-width="12" d="M110 100H350M110 128H280"/>
-      </svg>`
-    : Buffer.from(screenshot.split(',')[1], 'base64'));
+      </svg>`);
   const attach = task => agent('attach', String(task.id), '--expected-updated-at', task.updated_at, '--preview', file, '--alt=Option 1');
   const attached = attach(implementation);
   assert.deepEqual(attach(attached), attached);
@@ -308,7 +305,7 @@ try {
   const selected = choice.locator('#body .note-image img[alt="Option 1"]');
   await selected.waitFor();
   await until(() => selected.evaluate(img => img.complete && img.naturalWidth > 0), 'The selected design is visible');
-  assert.deepEqual(await selected.evaluate(img => [img.naturalWidth, img.naturalHeight]), svg ? [2048, 1024] : [3200, 1600]);
+  assert.deepEqual(await selected.evaluate(img => [img.naturalWidth, img.naturalHeight]), [2048, 1024]);
   await choice.getByText('Keep the sidebar.', {exact:true}).waitFor();
   const worker = agent('image', hash);
   assert.equal(worker.mime, 'image/png');

@@ -558,10 +558,7 @@ export class Store {
   private withPreview(text:string,preview?:Preview):string {
     if(!preview) return text;
     const {hash}=this.insertImage(preview.bytes);
-    // A bare hash isn't an inline image. Ignore the label when retrying an attachment.
-    for(const match of text.matchAll(/!\[[^\]\n]*\]\(pinote:sha256-([0-9a-f]{64})\)/g))
-      if(match[1]===hash) return text;
-    return validate_text(`${text}\n\n![${preview.alt}](pinote:sha256-${hash})`);
+    return preview.attach(text,hash);
   }
   /** Stores image bytes once by their SHA-256 hash. */
   add_image(bytes:Uint8Array):ImageInfo&{hash:string;changed:boolean} {

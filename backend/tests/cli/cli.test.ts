@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { spawnSync, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
@@ -829,11 +829,25 @@ test('agent previews survive pruning and source removal; retries preserve the ta
   assert.deepEqual(agent('image', hash), { mime: 'image/png', data: previewPng.toString('base64') });
   assert.deepEqual(agent('get', '1'), source);
 });
+test('only visible Markdown images count as duplicates and unfinished fences stay outside the preview', t => {
+  const f = fixture(t), file = join(f.root, 'design.png');
+  writeFileSync(file, previewPng);
+  const hash = createHash('sha256').update(previewPng).digest('hex');
+  const example = `![image](pinote:sha256-${hash})`;
+  const text = 'Implement\n\nExample: `' + example + '`\n\n~~~~md\n' + example;
+  const task = JSON.parse(f.ok('agent', 'create', '--text', text, '--preview', file));
+  assert.equal(task.text, `${text}\n~~~~\n\n![Preview](pinote:sha256-${hash})`);
+  const titled = `Existing\n\n![selected](pinote:sha256-${hash} "Option 1")`;
+  const existing = JSON.parse(f.ok('agent', 'create', '--text', titled));
+  assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(existing.id), '--preview', file,
+    '--expected-updated-at', existing.updated_at)), existing);
+});
 test('invalid previews and text overflow leave no partial writes', t => {
   const f = fixture(t), file = join(f.root, 'image.png');
   const create = ['agent', 'create', '--text=Task', '--preview', file];
   assert.equal(f.cli(...create).status, 1);
-  for (const data of ['not a PNG', previewPng.subarray(0, 24), Buffer.alloc(4 * 1024 * 1024 + 1)]) {
+  const noPixels = Buffer.concat([previewPng.subarray(0, 33), previewPng.subarray(-12)]);
+  for (const data of ['not a PNG', previewPng.subarray(0, 24), noPixels, Buffer.alloc(4 * 1024 * 1024 + 1)]) {
     writeFileSync(file, data);
     assert.equal(f.cli(...create).status, 1);
   }
@@ -842,8 +856,11 @@ test('invalid previews and text overflow leave no partial writes', t => {
   assert.equal(f.cli('agent', 'create', '--text=Task', '--alt=Option').status, 2);
   const svg = join(f.root, 'design.svg');
   writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
-  f.env.PATH = f.bin; // No renderer: don't store SVG or silently create a text-only task.
+  // A renderer in a relative PATH directory must not run.
+  writeFileSync(join(f.bin, 'rsvg-convert'), '#!/bin/sh\necho unsafe > "$CAPTURE"\n', {mode:0o700});
+  f.env.PATH = relative(process.cwd(), f.bin);
   assert.match(f.cli('agent', 'create', '--text=Task', '--preview', svg).stdout, /rsvg-convert/);
+  assert.equal(existsSync(f.capture), false);
   assert.equal(existsSync(f.database), false);
   const long = 'x'.repeat(32768);
   const task = JSON.parse(f.ok('agent', 'create', '--text', long));

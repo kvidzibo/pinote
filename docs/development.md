@@ -132,8 +132,9 @@ Pinote uses. Both tests start apps and refuse to run without `CI` set.
 
 Use Node.js 22.19+ and Electron's runtime libraries: GTK 3 (`libgtk-3`), NSS,
 ALSA, ATK/AT-SPI, CUPS, GBM/DRM, and X11 libraries. End-to-end tests also need
-`xvfb-run`, `dbus-run-session`, `xauth`, `i3-wm`, `xdotool`, and ImageMagick's
-`import` (`imagemagick` on Debian/Ubuntu). They make no model requests.
+`xvfb-run`, `dbus-run-session`, `xauth`, `i3-wm`, `xdotool`, ImageMagick's
+`import` (`imagemagick` on Debian/Ubuntu), and `rsvg-convert` (`librsvg2-bin`)
+for SVG previews. They make no model requests.
 
 ```sh
 npm --prefix backend ci --ignore-scripts

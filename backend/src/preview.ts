@@ -1,11 +1,29 @@
 import { spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { NoteError } from './compat.ts';
+import MarkdownIt, { type Token } from 'markdown-it';
+import { PNG } from 'pngjs';
+import { NoteError, validate_text } from './compat.ts';
+import { parsePreview } from './preview-markdown.ts';
 import { imageInfo, MAX_IMAGE_BYTES } from './images.ts';
-import { expandHome } from './runtime.ts';
+import { expandHome, findExecutable } from './runtime.ts';
 
-export type Preview = { bytes: Uint8Array; alt: string };
-const pngEnd = Buffer.from('0000000049454e44ae426082', 'hex'); // Empty IEND chunk and its CRC.
+export type Preview = { bytes: Uint8Array; attach(text: string, hash: string): string };
+
+function attach(text: string, hash: string, alt: string): string {
+  const markdown = new MarkdownIt();
+  const src = `pinote:sha256-${hash}`;
+  if (text.includes(src)) {
+    const { heading, body } = parsePreview(markdown, text);
+    const sameImage = (token: Token) => token.type === 'image' && token.attrGet('src') === src;
+    if (heading?.some(sameImage) || body.some(t => t.type === 'inline' && t.children?.some(sameImage))) return text;
+  }
+
+  const reference = `![${alt}](${src})`;
+  const appended = `${text}\n\n${reference}`;
+  const last = parsePreview(markdown, appended).body.at(-1);
+  // If the new reference became literal code, close the task's unfinished fence first.
+  return validate_text(last?.type === 'fence' ? `${text}\n${last.markup}\n\n${reference}` : appended);
+}
 
 // Read a bounded snapshot before taking the display or database lock.
 function readSource(path: string): Buffer {
@@ -32,13 +50,17 @@ export function readPreview(path: string, alt = 'Preview'): Preview {
   let bytes = readSource(path);
   if (/\.svg$/i.test(path)) {
     // No file base URI for external resources. Bound the viewport, output and runtime.
-    const result = spawnSync('rsvg-convert', ['--keep-aspect-ratio', '--width', '2048', '--height', '2048'],
+    const renderer = findExecutable('rsvg-convert');
+    if (!renderer) throw new NoteError('SVG previews require rsvg-convert on PATH. Alternatively, supply a PNG.');
+    const result = spawnSync(renderer, ['--keep-aspect-ratio', '--width', '2048', '--height', '2048'],
       { input: bytes, maxBuffer: MAX_IMAGE_BYTES, timeout: 15000, killSignal: 'SIGKILL' });
     if (result.error || result.status !== 0)
       throw new NoteError('Could not render SVG. Check rsvg-convert or supply a PNG up to 4 MiB.');
     bytes = result.stdout;
   }
-  if (!bytes.subarray(-pngEnd.length).equals(pngEnd) || imageInfo(bytes).mime !== 'image/png')
-    throw new NoteError('Expected a complete PNG or a self-contained .svg preview.');
-  return { bytes, alt };
+  if (imageInfo(bytes).mime !== 'image/png') throw new NoteError('Expected a PNG or a self-contained .svg preview.');
+  // Check the pixel data after enforcing the store's byte and dimension limits.
+  try { PNG.sync.read(bytes); }
+  catch { throw new NoteError('Could not decode the PNG preview.'); }
+  return { bytes, attach: (text, hash) => attach(text, hash, alt) };
 }
