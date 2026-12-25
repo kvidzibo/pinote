@@ -52,4 +52,5 @@ for (const path of [...bundled].sort()) {
 // `terminal-window.svg`, `neural-net.svg` and `model-badge.svg` are Pinote's own and `kitty-logo.svg` is Simple Icons' (CC0-1.0),
 // which need no notice.
 notices.push(`icons/lucide-*.svg, icons/kitty.svg, icons/chip-sparkle.svg, icons/bubble-sparkle.svg (Lucide 0.460.0)\n${await readFile('src/licenses/lucide.txt', 'utf8')}`);
+notices.push(await readFile('src/licenses/pi-extensions.txt', 'utf8'));
 await writeFile('dist/THIRD_PARTY_NOTICES.txt', notices.join('\n\n---\n\n'));

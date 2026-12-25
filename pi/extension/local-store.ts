@@ -2,6 +2,7 @@
 // transcripts or launch requests. The one-shot Kitty launch ID names an execution.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { validWorkerUsage, type WorkerUsage } from './worker-usage.ts';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -83,6 +84,8 @@ export class LocalStore {
         fingerprint TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS worker_costs (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, usd REAL);
+      CREATE TABLE IF NOT EXISTS worker_usage (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, usage TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS responses (
         seq INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL, launch_id TEXT NOT NULL REFERENCES executions(launch_id),
         outcome TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
@@ -246,6 +249,41 @@ export class LocalStore {
 
   ownsLaunch(manager: string) {
     return !!this.db.prepare('SELECT 1 FROM executions WHERE manager_session=? LIMIT 1').get(manager);
+  }
+
+  recordUsage(key: Binding, usage: WorkerUsage) {
+    if (!validWorkerUsage(usage)) return;
+    this.write(() => {
+      this.db.prepare(`INSERT OR REPLACE INTO worker_usage
+        SELECT launch_id,? FROM executions WHERE launch_id=? AND worker_session=?`)
+        .run(JSON.stringify(usage), key.launch_id, key.worker_session);
+    }, true);
+  }
+
+  // Use only the authoritative current dispatch or retained review binding.
+  // A missing, older or locked sidecar must not interrupt the task list.
+  static readUsage(database: string, launches: (Binding & { task: bigint })[]) {
+    const result = new Map<bigint, WorkerUsage>();
+    if (!launches.length) return result;
+    let db: DatabaseSync | undefined;
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return result;
+      db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      const read = db.prepare(`SELECT usage,status FROM worker_usage JOIN executions USING(launch_id)
+        WHERE launch_id=? AND task_id=? AND worker_session=?`);
+      for (const key of launches) {
+        const row = read.get(key.launch_id, key.task, key.worker_session);
+        if (typeof row?.usage !== 'string') continue;
+        let usage: unknown;
+        try { usage = JSON.parse(row.usage); } catch { continue; }
+        if (!validWorkerUsage(usage)) continue;
+        if (usage.review === 'running' && row.status !== 'running') usage.review = 'incomplete';
+        result.set(key.task, usage);
+      }
+    } catch { /* Optional telemetry only. */ }
+    finally { db?.close(); }
+    return result;
   }
 
   tracksCost(launch: string) {

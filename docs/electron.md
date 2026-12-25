@@ -443,6 +443,17 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Back** or **Escape** returns to the list. Wide windows show the report and
   task on the left, saved fields and Pi sessions on the right. In narrower
   windows they stack. Use the copy buttons for paths and session IDs.
+- With backend 0.66.0+, the review clock runs from pickup until **Agent
+  complete**, including time waiting for answers or PR merges. Asking for
+  changes starts a fresh clock on the next pickup. Older reports without a
+  recorded finish time don't show the row.
+- For workers launched with pi-note 0.101.0+, the feather and robot count
+  accepted Light and Standard Pi Child tasks for this launch. Their combined
+  USD cost is separate from the worker estimate in the summary. Prices arrive
+  when a worker turn settles: **—** means unavailable, **≥** a partial sum.
+  The Pi Review bubble shows **—** before review, **R2** during round two,
+  and **×2 ✓** for a clean result after two runs. Hover for the outcome or
+  cost details. **?** means review information is unavailable.
 - Review colours each saved PR link like Pi’s bottom bar: green for passing,
   amber for pending, red for failed checks or conflicts, blue for merged and
   neutral for closed or unavailable. The enabled PR watcher supplies added and
