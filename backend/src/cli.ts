@@ -381,7 +381,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if ((error as Error).name === 'AbortError') return process.exitCode === 143 ? 143 : 130;
     const message = error instanceof Error ? error.message : String(error);
     const expected = error instanceof NoteError || error instanceof InputEncodingError || typeof (error as NodeJS.ErrnoException).code === 'string' || (error instanceof TypeError && error.message.includes('encoded data'));
-    log('error', expected ? message : `Unexpected failure. Run note to check the saved state.\n${error instanceof Error ? error.stack : message}`);
+    log('error', expected ? message : `Unexpected failure. Run pinote to check the saved state.\n${error instanceof Error ? error.stack : message}`);
     return 1;
   }
 }
