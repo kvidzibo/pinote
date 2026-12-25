@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { link, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -93,6 +94,8 @@ try {
   assert.equal(await pane.locator('.phone-code path').count(), status.hosts.length ? 1 : 0);
   if (status.hosts.length) await page.screenshot({ path: join(root,'phone-link.png') });
 
+  assert.deepEqual(await phone(pairing,{op:'tags'}), {ok:true, tags:[]});
+
   // The ordinary link exposes personal slash names, not templates or paths.
   const prompts = join(env.PI_CODING_AGENT_DIR, 'prompts');
   await mkdir(prompts);
@@ -138,6 +141,7 @@ try {
   await report.getByRole('button',{name:'Choose a folder for Garden',exact:true}).click();
   await report.getByText('new tag from the phone, no folder').waitFor({ state:'detached' });
   assert.deepEqual((await page.evaluate(() => window.pinote.snapshot({ view:'active' }))).result.tags.map(tag => [tag.name, tag.folder]), [['Garden', env.HOME]]);
+  assert.deepEqual(await phone(pairing,{op:'tags'}), {ok:true, tags:['Garden']});
   assert.deepEqual(await phone(pairing,send), {ok:true});
   const open = await page.evaluate(() => window.pinote.snapshot({ view:'active' }));
   assert.deepEqual(open.result.notes.map(note => note.text), ['On the computer','Collect the parcel','Keep on this PC',mine.text]);
@@ -241,6 +245,16 @@ if (operation !== 'kitty') {
   await page.keyboard.press('Escape');
   await page.getByText('Delivery not confirmed.',{exact:false}).waitFor();
   assert.deepEqual(await poll(),{ok:true});
+  // Unused tags precede Garden in the snapshot. Sort names before applying the cap.
+  const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote','notes.db'), {timeout:2000});
+  try {
+    db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+      INSERT INTO tags(name) SELECT printf('Work%04d',i) FROM n`);
+  } finally { db.close(); }
+  const names = await phone(pairing,{op:'tags'});
+  assert.equal(names.tags.length, 4096);
+  assert.deepEqual(names.tags.slice(0,2), ['Garden','Work0001']);
+  assert.equal(names.tags.at(-1), 'Work4095');
   assert.deepEqual(errors, []);
   passed = true;
   console.log('Phone link E2E passed');

@@ -15,6 +15,7 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -686,6 +687,55 @@ class ScreensTest : AppTest() {
         tap("Tasks")
         tap("More")
         screen.onNodeWithText(option).assertIsOn()
+    }
+
+    @Test fun syncedTagsAreOfflineSuggestionsUntilUsed() {
+        screen.runOnIdle {
+            app.model.setTagSaved("Home", true)
+            app.model.useTag("Travel")
+        }
+        type("Trip")
+        FakeComputer().use { computer ->
+            computer.answer = { request ->
+                if (request["op"].toString() == "\"tags\"")
+                    """{"ok":true,"tags":["Home","Ideas","Pinote","Reading","TRAVEL"]}"""
+                else """{"ok":true}"""
+            }
+            pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
+            screen.waitUntil("tags synced", 10000) { "Pinote" in app.model.pcTags }
+            tap("Tag")
+            await("Other tags")
+            screen.onNodeWithText("Pinote").assertDoesNotExist()
+            tap("New tag…")
+            await("From PC")
+            await("Reading")
+            screen.onNodeWithText("Home").assertDoesNotExist()
+            screen.onNodeWithText("TRAVEL").assertDoesNotExist()
+            shot("new-tag-from-pc")
+            val field = screen.onNode(hasSetTextAction() and !hasContentDescription("Task"))
+            field.performTextInput("ino")
+            gone("Ideas")
+            tap("Pinote")
+            field.assertTextContains("Pinote")
+            tap("Cancel")
+            assertEquals(listOf("Home"), app.model.savedTags)
+            assertEquals("Travel", app.model.tag)
+        }
+        launch()
+        tap("Tag")
+        tap("New tag…")
+        tap("Pinote")
+        tap("Use")
+        assertEquals("Pinote", app.model.tag)
+        assertTrue("Pinote" in app.model.savedTags)
+        tap("Tag")
+        tap("New tag…")
+        await("Ideas")
+        // The only remaining occurrence is the editor's tag chooser.
+        screen.onNodeWithText("Pinote").assertExists()
+        screen.runOnIdle { app.model.forget(app.model.computers.single()) }
+        gone("From PC")
+        assertTrue("Pinote" in app.model.savedTags)
     }
 
     @Test fun plusSavesAndClearsAndTheTagIsRemembered() {

@@ -26,7 +26,8 @@ import io.github.kvidzibo.pinote.link.RequestOrder
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_BYTES
 import io.github.kvidzibo.pinote.link.MAX_REQUEST_TASKS
 import io.github.kvidzibo.pinote.link.Outcome
-import io.github.kvidzibo.pinote.link.PromptSync
+import io.github.kvidzibo.pinote.link.SuggestionSync
+import io.github.kvidzibo.pinote.link.tagsRequest
 import io.github.kvidzibo.pinote.link.promptsRequest
 import io.github.kvidzibo.pinote.link.Reply
 import io.github.kvidzibo.pinote.link.SEND_REPLY_MS
@@ -125,10 +126,11 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     val computers get() = saved?.computers.orEmpty()
-    private val prompts = PromptSync(computers.map { it.key },
-        { options.getStringSet("prompts:$it", null).orEmpty() },
-        { key, names -> options.edit { putStringSet("prompts:$key", names) } })
-    var promptNames: List<String> by mutableStateOf(prompts.names); private set
+    private val suggestions = SuggestionSync(computers.map { it.key },
+        { options.getStringSet(it, null).orEmpty() },
+        { key, names -> options.edit { putStringSet(key, names) } })
+    var promptNames: List<String> by mutableStateOf(suggestions.promptNames); private set
+    internal var pcTags by mutableStateOf(suggestions.tags); private set
     var selected by mutableStateOf(emptySet<Long>())
     var sending by mutableStateOf<Pairing?>(null); private set
     var pickingReminder by mutableStateOf<Long?>(null)
@@ -161,7 +163,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     fun foreground(on: Boolean) {
         visible = on
-        if (!on) prompts.reset()
+        if (!on) suggestions.reset()
         live.foreground(on)
         main.removeCallbacks(poll)
         if (on) poll.run()
@@ -442,8 +444,9 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
     }
 
     fun forget(pc: Pairing) {
-        prompts.forget(pc.key)
-        promptNames = prompts.names
+        suggestions.forget(pc.key)
+        promptNames = suggestions.promptNames
+        pcTags = suggestions.tags
         commit(saved?.copy(computers = computers.filterNot { it.key == pc.key }))
         files.execute { if (store?.read()?.computers?.none { it.key == pc.key } == true) KeystoreVault.delete(pc.key) }
     }
@@ -471,12 +474,19 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         }
     } catch (_: Exception) { Outcome.NoUsableAnswer }
 
-    private fun refreshPrompts(pc: Pairing) {
+    private fun refreshSuggestions(pc: Pairing) {
         thread(isDaemon = true) {
-            val outcome = order.send(pc.key) { exchange(pc, promptsRequest(it), 3000) }
+            fun request(build: (Long) -> String) =
+                (order.send(pc.key) { exchange(pc, build(it), 3000) } as? Outcome.Answered)?.reply
+            val prompts = request(::promptsRequest) as? Reply.Prompts
             main.post {
-                prompts.update(pc.key, (outcome as? Outcome.Answered)?.reply)
-                promptNames = prompts.names
+                suggestions.update(pc.key, prompts)
+                promptNames = suggestions.promptNames
+            }
+            val tags = request(::tagsRequest) as? Reply.Tags
+            main.post {
+                suggestions.update(pc.key, tags)
+                pcTags = suggestions.tags
             }
         }
     }
@@ -505,7 +515,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                         polling.remove(pc.key)
                         val current = computers.find { it.key == pc.key } ?: return@received
                         if (!visible || restoring || pairing) return@received
-                        if (prompts.shouldRefresh(pc.key, reply)) refreshPrompts(current)
+                        if (suggestions.shouldRefresh(pc.key, reply)) refreshSuggestions(current)
                         if (reply !is Reply.Delivery || reply.batch == current.received) return@received
                         if (received == null || received.keys != missing || !(images.keys + missing).containsAll(reply.hashes)) return@received
                         val at = System.currentTimeMillis()

@@ -45,16 +45,18 @@ test('phone link answers only frames sealed with the pairing key', async () => {
       assert.equal(status, 200); assert.equal((reply as { ok: boolean }).ok, false);
     }
     assert.equal(seen.length, 1);
-    const prompts = { v: 2, ts: now + 1, op: 'prompts' };
-    assert.equal((await call(prompts, randomBytes(32))).status, 404);
-    for (const extra of [{ tasks: [] }, { live: {} }, { query: 'review' }]) {
-      assert.equal(((await call({ ...prompts, ...extra })).reply as { ok: boolean }).ok, false);
+    for (const [i, op] of ['prompts', 'tags'].entries()) {
+      const names = { v: 2, ts: now + i + 1, op };
+      assert.equal((await call(names, randomBytes(32))).status, 404);
+      for (const extra of [{ tasks: [] }, { live: {} }, { query: 'review' }]) {
+        assert.equal(((await call({ ...names, ...extra })).reply as { ok: boolean }).ok, false);
+      }
+      assert.equal(seen.length, i + 1);
+      await call(names);
+      assert.deepEqual(seen.at(-1), { op });
+      assert.equal(((await call(names)).reply as { ok: boolean }).ok, false);
     }
-    assert.equal(seen.length, 1);
-    await call(prompts);
-    assert.deepEqual(seen.at(-1), { op: 'prompts' });
-    assert.equal(((await call(prompts)).reply as { ok: boolean }).ok, false);
-    assert.deepEqual(taken, [now, now + 1]);
+    assert.deepEqual(taken, [now, now + 1, now + 2]);
     assert.deepEqual((await call({ v: 2, ts: now + PHONE_CLOCK_SKEW_MS, op: 'transfer' })).reply, { ok: true, tasks: 0 });
   } finally { await link.close(); }
   await assert.rejects(post(seal(key, { v: 2, ts: now, op: 'transfer' })));

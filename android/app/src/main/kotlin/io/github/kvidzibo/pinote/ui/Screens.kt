@@ -1,5 +1,6 @@
 package io.github.kvidzibo.pinote.ui
 
+import android.icu.lang.UCharacter
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -94,6 +95,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -130,6 +132,7 @@ import io.github.kvidzibo.pinote.editor.title
 import io.github.kvidzibo.pinote.editor.wrap
 import io.github.kvidzibo.pinote.store.Task
 import io.github.kvidzibo.pinote.store.TaskState
+import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -405,6 +408,52 @@ private fun ConfirmDelete(count: Int, onDelete: () -> Unit, onClose: () -> Unit)
 
 private enum class Over { TAGS, NEW_TAG, MANAGE_TAGS, MENU, DELETE, SEND, LIVE }
 
+// Match the desktop's NFC and Unicode case folding without changing the spelling we save.
+private fun tagKey(name: String) = UCharacter.foldCase(Normalizer.normalize(name, Normalizer.Form.NFC), true)
+
+@Composable
+private fun NewTag(model: Model, close: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    // Selecting a row fills the field without hiding the other choices.
+    var query by rememberSaveable { mutableStateOf("") }
+    val available = remember(model.pcTags, model.all, model.savedTags, model.tag) {
+        val seen = model.tags().mapTo(mutableSetOf(), ::tagKey)
+        model.pcTags.filter { seen.add(tagKey(it)) }
+    }
+    val matches = remember(available, query) { available.filter { it.contains(query.trim(), ignoreCase = true) } }
+    AlertDialog(
+        close,
+        confirmButton = { TextButton({ model.useTag(name, create = true); close() }, enabled = name.isNotBlank()) { Text("Use") } },
+        dismissButton = { TextButton(close) { Text("Cancel") } },
+        text = {
+            Column {
+                OutlinedTextField(name, {
+                    name = if (it.codePointCount(0, it.length) > 64) it.take(it.offsetByCodePoints(0, 64)) else it
+                    query = name
+                }, label = { Text("New tag") }, singleLine = true)
+                if (matches.isNotEmpty()) {
+                    Row(Modifier.padding(top = 20.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_pc), null, Modifier.size(18.dp), Muted)
+                        Text("From PC", color = Muted, style = MaterialTheme.typography.labelLarge)
+                    }
+                    LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                        items(matches, { it }) { tag ->
+                            val chosen = name == tag
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .background(if (chosen) Accent.copy(alpha = 0.16f) else Raised)
+                                .semantics { selected = chosen }.clickable(role = Role.Button) { name = tag }
+                                .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(tag, Modifier.weight(1f), color = if (chosen) Accent else Ink)
+                                if (chosen) Text("✓", Modifier.clearAndSetSemantics {}, color = Accent)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
 @Composable
 private fun ManageTags(model: Model, close: () -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
@@ -589,15 +638,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
         }
     }
     when (over) {
-        Over.NEW_TAG -> {
-            var name by rememberSaveable { mutableStateOf("") }
-            AlertDialog(
-                { over = null },
-                confirmButton = { TextButton({ model.useTag(name, create = true); over = null }, enabled = name.isNotBlank()) { Text("Use") } },
-                dismissButton = { TextButton({ over = null }) { Text("Cancel") } },
-                text = { OutlinedTextField(name, { name = it.take(64) }, label = { Text("New tag") }, singleLine = true) },
-            )
-        }
+        Over.NEW_TAG -> NewTag(model) { over = null }
         Over.MANAGE_TAGS -> ManageTags(model) { over = null }
         Over.SEND, Over.LIVE -> Computers(model, startLive = over == Over.LIVE) { over = null; model.selected = emptySet() }
         Over.DELETE -> ConfirmDelete(1, { model.delete(model.id) }) { over = null }

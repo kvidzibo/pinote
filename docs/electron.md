@@ -676,6 +676,9 @@ Pair in **Settings → Phone**. To send, **Ctrl/Cmd+click** a task title or use
 connection if asked, then open Pinote on the phone. Keep the dialog open
 until delivery is confirmed. The link starts off each time you launch Electron.
 
+While the link is on, paired phones can request tag and personal Pi prompt
+names for offline suggestions, without folders or template contents.
+
 **Live tasks** is a separate permission. It keeps the link open without the
 idle timeout and lets a paired phone start Pi in Kitty in configured tag
 folders, see output and send prompts. See [Live tasks](phone-link.md#live-tasks)

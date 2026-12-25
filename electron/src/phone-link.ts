@@ -52,9 +52,9 @@ export function unseal(key: Buffer, frame: Buffer, requestNonce?: Buffer): { pay
 export function parsePhoneRequest(payload: unknown, now: number): PhoneRequest | string {
   if (!record(payload) || payload.v !== PHONE_PROTOCOL) return 'Unsupported phone link version; update Pinote on the phone or the computer.';
   if (typeof payload.ts !== 'number' || !Number.isFinite(payload.ts) || Math.abs(now - payload.ts) > PHONE_CLOCK_SKEW_MS) return 'The phone and computer clocks differ by more than five minutes.';
-  if (payload.op === 'prompts') {
-    if (Object.keys(payload).some(k => !['v', 'ts', 'op'].includes(k))) return 'Unexpected fields in prompt names request.';
-    return { op: 'prompts' };
+  if (payload.op === 'prompts' || payload.op === 'tags') {
+    if (Object.keys(payload).some(k => !['v', 'ts', 'op'].includes(k))) return `Unexpected fields in ${payload.op === 'tags' ? 'tag' : 'prompt'} names request.`;
+    return { op: payload.op };
   }
   if (payload.op === 'live') {
     const { v: _v, ts: _ts, op: _op, ...live } = payload;

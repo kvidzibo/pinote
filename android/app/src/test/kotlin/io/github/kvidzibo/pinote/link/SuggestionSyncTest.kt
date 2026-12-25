@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class PromptSyncTest {
+class SuggestionSyncTest {
     @Test fun requestsOnlyNamesAndRejectsMalformedOrOversizedLists() {
         assertEquals(Json.parseToJsonElement("""{"v":2,"ts":123,"op":"prompts"}"""),
             Json.parseToJsonElement(promptsRequest(123)))
@@ -23,8 +23,23 @@ class PromptSyncTest {
         assertNull(reply("""[$full,"extra"]"""))
     }
 
+    @Test fun acceptsOnlySingleLineTagNamesWithinDesktopLimits() {
+        assertEquals(Json.parseToJsonElement("""{"v":2,"ts":123,"op":"tags"}"""),
+            Json.parseToJsonElement(tagsRequest(123)))
+        fun reply(value: String) = parseReply("""{"ok":true,"tags":$value}""")
+        val longest = "😀".repeat(64)
+        assertEquals(Reply.Tags(listOf("Work / 计划", longest)), reply("""["Work / 计划","$longest"]"""))
+        for (bad in listOf("", " ", " x", "x ", "a\\nb", "a\\u0000b", "a\\u2029b", longest + "x"))
+            assertNull(bad, reply("""["valid","$bad"]"""))
+        for (bad in listOf("null", "{}", "[null]", "[42]", "[true]")) assertNull(bad, reply(bad))
+        assertNull(parseReply("""{"ok":true,"tags":[],"prompts":[]}"""))
+        val full = List(4096) { "\"tag$it\"" }.joinToString()
+        assertEquals(4096, (reply("[$full]") as Reply.Tags).names.size)
+        assertNull(reply("""[$full,"extra"]"""))
+    }
+
     private val disk = mutableMapOf<String, Set<String>>()
-    private fun sync(vararg keys: String) = PromptSync(keys.toList(), { disk[it].orEmpty() }) { key, names ->
+    private fun sync(vararg keys: String) = SuggestionSync(keys.toList(), { disk[it].orEmpty() }) { key, names ->
         if (names == null) disk.remove(key) else disk[key] = names
     }
 
@@ -44,23 +59,34 @@ class PromptSyncTest {
     }
 
     @Test fun mergesPairedCachesOfflineAndForgetsEvenWithAReplyInFlight() {
-        disk["unpaired"] = setOf("excluded")
+        disk["prompts:unpaired"] = setOf("excluded")
         val first = sync()
         first.shouldRefresh("a", Reply.Accepted)
         first.update("a", Reply.Prompts(listOf("shared", "alpha", "alpha")))
         first.shouldRefresh("b", Reply.Accepted)
         first.update("b", Reply.Prompts(listOf("beta", "shared")))
+        first.update("a", Reply.Tags(listOf("Work", "Travel")))
+        first.update("b", Reply.Tags(listOf("Travel", "home")))
         val again = sync("a", "b")
-        assertEquals(listOf("alpha", "beta", "shared"), again.names)
+        assertEquals(listOf("home", "Travel", "Work"), again.tags)
+        assertEquals(listOf("alpha", "beta", "shared"), again.promptNames)
         again.shouldRefresh("a", Reply.Accepted)
         again.update("a", null)
-        assertEquals(first.names, again.names)
+        assertEquals(first.promptNames, again.promptNames)
+        again.update("a", Reply.Failed("Unsupported operation"))
+        assertEquals(first.tags, again.tags)
         again.forget("a")
         again.update("a", Reply.Prompts(listOf("late")))
-        assertFalse(disk.containsKey("a"))
-        assertEquals(listOf("beta", "shared"), again.names)
+        again.update("a", Reply.Tags(listOf("late")))
+        assertFalse(disk.containsKey("prompts:a"))
+        assertFalse(disk.containsKey("tags:a"))
+        assertEquals(listOf("beta", "shared"), again.promptNames)
+        assertEquals(listOf("home", "Travel"), again.tags)
         again.shouldRefresh("b", Reply.Accepted)
         again.update("b", parseReply("""{"ok":true,"prompts":[]}"""))
-        assertTrue(sync("b").names.isEmpty())
+        assertTrue(sync("b").promptNames.isEmpty())
+        assertEquals(again.tags, sync("b").tags)
+        again.update("b", parseReply("""{"ok":true,"tags":[]}"""))
+        assertTrue(sync("b").tags.isEmpty())
     }
 }

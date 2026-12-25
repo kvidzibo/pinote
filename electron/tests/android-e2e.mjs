@@ -35,6 +35,7 @@ const bridge = (operation, params) => JSON.parse(execFileSync(env.PINOTE_BRIDGE_
   env, input: JSON.stringify({ protocol:1, operation, params }), encoding:'utf8', maxBuffer: 6 * 1024 * 1024,
 })).result;
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+assert.equal(bridge('create_tag', { name:'PC tag', folder:null }).tag, 'PC tag');
 const {hash} = bridge('image_add', { data: png });
 const original = task + '\n![image](pinote:sha256-' + hash + ')';
 execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',original],{env});
