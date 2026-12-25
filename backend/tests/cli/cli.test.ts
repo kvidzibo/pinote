@@ -146,6 +146,116 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   assert.deepEqual(local.notifications(manager), []);
 });
 
+test('Manager chat and Electron answer one reviewed question through the same durable reply wake', async t => {
+  const f = fixture(t), manager = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const id = store.add('OS?', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager, true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'response', 'Which OS?', rev());
+  const question = local.notifications(manager)[0].event_id;
+  store.agentAction(id, 'needs_input', rev(), 'OS?', { manager });
+  const pending = rev();
+  const answer = (event = question, revision = pending, launch = key.launch_id) => [
+    'agent', 'reply', '1', '--message', 'Linux', '--launch-id', launch, '--reply-to', event, '--expected-updated-at', revision];
+  assert.equal(f.cli(...answer()).status, 1, 'unread');
+  local.response(1, manager);
+  assert.equal(f.cli(...answer('wrong')).status, 1);
+  assert.equal(f.cli(...answer(question, 'old')).status, 1);
+  assert.equal(f.cli(...answer(question, pending, 'other')).status, 1);
+  f.env.PI_SESSION_ID = 'someone-else';
+  assert.equal(f.cli(...answer()).status, 1);
+  f.env.PI_SESSION_ID = manager;
+  local.stopManager(token);
+  assert.equal(f.cli(...answer()).status, 1);
+  const resumed = local.startManager(manager);
+  assert.ok(local.connectManager(resumed.token, manager));
+  f.env.PINOTE_MANAGER_LEASE = resumed.token;
+  assert.equal(rev(), pending);
+  const answered = JSON.parse(f.ok(...answer()));
+  assert.equal(answered.agent_status, 'working');
+  assert.equal(answered.agent_feedback, 'Linux');
+  assert.equal(store.replyRevision(key.launch_id), rev());
+  assert.throws(() => store.agentAction(id, 'reply', pending, 'Mac'), /changed/);
+  assert.equal(f.cli(...answer()).status, 1);
+  assert.equal(local.queued(key), undefined);
+  const notices = local.queueNotices(f.database, manager, resumed.token);
+  assert.deepEqual(notices.map(e => [e.outcome, e.revision]), [['reply', rev()]]);
+  const send = ['message', '1', 'Linux', '--reply-to', question, '--expected-updated-at', rev()];
+  assert.equal(f.cli(...send.map(arg => arg === 'Linux' ? 'different' : arg)).status, 1);
+  f.ok(...send);
+  assert.equal(f.cli(...send).status, 1);
+  assert.equal(local.queued(key)?.reply, 'Linux');
+  assert.ok(local.take(key, question));
+  assert.equal(local.take(key, question), false);
+  local.finish(key, 'response', 'Which branch?', rev());
+  const next = local.response(1, manager)!.events.at(-1)!;
+  assert.equal(f.cli(...send.map(arg => arg === question ? next.event_id : arg)).status, 1, 'already delivered');
+  store.agentAction(id, 'needs_input', rev(), next.text, { manager });
+  assert.equal(f.cli(...answer(question, rev())).status, 1, 'superseded event');
+  // Race the actual Electron bridge and CLI against the very same revision.
+  const revision = rev();
+  const electron = spawn(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/bridge-entry.ts')], { env: f.env });
+  const output = new Promise<string>((done, reject) => {
+    let data = '';
+    electron.stdout.on('data', chunk => data += chunk);
+    electron.on('error', reject).on('close', () => done(data));
+  });
+  electron.stdin.end(JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: 1, action: 'reply', revision, message: 'Mac' } }));
+  const chat = f.cli(...answer(next.event_id, revision));
+  const desktop = JSON.parse(await output);
+  assert.notEqual(desktop.ok, chat.status === 0);
+  assert.equal(store.get(id).agent_feedback, desktop.ok ? 'Mac' : 'Linux');
+  assert.equal(store.replyRevision(key.launch_id), rev());
+  assert.equal(local.queueNotices(f.database, manager, resumed.token).length, 1);
+});
+
+test('disconnected completion waits for a reviewed settlement and verification, never accepts', t => {
+  const f = fixture(t), manager = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager, true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'response', 'PR opened', rev());
+  local.finish(key, 'interrupted');
+  const read = () => JSON.parse(f.ok('response', '1', '--json')).events.at(-1).outcome;
+  const command = ['agent', 'complete', '1', '--expected-updated-at', rev(), '--message'];
+  const summary = 'Resolved conflicts.\n\nPreview: Open demo.';
+  const report = summary + '\nVerification: Updated head, tests and review passed. CI unavailable.';
+  assert.equal(read(), 'interrupted');
+  assert.equal(f.cli(...command, report).status, 1);
+  local.detached(key, 'busy');
+  assert.equal(f.cli(...command, report).status, 1);
+  local.detached(key, 'settled');
+  assert.equal(f.cli(...command, report).status, 1, 'unread');
+  assert.equal(read(), 'settled');
+  assert.equal(f.cli(...command, summary).status, 1);
+  local.detached(key, 'busy');
+  assert.equal(f.cli(...command, report).status, 1, 'verification overtaken by another manual turn');
+  local.detached(key, 'settled');
+  assert.equal(read(), 'settled');
+  const done = JSON.parse(f.ok(...command, report));
+  assert.equal(done.agent_status, 'complete');
+  assert.equal(done.state, 'in_progress');
+  assert.equal(store.managerCounts().occupied, 0);
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager), []);
+});
+
 test('queue completion reserves five of 30 words for the estimate and preserves preview and evidence', t => {
   const f = fixture(t);
   const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
@@ -498,7 +608,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.58.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.59.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

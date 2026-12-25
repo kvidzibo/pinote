@@ -416,8 +416,14 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   Check Kitty before retrying an uncertain launch. A missed heartbeat can
   take 15 seconds to detect; startup can take up to two minutes.
 - **Reply to agent** notifies the owning manager to continue with the same
-  worker. **Request changes** goes to a replacement worker in its initial task
+  worker. You can instead answer a pending question directly in that
+  Manager's chat. The first recorded answer returns the task to Working.
+  **Request changes** goes to a replacement worker in its initial task
   context. Neither action gives workers permission to accept their own work.
+- Taking over a worker disconnects its inbox, not its process. After a
+  report the Manager can resume verification when that turn settles, without
+  receiving your private conversation. Exit frees the slot but leaves the
+  task for verification, not automatic acceptance or redispatch.
 - With pi-note 0.91.0+ and backend 0.55.0+, Manager summaries are at most
   30 words, including an estimated USD cost for the current worker session
   or a notice that usage is unavailable. The estimate includes follow-ups,

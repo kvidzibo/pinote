@@ -187,6 +187,11 @@ editor for unreserved assignments with capacity, including newly freed slots.
 An Electron reply wakes the original dispatching session, not a different
 queue manager. The notification carries identifiers, not feedback text.
 Review the latest revision and response before continuing the same worker.
+With pi-note 0.95.0+ and backend 0.59.0+, an explicit answer in the owning
+Manager chat uses the same reply path. After manual takeover following a
+report, only settlement and exit metadata can reach the owner, never private
+turn contents. Exit releases the slot without redispatching the task.
+[Verify the delivery](../docs/usage.md#interactive-manager) before reporting completion.
 
 With pi-note 0.91.0+ and backend 0.55.0+, new and resumed queue managers
 keep each task summary to 30 words including the estimated worker cost in

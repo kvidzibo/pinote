@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
-import { capacitySQL } from '../../pi/extension/local-store.ts';
+import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
@@ -45,9 +45,11 @@ export class FollowUpConflict extends NoteError {
 export class Store {
   public connection:DatabaseSync;
   private append:ReturnType<typeof eventWriter>;
+  private readonly database:string;
   private readonly folderForNewTag?: (tag:string)=>string|null;
   /** readOnly neither creates nor migrates the database: it must already be at the current schema. */
   constructor(path:string, options:{timeout?:number;readOnly?:boolean;folderForNewTag?:(tag:string)=>string|null}={}) {
+    this.database=path;
     this.folderForNewTag=options.folderForNewTag;
     if(!options.readOnly) { privateDirectory(dirname(path)); privateFile(path); }
     this.connection=new DatabaseSync(path,{readOnly:options.readOnly===true});
@@ -232,7 +234,9 @@ export class Store {
   private capacity() {
     // Count reservations before Pi attaches, and include work started manually
     // or before migration. Waiting for a human still owns the worker.
-    return this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
+    const counts=this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
+    counts.occupied-=BigInt(LocalStore.releasedSlots(this.connection,this.database));
+    return counts;
   }
   managerCounts() {
     const {occupied,max_parallel,waiting}=this.capacity();
@@ -284,7 +288,7 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string}={}):Note {
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;worker?:string}={}):Note {
     const {launchId,manager}=owner;
     const session=validatePiSession(owner.piSessionId);
     if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
@@ -332,6 +336,8 @@ export class Store {
           change(null,'in_progress',{status:action,report:text,feedback}); break;
         case 'reply':
           if(status!=='needs_input'||!text) throw invalid();
+          if(manager!==undefined&&(!dispatch||dispatch.manager_session!==manager||dispatch.launch_id!==launchId||
+              dispatch.pi_session_id!==owner.worker)) throw invalid();
           this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',
             change(null,'in_progress',{status:'working',feedback:text}),id);
           break;

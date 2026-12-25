@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -628,7 +629,10 @@ test('manual takeover, task or session changes fence even queued replies', async
     await w.settle();
     assert.deepEqual(w.sent, []);
     assert.equal(w.read().status, 'closed');
-    assert.equal(w.read().events.at(-1)?.outcome, 'interrupted');
+    const events = w.read().events;
+    assert.equal(events.find(e => e.outcome === 'interrupted')?.text, '');
+    assert.equal(events.some(e => e.text === 'private'), false);
+    assert.equal(events.some(e => e.outcome === 'settled'), !['selection', 'session'].includes(change));
     assert.equal(store.queue(id, manager, 'working', 'late'), undefined);
   }
 });
@@ -679,6 +683,100 @@ test('never-attached and preempted launches wake the manager without retrying', 
   assert.equal(missed.status, 'closed');
   assert.deepEqual(missed.events.map(e => [e.outcome, e.worker_session]), [['error', null]]);
   assert.equal(busy.read().events[0].outcome, 'interrupted');
+});
+
+test('manual conflict resolution after a report wakes only the resumed owner on settlement without sharing the turn', async t => {
+  const { dispatch, notes, database, store, manager, open, tick } = reviews(t);
+  const w = await dispatch(), owner = open(manager), other = open(randomUUID());
+  owner.local.listen(database, owner.ctx, store.startManager().token);
+  other.local.listen(database, other.ctx);
+  const delivery = w.read().events[0];
+  w.emit('input', { source: 'interactive', text: 'Resolve conflicts' });
+  w.emit('agent_start');
+  await tick();
+  assert.match(owner.branch[0].content, /"outcome":"interrupted"/);
+  assert.equal(w.read().detached_busy, true);
+  assert.equal(notes.managerCounts().occupied, 1);
+  assert.equal(store.queue(Number(w.id), manager, w.rev(), 'private'), undefined);
+  owner.local.stop();
+  w.assistant('Private patch and private user text');
+  await w.settle();
+  await w.settle();
+  const resumed = open(manager, owner.branch);
+  resumed.local.listen(database, resumed.ctx, store.startManager(manager).token);
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 2);
+  assert.match(resumed.branch[1].content, /"outcome":"settled"/);
+  assert.deepEqual(other.branch, []);
+  assert.deepEqual(w.read().events.map(e => [e.outcome, e.text]), [
+    ['response', delivery.text], ['interrupted', ''], ['settled', '']]);
+  assert.equal(notes.get(w.id).agent_status, 'working');
+  assert.equal(notes.managerCounts().occupied, 1);
+  w.emit('agent_start');
+  assert.equal(w.read().detached_busy, true);
+  await w.settle(true);
+  assert.equal(w.read().events.at(-1)?.outcome, 'interrupted');
+  assert.equal(w.state.shutdowns, 0);
+  assert.deepEqual(w.sent, []);
+});
+
+test('dead disconnected Pi releases exactly its own slot, retaining delivery and reservation across Manager restart', async t => {
+  const { database, store, manager, open, tick } = setup(t);
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  notes.executions(1);
+  const id = notes.add('delivery', { assign: true }), next = notes.add('next', { assign: true });
+  const launch = randomUUID(), worker = randomUUID(), rev = () => notes.get(id).updated_at;
+  notes.reserveDispatch(id, rev(), launch, manager);
+  store.reserve(launch, Number(id), rev(), manager, true);
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
+    import { LocalStore } from '${new URL('../extension/local-store.ts', import.meta.url)}';
+    const db = LocalStore.open(process.argv[1]);
+    const key = { launch_id: process.argv[2], worker_session: process.argv[3] };
+    if (!db.bind(key, 1, process.argv[4])) process.exit(1);
+    db.finish(key, 'response', 'Opened PR', 'working');
+    db.finish(key, 'interrupted');
+    process.stdout.write('ready');
+    process.stdin.resume();
+  `, database, launch, worker, rev()]);
+  t.after(() => { if (child.exitCode === null && !child.signalCode) child.kill(); });
+  assert.ok(await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => false)]));
+  notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker, launchId: launch, boundManager: manager });
+  const owner = open(manager);
+  owner.local.listen(database, owner.ctx, store.startManager().token);
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 1);
+  assert.match(owner.branch[0].content, /interrupted/);
+  assert.doesNotMatch(owner.branch[0].content, /exited|assigned"/);
+  assert.equal(notes.managerCounts().occupied, 1);
+  assert.throws(() => notes.reserveDispatch(next, notes.get(next).updated_at, randomUUID(), manager), /limit/);
+  store.response(Number(id), manager);
+  owner.local.stop();
+  const exit = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exit;
+  const resumed = open(manager, owner.branch);
+  resumed.local.listen(database, resumed.ctx, store.startManager(manager).token);
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 2);
+  assert.match(resumed.branch[1].content, /"outcome":"exited"/);
+  assert.match(resumed.branch[1].content, /"outcome":"assigned"/);
+  store.reap(manager);
+  assert.equal(notes.executions().occupied, 0n);
+  assert.equal(notes.get(id).agent_status, 'working');
+  assert.throws(() => notes.reserveDispatch(id, rev(), randomUUID(), manager), /assigned/);
+  const read = () => store.response(Number(id), manager)!.events;
+  assert.deepEqual(read().map(e => e.outcome), ['response', 'interrupted', 'exited']);
+  assert.equal(read()[0].text, 'Opened PR');
+  notes.reserveDispatch(next, notes.get(next).updated_at, randomUUID(), manager);
+  assert.equal(notes.managerCounts().occupied, 1);
+  notes.agentAction(id, 'requeue', rev());
+  assert.throws(() => notes.reserveDispatch(id, rev(), randomUUID(), manager), /limit/);
+  notes.agentAction(next, 'unassign', notes.get(next).updated_at);
+  notes.reserveDispatch(id, rev(), randomUUID(), manager);
+  store.finish({ launch_id: launch, worker_session: worker }, 'exited');
+  assert.equal(notes.managerCounts().occupied, 1);
+  assert.deepEqual(store.notifications(manager), []);
 });
 
 test('a dead worker is reaped once without depending on Pi shutdown or task history', t => {
