@@ -238,7 +238,10 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (typeof result.changed !== 'boolean' || (result.id !== undefined && !id(result.id)) || (result.tag !== undefined && !str(result.tag,256))) return false;
   if (Object.hasOwn(result, 'revision') && !revision(result.revision)) return false;
   if (result.agentEvent !== undefined && !(typeof result.agentEvent === 'number' && Number.isSafeInteger(result.agentEvent) && result.agentEvent >= 0)) return false;
-  if (operation === 'agent_action') return exact(result, ['changed','id','revision']) && result.changed === true && id(result.id);
+  const wake = Object.hasOwn(result, 'managerWake');
+  if (wake && (operation !== 'add' && operation !== 'agent_action' ||
+    !['started', 'failed', 'uncertain'].some(state => state === result.managerWake))) return false;
+  if (operation === 'agent_action') return exact(result, ['changed','id','revision', ...(wake ? ['managerWake'] : [])]) && result.changed === true && id(result.id);
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
   if (operation === 'add' || operation === 'duplicate') return result.changed && id(result.id);

@@ -150,6 +150,30 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   return { ...note, agent_notes };
 }
 
+function resumeSession(store: Store, session: string | null) {
+  return session && store.hasManagerDispatch(session) ? session : null;
+}
+
+// Reserve under the same display lock as Stop and CLI dispatch. A toolbar
+// label describes resumable work, not whether the user stopped the manager.
+type ManagerLaunch = ReturnType<LocalStore['startManager']> & { automatic: boolean };
+function reserveManager(store: Store, local: LocalStore, automatic: boolean): ManagerLaunch | undefined {
+  const { state, session, reconnect } = local.managerState();
+  if (automatic && !reconnect) return;
+  if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
+  return { ...local.startManager(resumeSession(store, session)), automatic };
+}
+
+async function launchManager(paths: Paths, launch: ManagerLaunch) {
+  try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
+  catch (error) {
+    if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
+    const local = LocalStore.open(paths.database);
+    try { local?.cancelManager(launch.token, launch.automatic); } finally { local?.close(); }
+    throw error;
+  }
+}
+
 async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Paths) {
   const create = action === 'start';
   if (!create) {
@@ -165,21 +189,10 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
   try {
     const counts = store.managerCounts();
     local = LocalStore.open(paths.database, create);
-    const resume = (session: string | null) => session && store.hasManagerDispatch(session) ? session : null;
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');
-      // Serialize the ownership check and token change with the CLI's dispatch reservation.
-      const launch = await withDisplayLock(paths, false, () => {
-        const { state, session } = local!.managerState();
-        if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
-        return local!.startManager(resume(session));
-      });
-      try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
-      catch (error) {
-        if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
-        local.cancelManager(launch.token);
-        throw error;
-      }
+      const launch = await withDisplayLock(paths, false, () => reserveManager(store, local!, false));
+      await launchManager(paths, launch!);
     } else if (action === 'stop' || action === 'focus') {
       const token = local?.managerState().token;
       if (action === 'focus') {
@@ -189,7 +202,7 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
     }
     const current = local?.managerState();
     const state = current?.state === 'running' || current?.state === 'starting' ? current.state
-      : resume(current?.session ?? null) ? 'disconnected' : 'stopped';
+      : resumeSession(store, current?.session ?? null) ? 'disconnected' : 'stopped';
     return { state, ...counts };
   } finally { local?.close(); store.close(); }
 }
@@ -242,17 +255,31 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   }
   // As in the window, nothing is written while the configuration does not load.
   if (op === 'phone_transfer') GuiConfig.load();
-  return withDisplayLock(paths, false, async () => {
+  let wake: ManagerLaunch | undefined;
+  const result = await withDisplayLock(paths, false, async () => {
     const store = new Store(paths.database, { timeout: 0.1 });
     try {
       const id = Object.hasOwn(p, 'id') ? BigInt(p.id) : undefined;
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision, autosave: p.autosave };
       let changed: boolean;
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
-      if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
-      if (op === 'agent_action') {
-        const note = store.agentAction(id!, p.action, p.revision, p.message);
-        return { changed: true, ...target, revision: note.updated_at };
+      if (op === 'add' || op === 'agent_action') {
+        let saved;
+        if (op === 'add') {
+          saved = { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
+          if (!p.assign) return saved;
+        } else {
+          const note = store.agentAction(id!, p.action, p.revision, p.message);
+          saved = { changed: true, ...target, revision: note.updated_at };
+          if (note.agent_status !== 'assigned') return saved;
+        }
+        let local: LocalStore | undefined;
+        try {
+          local = LocalStore.open(paths.database);
+          if (local) wake = reserveManager(store, local, true);
+          return saved;
+        } catch { return { ...saved, managerWake: 'failed' }; }
+        finally { local?.close(); }
       }
       if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision) };
       if (op === 'phone_transfer') return store.phone_transfer(p as PhoneTransfer);
@@ -295,6 +322,15 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       return { changed, ...target };
     } finally { store.close(); }
   });
+  // Don't hold the task lock across Kitty, or report a committed assignment
+  // as failed if its independent manager launch fails.
+  if (!wake) return result;
+  try {
+    await launchManager(paths, wake);
+    return { ...result, managerWake: 'started' };
+  } catch (error) {
+    return { ...result, managerWake: error instanceof BridgeError && error.code === 'unknown' ? 'uncertain' : 'failed' };
+  }
 }
 function failure(error: any): any {
   let code = 'internal', message = 'Backend operation failed.';

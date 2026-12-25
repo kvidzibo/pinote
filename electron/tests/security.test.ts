@@ -33,6 +33,9 @@ test('delegation accepts only human actions with the appropriate message and a c
   for (const patch of [{ id: 0 }, { revision: '' }, { agent_status: 'complete' }]) assert.ok(!validParams('agent_action', { ...target, action: 'assign', ...patch }));
   const valid = (result: unknown) => validEnvelope('agent_action', { protocol: 1, ok: true, result });
   assert.ok(valid({ ...target, changed: true }));
+  for (const managerWake of ['started', 'failed', 'uncertain']) assert.ok(valid({ ...target, changed: true, managerWake }));
+  assert.ok(!valid({ ...target, changed: true, managerWake: 'other' }));
+  assert.ok(!valid({ ...target, changed: true, managerWake: 'started', token: 'secret' }));
   for (const result of [{ ...target, changed: false }, { id: 1, changed: true }, { revision: 'rev', changed: true }]) assert.ok(!valid(result));
 });
 

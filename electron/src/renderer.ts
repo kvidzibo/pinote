@@ -367,6 +367,7 @@ async function addTask(): Promise<void> {
   try {
     const result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
     if (!result) return;
+    handleManagerWake(result);
     assignNext = false;
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
@@ -1822,12 +1823,20 @@ function toggleDetails(task: Task): void {
   row?.scrollIntoView({ block: 'nearest' });
 }
 
+function handleManagerWake({ managerWake }: Mutation) {
+  if (!managerWake) return;
+  void manager.refresh();
+  if (managerWake === 'failed') report('Task assigned, but the queue manager could not reconnect. Start it from the toolbar.');
+  if (managerWake === 'uncertain') report('Task assigned. The queue manager may have opened. Check Kitty before retrying.');
+}
+
 async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
   if (busyTasks.has(task.id)) return false;
   busyTasks.add(task.id);
   try {
     const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
     if (!result) return false;
+    handleManagerWake(result);
     marked.delete(task.id);
     if (expandedTask === task.id) expandedTask = undefined;
     if (action === 'accept') offerUndo(task, 'done', result.revision);

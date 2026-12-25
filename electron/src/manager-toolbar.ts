@@ -146,5 +146,5 @@ export function managerToolbar(
       (next[i]?.id !== task.id || next[i].updated_at !== task.updated_at))) void read();
   }
   draw();
-  return { control, sync, draw, close, tasksUpdated };
+  return { control, sync, draw, close, tasksUpdated, refresh: read };
 }

@@ -39,6 +39,13 @@ switch (operation) {
     success({ notes, tags: [], config: { maxVisibleNotes: 10, markdownPreview: false } }); break;
   }
   case 'image_prune': success({ changed: false, removed: [] }); break;
+  case 'add': {
+    assert.equal(params.assign, true);
+    const current = JSON.parse(fs.readFileSync(file, 'utf8'));
+    current.state = 'starting';
+    fs.writeFileSync(file, JSON.stringify(current));
+    success({ changed: true, id: 2, managerWake: 'started' }); break;
+  }
   case 'manager': {
     assert.deepEqual(Object.keys(params), ['action']);
     assert.ok(['status', 'start', 'stop', 'focus'].includes(params.action));
@@ -138,6 +145,15 @@ try {
   // The last worker is removed while Electron stays in the foreground.
   await set('stopped');
   await waitName('Start manager');
+  // With no remaining worker, a lost manager also shows Start and isn't
+  // polled. A reconnect reported by the bridge must refresh it without
+  // sending a second Start from Electron.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(568, 380));
+  const draft = page.locator('#draft[aria-readonly="false"]');
+  await page.locator('#assign-agent').click();
+  await draft.fill('Reconnect the manager');
+  await draft.press('Enter');
+  await waitName('Queue manager: Connecting');
   assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);
   assert.deepEqual(errors, []);
   passed = true; console.log('Queue manager states, keyboard, IPC, and foreground polling verified.');

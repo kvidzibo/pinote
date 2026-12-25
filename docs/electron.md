@@ -371,10 +371,13 @@ the same button in the task editor exports the text as edited, saved or not.
 ### Agent tasks
 
 Use **Assign to agent** in the task's Actions menu, or toggle the bot beside
-the composer to assign just the next task you add. Assignment queues work;
-it wakes a running manager but doesn’t start one. Assigning an in-progress task asks before moving it
-back to the active list. The [worker commands](usage.md#agent-created-and-delegated-tasks)
-report progress. They cannot sign off.
+the composer to assign just the next task you add. Assignment wakes a running
+manager. If the manager loses its connection, assigning a task, resetting
+it to Assigned or requesting changes reconnects it in Kitty. This never
+starts a manager for the first time or overrides **Stop**. Assigning an
+in-progress task asks before moving it back to the active list.
+The [worker commands](usage.md#agent-created-and-delegated-tasks) report
+progress. They cannot sign off.
 
 **Start manager** (network icon beside the bot) opens a dedicated Pi session
 in Kitty. This authorizes processing the assigned queue, including future
@@ -395,10 +398,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.
-- After a stop or disconnect, **Resume manager** reopens the same session
-  only if it still owns a worker or a reserved launch. This includes workers
-  waiting for your reply. Otherwise **Start manager** opens a fresh session,
-  even if new assignments are queued.
+- Automatic reconnection and the toolbar use the same rule: **Resume manager**
+  reopens the previous session only if it still owns a worker or a reserved
+  launch, including workers waiting for your reply. Otherwise **Start manager**
+  opens a fresh session, even if new assignments are queued.
   Check Kitty before retrying an uncertain launch. A missed heartbeat can
   take 15 seconds to detect; startup can take up to two minutes.
 - **Reply to agent** notifies the owning manager to continue with the same
