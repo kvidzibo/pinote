@@ -49,7 +49,10 @@ const managerState = () => {
 function fakeKitty() {
   writeFileSync(join(bin, 'kitty'), `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
-fs.appendFileSync(process.env.TEST_KITTY_LOG, JSON.stringify(args) + '\\n');
+const log = process.env.TEST_KITTY_LOG;
+fs.appendFileSync(log, JSON.stringify(args) + '\\n');
+// The bridge probes readiness in a separate process that can start before the detached window.
+if (args[3] === 'set-tab-title' && !fs.readFileSync(log, 'utf8').includes('"--session=none"')) process.exit(1);
 if (args[3] && args[3] === process.env.TEST_KITTY_FAIL) {
   process.stderr.write('Error: simulated failure\\n'); process.exit(1);
 }
@@ -231,7 +234,8 @@ test('a new Kitty window passes the handoff only to its first command', () => {
   fakeKitty();
   assert.deepEqual(bridgeProcess('start'), status('starting'));
   const { token } = managerState(); assert.ok(token);
-  const launch = calls().find(args => args[0] === '--session=none')!;
+  const launch = calls().find(args => args[0] === '--session=none');
+  assert.ok(launch, 'Kitty recorded the new window launch');
   assert.ok(launch.includes('--directory=/'));
   assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
   assert.equal(launch.some(arg => arg.startsWith('--override=env=')), false);
