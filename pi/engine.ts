@@ -831,7 +831,7 @@ return {
     const caller = context(meta), state = caller.state;
     let result: unknown, outgoing: State | undefined;
     if (name === 'propose') {
-      if (await selected(state, signal, true)) throw new Error('A task is already selected');
+      if (await selected(state, signal)) throw new Error('A task is already selected');
       const args = ProposalInput.parse(input);
       outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID(), creatorSession: caller.piSessionId } });
       if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);

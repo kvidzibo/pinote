@@ -416,7 +416,7 @@ test('managed footer double-click confirms early completion but accepts a review
     for (let i = 0; i < 300 && footer.render(80)[0].includes('Working…'); i++) await sleep(20);
     assert.deepEqual(notices, []);
   };
-  for (const kind of ['forced', 'accepted']) {
+  for (const kind of ['forced', 'accepted', 'proposal']) {
     const id = store.add('Managed task', { assign: true }), launch = crypto.randomUUID(), worker = crypto.randomUUID();
     const rev = () => store.get(id).updated_at;
     store.reserveDispatch(id, rev(), launch);
@@ -446,6 +446,16 @@ test('managed footer double-click confirms early completion but accepts a review
       await session.refresh();
       assert.equal(icon().style?.color, 'success');
       assert.equal((await session.context()).task, null, 'review does not reassign work to the model');
+      if (kind === 'proposal') {
+        const before = rev();
+        await session.tool('propose', { title: 'New work' });
+        assert.equal(session.view!.state.selectedId, null);
+        assert.equal(session.view!.state.worker, undefined);
+        assert.ok(session.view!.footer!.some(item => item.action === 'proposal:preview' && item.text.includes('New work')));
+        assert.equal(store.get(id).agent_status, 'complete');
+        assert.equal(rev(), before);
+        continue;
+      }
       const view = session.view!;
       const result = await session.action(view, view.controls.find(c => c.id === 'preview')!);
       assert.match(result.preview!, /Agent report:\nReviewed successfully/);
