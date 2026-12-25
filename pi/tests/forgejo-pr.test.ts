@@ -66,8 +66,15 @@ globalThis.fetch = async (url, options) => {
     try { requests = JSON.parse(readFileSync(requestsFile, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return { output: FieldResult.parse(JSON.parse(result.stdout)), requests, stderr: result.stderr };
   }
-  const passing = run({}, { event: 'check', value: `[PR](${value})` });
+  const diff = { additions: 0, deletions: 7 };
+  const passing = run({ pulls: [{ ...pr, additions: 1, deletions: 2 }, { ...pr, ...diff }] }, { event: 'check', value: `[PR](${value})` });
   assert.equal(passing.output.state, 'passing');
+  assert.deepEqual(passing.output.diff, diff);
+  for (const deletions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const { output } = run({ pulls: [{ ...pr, ...diff }, { ...pr, additions: 1, deletions }] });
+    assert.equal(output.state, 'passing');
+    assert.equal(output.diff, undefined, 'Never reuse counts from an earlier snapshot');
+  }
   assert.equal(passing.output.display?.color, 'success');
   assert.deepEqual(passing.requests.map((r) => r.url), [
     `${base}/api/v1/repos/owner/repo/pulls/42`,
@@ -172,10 +179,11 @@ globalThis.fetch = async (url, options) => {
   assert.equal(resolved.state, 'passing');
   assert.equal(resolved.notification, undefined);
   for (const merged of [false, true]) {
-    const terminal = { ...pr, state: 'closed', merged };
+    const terminal = { ...pr, state: 'closed', merged, ...diff };
     for (const response of [terminal, { state: 'closed', merged, head: { sha: '' } }, { state: 'closed', merged, head: null }]) {
       for (const pulls of [[response], [pr, response]]) {
         const { output, requests } = run({ pulls });
+        assert.deepEqual(output.diff, response === terminal ? diff : undefined);
         assert.equal(output.state, merged ? 'merged' : 'closed');
         assert.equal(output.display?.strikethrough, false);
         assert.equal(output.display?.color, merged ? 'accent' : 'muted');
@@ -231,9 +239,9 @@ globalThis.fetch = async (url, options) => {
   }
   const routes = {
     passing: {},
-    failed: { pages: [page([{ ...check, status: 'failure' }])] },
+    failed: { pulls: [{ ...pr, ...diff }], pages: [page([{ ...check, status: 'failure' }])] },
     pending: { pages: [page([{ ...check, status: 'pending' }])] },
-    merged: { pulls: [{ state: 'closed', merged: true }] },
+    merged: { pulls: [{ state: 'closed', merged: true, additions: 3, deletions: 0 }] },
     closed: { pulls: [{ state: 'closed', merged: false }] },
     broken: { fail: true },
     conflict: { pulls: [{ ...pr, mergeable: false }] },
@@ -249,6 +257,8 @@ globalThis.fetch = async (url, options) => {
   const batch = run({ routes }, { field: 'PRs', value: batchValue });
   assert.deepEqual(batch.output.items?.map((item) => item.url), batchURLs);
   assert.deepEqual(batch.output.items?.map((item) => item.state), ['passing', 'failed', 'pending', 'merged', 'closed', 'error', 'pending']);
+  assert.deepEqual(batch.output.items?.map((item) => item.diff),
+    [undefined, diff, undefined, { additions: 3, deletions: 0 }, undefined, undefined, undefined]);
   const confirmedBatch = run({ routes }, { field: 'PRs', value: batchValue, previousResult: batch.output }).output;
   assert.equal(confirmedBatch.items?.[6].state, 'conflict', 'Each PR is confirmed against its own previous item');
   assert.equal(confirmedBatch.items?.[2].summary, 'PR #42 checks pending');

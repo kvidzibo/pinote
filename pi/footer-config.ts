@@ -3,7 +3,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rm
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseFieldWatchers, watcherEntries, type FieldWatcherConfig } from "./field-watchers.ts";
-import { checkboxValue, fieldTypes, type FieldOption, type FieldType } from "./field-values.ts";
+import { checkboxValue, fieldTypes, formatPlaceholders, type FieldOption, type FieldType } from "./field-values.ts";
 
 export const defaultHandoffPrompt = "Read the current Pinote task. Summarize your understanding, but don’t start work yet.";
 export const defaultNewSessionPrompt = defaultHandoffPrompt;
@@ -156,8 +156,9 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       const label = field.name === undefined ? name : field.label === undefined ? name : field.label;
       const format = field.format === undefined ? defaultFooterField(name).format : field.format;
       if (!safeText(label) || [...label].length > 64) throw new Error("invalid display label");
-      if (!safeText(format) || format.length > 4096 || /<(?!value>|number>|url>)[^>]*>/u.test(format)) {
-        throw new Error("format supports only <value>, <number>, and <url>");
+      const tokens = formatPlaceholders(name);
+      if (!safeText(format) || format.length > 4096 || format.match(/<[^>]*>/gu)?.some(token => !tokens.includes(token))) {
+        throw new Error(`format supports only ${tokens.join(", ")}`);
       }
       if (field.enabled !== undefined && typeof field.enabled !== "boolean") throw new Error("enabled must be a boolean");
       if (field.disabled !== undefined && typeof field.disabled !== "boolean") throw new Error("disabled must be a boolean");

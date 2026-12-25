@@ -113,8 +113,17 @@ try {
   await dialog.getByRole('textbox',{name:'Format',exact:true}).fill('<owner>');
   await status.getByText('Owner: the format supports only <value>, <number> and <url>.',{exact:true}).waitFor();
   assert.equal(await save.isDisabled(),true,'An invalid format cannot be saved');
-  await dialog.getByRole('textbox',{name:'Format',exact:true}).fill('@<value>');
+  const diff = dialog.getByRole('button',{name:'Insert <diff>',exact:true});
+  assert.equal(await diff.count(),0);
+  await format.fill('<value> <diff>');
+  await status.getByText('Owner: the format supports only <value>, <number> and <url>.',{exact:true}).waitFor();
+  assert.ok(await save.isDisabled());
+  await format.fill('@<value>');
   await dialog.getByRole('button',{name:'Reorder Owner',exact:true}).press('ArrowUp');
+  await list.getByRole('button',{name:/^PRs:/}).click();
+  await dialog.getByText(/<diff> shows lines added and removed in Pi's footer only/).waitFor();
+  await format.fill('#<number> '); await diff.click();
+  assert.equal(await format.inputValue(),'#<number> <diff>');
   await dialog.getByRole('button',{name:'Pi footer layout',exact:true}).click();
   await dialog.getByRole('spinbutton',{name:'Max fields',exact:true}).fill('6');
   await dialog.getByRole('checkbox',{name:'Icons instead of labels',exact:true}).check();
@@ -126,7 +135,7 @@ try {
   await saveAll();
   const footer = (await saved()).footer;
   assert.deepEqual([footer.maxFields,footer.fieldIcons,footer.bar,footer.fields.map(field=>[field.name,field.type,field.format])],
-    [6,true,['Links','PRs','Owner'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number>']]]);
+    [6,true,['Links','PRs','Owner'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number> <diff>']]]);
   await list.getByRole('button',{name:/^Owner:/}).click();
   const visible = dialog.getByRole('checkbox',{name:'Visible in Pi',exact:true});
   assert.equal(await visible.isChecked(),true,'A field in the bar is visible in Pi');

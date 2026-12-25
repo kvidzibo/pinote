@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { getAgentDir } from '../config-path.js';
 import { instanceURL, parseInstances } from '../forgejo-instances.js';
-import { checkPRBatch, withInterval } from '../pr-batch.js';
+import { checkPRBatch, prDiff, withInterval } from '../pr-batch.js';
 import { parsePullRequests } from '../pull-requests.js';
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -98,8 +98,8 @@ async function checkPR({ instance, owner, repo, number }, previous, batchSignal)
   const pr = validatePR(await request(`pulls/${number}`));
   const summary = `PR #${number}`;
   function terminal(current) {
-    if (current.merged) return { state: 'merged', summary: `${summary} merged`, display: { strikethrough: false, color: 'accent' } };
-    if (current.state === 'closed') return { state: 'closed', summary: `${summary} closed`, display: { strikethrough: false, color: 'muted' } };
+    if (current.merged) return { state: 'merged', summary: `${summary} merged`, ...prDiff(current), display: { strikethrough: false, color: 'accent' } };
+    if (current.state === 'closed') return { state: 'closed', summary: `${summary} closed`, ...prDiff(current), display: { strikethrough: false, color: 'muted' } };
   }
   const done = terminal(pr);
   if (done) return done;
@@ -137,8 +137,8 @@ async function checkPR({ instance, owner, repo, number }, previous, batchSignal)
   const current = validatePR(await request(`pulls/${number}`));
   const finished = terminal(current);
   if (finished) return finished;
-  const pending = (text) => ({ state: 'pending', summary: `${summary} ${text}`, display: { strikethrough: false, color: 'warning' }, recheckAfterSeconds: 60 });
-  const passing = (text) => ({ state: 'passing', summary: `${summary} ${text}`, display: { strikethrough: false, color: 'success' }, recheckAfterSeconds: 60 });
+  const pending = (text) => ({ state: 'pending', summary: `${summary} ${text}`, ...prDiff(current), display: { strikethrough: false, color: 'warning' }, recheckAfterSeconds: 60 });
+  const passing = (text) => ({ state: 'passing', summary: `${summary} ${text}`, ...prDiff(current), display: { strikethrough: false, color: 'success' }, recheckAfterSeconds: 60 });
   if (current.head.sha.toLowerCase() !== pr.head.sha.toLowerCase()) return pending('head changed; checks pending');
   const failed = checks.filter((check) => ['error', 'failure', 'warning'].includes(check.status));
   if (failed.length) {
@@ -146,7 +146,7 @@ async function checkPR({ instance, owner, repo, number }, previous, batchSignal)
       instance.url, owner, repo, number, pr.head.sha.toLowerCase(),
       failed.map((check) => JSON.stringify([check.context, check.status])).sort(),
     ])).digest('hex');
-    return { state: 'failed', summary: `${summary} checks failed`, display: { strikethrough: false, color: 'error' },
+    return { state: 'failed', summary: `${summary} checks failed`, ...prDiff(current), display: { strikethrough: false, color: 'error' },
       notification: { key: `forgejo-pr:${fingerprint}`, message: 'PR checks failed' }, recheckAfterSeconds: 60 };
   }
   // One-time observations name their head, so a later check confirms them only for the same commit.
@@ -158,7 +158,7 @@ async function checkPR({ instance, owner, repo, number }, previous, batchSignal)
     const notification = { key: `forgejo-pr:${fingerprint}`, message: 'PR is not mergeable (conflict or merge check error)' };
     // The alert key binds a confirmed conflict to this head; a new push is checked afresh.
     if (previous?.notification?.key !== notification.key && previous?.summary !== `${summary} checking mergeability ${head}`) return pending(`checking mergeability ${head}`);
-    return { state: 'conflict', summary: `${summary} not mergeable`, display: { strikethrough: false, color: 'error' }, notification, recheckAfterSeconds: 60 };
+    return { state: 'conflict', summary: `${summary} not mergeable`, ...prDiff(current), display: { strikethrough: false, color: 'error' }, notification, recheckAfterSeconds: 60 };
   }
   if (checks.length) return passing('checks passing');
   // Mergeability changed during the check: no Actions evidence was collected.

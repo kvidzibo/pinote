@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { appendFileSync, lstatSync, realpathSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { parsePullRequests } from '../pull-requests.js';
-import { checkPRBatch, withInterval } from '../pr-batch.js';
+import { checkPRBatch, prDiff, withInterval } from '../pr-batch.js';
 
 const run = promisify(execFile);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -76,7 +76,7 @@ function logRequest({ taskId, field, event }, item) {
 async function checkPullRequest({ url, number, item }, signal, event) {
   const [, owner, repo] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\//.exec(url);
   signal.throwIfAborted();
-  const execution = run('gh', ['pr', 'view', number, '--repo', `${owner}/${repo}`, '--json', 'state,mergeable,statusCheckRollup,headRefOid'], { timeout: 20_000, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
+  const execution = run('gh', ['pr', 'view', number, '--repo', `${owner}/${repo}`, '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions'], { timeout: 20_000, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
   execution.child.once('spawn', () => logRequest(event, item));
   // execFile's signal cancellation uses SIGTERM independently of its timeout killSignal.
   const abort = () => execution.child.kill('SIGKILL');
@@ -90,8 +90,8 @@ async function checkPullRequest({ url, number, item }, signal, event) {
   const pr = JSON.parse(stdout);
   const checks = validateResponse(pr);
   const summary = `PR #${number}`;
-  if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, display: { strikethrough: false, color: 'accent' } };
-  if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, display: { strikethrough: false, color: 'muted' } };
+  if (pr.state === 'MERGED') return { state: 'merged', summary: `${summary} merged`, ...prDiff(pr), display: { strikethrough: false, color: 'accent' } };
+  if (pr.state === 'CLOSED') return { state: 'closed', summary: `${summary} closed`, ...prDiff(pr), display: { strikethrough: false, color: 'muted' } };
   const conflict = pr.mergeable === 'CONFLICTING';
   const failed = checks.filter((check) => check.failed);
   if (conflict || failed.length) {
@@ -101,12 +101,12 @@ async function checkPullRequest({ url, number, item }, signal, event) {
       failed.map((check) => JSON.stringify(check.fingerprint)).sort(),
     ])).digest('hex');
     return { state, summary: `${summary} ${conflict ? 'has merge conflicts' : 'checks failed'}`,
-      display: { strikethrough: false, color: 'error' },
+      ...prDiff(pr), display: { strikethrough: false, color: 'error' },
       notification: { key: `pr:${owner}/${repo}:${number}:${fingerprint}`, message: conflict ? 'PR has merge conflicts' : 'PR checks failed' },
       recheckAfterSeconds: 60 };
   }
   const result = (pending, text) => ({ state: pending ? 'pending' : 'passing', summary: `${summary} ${text}`,
-    display: { strikethrough: false, color: pending ? 'warning' : 'success' }, recheckAfterSeconds: 60 });
+    ...prDiff(pr), display: { strikethrough: false, color: pending ? 'warning' : 'success' }, recheckAfterSeconds: 60 });
   if (!checks.length && pr.mergeable === 'MERGEABLE') {
     // Checks may not have been queued yet. Only the same empty observation of this head on two consecutive checks means there are none.
     const head = `(head ${pr.headRefOid.toLowerCase().slice(0, 12)})`;

@@ -26,6 +26,17 @@ export const defaultFieldType = (name: string): FieldType =>
   name === 'PRs' || name === 'PR' || name === 'Worktrees' ? 'unique-list' : 'text';
 export const fieldType = (field: { name: string; type?: FieldType }): FieldType => field.type ?? defaultFieldType(field.name);
 
+export function formatPlaceholders(name: string): string[] {
+  const tokens = ['<value>', '<url>', '<number>'];
+  if (name === 'PRs' || name === 'PR') tokens.push('<diff>');
+  return tokens;
+}
+
+/** Remove optional diff tokens before substituting any saved field values. */
+export function withoutDiff(format: string): string {
+  return format.includes('<diff>') ? format.replace(/(?<= )<diff> *|<diff>/g, '').trim() : format;
+}
+
 /** A value's text form: a list is its items, one per line. */
 export const fieldText = (value: FieldValue): string => Array.isArray(value) ? value.join('\n') : value;
 export const fieldTexts = (notes: Record<string, FieldValue> = {}): Record<string, string> =>

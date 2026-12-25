@@ -26,6 +26,11 @@ test("footer config validates fields and bar order, and saves without losing unr
   for (const entry of [{ enabled: "yes" }, { instructions: "x".repeat(4097) }, { instructions: "bad\x1bvalue" }]) {
     assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: "Worktree", ...entry }] } }));
   }
+  for (const name of ["PR", "PRs"]) {
+    const format = "#<number> <diff>";
+    assert.equal(parseFooterConfig({ footer: { fields: [{ name, format }] } }).fields![0].format, format);
+  }
+  assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: "Owner", format: "<diff>" }] } }), /format supports/);
   const pr = { name: "PR", label: "", format: "#<number>", link: true };
   const linkedConfig = parseFooterConfig({ footer: { fields: [pr, "Empty"] } });
   const rawConfig = parseFooterConfig({ footer: { fields: [{ ...pr, link: false }] } });
