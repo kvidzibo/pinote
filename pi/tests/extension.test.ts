@@ -860,7 +860,7 @@ test('custom and forced prompts keep the offer policy when a task is deselected 
   }
 });
 
-test('selecting a task mid-run keeps write tools until the prompt explains the commands', { skip: process.platform === 'win32' }, async t => {
+test('mid-run selection keeps write tools and deselection keeps the CLI proposal instructions', { skip: process.platform === 'win32' }, async t => {
   const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true }];
   const h = await extensionHarness(t, { footer: { fields } }, true);
   await h.emit('session_start', { reason: 'startup' });
@@ -879,8 +879,11 @@ test('selecting a task mid-run keeps write tools until the prompt explains the c
   h.state.idle = true;
   const selected = await prompt();
   assert.match(selected, /follow-up ID.*pr ID VALUE.*worktree ID VALUE/);
-  assert.doesNotMatch(selected, /propose TITLE/);
   assert.deepEqual(h.active(), ['read', 'bash']);
+  h.state.idle = false;
+  await h.select(null);
+  assert.deepEqual(h.active(), ['read', 'bash']);
+  assert.match(selected, /propose TITLE \[DESCRIPTION \[TAG\]\] only without a selected task/, 'The frozen prompt still explains proposals');
 });
 
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {

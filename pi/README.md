@@ -320,7 +320,9 @@ reply is lost, check the task before retrying. If the socket cannot be
 created, Pi keeps the direct tools listed above. Proposals require the session
 CLI; there is no direct proposal tool. If a run starts without a selection and
 you select a task mid-run, Pi offers the direct tools until the next run
-can include the task commands in its prompt.
+can include the task commands in its prompt. The CLI prompt always includes
+`propose` in case you deselect a task mid-run. The command rejects proposals
+while a task is selected.
 
 The available actions follow the selection:
 

@@ -404,11 +404,13 @@ export default function pinote(pi: ExtensionAPI): void {
     cliGuide = 'none';
     if (cli && pi.getActiveTools().includes('bash')) {
       cliGuide = shownSelection == null ? 'unselected' : 'all';
-      const usage = ['tags (saved tags)'];
-      if (cliGuide === 'unselected') {
-        usage.push('propose TITLE [DESCRIPTION [TAG]] for UI acceptance (single-line title ≤60, total ≤4000, saved tag only)');
-      } else {
-        usage.push('follow-up ID TITLE [DESCRIPTION [TAG]] only with explicit user approval (active task ID, single-line title ≤60, total ≤4000)');
+      // A task can be deselected mid-run and proposals have no direct tool fallback.
+      const usage = [
+        'tags (saved tags)',
+        'propose TITLE [DESCRIPTION [TAG]] only without a selected task, for UI acceptance (single-line title ≤60, total ≤4000, saved tag only)',
+      ];
+      if (cliGuide === 'all') {
+        usage.push('follow-up ID TITLE [DESCRIPTION [TAG]] only with explicit user approval (active task ID, same limits)');
         let hidden: Set<string> | undefined;
         try { hidden = hiddenFields(); } catch { /* Do not advertise fields without settings. */ }
         for (const field of tools?.commands ?? []) if (hidden && !hidden.has(field.field)) usage.push(`${field.command} ID VALUE: ${field.instructions}`);
