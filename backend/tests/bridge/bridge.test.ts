@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { decode, validate, respond, MAX_REQUEST } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
-import { LocalStore } from '../../../pi/extension/local-store.ts';
+import { LocalStore, workerReview } from '../../../pi/extension/local-store.ts';
 import { discoverPaths, withDisplayLock, jsonStringify, type Paths } from '../../src/runtime.ts';
 let root: string, paths: Paths, saved: NodeJS.ProcessEnv;
 beforeEach(() => {
@@ -89,6 +89,26 @@ test('preview follows the bound worker through acceptance, changes and replaceme
     assert.equal(await cost(), usd);
     await call('agent_action', { ...target(id), action: 'changes', message: 'Try again' });
   }
+});
+
+test('force completing a review retains its estimate, not acceptance or a binding after restore', async t => {
+  const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const id = store.add('Reviewed', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, 'manager');
+  local.reserve(key.launch_id, Number(id), rev(), 'manager', true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: 'manager' });
+  local.finish(key, 'response', 'Ready', rev(), 0.75);
+  store.agentAction(id, 'complete', rev(), 'Reported', { manager: 'manager' });
+  await call('agent_action', { ...target(id), action: 'force_done' });
+  const archiveCost = async () => (await call('snapshot', { view: 'archive' })).workerCosts?.[String(id)];
+  assert.equal(await archiveCost(), 0.75);
+  assert.equal(workerReview(paths.database, Number(id), key), undefined);
+  assert.ok(store.transition(id, 'restore'));
+  assert.ok(store.transition(id, 'done'));
+  assert.equal(await archiveCost(), undefined);
 });
 
 test('handshake, help and version are side-effect free', async () => {

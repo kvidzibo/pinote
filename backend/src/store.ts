@@ -256,9 +256,9 @@ export class Store {
     this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_status=?,agent_report=?,agent_feedback=?,agent_accepted=? WHERE id=?`,
       target,when,remind_at,review?.status??null,review?.report??null,review?.feedback??null,Number(!!review?.accepted),id);
     if(r.agent_status==='working') this.run('DELETE FROM pending_reviews WHERE note_id=?',id);
-    // Keep the binding through acceptance and its undo, but never through
-    // changes, unassignment, or an ordinary restore from the archive.
-    if((r.agent_status==='complete'||r.agent_accepted)&&!review?.accepted&&review?.status!=='complete')
+    // The archived report keeps its launch for the estimate even if forced
+    // Done, but changes, unassignment and ordinary restore drop the binding.
+    if((r.agent_status==='complete'||previous==='done')&&target!=='done'&&review?.status!=='complete')
       this.run('DELETE FROM agent_reviews WHERE note_id=?',id);
     // Only real task transitions go to watchers. Status-only changes invalidate
     // the revision, not the user's handoff fields or their unread marker.

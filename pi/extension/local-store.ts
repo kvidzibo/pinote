@@ -60,7 +60,7 @@ export function workerReview(database: string, task: number, key: Binding) {
         (n.agent_status IN ('working','needs_input') AND d.launch_id=? AND d.pi_session_id=?))`)
       .get(task, key.launch_id, key.worker_session, key.launch_id, key.worker_session);
     if (!row) return;
-    if (row.state === 'done' && row.agent_accepted === 1) return 'accepted';
+    if (row.state === 'done') return row.agent_accepted === 1 ? 'accepted' : undefined;
     return row.agent_status === 'complete' ? 'review' : 'active';
   } finally { notes.close(); }
 }
@@ -275,7 +275,7 @@ export class LocalStore {
   // review identifies the worker; never fall back to the last execution by task.
   static previewCosts(notes: DatabaseSync, database: string, archive: boolean) {
     const launches = notes.prepare(archive
-      ? `SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE agent_accepted=1`
+      ? `SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE state='done'`
       : `SELECT note_id,launch_id,pi_session_id FROM agent_dispatches WHERE pi_session_id IS NOT NULL
          UNION ALL SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE agent_status='complete'`).all();
     if (!launches.length) return;
