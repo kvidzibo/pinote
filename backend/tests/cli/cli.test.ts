@@ -260,7 +260,7 @@ test('disconnected completion waits for a reviewed settlement and verification, 
     assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'closed');
     // A new turn starts after inspection, while Manager owns the inbox lock.
     assert.equal(worker.detached(key, 'busy'), false);
-    return store.agentAction(id, 'complete', rev(), report, { manager, inbox: local });
+    return store.agentAction(id, 'complete', rev(), report, { manager, launchId: key.launch_id, inbox: local });
   }), /Worker activity changed/);
   assert.equal(store.get(id).agent_status, 'working');
   assert.equal(store.managerCounts().occupied, 1);
@@ -279,6 +279,29 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
   assert.equal(store.managerCounts().occupied, 0);
   assert.equal(store.get(id).agent_status, 'complete');
+});
+
+test('publication of new manual activity is serialized through the notes COMMIT', t => {
+  const f = fixture(t), manager = 'owner', launchId = 'launch';
+  const store = new Store(f.database), inbox = LocalStore.open(f.database, true)!;
+  t.after(() => { inbox.close(); store.close(); });
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  store.reserveDispatch(id, rev(), launchId, manager);
+  store.agentAction(id, 'work', rev(), undefined, { launchId, boundManager: manager, piSessionId: 'worker' });
+  const probe = new DatabaseSync(f.database + '.local.db.activity.lock');
+  t.after(() => probe.close());
+  let checked = false;
+  const exec = store.connection.exec.bind(store.connection);
+  t.mock.method(store.connection, 'exec', (sql: string) => {
+    if (sql === 'COMMIT') {
+      assert.throws(() => probe.exec('BEGIN EXCLUSIVE'), /locked/);
+      checked = true;
+    }
+    exec(sql);
+  });
+  store.agentAction(id, 'complete', rev(), 'Report', { manager, launchId, inbox });
+  assert.ok(checked);
+  probe.exec('BEGIN EXCLUSIVE; ROLLBACK');
 });
 
 test('queue completion reserves five of 30 words for the estimate and preserves preview and evidence', t => {

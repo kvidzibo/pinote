@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { existsSync, watch, type FSWatcher } from 'node:fs';
-import { LocalStore, workerReview, type Binding, type Outcome } from './local-store.ts';
+import { LocalStore, workerReview, type Binding, type Outcome, type ShellProgress } from './local-store.ts';
 import type { PinoteSession } from './session.ts';
 
 const NOTICE = 'pinote-response';
@@ -52,7 +52,7 @@ export function localSessions(pi: ExtensionAPI) {
   type Settlement = 'settled' | 'interrupted';
   let detached: (Pick<Worker, 'key' | 'session' | 'ctx' | 'task' | 'store'> & {
     exitOnly?: boolean; afterWatchers?: Settlement; afterReconnect?: Settlement; retry?: ReturnType<typeof setTimeout>;
-    shell?: { since: number; count: number; ready?: Settlement; watcher?: FSWatcher };
+    shell?: ShellProgress & { watcher?: FSWatcher };
   }) | undefined;
   let worker: Worker | undefined, listener: LocalStore | undefined;
   let timer: ReturnType<typeof setInterval> | undefined, listenerTimer: ReturnType<typeof setInterval> | undefined;
@@ -85,6 +85,19 @@ export function localSessions(pi: ExtensionAPI) {
   // Pi has no user_bash end hook. Observe only newly journaled result roles;
   // never intercept commands, copy their output or wake on a model settling
   // while a concurrent manual command is still running.
+  function trackShell(progress: ShellProgress) {
+    const d = detached;
+    if (!d || d.exitOnly) return;
+    d.shell = progress;
+    const path = d.ctx.sessionManager.getSessionFile?.();
+    if (path) try {
+      d.shell.watcher = watch(path, { persistent: false }, shellChanged);
+      d.shell.watcher.on('error', () => d.shell?.watcher?.close());
+    } catch { /* No proof of shell completion; remain busy until a confirmed result or exit. */ }
+    // A command can finish while the extension is being reloaded.
+    shellChanged();
+  }
+
   function shellChanged() {
     const d = detached, shell = d?.shell;
     if (!d || !shell) return;
@@ -96,7 +109,7 @@ export function localSessions(pi: ExtensionAPI) {
     if (shell.ready && d.ctx.isIdle() && !d.ctx.hasPendingMessages?.()) activity(shell.ready);
   }
 
-  function activity(phase: 'busy' | Settlement) {
+  function activity(phase: 'busy' | Settlement, retry = false) {
     if (!detached || detached.exitOnly) return;
     const { ctx, session, task, key, store } = detached;
     clearTimeout(detached.retry);
@@ -105,7 +118,8 @@ export function localSessions(pi: ExtensionAPI) {
       detached.exitOnly = true;
       return;
     }
-    if (detached.shell) {
+    // Retrying the write is not a new turn: keep an outstanding shell's readiness.
+    if (detached.shell && !retry) {
       detached.shell.ready = phase === 'busy' ? undefined : phase;
       if (phase !== 'busy') { shellChanged(); return; }
     }
@@ -115,7 +129,7 @@ export function localSessions(pi: ExtensionAPI) {
     try {
       // Retry only a definite lock refusal. A newer phase supersedes the
       // retry, and the next turn must never publish an old settlement.
-      if (!store.detached(key, phase)) detached.retry = setTimeout(() => activity(phase), 250).unref();
+      if (!store.detached(key, phase)) detached.retry = setTimeout(() => activity(phase, true), 250).unref();
     } catch { ctx.ui.notify('Pinote could not record worker activity.', 'warning'); }
   }
 
@@ -224,17 +238,9 @@ export function localSessions(pi: ExtensionAPI) {
     busy();
     const d = detached;
     if (!d || d.exitOnly) return;
-    const { sessionManager } = d.ctx;
-    if (!d.shell) {
-      d.shell = { since: sessionManager.getEntries().length, count: 0 };
-      const path = sessionManager.getSessionFile?.();
-      if (path) try {
-        d.shell.watcher = watch(path, { persistent: false }, shellChanged);
-        d.shell.watcher.on('error', () => d.shell?.watcher?.close());
-      } catch { /* No proof of shell completion; remain busy until a confirmed result or exit. */ }
-    }
-    d.shell.count++;
-    if (d.ctx.isIdle()) d.shell.ready = 'settled';
+    const ready = d.ctx.isIdle() ? 'settled' : undefined;
+    if (d.shell) { d.shell.count++; d.shell.ready = ready; }
+    else trackShell({ since: d.ctx.sessionManager.getEntries().length, count: 1, ready });
   });
   pi.on('agent_start', () => {
     if (review) {
@@ -335,8 +341,9 @@ export function localSessions(pi: ExtensionAPI) {
         if (store && key) {
           detached = { key, session: restored, ctx, task: key.task_id, store,
             exitOnly: !!restored.view && restored.view.state.selectedId !== key.task_id };
-          const phase = store.deferred(key);
-          if (phase) activity(phase);
+          const pending = store.deferred(key);
+          if (pending) activity(pending.phase);
+          if (pending?.shell) trackShell(pending.shell);
         }
       } catch { ctx.ui.notify('Pinote could not restore worker exit tracking.', 'warning'); }
       finally { if (!detached) store?.close(); }
@@ -404,6 +411,7 @@ export function localSessions(pi: ExtensionAPI) {
       stop(outcome);
       try {
         if (outcome === 'exited' && detached) detached.store.finish(detached.key, 'exited');
+        else if (detached?.shell) detached.store.defer(detached.key, 'busy', detached.shell);
         else if (detached?.afterReconnect) detached.store.defer(detached.key, detached.afterReconnect);
       } catch { /* The Manager reaps missed shutdowns by PID. */ }
       finally {

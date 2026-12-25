@@ -759,8 +759,10 @@ test('detached settlement waits for reconnect and deferred watcher turns; manual
 });
 
 test('shell-only and overlapping manual commands wait for the private result journal', { timeout: 5000 }, async t => {
-  const { database, dispatch } = reviews(t);
+  const { database, dispatch, tick } = reviews(t);
   const w = await dispatch();
+  const lock = new DatabaseSync(database + '.local.db');
+  t.after(() => lock.close());
   const journal = database + '.jsonl';
   writeFileSync(journal, '');
   w.ctx.sessionManager.getSessionFile = () => journal;
@@ -769,7 +771,12 @@ test('shell-only and overlapping manual commands wait for the private result jou
       w.state.idle = false;
       w.emit('agent_start');
     }
+    if (!concurrent) lock.exec('BEGIN IMMEDIATE');
     w.emit('user_bash');
+    if (!concurrent) {
+      lock.exec('ROLLBACK');
+      await tick(); // A busy retry must not discard shell-only settlement.
+    }
     if (concurrent) {
       w.state.idle = true;
       await w.settle();
@@ -789,6 +796,26 @@ test('shell-only and overlapping manual commands wait for the private result jou
     const event = w.read().events.at(-1)!;
     assert.deepEqual([event.outcome, event.text], ['settled', '']);
   }
+});
+
+test('tree navigation and reload keep an outstanding shell result guard', async t => {
+  const { database, dispatch, open } = reviews(t);
+  const w = await dispatch();
+  w.emit('user_bash');
+  w.local.stop('interrupted', true);
+  const reload = open(w.key.worker_session, w.branch);
+  reload.local.listen(database, reload.ctx, undefined, w.session);
+  reload.emit('agent_start');
+  await reload.emit('agent_settled', { aborted: false });
+  assert.equal(w.read().detached_busy, true, 'model settlement cannot release the unfinished shell');
+  reload.local.stop();
+  w.branch.push({ type: 'message', message: { role: 'bashExecution', output: 'private' } });
+  const tree = open(w.key.worker_session, w.branch);
+  tree.local.listen(database, tree.ctx, undefined, w.session);
+  const result = w.read();
+  assert.deepEqual(result.events.map(e => e.outcome), ['response', 'interrupted', 'settled']);
+  assert.equal(result.events.at(-1)?.text, '');
+  assert.equal(result.detached_busy, undefined);
 });
 
 test('a contended inbox fences old settlements and retries only the latest private activity', async t => {

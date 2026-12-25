@@ -325,7 +325,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
           }
           if (queueReport) message = managerReport(message, launch ? local!.workerCost(launch, manager!) : null);
           return store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, message,
-            { piSessionId: args.pi_session_id, launchId: args.launch_id, manager, boundManager, inbox: settling ? local : undefined });
+            { piSessionId: args.pi_session_id, launchId: launch, manager, boundManager, inbox: settling ? local : undefined });
         };
         note = local && launch && settling ? local.settle(launch, action === 'complete', apply) : apply();
         if (launch && action === 'release') local?.cancel(launch);
@@ -461,6 +461,8 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               const usd = result.estimated_worker_cost_usd;
               print(jsonStringify(usd === undefined ? result : { ...result, worker_cost_label: workerCostLabel(usd) }));
             } else {
+              // The profile display lock spans this read and the inbox write.
+              // Needs input, both reply paths and replacement also require it.
               const note = store.get(args.id!);
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');

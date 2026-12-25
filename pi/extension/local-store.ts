@@ -28,6 +28,7 @@ type Notice = { event_id: string; launch_id: string; task_id: number; outcome: O
 type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
 export type Binding = { launch_id: string; worker_session: string };
 export type Activity = 'busy' | 'settled' | 'interrupted';
+export type ShellProgress = { since: number; count: number; ready?: Exclude<Activity, 'busy'> };
 
 // Read the authoritative review, not a manager's current lease or the most
 // recent execution for a task. Only human acceptance sets agent_accepted.
@@ -288,24 +289,41 @@ export class LocalStore {
   }
 
   // A contended writer cannot revoke an earlier settlement in SQLite yet.
-  // This launch-specific fence contains only the pending phase, never text.
+  // This launch-specific fence contains only lifecycle metadata, never text.
   private busyFile(launch: string) {
     return this.path + '.' + encodeURIComponent(launch) + '.busy';
   }
 
   pendingActivity(launch: string) { return existsSync(this.busyFile(launch)); }
 
-  defer(key: Binding, phase: Activity) {
+  // The inbox writer can be waiting on notes. Only serialize the final
+  // fence check + notes COMMIT with publication of a contended takeover.
+  // As with display.lock, the OS releases the lock even on process death.
+  withActivityLock(action: () => void) {
+    const path = this.path + '.activity.lock';
+    closeSync(openSync(path, 'a', 0o600));
+    const gate = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path);
+    try {
+      gate.exec(`PRAGMA busy_timeout=${BUSY_MS}; BEGIN EXCLUSIVE`);
+      action();
+    } finally { gate.close(); }
+  }
+
+  defer(key: Binding, phase: Activity, shell?: ShellProgress) {
     const file = this.busyFile(key.launch_id), tmp = file + '.' + randomUUID();
-    writeFileSync(tmp, phase, { mode: 0o600, flag: 'wx' });
-    try { renameSync(tmp, file); }
+    const progress = shell && { since: shell.since, count: shell.count, ready: shell.ready };
+    writeFileSync(tmp, JSON.stringify({ phase, shell: progress }), { mode: 0o600, flag: 'wx' });
+    try { this.withActivityLock(() => renameSync(tmp, file)); }
     catch (error) { rmSync(tmp, { force: true }); throw error; }
   }
 
-  deferred(key: Binding): Activity | undefined {
+  deferred(key: Binding): { phase: Activity; shell?: ShellProgress } | undefined {
     if (!this.pendingActivity(key.launch_id)) return;
-    const phase = readFileSync(this.busyFile(key.launch_id), 'utf8');
-    return phase === 'settled' || phase === 'interrupted' ? phase : 'busy';
+    const { phase, shell } = JSON.parse(readFileSync(this.busyFile(key.launch_id), 'utf8'));
+    if (shell && Number.isSafeInteger(shell.since) && shell.since >= 0 && Number.isSafeInteger(shell.count) && shell.count > 0)
+      return { phase: 'busy', shell: { since: shell.since, count: shell.count,
+        ready: shell.ready === 'settled' || shell.ready === 'interrupted' ? shell.ready : undefined } };
+    return { phase: phase === 'settled' || phase === 'interrupted' ? phase : 'busy' };
   }
 
   // A lock refusal can precede even the first interruption. Record that

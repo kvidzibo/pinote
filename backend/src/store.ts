@@ -80,7 +80,7 @@ export class Store {
   query(sql:string,...params:SQLInputValue[]):Row[] { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.all(...params); }
   row(sql:string,...params:SQLInputValue[]):Row|undefined { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.get(...params); }
   private run(sql:string,...params:SQLInputValue[]) { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.run(...params); }
-  private transaction<T>(action:()=>T):T {
+  private transaction<T>(action:()=>T, fence?:{inbox:LocalStore;launch:string}):T {
     checkCancelled();
     // Acquire reader exclusion before work, so COMMIT cannot wait on another
     // reader and then succeed after cancellation. Journal mode stays unchanged.
@@ -88,9 +88,16 @@ export class Store {
     try {
       checkCancelled();
       const result=action();
-      // The main thread records signals even during synchronous SQLite/import work.
-      checkCancelled();
-      this.connection.exec('COMMIT'); return result;
+      const commit=()=>{
+        if(fence?.inbox.pendingActivity(fence.launch))
+          throw new NoteError('Worker activity changed. Wait for the next notification.');
+        // The main thread records signals even during synchronous SQLite/import work.
+        checkCancelled();
+        this.connection.exec('COMMIT');
+      };
+      if(fence) fence.inbox.withActivityLock(commit);
+      else commit();
+      return result;
     }
     catch(e) { this.connection.exec('ROLLBACK'); throw e; }
   }
@@ -368,13 +375,8 @@ export class Store {
       // A slot can be filled and freed while the manager is busy or offline.
       if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
-      const result=this.get(id);
-      // The inbox lock is still held, but a manual turn may have reserved
-      // activity while we waited for the notes lock. Roll back in that case.
-      if(dispatch && owner.inbox?.pendingActivity(dispatch.launch_id))
-        throw new NoteError('Worker activity changed. Wait for the next notification.');
-      return result;
-    });
+      return this.get(id);
+    },owner.inbox && launchId ? {inbox:owner.inbox,launch:launchId} : undefined);
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/.test(due)) throw new NoteError('Reminder time must include a timezone.');
