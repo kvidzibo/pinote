@@ -447,7 +447,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   complete**, including time waiting for answers or PR merges. Asking for
   changes starts a fresh clock on the next pickup. Older reports without a
   recorded finish time don't show the row.
-- For workers launched with pi-note 0.101.0+, the feather and robot count
+- For workers launched with pi-note 0.102.0+, the feather and robot count
   accepted Light and Standard Pi Child tasks for this launch. Their combined
   USD cost is separate from the worker estimate in the summary. Prices arrive
   when a worker turn settles: **—** means unavailable, **≥** a partial sum.
