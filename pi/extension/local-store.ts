@@ -181,7 +181,9 @@ export class LocalStore {
       // repeated retry loop for this same assignment and project folder.
       this.db.prepare(`UPDATE wakes SET failed=1 WHERE outcome='assigned' AND (task_id,revision) IN
         (SELECT task_id,revision FROM executions WHERE launch_id=? AND status='starting')`).run(launch);
-      this.db.prepare("DELETE FROM executions WHERE launch_id=? AND status='starting'").run(launch);
+      // Reaping may already have closed an unattached standalone launch.
+      this.db.prepare(`DELETE FROM executions WHERE launch_id=? AND (status='starting'
+        OR (manager_session='' AND worker_session IS NULL AND status='closed'))`).run(launch);
     });
   }
 
@@ -248,7 +250,7 @@ export class LocalStore {
     for (const { launch_id } of this.db.prepare(`SELECT launch_id FROM executions
       WHERE manager_session=? AND status='starting' AND started<?`).all(manager, cutoff)) {
       this.write(() => {
-        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes)
+        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes && manager)
           this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'error','',?)`)
             .run(randomUUID(), launch_id, Date.now());
       });

@@ -66,6 +66,12 @@ fi
   assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'starting');
   const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
   assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
+  const future = Date.now() + 180_000;
+  const clock = t.mock.method(Date, 'now', () => future);
+  activity.reap('');
+  clock.mock.restore();
+  assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'closed');
+  assert.deepEqual(activity.notifications(''), [], 'Standalone timeouts have no manager to notify');
   const released = agent(...release, snapshot[0].launch_id);
   assert.notEqual(released.updated_at, tasks[0].updated_at);
   assert.equal(activity.inspect(snapshot[0].launch_id, ''), undefined);
