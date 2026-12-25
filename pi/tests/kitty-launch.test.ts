@@ -32,6 +32,7 @@ if (process.argv[5] === 'launch') {
   assert.deepEqual(request, { task_id: task.id, updated_at: assigned.updated_at, dispatch: true, launch_id: receipt.launch_id });
   const turns = (entries: any[]) => entries.filter(entry => entry.options?.triggerTurn).length;
   for (const invalid of [{ ...request, updated_at: task.updated_at }, { ...request, launch_id: 'bad' },
+    { ...request, launch_id: '93768da2-1cb2-41e5-91a2-132f62b67018' }, // well-formed but not the reservation
     { ...request, prompt: 'incompatible' }, { ...request, dispatch: undefined }]) {
     const ignored = await open(invalid);
     assert.equal(ignored.selection().selectedId, null);
@@ -75,6 +76,9 @@ if (process.argv[5] === 'launch') {
   await worker.handlers.get('session_start')!({ reason: 'reload' }, worker.ctx);
   await worker.discover('reload');
   assert.equal(turns(worker.entries), 1);
+  assert.equal(worker.selection().selectedId, task.id);
+  const fork = await open(undefined, structuredClone(worker.entries), 'fork');
+  assert.equal(fork.selection().selectedId, null, 'fork does not inherit worker ownership');
   const replay = await open(request);
   assert.equal(turns(replay.entries), 0);
   assert.equal(replay.selection().selectedId, null);
