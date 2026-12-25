@@ -307,6 +307,18 @@ function inLater(task: Task): boolean {
   const entry = state.later?.[task.id];
   return !task.agent_status && task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
+function checklistTagCounts() {
+  const counts = new Map<string, { count: number; progress: number }>();
+  for (const task of active?.notes ?? []) {
+    if (inLater(task)) continue;
+    const name = task.tag ?? '';
+    const totals = counts.get(name) ?? { count: 0, progress: 0 };
+    totals.count++;
+    if (isProgress(task)) totals.progress++;
+    counts.set(name, totals);
+  }
+  return counts;
+}
 function matchesAgent(task: Task): boolean {
   return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
 }
@@ -394,7 +406,7 @@ async function setCreationFields(id: number, fields: Record<string, string>): Pr
 let adding = false;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';
-let taskActions: { task: Task; source: HTMLElement } | undefined;
+let taskActions: { task: Task; source: HTMLElement; syncOverflow: () => void } | undefined;
 $('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask()); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
@@ -1510,6 +1522,7 @@ function fitTaskRows(): void {
       content.querySelector<HTMLElement>('[data-row-element="actions"], [data-overflow-menu]')?.focus();
     }
   }
+  taskActions?.syncOverflow();
 }
 window.addEventListener('resize', fitTaskRows);
 // Selection follows the displayed order (pinned tasks can be above the list,
@@ -1868,8 +1881,21 @@ function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   if (expandedTask === task.id) row.append(agentDetails(task));
   return row;
 }
+// A sibling can start or stop without changing this task. Keep its row, focus and open actions.
+function updateTagProgress(row: HTMLElement, name: string, progress: number): void {
+  const badge = row.querySelector<HTMLElement>('.badge');
+  const title = progress ? `${name}: ${progress} in progress` : name;
+  if (!badge || badge.getAttribute('aria-label') === title) return;
+  badge.title = title;
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', title);
+  badge.querySelector('.tag-progress')?.remove();
+  if (progress) badge.append(el('span', String(progress), 'tag-progress'));
+}
+
 function renderTasks(): void {
   if (!active) return;
+  const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = actionSettings(), version = actionsVersion();
   if (expandedTask !== undefined && (!bulkBar.hidden || !active.notes.some(t => t.id === expandedTask && (t.agent_status || t.agent_origin) && visible(t)))) expandedTask = undefined;
   const rowKey = (task: Task) => JSON.stringify([task, expandedTask === task.id, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
@@ -1898,6 +1924,7 @@ function renderTasks(): void {
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
+    if (task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = placement.get(task.id)?.parent ?? (isProgress(task) ? pinned : ordinary);
     (parent === pinned ? progressRows : ordinaryRows).push(row);
   }
@@ -2023,22 +2050,40 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   const row = rowNodes.get(task.id);
   if (!row || closing || nativeMenuOpen || exiting.has(task.id)) return;
   closeTaskActions(false);
-  taskActions = { task, source };
+  const overflow = new Map<HTMLElement, HTMLButtonElement>();
   const bar = el('div', undefined, 'task-actions');
   bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
   const settings = actionSettings()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
-    if (unavailable(task, id) || limited && !actionForTag(limited, task.tag) || settings.hidden.includes(id) && !row.querySelector<HTMLElement>(`.row-action[data-row-element="${id}"]`)?.hidden) continue;
+    if (unavailable(task, id) || limited && !actionForTag(limited, task.tag)) continue;
+    const overflowOnly = settings.hidden.includes(id);
+    const inline = overflowOnly && row.querySelector<HTMLElement>(`.row-action[data-row-element="${id}"]`);
+    if (overflowOnly && !inline) continue;
     const action = taskAction(task, id);
     const b = button(action.icon, action.label, event => runTaskAction(task, action.id, event), actionBlocked(task, action.id));
+    if (inline) overflow.set(inline, b);
     if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
     bar.append(b);
   }
   bar.append(button('close', 'Close task actions', () => closeTaskActions()));
-  const enabled = Array.from(bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+  const buttons = Array.from(bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
   for (const b of bar.querySelectorAll('button')) b.tabIndex = -1;
-  enabled[0].tabIndex = 0;
+  let enabled = buttons;
+  // A live tag count or resize can move an action between the row and the open menu.
+  const syncOverflow = () => {
+    const current = enabled.find(b => b.tabIndex === 0);
+    const focused = current === document.activeElement;
+    for (const [inline, b] of overflow) if (b.hidden === inline.hidden) b.hidden = !inline.hidden;
+    enabled = buttons.filter(b => !b.hidden);
+    if (!current || current.hidden) {
+      if (current) current.tabIndex = -1;
+      enabled[0].tabIndex = 0;
+      if (focused) enabled[0].focus({ preventScroll: true });
+    }
+  };
+  syncOverflow();
+  taskActions = { task, source, syncOverflow };
   bar.addEventListener('focusin', e => { for (const b of enabled) b.tabIndex = b === e.target ? 0 : -1; });
   bar.addEventListener('keydown', e => {
     const index = enabled.indexOf(document.activeElement as HTMLButtonElement);
@@ -3309,10 +3354,11 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     names.push('');
     // Preserve unknown saved selections until the registry catches up or the user clears them.
     for (const selected of state.filters ?? []) if (!names.includes(selected)) names.push(selected);
+    const tagCounts = checklistTagCounts();
     for (const name of names) {
       if (lower && !(name || '# No tag').toLocaleLowerCase().includes(lower)) continue;
       const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? (creationTag ?? '') === name : (task?.tag ?? '') === name;
-      const tasks = active?.notes.filter(t => !inLater(t) && (t.tag ?? '') === name) ?? [], count = tasks.length, progress = tasks.filter(isProgress).length;
+      const { count = 0, progress = 0 } = tagCounts.get(name) ?? {};
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
       const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name), mode === 'task' && readonly);
       b.className = `tag-choice${selected ? ' chosen' : ''}`; b.dataset.tag = name;
