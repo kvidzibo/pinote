@@ -363,7 +363,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.49.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.50.0\n');
   assert.match(f.ok('--help'),/^usage: pinote .*durable history.*Shortcuts: pinote /s);
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);

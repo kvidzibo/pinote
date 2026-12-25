@@ -261,7 +261,7 @@ pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
 
 #### Local Pi responses
 
-With pinote 0.49.0+ and pi-note 0.83.0+, run the dispatch above from an
+With pinote 0.50.0+ and pi-note 0.84.0+, run the dispatch above from an
 interactive Pi session's shell tool. Pi supplies `PI_SESSION_ID`; that session
 is the manager. Standalone dispatch without it has no manager inbox. Use the
 same session and Pinote profile for follow-ups (`note` remains an alias):
