@@ -36,11 +36,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import io.github.kvidzibo.pinote.store.Pairing
@@ -67,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberBottomSheetState
@@ -501,7 +504,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
     var over by rememberSaveable(model.id) { mutableStateOf<Over?>(null) }
     fun sendToPc(sheet: Over) {
         model.save()
-        model.selected = setOf(model.id)
+        model.selection = setOf(model.id)
         over = sheet
     }
     val text = model.editor.text
@@ -640,7 +643,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
     when (over) {
         Over.NEW_TAG -> NewTag(model) { over = null }
         Over.MANAGE_TAGS -> ManageTags(model) { over = null }
-        Over.SEND, Over.LIVE -> Computers(model, startLive = over == Over.LIVE) { over = null; model.selected = emptySet() }
+        Over.SEND, Over.LIVE -> Computers(model, startLive = over == Over.LIVE) { over = null; model.selection = null }
         Over.DELETE -> ConfirmDelete(1, { model.delete(model.id) }) { over = null }
         else -> {}
     }
@@ -655,8 +658,36 @@ private fun CheckboxMenuItem(label: String, checked: Boolean, onClick: () -> Uni
 }
 
 @Composable
+private fun SelectionBar(model: Model, shown: List<Task>, send: () -> Unit, delete: () -> Unit) {
+    val count = model.selected.size
+    val state = when (count) {
+        0 -> ToggleableState.Off
+        shown.size -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
+    val all = state == ToggleableState.On
+    Bar {
+        IconAction(R.drawable.ic_close, "Cancel selection", onClick = model::backFromTasks)
+        Text("$count of ${shown.size}", Modifier.weight(1f), autoSize = TextAutoSize.StepBased(10.sp, 16.sp), maxLines = 2)
+        Row(
+            Modifier.weight(1.6f).height(48.dp).triStateToggleable(state, enabled = shown.isNotEmpty(), role = Role.Checkbox) {
+                model.selection = if (all) emptySet() else shown.mapTo(mutableSetOf()) { it.id }
+            },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TriStateCheckbox(state, null, enabled = shown.isNotEmpty())
+            Text(if (all) "Clear all" else "Select all", Modifier.padding(start = 4.dp), color = Accent,
+                style = MaterialTheme.typography.labelLarge, autoSize = TextAutoSize.StepBased(10.sp, 14.sp), maxLines = 1)
+        }
+        IconAction(R.drawable.ic_sent, "Send to PC", count > 0, send)
+        IconAction(R.drawable.ic_delete, "Delete selected", count > 0, delete)
+    }
+}
+
+@Composable
 private fun TasksScreen(model: Model) {
-    val selecting = model.selected.isNotEmpty()
+    val selecting = model.selection != null
     BackHandler { model.backFromTasks() }
     var customize by rememberSaveable { mutableStateOf(false) }
     if (customize) CustomizeBar(model) { customize = false }
@@ -679,14 +710,19 @@ private fun TasksScreen(model: Model) {
     val shown = model.all.filter {
         (filter == null || (it.tag ?: "") == filter) && (done || it.state != TaskState.DONE) && (query.isNullOrBlank() || it.text.contains(query!!.trim(), ignoreCase = true))
     }.sortedByDescending { it.updated }
+    // A live task may complete and leave the filtered list during selection.
+    val selected = model.selected
+    if (selected.isNotEmpty() && shown.count { it.id in selected } != selected.size) {
+        LaunchedEffect(shown, selected) {
+            model.selection = selected.intersect(shown.map { it.id })
+            deleteSelected = false
+            computers = false
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            if (selecting) Bar {
-                IconAction(R.drawable.ic_close, "Cancel selection") { model.selected = emptySet() }
-                Text("${model.selected.size} selected", Modifier.weight(1f))
-                IconAction(R.drawable.ic_sent, "Send to PC") { computers = true }
-                IconAction(R.drawable.ic_delete, "Delete selected") { deleteSelected = true }
-            } else Bar {
+            if (selecting) SelectionBar(model, shown, { computers = true }, { deleteSelected = true })
+            else Bar {
                 val search = query
                 if (search == null) Text("Tasks", Modifier.weight(1f).padding(start = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 else {
@@ -707,6 +743,9 @@ private fun TasksScreen(model: Model) {
                         for ((value, label) in listOf(null to "All tags", "" to "Untagged") + model.tags().map { it to it })
                             DropdownMenuItem({ Text(label, color = if (value == filter) Accent else Ink) }, { filter = value; filtering = false })
                     }
+                }
+                Action("Select tasks", shown.isNotEmpty(), { model.selection = emptySet() }) {
+                    Icon(painterResource(R.drawable.ic_select), null, tint = if (shown.isEmpty()) Dim else Accent)
                 }
                 IconAction(if (search == null) R.drawable.ic_search else R.drawable.ic_close, if (search == null) "Search" else "Close search") { query = if (search == null) "" else null }
                 Box {
@@ -762,14 +801,17 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
     val fresh = task.id in model.fresh
     val sent = model.computers.filter { task.id in it.sent }.joinToString { it.title() }
     val due = (LocalContext.current.applicationContext as PinoteApp).reminders.scheduled(task.id)
-    val checked = task.id in model.selected
-    fun toggle() { model.selected = if (checked) model.selected - task.id else model.selected + task.id }
+    val selection = model.selection
+    val checked = task.id in selection.orEmpty()
+    val action = if (selection == null) {
+        Modifier.combinedClickable(onLongClickLabel = "Actions", onLongClick = { menu = true }) { model.open(task) }
+    } else Modifier.toggleable(checked, role = Role.Checkbox) {
+        model.selection = if (it) model.selected + task.id else model.selected - task.id
+    }
     Box {
         Row(Modifier.fillMaxWidth().background(if (fresh) Accent.copy(alpha = 0.12f) else if (active) Panel else Color.Transparent)
             .semantics { if (fresh) stateDescription = "Received from computer" }
-            .combinedClickable(onLongClickLabel = "Actions", onLongClick = { if (model.selected.isEmpty()) menu = true else toggle() }) {
-                if (model.selected.isEmpty()) model.open(task) else toggle()
-            }.height(IntrinsicSize.Min)) {
+            .then(action).height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(if (active) Accent else Color.Transparent))
             Column(Modifier.weight(1f).heightIn(min = 64.dp).padding(start = 13.dp, end = 16.dp, top = 9.dp, bottom = 9.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                 Text(
@@ -795,7 +837,7 @@ private fun TaskRow(task: Task, model: Model, onDelete: () -> Unit) {
                 }
                 if (sent.isNotEmpty()) Text("Sent to $sent", color = Accent, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Checkbox(checked, { toggle() }, Modifier.align(Alignment.CenterVertically).semantics { contentDescription = "Select ${title(task.text)}" })
+            if (selection != null) Checkbox(checked, null, Modifier.align(Alignment.CenterVertically).width(48.dp))
         }
         DropdownMenu(menu, { menu = false }) {
             @Composable fun item(label: String, color: Color = Ink, act: () -> Unit) = DropdownMenuItem({ Text(label, color = color) }, { menu = false; act() })

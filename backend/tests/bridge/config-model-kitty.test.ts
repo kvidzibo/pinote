@@ -324,6 +324,31 @@ test('only manager dispatches keep the active Kitty tab and pane focused', () =>
   assert.deepEqual(calls[4].slice(4, 6), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab']);
   assert.ok(calls[4].includes('--tab-title=🤖 [Project] Review this task with a very l'));
 });
+test('the worker kitten uses --keep-focus only when Kitty already has OS focus', t => {
+  // Run the bundled handler's two paths without a display or a live Kitty.
+  const result = spawnSync('python3', ['-I', '-c', `
+import runpy, sys
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+sys.modules['kittens.tui.handler'] = SimpleNamespace(result_handler=lambda *, no_ui: lambda f: f)
+sys.modules['kitty.fast_data_types'] = SimpleNamespace(current_focused_os_window_id=lambda: focused)
+launch = runpy.run_path(sys.argv[1])['handle_result']
+args = ['worker_tab.py', '--type=tab', '--location=first', '--tab-title=🤖 [Project] worker']
+tab = SimpleNamespace(os_window_id=7)
+boss = Mock(active_tab=tab)
+boss.call_remote_control.return_value = '42'
+focused = 7
+assert launch(args, None, 1, boss) == '42'
+assert boss.mock_calls == [call.call_remote_control(None, ('launch', '--keep-focus', *args[1:]))]
+boss.reset_mock()
+focused = 0
+assert launch(args, None, 1, boss) == '42'
+assert boss.mock_calls == [call.call_remote_control(None, ('launch', *args[1:])), call.set_active_tab(tab)]
+`, resolve(import.meta.dirname, '../../src/worker_tab.py')], { encoding: 'utf8' });
+  if (result.error && 'code' in result.error && result.error.code === 'ENOENT') return t.skip('No standalone Python for the Kitty stub');
+  assert.equal(result.status, 0, result.stderr);
+});
 test('new Kitty windows start minimized and marked only for manager dispatches', async () => {
   const tools = fakeTools();
   dispatchStandaloneAndManaged();

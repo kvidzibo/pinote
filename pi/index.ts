@@ -381,9 +381,14 @@ export default function pinote(pi: ExtensionAPI): void {
     const options = event.systemPromptOptions;
     const proposal = `While no Pinote task is selected: ${await proposalGuidance(pi, ctx, settings)}`;
     const rules = [...RULES, proposal];
+    const summary = local.summaryRule;
+    if (summary) rules.push(summary);
     (options.promptGuidelines ??= []).push(...rules);
     // A custom prefix omits Pi's rules; a forced prompt omits all structured sections.
-    if (options.customPrompt) (options.sections ??= {}).pinote_task_offers = proposal;
+    if (options.customPrompt) {
+      (options.sections ??= {}).pinote_task_offers = proposal;
+      if (summary) options.sections.pinote_manager = summary;
+    }
     const forced = options.forceSystemPrompt, missing = rules.filter((rule) => !forced?.includes(rule));
     if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {

@@ -394,8 +394,9 @@ the preset again each time without changing worker settings.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
-- Manager workers open as `🤖 [tag] task title` without taking keyboard
-  focus from your current Kitty pane or another app. The icon stays after
+- With backend 0.56.0+ and pi-note 0.92.0+, Manager workers open as
+  `🤖 [tag] task title` without taking keyboard focus from your current
+  Kitty pane or another app. The icon stays after
   completion, disconnection or manual takeover. This uses Kitty's `kitten`
   remote-control command with a helper bundled with Pinote.
   If Pinote can't reach an existing Kitty, it requests a minimized window
@@ -413,6 +414,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Reply to agent** notifies the owning manager to continue with the same
   worker. **Request changes** goes to a replacement worker in its initial task
   context. Neither action gives workers permission to accept their own work.
+- With pi-note 0.91.0+ and backend 0.55.0+, Manager summaries are at most
+  30 words, including an estimated USD cost for the current worker session
+  or a notice that usage is unavailable. The estimate includes follow-ups,
+  not the Manager's own work or previous workers. Preview steps and detailed
+  verification appear separately.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means
   **Working**, amber **Reply** means **Needs input**, and green **Review**

@@ -8,11 +8,34 @@ const queuePrompt = 'Process the Pinote queue. Run pinote agent executions first
   'Fill available slots with unreserved assignments: pinote kitty ID --dispatch --expected-updated-at REV. Never relaunch a reservation or retry failed launches until fixed. ' +
   'For your workers read pinote response ID --json. For pending_human_reply, check the current launch, idle worker and agent_feedback, then pinote message ID TEXT --reply-to EVENT --expected-updated-at REV once using the latest reviewed event on that launch (a nested turn can supersede the question). Never resend queued or running messages. ' +
   'Use pinote agent needs-input ID --message QUESTION or pinote agent complete ID --message REPORT with --expected-updated-at REV. Include summary and preview steps. Leave acceptance to the human. Recheck capacity after completion. When blocked or idle, wait for notifications; do not poll.';
+const managerRule = 'For every user-facing task summary (chat and completion), use one line of at most 30 words including the estimated worker cost in USD. ' +
+  'In chat copy worker_cost_label from pinote response ID --json for the current launch; if missing, say “Estimated worker cost: usage unavailable.” Never guess or sum events. ' +
+  'For pinote agent complete --message give up to 25 words without cost on line one (the CLI adds it); use the returned first line in chat. ' +
+  'Keep required Preview: steps and any detailed Verification: evidence in separate sections below the summary.';
 const idle = (ctx: ExtensionContext) => ctx.isIdle() && !ctx.hasPendingMessages?.() && !ctx.ui.getEditorText?.();
+
+// Match Pi's session stats, including compacted history and nested usage.
+function sessionCost(ctx: ExtensionContext): number | null {
+  let total = 0, recorded = false;
+  for (const entry of ctx.sessionManager.getEntries()) {
+    let usage;
+    if (entry.type === 'message' && entry.message.role === 'assistant') usage = entry.message.usage;
+    else if (entry.type === 'usage') usage = entry.usage;
+    else if (entry.type === 'message' && entry.message.role === 'toolResult' && entry.message.usage) usage = entry.message.usage;
+    else if ((entry.type === 'compaction' || entry.type === 'branch_summary') && entry.usage) usage = entry.usage;
+    else continue;
+    const cost = usage?.cost?.total;
+    if (!Number.isFinite(cost) || cost < 0) return null;
+    total += cost;
+    // A zeroed placeholder alone isn't evidence of a free model call.
+    if (cost > 0 || usage.totalTokens > 0) recorded = true;
+  }
+  return recorded && Number.isFinite(total) ? total : null;
+}
 
 export function localSessions(pi: ExtensionAPI) {
   type Worker = {
-    store: LocalStore; key: Binding; session: PinoteSession; task: number; ctx: ExtensionContext;
+    store: LocalStore; key: Binding; session: PinoteSession; task: number; ctx: ExtensionContext; trackCost: boolean;
     startup?: number; pending?: number; running?: boolean; released?: boolean; expected?: string; final?: { text: string; reason: string };
   };
   let worker: Worker | undefined, listener: LocalStore | undefined;
@@ -20,11 +43,11 @@ export function localSessions(pi: ExtensionAPI) {
   let checking = false, managed = false;
   let managerToken: string | undefined;
 
-  function stop(outcome: Outcome = 'interrupted', text?: string) {
+  function stop(outcome: Outcome = 'interrupted', text?: string, cost?: number | null) {
     clearInterval(timer);
     const w = worker; worker = undefined;
     if (!w) return;
-    try { w.store.finish(w.key, outcome, text); }
+    try { w.store.finish(w.key, outcome, text, undefined, cost); }
     catch { w.ctx.ui.notify('Pinote could not record the worker disconnect.', 'warning'); }
     finally { w.store.close(); }
   }
@@ -106,15 +129,19 @@ export function localSessions(pi: ExtensionAPI) {
     const w = worker;
     if (!w?.running) return;
     const { reason, text } = w.final ?? {};
-    if (event.aborted || reason === 'aborted') { stop('interrupted', text); return; }
+    let cost: number | null = null;
+    if (w.trackCost && w.ctx.sessionManager.getSessionId() === w.key.worker_session) {
+      try { cost = sessionCost(w.ctx); } catch { /* Missing usage must not lose the response. */ }
+    }
+    if (event.aborted || reason === 'aborted') { stop('interrupted', text, cost); return; }
     const outcome = reason === 'stop' ? 'response' : 'error';
     try {
       const task = await current(w);
       if (worker !== w || !task) return;
-      if (task.agent_status === 'complete') { stop(outcome, text); return; }
+      if (task.agent_status === 'complete') { stop(outcome, text, cost); return; }
       if (w.released || !['working', 'needs_input'].includes(task.agent_status)) { stop(); return; }
       w.running = false;
-      w.store.finish(w.key, outcome, text, task.updated_at);
+      w.store.finish(w.key, outcome, text, task.updated_at, cost);
       w.final = undefined;
     } catch { if (worker === w) stop('error'); }
   });
@@ -128,7 +155,7 @@ export function localSessions(pi: ExtensionAPI) {
       if (bound === undefined) return; // No manager for this dispatch.
       if (!bound) throw new Error('Local dispatch expired or already attached');
       managed = true;
-      const w = worker = { store, key, session, ctx, task, startup: Date.now() };
+      const w = worker = { store, key, session, ctx, task, trackCost: store.tracksCost(launch), startup: Date.now() };
       timer = setInterval(() => void tick(w), 500).unref();
     } finally { if (worker?.store !== store) store.close(); }
   }
@@ -202,6 +229,7 @@ export function localSessions(pi: ExtensionAPI) {
   }
 
   return { bind, listen, check,
+    get summaryRule() { return managerToken ? managerRule : undefined; },
     stop(outcome?: 'interrupted' | 'exited', reload = false) {
       stopListening(reload);
       stop(outcome);
