@@ -174,8 +174,10 @@ export default function pinote(pi: ExtensionAPI): void {
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
-          if (!fresh) throw new Error('Launch requires a fresh Pi session');
           const parsed = JSON.parse(request);
+          // The tab was launched even if the task handoff below is stale or rejected.
+          if (parsed?.dispatch === true && ctx.mode === 'tui') await kitty.rememberDispatch(session.signal);
+          if (!fresh) throw new Error('Launch requires a fresh Pi session');
           if (!parsed || !Number.isSafeInteger(parsed.task_id) || parsed.task_id < 1 ||
               typeof parsed.updated_at !== 'string' || !parsed.updated_at.length || parsed.updated_at.length > 128) throw new Error('Invalid launch request');
           if (parsed.launch_id !== undefined && (!uuid(parsed.launch_id) || parsed.live !== undefined)) throw new Error('Invalid launch ID');

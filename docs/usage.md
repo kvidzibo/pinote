@@ -276,6 +276,11 @@ pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
 - Interactive launches use the default tab title and start draft, with Pi's
   normal command and autostart settings. `--expected-updated-at` is optional.
   `pinote start` still only changes progress.
+- With pinote 0.57.0+ and pi-note 0.93.0+, `--dispatch` from a Pi shell
+  with `PI_SESSION_ID` makes that session the worker's manager. The new tab
+  opens in the background and keeps a single 🤖 prefix. Only Electron's
+  Queue Manager also puts it first in the tab bar. Interactive launches and
+  standalone dispatches without a Pi session keep their usual focus behavior.
 - Dispatch **replaces** the separate `agent work` step. Only the new Pi session
   can start work through this handoff: it checks the assigned revision again,
   moves it to `working` and records its Pi session ID atomically. A stale or

@@ -396,6 +396,15 @@ the preset again each time without changing worker settings.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
+- With backend 0.57.0+ and pi-note 0.93.0+, Manager workers open as
+  `🤖 [tag] task title` without taking keyboard focus from your current
+  Kitty pane or another app. The icon stays through **Agent complete**,
+  disconnection or manual takeover. It identifies the tab, not permission
+  to close it. Background launch uses Kitty's `kitten` remote-control
+  command with a helper bundled with Pinote.
+  If Pinote can't reach an existing Kitty, it requests a minimized window
+  instead. A window manager or compositor may ignore this request: for
+  example, i3 can give the new window keyboard focus.
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.

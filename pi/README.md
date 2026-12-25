@@ -121,7 +121,8 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
 - **Tab name:** accepting a suggestion, or selecting or creating a task, renames
   the current tab to `[tag] task title` (`Task #<id>` without a title). A rename
   failure warns without undoing selection. Completion and deselection leave the
-  name unchanged.
+  name unchanged. A manager-launched worker tab keeps its 🤖 prefix even
+  after takeover or selection of another task in that tab.
 - **One task per Kitty tab** (off by default; also in Electron's **Kitty…**):
   each Pi records its task in its window's `pinote_task` user variable. When
   another pane in the tab holds a different task, selecting one first moves this

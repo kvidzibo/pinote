@@ -97,7 +97,7 @@ test('application id uses canonical database without exposing paths', () => {
 });
 function fakeTools() {
   const bin = join(root, 'bin'); mkdirSync(bin); const log = join(root, 'kitty.log');
-  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
+  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
   for (const name of ['pi', 'run']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
   process.env.PATH = bin + ':' + env.PATH; process.env.TEST_KITTY_LOG = log;
   return { bin, log, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
@@ -136,6 +136,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.deepEqual(calls.map(call => call[3]), ['ls', 'launch', 'focus-window']);
   assert.ok(calls[1].includes('--cwd=' + project));
   assert.ok(calls[1].includes('--tab-title=[Project] Review this'));
+  assert.ok(!calls[1].includes('--keep-focus'));
   assert.equal(calls[1].some((arg: string) => arg.startsWith('--location=')), false);
   const handoff = (args: string[]) => JSON.parse(args.find(a => a.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.deepEqual(handoff(calls[1]), { task_id: 1, updated_at: tagged.updated_at, launch_id: receipt.launch_id, prompt: 'is task clear?' });
@@ -150,7 +151,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.match(launch(1, ...dispatch).error, /remote control failed/);
   const read = () => cli('response', '1', '--json');
   assert.match(JSON.parse(read().stdout).error, /No execution/, 'definite failure cancels the reservation');
-  process.env.TEST_KITTY_FAIL = 'launch';
+  process.env.TEST_KITTY_FAIL = 'kitten';
   const lost = launch(3, ...dispatch);
   assert.match(lost.error, /Check Kitty/);
   const reservation = JSON.parse(read().stdout);
@@ -163,7 +164,8 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.match(JSON.parse(read().stdout).error, /PI_SESSION_ID/);
   assert.equal(cli('message', '1', '   ').status, 2);
   assert.notEqual(lost.launch_id, receipt.launch_id);
-  assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'launch']);
+  assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'kitten']);
+  assert.ok(tools.calls().at(-1).includes('--tab-title=🤖 [Project] Review this'));
   assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
   assert.ok(tools.calls().at(-1).includes(`pinote-worker-${lost.launch_id}`));
   assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
@@ -189,7 +191,11 @@ test('a worker dispatched by the connected queue manager opens in the first Kitt
       'kitty', String(task.id), '--dispatch', '--expected-updated-at', task.updated_at],
       { encoding: 'utf8', env: { ...process.env, PI_SESSION_ID: 'manager', PINOTE_MANAGER_LEASE: token } });
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.ok(tools.calls().find(args => args[3] === 'launch')!.includes('--location=first'));
+    const calls = tools.calls();
+    assert.deepEqual(calls.map(args => args[3]), ['ls', 'kitten']);
+    assert.deepEqual(calls[1].slice(4, 7), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab', '--location=first']);
+    assert.ok(calls[1].includes('--tab-title=🤖 [Project] worker'));
+    assert.equal(calls[1][calls[1].indexOf('/bin/sh') + 3], `pinote-worker-${JSON.parse(result.stdout).launch_id}`);
   } finally { local.close(); }
 });
 
@@ -296,6 +302,69 @@ test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD
     assert.equal((await launch(sibling)).ok, true);
     assert.ok(tools.calls()[1].includes(`--cwd=${sibling}`));
   } finally { rmdirSync(target); }
+});
+function dispatchStandaloneAndManaged() {
+  for (const manager of [false, true]) {
+    if (manager) process.env.PI_SESSION_ID = 'manager';
+    else delete process.env.PI_SESSION_ID;
+    const task = store(s => s.add_note('# Review this task with a very long title', { tag: 'Project' }));
+    store(s => s.set_tag_folder('Project', root));
+    const assigned = store(s => s.agentAction(task.id, 'assign', task.updated_at));
+    const result = spawnSync(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/cli-entry.ts'),
+      'kitty', String(task.id), '--dispatch', '--expected-updated-at', assigned.updated_at], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  }
+}
+test('only manager dispatches keep the active Kitty tab and pane focused', () => {
+  const tools = fakeTools();
+  process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  dispatchStandaloneAndManaged();
+  const calls = tools.calls();
+  assert.deepEqual(calls.map(args => args[3]), ['ls', 'launch', 'focus-window', 'ls', 'kitten']);
+  assert.ok(!calls[1].includes('--keep-focus'));
+  for (const args of [calls[1], calls[4]]) {
+    const handoff = args.find((arg: string) => arg.startsWith('--env=PINOTE_LAUNCH_TASK='));
+    const { launch_id } = JSON.parse(handoff.slice('--env=PINOTE_LAUNCH_TASK='.length));
+    assert.equal(args[args.indexOf('/bin/sh') + 3], `pinote-worker-${launch_id}`);
+  }
+  assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
+  assert.deepEqual(calls[4].slice(4, 6), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab']);
+  assert.ok(calls[4].includes('--tab-title=🤖 [Project] Review this task with a very l'));
+});
+test('the worker kitten uses --keep-focus only when Kitty already has OS focus', t => {
+  // Run the bundled handler's two paths without a display or a live Kitty.
+  const result = spawnSync('python3', ['-I', '-c', `
+import runpy, sys
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+sys.modules['kittens.tui.handler'] = SimpleNamespace(result_handler=lambda *, no_ui: lambda f: f)
+sys.modules['kitty.fast_data_types'] = SimpleNamespace(current_focused_os_window_id=lambda: focused)
+launch = runpy.run_path(sys.argv[1])['handle_result']
+args = ['worker_tab.py', '--type=tab', '--location=first', '--tab-title=🤖 [Project] worker']
+tab = SimpleNamespace(os_window_id=7)
+boss = Mock(active_tab=tab)
+boss.call_remote_control.return_value = '42'
+focused = 7
+assert launch(args, None, 1, boss) == '42'
+assert boss.mock_calls == [call.call_remote_control(None, ('launch', '--keep-focus', *args[1:]))]
+boss.reset_mock()
+focused = 0
+assert launch(args, None, 1, boss) == '42'
+assert boss.mock_calls == [call.call_remote_control(None, ('launch', *args[1:])), call.set_active_tab(tab)]
+`, resolve(import.meta.dirname, '../../src/worker_tab.py')], { encoding: 'utf8' });
+  if (result.error && 'code' in result.error && result.error.code === 'ENOENT') return t.skip('No standalone Python for the Kitty stub');
+  assert.equal(result.status, 0, result.stderr);
+});
+test('new Kitty windows start minimized and marked only for manager dispatches', async () => {
+  const tools = fakeTools();
+  dispatchStandaloneAndManaged();
+  await sleep(300); // The fake Kitty window and remote control log independently.
+  const calls = tools.calls(), windows = calls.filter(args => args[0] === '--session=none');
+  const titles = ['[Project] Review this task with a very l', '🤖 [Project] Review this task with a very l'];
+  assert.deepEqual(windows.map(args => args.includes('--start-as=minimized')), [false, true]);
+  assert.deepEqual(windows.map(args => args.find((arg: string) => arg.startsWith('--title='))), titles.map(title => '--title=' + title));
+  assert.deepEqual(calls.filter(args => args[3] === 'set-tab-title').map(args => args.at(-1)), titles);
 });
 test('Kitty new-window argv and unavailable tool/directory validation', async () => {
   const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id));

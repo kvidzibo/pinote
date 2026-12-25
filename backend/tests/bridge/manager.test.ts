@@ -98,6 +98,9 @@ test('start reserves once, launches fixed Pi argv in an existing Kitty and focus
   const { token } = managerState(); assert.ok(token);
   const launch = calls().find(args => args[3] === 'launch')!;
   assert.ok(launch.includes('--type=tab'));
+  assert.ok(launch.includes('--tab-title=Pinote Queue Manager'));
+  assert.ok(!launch.includes('--keep-focus'));
+  assert.ok(calls().some(args => args[3] === 'focus-window'));
   assert.ok(launch.includes('--location=first'));
   assert.ok(launch.includes('--cwd=/'));
   assert.ok(launch.includes(`:PATH=${process.env.PATH}:${dirname(process.execPath)}`));
@@ -237,6 +240,8 @@ test('a new Kitty window passes the handoff only to its first command', () => {
   const launch = calls().find(args => args[0] === '--session=none');
   assert.ok(launch, 'Kitty recorded the new window launch');
   assert.ok(launch.includes('--directory=/'));
+  assert.ok(launch.includes('--title=Pinote Queue Manager'));
+  assert.ok(!launch.includes('--start-as=minimized'));
   assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
   assert.equal(launch.some(arg => arg.startsWith('--override=env=')), false);
 });

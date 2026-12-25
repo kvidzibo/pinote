@@ -458,8 +458,9 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             throw error;
           }
           try {
+            const dispatch = manager ? 'manager' : args.dispatch ? 'standalone' : false;
             await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, {
-              launch_id, dispatch: !!args.dispatch, firstTab: queueDispatch, dataHome: dirname(paths.data),
+              launch_id, dispatch, firstTab: queueDispatch, dataHome: dirname(paths.data),
             });
           } catch (error) {
             // As in the desktop bridge, only NoteError guarantees no launch was attempted.

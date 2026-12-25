@@ -11,14 +11,15 @@ import { registerTaskEntries } from '../extension/ui.ts';
 import { kittySession } from './kitty-session.ts';
 
 test('CLI dispatch claims one assigned revision and starts exactly one ordinary context-only turn', async (t) => {
-  const { cli, open, temp } = kittySession(t);
+  const { cli, open, temp, setExec } = kittySession(t);
   process.env.PI_SESSION_ID = 'manager-1';
   writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ autostart: 'never', commandOnStart: true }));
   // Exercise the bundled CLI's actual remote-control envelope, without launching a real terminal.
   const log = join(temp, 'launch');
   writeFileSync(join(temp, 'kitty'), `#!${process.execPath}
-if (process.argv[5] === 'launch') {
+if (process.argv[5] === 'kitten') {
   const args = process.argv.slice(6);
+  if (!args[0].endsWith('/dist/worker_tab.py') || !require('node:fs').existsSync(args[0])) process.exit(1);
   require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
   console.log('42');
 }`, { mode: 0o700 });
@@ -41,6 +42,26 @@ if (process.argv[5] === 'launch') {
     assert.equal(turns(ignored.entries), 0);
   }
   assert.deepEqual(cli('agent', 'get', String(task.id)), assigned);
+  let title = args.find(arg => arg.startsWith('--tab-title='))!.slice('--tab-title='.length);
+  assert.equal(title, '🤖 [Project] Review this');
+  mkdirSync(join(temp, 'run'), { mode: 0o700 });
+  Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated', KITTY_PID: String(process.pid), XDG_RUNTIME_DIR: join(temp, 'run') });
+  delete process.env.SSH_CONNECTION; delete process.env.SSH_TTY;
+  let tab = 5, failLookup = false;
+  const user_vars: Record<string, string> = {};
+  setExec(async (_command, args) => {
+    if (failLookup && args[3] === 'ls') return { code: 1, stdout: '', stderr: 'timeout' };
+    if (args[3] === 'set-tab-title') {
+      if (args[4] === '--match=window_id:42 and not title:^🤖' && title.startsWith('🤖')) return { code: 1, stdout: '', stderr: 'no match' };
+      title = args.at(-1)!;
+    }
+    if (args[3] === 'set-user-vars') for (const pair of args.slice(5)) {
+      const [key, value] = pair.split('=');
+      if (value) user_vars[key] = value; else delete user_vars[key];
+    }
+    const windows = [{ id: 42, user_vars, foreground_processes: [{ pid: process.pid }] }];
+    return { code: 0, stderr: '', stdout: args[3] === 'ls' ? JSON.stringify([{ tabs: [{ id: tab, title, windows }] }]) : '' };
+  });
   const worker = await open(request);
   assert.deepEqual(worker.notices, []);
   assert.equal(worker.selection().selectedId, task.id);
@@ -86,6 +107,20 @@ if (process.argv[5] === 'launch') {
   assert.equal(turns(replay.entries), 0);
   assert.equal(replay.selection().selectedId, null);
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
+  assert.equal(title, '🤖 [Project] Review this', 'Takeover and disconnect leave the original title alone');
+  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed');
+  const next = cli('add', '--json', '--', 'Follow up manually');
+  const manual = await open(undefined);
+  assert.equal(title, '🤖 [Project] Review this', 'Completion leaves the tab marked');
+  await manual.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'Explicit selection in the same tab keeps its launch origin');
+  await manual.choose('Clear');
+  await manual.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'Reselecting never doubles the mark');
+  tab++;
+  await manual.choose('Clear');
+  await manual.choose(next.text);
+  assert.equal(title, 'Follow up manually', 'The mark does not follow the pane to an ordinary tab');
 
   // A queued Kitty tab might load Pi after the manager has reported a timeout.
   const late = cli('agent', 'create', '--text=Late worker', '--tag=Project');
@@ -96,10 +131,36 @@ if (process.argv[5] === 'launch') {
   try { inbox.prepare('UPDATE executions SET started=0 WHERE launch_id=?').run(delayed.launch_id); }
   finally { inbox.close(); }
   assert.equal(cli('response', id).status, 'closed');
+  tab++; title = '🤖 [Project] Late worker'; failLookup = true;
   const expired = await open({ dispatch: true, task_id: late.id, updated_at: revision, launch_id: delayed.launch_id });
   assert.equal(turns(expired.entries), 0);
   assert.equal(cli('agent', 'get', id).agent_status, 'assigned');
+  failLookup = false;
+  // A new conversation in the same pane leaves the launch-only task list.
+  expired.entries.length = 0;
+  await expired.handlers.get('session_start')!({ reason: 'new' }, expired.ctx);
+  await expired.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'A failed launch handoff and initial lookup do not lose the mark');
+  await expired.choose('Clear');
+  const another = cli('add', '--json', '--', 'Different selection');
+  failLookup = true;
+  await expired.choose(another.text);
+  assert.equal(expired.selection().selectedId, another.id);
+  assert.equal(title, '🤖 Follow up manually', 'An uncertain tab lookup skips the rename rather than stripping the mark');
+  failLookup = false;
   assert.equal(cli('agent', 'release', id, '--launch-id', delayed.launch_id, '--expected-updated-at', revision).agent_status, 'assigned');
+
+  // No usable runtime directory: the pane's origin survives extension replacement but not a move.
+  process.env.XDG_RUNTIME_DIR = 'relative';
+  tab++; title = '🤖 [Project] Late worker';
+  await open({ dispatch: true, task_id: late.id, updated_at: revision, launch_id: delayed.launch_id });
+  const reloaded = await open(undefined, [], 'reload');
+  await reloaded.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually');
+  tab++;
+  await reloaded.choose('Clear');
+  await reloaded.choose(another.text);
+  assert.equal(title, 'Different selection');
 });
 
 test('new and resumed queue Managers get summary rules and the settled worker estimate', async t => {
