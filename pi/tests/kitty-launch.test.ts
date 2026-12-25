@@ -10,7 +10,7 @@ import { registerTaskEntries } from '../extension/ui.ts';
 import { kittySession } from './kitty-session.ts';
 
 test('CLI dispatch claims one assigned revision and starts exactly one ordinary context-only turn', async (t) => {
-  const { cli, open, temp } = kittySession(t);
+  const { cli, open, temp, setExec } = kittySession(t);
   process.env.PI_SESSION_ID = 'manager-1';
   writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ autostart: 'never', commandOnStart: true }));
   // Exercise the bundled CLI's actual remote-control envelope, without launching a real terminal.
@@ -40,6 +40,17 @@ if (process.argv[5] === 'launch') {
     assert.equal(turns(ignored.entries), 0);
   }
   assert.deepEqual(cli('agent', 'get', String(task.id)), assigned);
+  let title = args.find(arg => arg.startsWith('--tab-title='))!.slice('--tab-title='.length);
+  assert.equal(title, '🤖 [Project] Review this');
+  mkdirSync(join(temp, 'run'), { mode: 0o700 });
+  Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated', KITTY_PID: String(process.pid), XDG_RUNTIME_DIR: join(temp, 'run') });
+  delete process.env.SSH_CONNECTION; delete process.env.SSH_TTY;
+  let tab = 5;
+  setExec(async (_command, args) => {
+    if (args[3] === 'set-tab-title') title = args.at(-1)!;
+    const windows = [{ id: 42, foreground_processes: [{ pid: process.pid }] }];
+    return { code: 0, stderr: '', stdout: args[3] === 'ls' ? JSON.stringify([{ tabs: [{ id: tab, title, windows }] }]) : '' };
+  });
   const worker = await open(request);
   assert.deepEqual(worker.notices, []);
   assert.equal(worker.selection().selectedId, task.id);
@@ -84,6 +95,20 @@ if (process.argv[5] === 'launch') {
   assert.equal(turns(replay.entries), 0);
   assert.equal(replay.selection().selectedId, null);
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
+  assert.equal(title, '🤖 [Project] Review this', 'Takeover and disconnect leave the original title alone');
+  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed');
+  const next = cli('add', '--json', '--', 'Follow up manually');
+  const manual = await open(undefined);
+  assert.equal(title, '🤖 [Project] Review this', 'Completion leaves the tab marked');
+  await manual.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'Explicit selection in the same tab keeps its launch origin');
+  await manual.choose('Clear');
+  await manual.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'Reselecting never doubles the mark');
+  tab++;
+  await manual.choose('Clear');
+  await manual.choose(next.text);
+  assert.equal(title, 'Follow up manually', 'The mark does not follow the pane to an ordinary tab');
 
   // A queued Kitty tab might load Pi after the manager has reported a timeout.
   const late = cli('agent', 'create', '--text=Late worker', '--tag=Project');

@@ -434,7 +434,9 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             throw error;
           }
           try {
-            await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch, dataHome: dirname(paths.data) });
+            // Only dispatches from a Pi manager launch worker tabs. Keep the mark outside the title's length limit.
+            const title = (manager ? '🤖 ' : '') + tab_title(note);
+            await start_in_kitty(folder, note, title, DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch, dataHome: dirname(paths.data) });
           } catch (error) {
             // As in the desktop bridge, only NoteError guarantees no launch was attempted.
             if (error instanceof NoteError) {

@@ -162,6 +162,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.equal(cli('message', '1', '   ').status, 2);
   assert.notEqual(lost.launch_id, receipt.launch_id);
   assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'launch']);
+  assert.ok(tools.calls().at(-1).includes('--tab-title=🤖 [Project] Review this'));
   assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
   assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
   assert.deepEqual(store(s => s.get(task.id)), assigned);
@@ -273,6 +274,24 @@ test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD
     assert.equal((await launch(sibling)).ok, true);
     assert.ok(tools.calls()[1].includes(`--cwd=${sibling}`));
   } finally { rmdirSync(target); }
+});
+test('new Kitty windows mark only manager dispatches, from first title to fixed tab title', async () => {
+  const tools = fakeTools();
+  for (const manager of [false, true]) {
+    if (manager) process.env.PI_SESSION_ID = 'manager';
+    else delete process.env.PI_SESSION_ID;
+    const task = store(s => s.add_note('# Review this task with a very long title', { tag: 'Project' }));
+    store(s => s.set_tag_folder('Project', root));
+    const assigned = store(s => s.agentAction(task.id, 'assign', task.updated_at));
+    const result = spawnSync(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/cli-entry.ts'),
+      'kitty', String(task.id), '--dispatch', '--expected-updated-at', assigned.updated_at], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  }
+  await sleep(300); // The fake Kitty window and remote control log independently.
+  const calls = tools.calls();
+  const titles = ['[Project] Review this task with a very l', '🤖 [Project] Review this task with a very l'];
+  assert.deepEqual(calls.filter(args => args[0] === '--session=none').map(args => args.find((arg: string) => arg.startsWith('--title='))), titles.map(title => '--title=' + title));
+  assert.deepEqual(calls.filter(args => args[3] === 'set-tab-title').map(args => args.at(-1)), titles);
 });
 test('Kitty new-window argv and unavailable tool/directory validation', async () => {
   const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id));

@@ -238,7 +238,7 @@ export default function pinote(pi: ExtensionAPI): void {
           else {
             // Non-model metadata in the actual Pi session, never authority to replay the launch.
             if (launchId) pi.appendEntry('pinote-launch', { launch_id: launchId, task_id: launch.task_id, pi_session_id: piSessionId });
-            await kitty.claim(launch.task_id, session.signal);
+            await kitty.claim(launch.task_id, session.signal, { dispatch: launch.dispatch });
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
             if (launch.dispatch) autostart = 'context';
             else if (command) autostart = { text: command, command: true };

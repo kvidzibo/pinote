@@ -392,6 +392,8 @@ the preset again each time without changing the session ID or worker settings.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
+- A worker tab opens as `🤖 [tag] task title`. The icon records how the tab
+  opened. It stays after completion, disconnection or manual takeover.
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.
