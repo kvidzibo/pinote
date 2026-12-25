@@ -1,6 +1,6 @@
 {
   "name": "pi-note",
-  "version": "0.96.0",
+  "version": "0.97.0",
   "description": "Persistent pinote tasks, Markdown handoffs, and task status for Pi",
   "license": "MIT",
   "type": "module",
@@ -75,6 +75,9 @@
   },
   "dependencies": {
     "@earendil-works/pi-tui": "*",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm-table": "2.0.1",
+    "micromark-extension-gfm-table": "2.1.2",
     "zod": "^4.6.7"
   }
 }

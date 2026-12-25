@@ -1,5 +1,5 @@
 /** Task text references a stored image as `![alt](pinote:sha256-<hex>)`; the backend keeps the bytes. */
-export const IMAGE_REF = /!\[([^\]\n]*)\]\(pinote:sha256-([0-9a-f]{64})\)/g;
+export const IMAGE_REF = /!\[([^\]\n]*)\]\(pinote:sha256-([0-9a-f]{64})(?: "pinote:preview(?::fence)?")?\)/g;
 export const imageRef = (hash: string, alt = 'image') => `![${alt}](pinote:sha256-${hash})`;
 /** Every hash the text mentions in any form, as the backend retains them; a superset of displayed images. */
 export const imageHashes = (text: string): string[] => Array.from(text.matchAll(/pinote:sha256-([0-9a-f]{64})/g), match => match[1]);

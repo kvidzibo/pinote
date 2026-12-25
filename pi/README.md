@@ -159,7 +159,7 @@ or stale revision fails closed. See
 
 Pinote waits one second before showing a launched or `/new`-carried task in
 the transcript to let other extensions print startup messages. Autostart
-follows the task. Up to eight pasted images appear inline, following
+follows the task. Up to eight stored images appear inline, following
 Pi's image settings; otherwise `[image]` is shown. Displayed images are saved
 in the session file.
 
@@ -187,7 +187,7 @@ editor for unreserved assignments with capacity, including newly freed slots.
 An Electron reply wakes the original dispatching session, not a different
 queue manager. The notification carries identifiers, not feedback text.
 Review the latest revision and response before continuing the same worker.
-With pi-note 0.96.0+ and backend 0.60.0+, an explicit answer in the owning
+With pi-note 0.97.0+ and backend 0.61.0+, an explicit answer in the owning
 Manager chat uses the same reply path. After manual takeover following a
 report, only settlement and exit metadata can reach the owner, never private
 turn contents. Exit releases the slot without redispatching the task.
@@ -237,6 +237,9 @@ decides when Pi starts a turn instead of inserting the draft:
 ending, while `"autostartSuffix": "?!"` matches only the literal pair.
 In Electron, enter one ending per line. Each ending takes 1 to 100 characters
 on one line without surrounding spaces. Trailing whitespace in the task is ignored.
+Autostart and command matching ignore previews appended by the CLI (marked
+with the Markdown title `pinote:preview` or `pinote:preview:fence`), not
+ordinary pasted images. The task and startup card keep the previews.
 
 `autostartPrompt` defaults to `?` independently of the ending. It is literal
 text (up to 4000 characters, tabs and newlines allowed). By default, a blank
@@ -253,7 +256,7 @@ In **Settings → Kitty → Autostart**, enable **Invoke command on start**
 `commandPrefix` defaults to `/`.
 
 On an explicit desktop **Start in Kitty**, Pi checks only the **last line**
-of the displayed task. The prefix must start in column one. For example,
+of the description before any CLI-appended previews. The prefix must start in column one. For example,
 with prefix `!`, a final line `!audit security` invokes `/audit security`,
 even when ordinary autostart is **Never**. Pi must list the name as an
 extension command, prompt template or skill (e.g. `skill:review`).
@@ -311,7 +314,7 @@ The agent sees one of two tool sets, swapped when the selection changes:
   history. Requires note 0.54.0+ so the parent and exact saved tag can be
   checked in the same transaction as creation. Older versions won't create a task.
   Pi also offers **`pinote_get_image`** while the task text or launch
-  command arguments reference a pasted image, and one tool per enabled
+  command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design), and one tool per enabled
   [field](#field-types) with **Agent instructions**:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
   replaces text, chooses an option or checks a checkbox. `<name>` is the field name in lowercase, with other

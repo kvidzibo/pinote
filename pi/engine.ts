@@ -16,6 +16,7 @@ import { proposalText } from './proposal.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
+import { launchDescription } from './extension/task-images.ts';
 import { parsePR } from './pr-url.js';
 
 const CONTEXT = 'native-ui/context';
@@ -566,8 +567,8 @@ function needsAttention(result: FieldResult): boolean {
 }
 // A fingerprint fits the session state budget even for long, heavily quoted arguments.
 // It lets reloads omit the same line for the same task, never replay the command.
-function launchCommandHash(task: Task) {
-  return createHash('sha256').update(String(task.id) + ':' + task.text.slice(task.text.lastIndexOf('\n') + 1)).digest('hex');
+function launchCommandHash(task: Task, description = launchDescription(task.text)) {
+  return createHash('sha256').update(String(task.id) + ':' + description.slice(description.lastIndexOf('\n') + 1)).digest('hex');
 }
 const reviewFeedbackHash = (text: string) => createHash('sha256').update(text).digest('hex');
 function truncateContextText(data: AgentTask, key: 'text' | 'requestChangesFeedback', updatedAt: string, fits: (candidate: AgentTask) => boolean): AgentTask {
@@ -590,8 +591,15 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     return { task: null };
   }
   const hidden = hiddenFields();
-  const text = state.launchCommandHash && state.launchCommandHash === launchCommandHash(task)
-    ? task.text.slice(0, Math.max(0, task.text.lastIndexOf('\n'))) : task.text;
+  let text = task.text, commandHasImage = false;
+  if (state.launchCommandHash) {
+    const description = launchDescription(text);
+    if (state.launchCommandHash === launchCommandHash(task, description)) {
+      const line = description.lastIndexOf('\n');
+      commandHasImage = hasImage(description.slice(line + 1));
+      text = line < 0 ? text.slice(description.length).trimStart() : description.slice(0, line) + text.slice(description.length);
+    }
+  }
   let data: AgentTask = { id: task.id, text, tag: task.tag, state: task.state,
     fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !hidden.has(name))) };
   const feedback = task.agent_feedback;
@@ -620,7 +628,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
       return items.length ? [{ ...status, result: { ...result, items } }] : [];
     });
   const result: AgentContext = { task: data };
-  if (text !== task.text && hasImage(task.text.slice(text.length))) result.commandHasImage = true;
+  if (commandHasImage) result.commandHasImage = true;
   if (!statuses.length) return result;
   // Values already appear in the task's fields. Preserve the complete task
   // ahead of optional automation details, with an explicit omission count.
