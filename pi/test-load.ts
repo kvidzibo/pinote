@@ -143,6 +143,12 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(child.text, 'Check backups\n\nKeep **Markdown**');
     assert.deepEqual([child.tag, child.state, child.agent_origin, child.agent_status], ['Later', 'active', 'agent', null]);
     assert.equal(entries.at(-1).data.state.selectedId, task.id, 'Creating a follow-up keeps the parent selected');
+    // BOM is part of the tag name in Pinote even though JavaScript trim() would drop it.
+    const exact = '\uFEFFWork';
+    execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Exact tag', '--tag=' + exact, '--pi-session-id=fixture']);
+    const tagged = parsed(await call(first, 'create_follow_up', { ...followUp, tag: exact }, ctx));
+    assert.equal(JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(tagged.id)], { encoding: 'utf8' })).tag, exact);
+    assert.deepEqual(parsed(await call(first, 'list_tags', {}, ctx)), ['Later', exact]);
     const proposed = await call(other, 'propose', { title: 'Review task formatting', tag: 'Later', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
     assert.match(parsed(proposed).status, /No task is created or selected until accepted/);
     assert.equal(otherEntries.at(-1).data.state.proposal.text, 'Review task formatting\n\nPreserve the full description.\n\n- Keep Markdown');

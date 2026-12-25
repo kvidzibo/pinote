@@ -79,11 +79,13 @@ if (args[0] === '--version') {
     assert.equal(await readFile(log, 'utf8'), version === '0.51.0' ? 'add --text=--help\n' : 'add --json -- --help\n');
     await rm(log);
   }
-  process.env.TEST_VERSION = '0.46.0';
-  const followUp = await client.callTool({ name: 'create_follow_up', arguments: { task_id: 1, task: { title: 'Follow-up' } },
+  const followUp = () => client.callTool({ name: 'create_follow_up', arguments: { task_id: 1, task: { title: 'Follow-up' } },
     _meta: { 'native-ui/context': { conversationId: 'selected', state: { selectedId: 1 } } } });
-  assert.match(followUp.content[0].text, /No task created.*0\.47\.0/);
-  await assert.rejects(readFile(log), { code: 'ENOENT' }, 'Never fall back to an unlinked add');
+  process.env.TEST_VERSION = '0.52.0';
+  assert.match((await followUp()).content[0].text, /No task created.*0\.53\.0/);
+  process.env.TEST_VERSION = 'broken';
+  assert.match((await followUp()).content[0].text, /No task created.*CLI version/);
+  await assert.rejects(readFile(log), { code: 'ENOENT' }, 'Never fall back to an unchecked creation');
   for (const version of ['0.46.0', '0.47.0', '1.0.0']) {
     process.env.TEST_VERSION = version;
     const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Work' },

@@ -144,6 +144,14 @@ pinote agent create --text "Check the restore instructions" --tag Docs \
   --pi-session-id session-1 --related-task-id 2
 ```
 
+For a follow-up, use `--follow-up-to ID` (0.53.0+) instead of
+`--related-task-id ID`. It checks the parent and optional exact saved tag in
+the insert transaction. The parent must be active or in progress and not
+delegated. An attached worker passes its `--launch-id` and session to follow
+up while working or awaiting input. A conflict returns exit 1 and `outcome`
+of `parent_changed` or `tag_changed`, without creating a task, tag or folder.
+This form does not accept `--cwd` or `--folder`.
+
 Without `--pi-session-id`, Pinote uses `PI_SESSION_ID` if available. Otherwise
 the creator session is unknown. This is separate from the sessions that work
 on the task. The task's `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are

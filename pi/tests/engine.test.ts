@@ -400,7 +400,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(accepted.creator_session, 'original-session');
     assert.equal(accepted.related_task_id, null, 'An accepted standalone proposal has no parent');
     const followUp = (task_id: number) => client.callTool({ name: 'create_follow_up', arguments: { task_id, task: { title: 'Stale' } }, _meta: meta() });
-    assert.equal((await followUp(accepted.id + 1)).isError, true, 'Reject a different task ID at write time');
+    assert.match((await followUp(accepted.id + 1)).content[0].text, /No task created.*active Pinote task changed/);
     assert.equal(accepted.state, 'in_progress');
     assert.ok(accepted['pi-sessions'].includes('12345678-1234-4234-8234-123456789012'), 'The accepting session starts the task');
     assert.equal(accepted.text, 'Replacement task\n\nReplacement details\n\n- Keep Markdown');
@@ -414,7 +414,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     view = await read();
     view = (await act(view, view.footer!.find((item) => item.action === 'preview')!.doubleAction!)).view;
     assert.equal(view.state.selectedId, null, 'Footer double-click completion clears selection');
-    assert.equal((await followUp(accepted.id)).isError, true, 'A completed task is no longer a target');
+    assert.match((await followUp(accepted.id)).content[0].text, /No task created.*active Pinote task changed/);
     assert.equal(view.footer?.[0].openApp, true);
     assert.equal(view.footer?.[1].text, 'Pinote · No task');
     native = false; scoped = false;

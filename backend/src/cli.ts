@@ -4,7 +4,7 @@ import { DEFAULT_START_PROMPT, start_in_kitty, tab_title, UncertainLaunch } from
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { MAX_STATE_FILE_BYTES, tagFolderPath, validTagBaseFolder } from './electron-state.ts';
-import { Store, NoteError, type Note } from './store.ts';
+import { Store, NoteError, FollowUpConflict, type Note } from './store.ts';
 import { markdown as noteMarkdown, validate_tag, validate_text, validateAgentPatch, validatePiSession, validateImportEntries, timestamp, strip, type AgentNotes } from './compat.ts';
 import { parse_reminder_time, local_reminder_time } from './reminders.ts';
 import { VERSION, decodeIdentity, discoverPaths, configureLogging, log, jsonStringify, withDisplayLock, checkCancelled, realpathUtf8, resolvePath, expandHome, checkProfileIdentity, checkedEnv, InputEncodingError, type Paths } from './runtime.ts';
@@ -58,7 +58,7 @@ export interface Arguments {
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
   launch_id?: string; max_parallel?: number; reply_to?: string;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
-  help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; message?: string;
+  help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; message?: string;
 }
 export function arguments_(input: string[]): Arguments {
   let argv = [...input];
@@ -100,7 +100,7 @@ export function arguments_(input: string[]): Arguments {
     if (['selected', 'select', 'create'].includes(action)) allowValue('--cwd');
     if (GUARDED_ACTIONS.has(action)) allowValue('--expected-updated-at');
     if (['start', 'work', 'create'].includes(action)) allowValue('--pi-session-id');
-    if (action === 'create') allowValue('--text', '--related-task-id');
+    if (action === 'create') allowValue('--text', '--related-task-id', '--follow-up-to', '--launch-id');
     if (action === 'work' || action === 'release') allowValue('--launch-id');
     if (action === 'executions') allowValue('--max-parallel');
     if (action === 'needs-input' || action === 'complete') allowValue('--message');
@@ -140,6 +140,7 @@ export function arguments_(input: string[]): Arguments {
         case '--remove': args.remove.push(value!); break;
         case '--text': args.agent_text = value; break;
         case '--related-task-id': args.related_task_id = safeTaskId(value!); break;
+        case '--follow-up-to': args.follow_up_to = safeTaskId(value!); break;
         default: (args as unknown as Record<string, unknown>)[key.slice(2).replaceAll('-', '_')] = value;
       }
     } else positionals.push(token);
@@ -171,7 +172,12 @@ export function arguments_(input: string[]): Arguments {
     if (DELEGATION_ACTIONS.has(action) && !args.expected_updated_at!.trim()) throw new ArgumentError('--expected-updated-at requires a nonempty revision');
     if (action === 'release') requireOption('launch_id', '--launch-id');
     if (action === 'needs-input') requireOption('message', '--message');
-    if (action === 'create') requireOption('agent_text', '--text');
+    if (action === 'create') {
+      requireOption('agent_text', '--text');
+      if (args.launch_id !== undefined) requireOption('follow_up_to', '--follow-up-to');
+      if (args.follow_up_to !== undefined && (args.related_task_id !== undefined || args.cwd !== undefined || args.folder !== undefined))
+        throw new ArgumentError('--follow-up-to cannot be combined with --related-task-id, --cwd or --folder');
+    }
     if (args.folder !== undefined) {
       if (args.tag === undefined) throw new ArgumentError('--folder requires --tag');
       if (!args.folder.trim()) throw new ArgumentError('--folder requires a nonempty path');
@@ -280,7 +286,9 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
       if (launch && action === 'complete') local?.retire(launch);
     } finally { local?.close(); }
   } else if (action === 'create') {
-    note = store.add_note(args.agent_text!, {
+    if (args.follow_up_to !== undefined) {
+      note = store.addFollowUp(args.follow_up_to, args.agent_text!, args.tag ?? null, args.pi_session_id, args.launch_id);
+    } else note = store.add_note(args.agent_text!, {
       tag: args.tag === undefined ? null : explicitTag(args.tag), cwd: args.cwd,
       origin: { session: args.pi_session_id, related: args.related_task_id },
     });
@@ -515,7 +523,7 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,assign,unassign,executions,release,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD]\n    --cwd also starts and selects the task for that project\n    creator session defaults to PI_SESSION_ID when available\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
+    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,assign,unassign,executions,release,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD]\n    --cwd also starts and selects the task for that project\n  create --text TEXT --follow-up-to ID [--tag SAVED_TAG] [--pi-session-id SESSION] [--launch-id UUID]\n    creator session defaults to PI_SESSION_ID when available\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }
@@ -569,7 +577,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const message = error instanceof Error ? error.message : String(error);
     const expected = error instanceof NoteError || error instanceof InputEncodingError || typeof (error as NodeJS.ErrnoException).code === 'string' || (error instanceof TypeError && error.message.includes('encoded data'));
     const summary = expected ? message : 'Unexpected failure. Run pinote to check the saved state.';
-    if (jsonOutput) print(JSON.stringify({ outcome: args.command === 'kitty' ? 'failed' : undefined, error: summary }));
+    if (jsonOutput) print(JSON.stringify({ outcome: error instanceof FollowUpConflict ? error.outcome : args.command === 'kitty' ? 'failed' : undefined, error: summary }));
     // Before logging is configured, log() would append plain text to JSON stdout.
     if (loggingReady || !jsonOutput) log('error', expected ? summary : `${summary}\n${error instanceof Error ? error.stack : message}`);
     return 1;

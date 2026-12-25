@@ -82,13 +82,9 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
     tag: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: 'A saved tag from pinote_list_tags, if one fits.' })),
   }, { additionalProperties: false });
-  const validateTask = async (current: PinoteSession, args: unknown, signal?: AbortSignal) => {
+  const taskInput = (args: unknown) => {
     const input = args as { title: string; description?: string; tag?: string };
     proposalText(input.title, input.description); // Report safe input errors before attempting a write.
-    if (input.tag !== undefined) {
-      const tags = await current.tool('tags', {}, signal);
-      if (!Array.isArray(tags) || !tags.includes(input.tag)) throw new Error('Use a saved tag from pinote_list_tags or omit tag.');
-    }
     return input;
   };
   pi.registerTool<TSchema>({
@@ -99,7 +95,11 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async execute(_id, args, signal) {
       const current = session();
-      const input = await validateTask(current, args, signal);
+      const input = taskInput(args);
+      if (input.tag !== undefined) {
+        const tags = await current.tool('tags', {}, signal);
+        if (!Array.isArray(tags) || !tags.includes(input.tag)) throw new Error('Use a saved tag from pinote_list_tags or omit tag.');
+      }
       return result(current, JSON.stringify(await current.tool('propose', input, signal)));
     },
   });
@@ -112,8 +112,9 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async execute(_id, args, signal, _update, ctx) {
       const current = session(), task_id = writeTarget(current, ctx);
-      const task = await validateTask(current, args, signal);
-      return result(current, JSON.stringify(await current.tool('create_follow_up', { task_id, task }, signal)));
+      const created = await current.tool('create_follow_up', { task_id, task: taskInput(args) }, signal);
+      if (created && typeof created === 'object' && 'error' in created && typeof created.error === 'string') throw new Error(created.error);
+      return result(current, JSON.stringify(created));
     },
   });
   pi.registerTool({

@@ -32,7 +32,8 @@ const TaskRead = z.object({ task_id: TaskId }).strict();
 // Matches the backend's tag rules, so an accepted suggestion cannot fail on its tag.
 const InputTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value), 'tag must be a single line without control characters')
   .transform((value) => value.trim().normalize('NFC')).refine((value) => value !== '' && [...value].length <= 64, 'tag must be 1–64 characters').optional();
-const ProposalInput = z.object({ title: z.string(), description: z.string().optional(), tag: InputTag }).strict()
+const TaskInput = z.object({ title: z.string(), description: z.string().optional(), tag: z.string().optional() }).strict();
+const ProposalInput = TaskInput.extend({ tag: InputTag })
   .transform(({ title, description, ...rest }) => ({ ...rest, text: proposalText(title, description) }));
 const PiSessionId = z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional();
 const Proposal = NewProposal.extend({ id: z.string().uuid(), creatorSession: PiSessionId });
@@ -115,7 +116,7 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     if (identity !== null) supported.add(identity);
     if (forCreation) {
       const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
-      capabilities = { agentCreate: supports(47), addJson: supports(52) };
+      capabilities = { agentCreate: supports(47), addJson: supports(52), followUp: supports(53) };
     }
   }
   return {
@@ -125,6 +126,36 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
 }
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   return (await prepareNote(signal)).run(args);
+}
+// Definite rejections return safe messages so the session can refresh normally.
+// A lost response or invalid receipt after launch is still an uncertain write.
+async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, signal: AbortSignal) {
+  const { state, piSessionId } = caller;
+  const { task_id, task } = z.object({ task_id: TaskId, task: TaskInput }).strict().parse(input);
+  const dispatched = state.dispatchedId === task_id;
+  const stale = { error: 'No task created. The active Pinote task changed; wait for the updated Pinote context message.' };
+  if (state.selectedId !== task_id || dispatched && !state.worker) return stale;
+  const text = proposalText(task.title, task.description);
+  const cli = await prepareNote(signal, { forCreation: true }).catch(() => null);
+  if (!cli) return { error: 'No task created. Could not check the note CLI version.' };
+  if (!cli.followUp) return { error: 'No task created. Linked follow-ups require note 0.53.0+.' };
+  // The CLI checks eligibility, worker ownership and exact saved tag in the insert transaction.
+  const args = ['agent', 'create', `--text=${text}`, '--follow-up-to', String(task_id)];
+  if (task.tag !== undefined) args.push(`--tag=${task.tag}`);
+  if (piSessionId) args.push('--pi-session-id', piSessionId);
+  if (dispatched) args.push('--launch-id', state.worker!.launch);
+  let receipt: string;
+  try { receipt = await cli.run(args); }
+  catch (error) {
+    const { code, stdout } = error as { code?: number; stdout?: string };
+    if (code === 1 && stdout) {
+      const { outcome } = JSON.parse(stdout);
+      if (outcome === 'parent_changed') return stale;
+      if (outcome === 'tag_changed') return { error: 'No task created. Use a saved tag from pinote_list_tags or omit tag.' };
+    }
+    throw error;
+  }
+  return z.object({ id: TaskId, related_task_id: z.literal(task_id) }).parse(JSON.parse(receipt));
 }
 // The picker and Kitty pickup both run ordinary Start. A selection is also
 // released if the task is delegated from Electron during the conversation.
@@ -781,18 +812,9 @@ return {
       changed();
       result = { status: 'Proposal pending the user\'s decision: the user can accept or decline it in the UI. No task is created or selected until accepted. Continue working without asking again.' };
     } else if (name === 'create_follow_up') {
-      const { task_id, task } = z.object({ task_id: TaskId, task: ProposalInput }).strict().parse(input);
-      const parent = await selected(state, signal);
-      if (parent?.id !== task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
-      const cli = await prepareNote(signal, { forCreation: true });
-      if (!cli.agentCreate) {
-        result = { error: 'No task created. Linked follow-ups require note 0.47.0+.' };
-      } else {
-        const created = JSON.parse(await cli.run(['agent', 'create', `--text=${task.text}`, ...(task.tag ? [`--tag=${task.tag}`] : []),
-          ...(caller.piSessionId ? ['--pi-session-id', caller.piSessionId] : []), '--related-task-id', String(parent.id)]));
-        result = z.object({ id: TaskId, related_task_id: z.literal(parent.id) }).parse(created);
-        changed();
-      }
+      const created = await createFollowUp(input, caller, signal);
+      if ('id' in created) changed();
+      result = created;
     } else if (name === 'get_task') {
       const args = TaskRead.parse(input);
       result = JSON.parse(await note(['agent', 'get', String(args.task_id)], signal));

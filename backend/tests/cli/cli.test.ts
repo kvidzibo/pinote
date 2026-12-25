@@ -284,6 +284,42 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
   assert.ok(!existsSync(f.capture));
 });
+test('follow-ups guard parent eligibility and exact saved tags at insertion, unlike ordinary related tasks', t => {
+  const f = fixture(t);
+  const parent = JSON.parse(f.ok('agent', 'create', '--text=Parent', '--tag=Docs'));
+  const store = new Store(f.database);
+  t.after(() => store.close());
+  const create = ['agent', 'create', '--follow-up-to=1', '--text=Follow-up', '--pi-session-id=worker'];
+  const reject = (outcome: string, ...args: string[]) => {
+    const before = store.history().length;
+    const failure = f.cli(...create, ...args);
+    assert.equal(failure.status, 1);
+    assert.equal(JSON.parse(failure.stdout).outcome, outcome);
+    assert.equal(store.history().length, before);
+  };
+  const [tag] = JSON.parse(f.ok('agent', 'tags'));
+  store.rename_tag(tag, 'DOCS');
+  reject('tag_changed', '--tag', tag);
+  store.delete_tag('DOCS');
+  reject('tag_changed', '--tag=DOCS');
+  assert.deepEqual(store.tags(), []);
+  const assigned = store.agentAction(1n, 'assign', store.get(1n).updated_at);
+  reject('parent_changed');
+  store.reserveDispatch(1n, assigned.updated_at, 'launch');
+  const working = store.agentAction(1n, 'work', assigned.updated_at, undefined, { piSessionId: 'worker', launchId: 'launch' });
+  reject('parent_changed');
+  reject('parent_changed', '--launch-id=other');
+  reject('parent_changed', '--launch-id=launch', '--pi-session-id=other');
+  const attached = JSON.parse(f.ok(...create, '--launch-id=launch'));
+  assert.deepEqual([attached.related_task_id, attached.creator_session], [parent.id, 'worker']);
+  const waiting = store.agentAction(1n, 'needs_input', working.updated_at, 'Question?');
+  assert.equal(JSON.parse(f.ok(...create, '--launch-id=launch')).related_task_id, parent.id);
+  store.agentAction(1n, 'unassign', waiting.updated_at);
+  reject('parent_changed', '--launch-id=launch');
+  store.transition(1n, 'done');
+  reject('parent_changed');
+  assert.equal(JSON.parse(f.ok('agent', 'create', '--related-task-id=1', '--text=Historical link')).related_task_id, parent.id);
+});
 test('assignment is revision guarded, independent of origin and filterable without notifying', t => {
   const f = fixture(t);
   const task = JSON.parse(f.ok('agent', 'create', '--text', 'Follow up'));
@@ -362,6 +398,10 @@ test('invalid agent creation and worker options fail before opening the database
   for (const args of [
     ['assign', '1'], ['unassign', '1'], ['assign', '1', '--expected-updated-at= '], ['unassign', '1', revision, '--message=x'],
     ['create'], ['create', '--text=x', '--folder', f.root],
+    ['create', '--text=x', '--launch-id=launch'], ['create', '--text=x', '--follow-up-to=0'],
+    ['create', '--text=x', '--follow-up-to=1', '--related-task-id=2'],
+    ['create', '--text=x', '--follow-up-to=1', '--cwd', f.root],
+    ['create', '--text=x', '--follow-up-to=1', '--tag=Docs', '--folder', f.root],
     ['create', '--text=x', '--related-task-id=0'], ['create', '--text=x', '--related-task-id=9007199254740992'],
     ['accept', '1', revision], ['work', '1'],
     ['work', '9007199254740992', revision], ['work', '1', revision, '--message=x'], ['needs-input', '1', revision],
@@ -388,7 +428,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.52.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.53.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);
