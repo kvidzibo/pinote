@@ -278,7 +278,8 @@ The agent sees one of two tool sets, swapped when the selection changes:
   not stop Pi.
 - **Task selected:** **`pinote_create_follow_up`** creates a user-approved
   follow-up without switching tasks. It takes the same title, description and
-  optional saved tag as a proposal. The new task is active and unassigned.
+  optional saved tag as a proposal. **`pinote_list_tags`** is available here
+  too. The new task is active and unassigned.
   Electron shows **Related task: #…** in its preview. The link comes from the
   selected task shown to the agent, not the working directory or session
   history. Requires note 0.47.0+; older versions won't create an unlinked task.

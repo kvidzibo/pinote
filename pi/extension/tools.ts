@@ -80,14 +80,14 @@ export function fieldTools(fields: readonly FooterField[]): { tools: { field: Fo
 export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[]): { unselected: string[]; selected: string[]; image: string; skipped: string[] } {
   const taskParameters = Type.Object({
     title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
-    tag: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: 'An existing Pinote tag, if one fits.' })),
+    tag: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: 'A saved tag from pinote_list_tags, if one fits.' })),
   }, { additionalProperties: false });
   const validateTask = async (current: PinoteSession, args: unknown, signal?: AbortSignal) => {
     const input = args as { title: string; description?: string; tag?: string };
     proposalText(input.title, input.description); // Report safe input errors before attempting a write.
     if (input.tag !== undefined) {
       const tags = await current.tool('tags', {}, signal);
-      if (!Array.isArray(tags) || !tags.includes(input.tag)) throw new Error('Use a saved tag or omit tag.');
+      if (!Array.isArray(tags) || !tags.includes(input.tag)) throw new Error('Use a saved tag from pinote_list_tags or omit tag.');
     }
     return input;
   };
@@ -118,7 +118,7 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
   });
   pi.registerTool({
     name: 'pinote_list_tags', label: 'Pinote list tags', namespace, defaultActive: false,
-    description: 'List saved tags for pinote_propose.',
+    description: 'List saved tags for task proposals and follow-ups.',
     parameters: Type.Object({}, { additionalProperties: false }),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async execute(_id, _args, signal) {
@@ -162,5 +162,5 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
       },
     });
   }
-  return { unselected: ['pinote_propose', 'pinote_list_tags'], selected: ['pinote_create_follow_up', ...tools.map((tool) => tool.name)], image: 'pinote_get_image', skipped };
+  return { unselected: ['pinote_propose', 'pinote_list_tags'], selected: ['pinote_create_follow_up', 'pinote_list_tags', ...tools.map((tool) => tool.name)], image: 'pinote_get_image', skipped };
 }

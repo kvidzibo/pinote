@@ -796,7 +796,7 @@ test('tool sets follow the selection; field tools come from the configuration fr
   assert.deepEqual(h.tools.get('pinote_set_next_step').promptGuidelines, ['pinote_set_next_step: Save the next step.']);
   assert.equal(h.tools.get('pinote_set_next_step').promptSnippet, "Set the active task's Next step field");
   assert.deepEqual(Object.keys(h.tools.get('pinote_set_next_step').parameters.properties), ['value']);
-  const selectedSet = ['read', 'bash', 'pinote_create_follow_up', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`];
+  const selectedSet = ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`];
   await h.select(7);
   assert.deepEqual(h.active(), selectedSet);
   // The image tool is offered only while the task shown to the model references an image.
@@ -842,7 +842,7 @@ test('tool sets follow the selection; field tools come from the configuration fr
   assert.ok(h.tools.has('pinote_set_later_field'));
   assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose', 'pinote_list_tags']);
   await h.select(7);
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up', 'pinote_set_later_field'], 'Tools of the earlier configuration are no longer activated');
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_set_later_field'], 'Tools of the earlier configuration are no longer activated');
   assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '', instructions: rule }]).tools.map((tool) => tool.name), ['pinote_set_caf_notes']);
   assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '' }]), { tools: [], skipped: [] }, 'No instructions: no tool, no warning');
 });
@@ -1027,7 +1027,7 @@ test('a restored selection is sent and its tools activated at session start', as
   await h.emit('session_start', { reason: 'resume' });
   assert.equal(h.sent.length, 1);
   assert.deepEqual(JSON.parse(h.sent[0].message.content).task, h.state.task);
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up'], 'Disabled presets get no tools');
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags'], 'Disabled presets get no tools');
 });
 
 test('a context message appended mid-run and then dropped by compaction is sent again before the run settles', async (t) => {
@@ -1058,7 +1058,7 @@ test('a watcher turn pending at startup is dispatched only once the tools and co
   await h.emit('session_start', { reason: 'resume' });
   assert.deepEqual(h.sent.map(({ message }) => message.customType), ['pinote-context', 'pinote-field-watcher'], 'Context first, then one worker turn');
   assert.deepEqual(h.sent[1].options, { triggerTurn: true, deliverAs: 'followUp' });
-  assert.deepEqual(h.sent[1].active, ['read', 'bash', 'pinote_create_follow_up', 'pinote_add_prs'], 'The selected tool set is already active');
+  assert.deepEqual(h.sent[1].active, ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs'], 'The selected tool set is already active');
   // A new alert in the first view of a reload, resolved by the next one, is not dispatched.
   let views = 0;
   Object.defineProperty(h.state, 'notices', { configurable: true, get: () => views++ ? [] : [{ id: '12345678-1234-4234-8234-123456789013', taskId: 7, field: 'PRs', message: 'CI failed', triggerWorker: true }] });
