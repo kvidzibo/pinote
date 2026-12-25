@@ -12,12 +12,11 @@ export function localSessions(pi: ExtensionAPI) {
     startup?: number; pending?: number; running?: boolean; released?: boolean; expected?: string; final?: { text: string; reason: string };
   };
   let worker: Worker | undefined, listener: LocalStore | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined, listenerTimer: ReturnType<typeof setInterval> | undefined;
   let checking = false, managed = false;
 
   function stop(outcome: Outcome = 'interrupted', text?: string) {
     clearInterval(timer);
-    listener?.close(); listener = undefined;
     const w = worker; worker = undefined;
     if (!w) return;
     try { w.store.finish(w.key, outcome, text); }
@@ -126,14 +125,21 @@ export function localSessions(pi: ExtensionAPI) {
     } finally { if (worker?.store !== store) store.close(); }
   }
 
+  function stopListening() {
+    clearInterval(listenerTimer);
+    listener?.close(); listener = undefined;
+  }
+
+  // A dispatched session can itself dispatch, including after manual takeover.
+  // Its own inbox belongs to the Pi session, not to the incoming worker link.
   function listen(database: string, ctx: ExtensionContext) {
-    if (worker || ctx.mode !== 'tui') return;
-    managed = false;
+    if (ctx.mode !== 'tui') return;
     const manager = ctx.sessionManager.getSessionId();
     if (!manager) return;
-    timer = setInterval(() => {
-      if (ctx.sessionManager.getSessionId() !== manager) { stop(); return; }
+    listenerTimer = setInterval(() => {
+      if (ctx.sessionManager.getSessionId() !== manager) { stopListening(); return; }
       try {
+        if (worker?.startup || worker?.pending || worker?.running || checking) return;
         if (!listener && existsSync(database)) listener = LocalStore.open(database);
         if (!listener || !idle(ctx)) return;
         listener.reap(manager);
@@ -154,13 +160,18 @@ export function localSessions(pi: ExtensionAPI) {
           content: 'Local Pi worker events (pinote response ID --json): ' + JSON.stringify(fresh),
         }, { triggerTurn: true, deliverAs: 'followUp' });
       } catch {
-        stop();
+        stopListening();
         ctx.ui.notify('Pinote worker notifications unavailable. Check responses with the CLI.', 'warning');
       }
     }, 1000).unref();
   }
 
-  return { bind, listen, stop, check,
+  return { bind, listen, check,
+    stop(outcome?: 'interrupted' | 'exited') {
+      stopListening();
+      stop(outcome);
+      managed = false;
+    },
     begin(turnStarted = false) {
       if (!worker) return !managed && !turnStarted;
       if (turnStarted || !idle(worker.ctx)) { stop(); return false; }

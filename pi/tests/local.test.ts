@@ -117,6 +117,34 @@ test('two executions: only settled text wakes the owning idle manager, once acro
   assert.equal(a.read().events.at(-1)?.outcome, 'error');
 });
 
+test('a worker can receive its own dispatch notices, including after manual takeover', async t => {
+  const { store, worker, database, tick } = setup(t);
+  const w = worker(1);
+  w.local.listen(database, w.ctx);
+  function respond(task: number) {
+    const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+    store.reserve(key.launch_id, task, 'assigned', w.state.sessionId);
+    assert.ok(store.bind(key, task, 'assigned'));
+    store.finish(key, 'response', 'nested', 'working');
+  }
+  respond(2);
+  await tick();
+  assert.deepEqual(w.branch, []);
+  w.assistant('First result');
+  await w.settle();
+  await tick();
+  assert.equal(w.branch.length, 1);
+  w.emit('input', { source: 'interactive', text: 'manual takeover' });
+  respond(3);
+  await tick();
+  assert.equal(w.branch.length, 2);
+  assert.equal(w.read().status, 'closed');
+  w.local.stop();
+  respond(4);
+  await tick();
+  assert.equal(w.branch.length, 2);
+});
+
 test('manual takeover, task or session changes fence even queued replies', async t => {
   const { store, manager, worker, tick } = setup(t);
   let id = 0;
