@@ -282,7 +282,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.ok(Number(matches[0].id.slice(7)) > Number(matches[1].id.slice(7)), 'Search keeps newest first');
     view = (await act(view, 'search', '')).view;
     await t.test('search terms span text, tag and ID; preview is complete or explicitly limited', async () => {
-      const created = JSON.parse((await promisify(execFile)(join(root, '../backend/bin/note'), ['--no-notify', 'agent', 'create', '--text=Search title\n\nNeedle in details', '--tag=MixedTag'], { env: { ...process.env, XDG_DATA_HOME: dir } })).stdout);
+      const created = JSON.parse((await promisify(execFile)(join(root, '../backend/bin/note'), ['--no-notify', 'agent', 'create', '--text=Search title\n\nNeedle in details', '--tag=MixedTag', '--pi-session-id=fixture'], { env: { ...process.env, XDG_DATA_HOME: dir } })).stdout);
       view = (await act(await read(), 'search', `needle  MIXEDTAG #${created.id}`)).view;
       const row = view.controls.find((control) => control.id === `select:${created.id}`)!;
       assert.equal(row.label, 'Search title');
@@ -511,7 +511,7 @@ test('agent context is the selected task only, read-only and fails closed; propo
   };
   try {
     assert.deepEqual(JSON.parse(await read()), { task: null });
-    const task = await cli('agent', 'create', '--text=Original task\n\nComplete task details', '--tag=Saved');
+    const task = await cli('agent', 'create', '--text=Original task\n\nComplete task details', '--tag=Saved', '--pi-session-id=fixture');
     const updated = await cli('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ Next: 'Full handoff notes' }));
     state = { selectedId: task.id };
     const selectedText = await read();

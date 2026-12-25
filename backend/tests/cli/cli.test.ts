@@ -580,6 +580,15 @@ test('agent revisions, selection, prototype-safe fields, sessions and field pagi
   f.ok('agent','done','1','--expected-updated-at',task.updated_at);
   assert.equal(f.ok('agent','selected','--cwd',f.root),'null\n');
 });
+test('add --json returns one saved task even if desktop refresh and warning logging fail', t => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, 'state/pinote/app.log'), { recursive: true }); // Cannot append, even as root.
+  writeFileSync(join(f.bin, 'dunstify'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const result = f.cli('add', '--json', 'Saved once');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Notes saved, but desktop refresh failed/);
+  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(f.ok('agent', 'get', '1')));
+});
 test('bigint output is exact and save precedes notifier failure',t=>{
   const f=fixture(t); f.ok('--no-notify','seed');
   const db=new DatabaseSync(f.database); try{db.exec("UPDATE sqlite_sequence SET seq=9223372036854775805 WHERE name='notes'");}finally{db.close();}

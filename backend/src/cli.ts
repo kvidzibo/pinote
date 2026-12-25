@@ -473,7 +473,12 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           if (!(error instanceof notify.NotificationError)) throw error;
           if (args.command === 'show') { log('error', error.message); return 1; }
           // Without Dunst, macOS shows reminders only in the desktop window.
-          if (!(error.missing && process.platform === 'darwin')) log('warning', `Notes saved, but desktop refresh failed: ${error.message}`);
+          if (!(error.missing && process.platform === 'darwin')) {
+            // log writes the warning to the console first. A failed file append must
+            // not turn a committed save into a second (error) JSON response.
+            try { log('warning', `Notes saved, but desktop refresh failed: ${error.message}`); }
+            catch { /* The warning was already delivered. */ }
+          }
         }
       }
       return 0;

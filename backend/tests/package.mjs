@@ -15,7 +15,7 @@ try {
   const bin=join(root,'bin');mkdirSync(bin);
   symlinkSync(process.execPath,join(bin,'node'));
   const env={...process.env,HOME:root,PATH:bin,XDG_DATA_HOME:join(root,'data'),XDG_STATE_HOME:join(root,'state')};
-  delete env.NODE_OPTIONS;delete env.NODE_PATH;
+  delete env.NODE_OPTIONS;delete env.NODE_PATH;delete env.PI_SESSION_ID;
   delete env.TZDIR;
   assert.equal(spawnSync('date',['--version'],{env}).error?.code,'ENOENT');
   const pinote=join(root,'install/node_modules/.bin/pinote');
@@ -24,6 +24,7 @@ try {
   assert.equal(run(note,['--version'],{env,cwd:root}),run(pinote,['--version'],{env,cwd:root}));
   let task=cli('agent','create','--text','Packaged CLI task','--tag','Work','--cwd',root);
   assert.equal(task.agent_origin,'agent');
+  assert.equal(task.creator_session,null);
   assert.equal(task.state,'in_progress');
   assert.deepEqual(cli('agent','selected','--cwd',root),task);
   assert.deepEqual(JSON.parse(run(note,['agent','get',String(task.id)],{env,cwd:root})),task);
