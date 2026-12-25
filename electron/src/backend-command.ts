@@ -2,10 +2,10 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-// 0.59.0 owns schema 16, including deferred reviews.
+// 0.61.0 adds desktop force completion for managed tasks.
 export function supportsDelegation(version: unknown): boolean {
   const parts = typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version);
-  return !!parts && (+parts[1] > 0 || +parts[2] >= 59);
+  return !!parts && (+parts[1] > 0 || +parts[2] >= 61);
 }
 
 export function backendEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

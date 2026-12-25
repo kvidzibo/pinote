@@ -47,7 +47,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   add: { text: taskText, tag: nullable, assign: v => v === undefined || typeof v === 'boolean' },
   pr_review: { id, revision, database: absolute, merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
   agent_action: { id, revision,
-    action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','accept','undo_accept'].includes(v),
+    action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
   duplicate: { id, revision: str }, checkpoint: { id, revision: str },

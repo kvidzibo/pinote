@@ -419,13 +419,6 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             if (checkedEnv('PI_SESSION_ID') || checkedEnv('PINOTE_MANAGER_LEASE')) throw new NoteError('Complete this task from the Pi footer.');
             store.agentAction(args.id!, args.from_footer === 'accept' ? 'accept' : 'force_done', args.expected_updated_at!, undefined,
               { launchId: args.launch_id, piSessionId: args.pi_session_id });
-            if (args.from_footer === 'force') {
-              // The authoritative task and dispatch have already committed.
-              try {
-                const local = LocalStore.open(paths.database);
-                try { local?.retire(args.launch_id!); } finally { local?.close(); }
-              } catch { log('warning', 'Could not retire the completed task’s worker inbox.'); }
-            }
             print(`Note ${args.id}: done.`); break;
           }
           const changed = store.transition(args.id!, args.command);

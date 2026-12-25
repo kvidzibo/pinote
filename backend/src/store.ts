@@ -1,9 +1,9 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
-import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
+import { privateDirectory, privateFile, resolvePath, checkCancelled, log } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
 import { reviewLinks } from '../../pi/pull-requests.js';
-import { capacitySQL } from '../../pi/extension/local-store.ts';
+import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
 import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
@@ -305,11 +305,12 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;merged?:string[]}={}):Note {
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;merged?:string[];desktop?:boolean}={}):Note {
     const {launchId,manager,merged}=owner;
     const session=validatePiSession(owner.piSessionId);
     if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
-    return this.transaction(()=>{
+    let retireLaunch:string|undefined;
+    const note=this.transaction(()=>{
       const r=this.row('SELECT * FROM notes WHERE id=?',id);
       if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
       const status:AgentStatus=r.agent_status;
@@ -381,8 +382,10 @@ export class Store {
           if(!status||status==='assigned') throw invalid();
           change('reset','active',{status:'assigned'}); break;
         case 'force_done':
-          if(!session||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==session||
-              (status!=='working'&&status!=='needs_input')) throw invalid();
+          if(status!=='working'&&status!=='needs_input') throw invalid();
+          // Desktop targets the displayed revision. Pi must also own this exact dispatch.
+          if(!owner.desktop&&(!session||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==session)) throw invalid();
+          retireLaunch=dispatch?.launch_id;
           change('done','done',{status:null,report,feedback}); break;
         case 'accept':
           if(status!=='complete') throw invalid();
@@ -403,6 +406,14 @@ export class Store {
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
       return this.get(id);
     });
+    // Only retire the captured inbox after the task and dispatch have committed.
+    if(retireLaunch) {
+      try {
+        const local=LocalStore.open(this.connection.location()!);
+        try { local?.retire(retireLaunch); } finally { local?.close(); }
+      } catch { log('warning','Could not retire the completed task’s worker inbox.'); }
+    }
+    return note;
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/.test(due)) throw new NoteError('Reminder time must include a timezone.');

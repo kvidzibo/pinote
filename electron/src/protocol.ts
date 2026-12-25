@@ -30,7 +30,7 @@ export type Operations = {
   snapshot: { params: { view: View }; result: Snapshot };
   add: { params: { text: string; tag: string | null; assign?: boolean }; result: Mutation };
   pr_review: { params: Target & { database: string; merged: string[] }; result: Mutation & { changed: true; id: number; revision: string } };
-  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
+  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
@@ -160,7 +160,8 @@ export const findCustomAction = (id: string, actions?: readonly CustomAction[]) 
   actions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
 export function unavailableForAgent(status: NonNullable<Task['agent_status']>, id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
   const custom = findCustomAction(id, actions);
-  return id === 'start' && status === 'assigned' || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && status === 'complete'
+  if (id === 'done') return status !== 'working' && status !== 'needs_input';
+  return id === 'start' && status === 'assigned' || ['duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && status === 'complete'
     || !!(custom?.start || custom?.handoff);
 }
 /** Gives the other states the row and menu of `from`, in normalized `settings`. Each state keeps the actions only it has,
