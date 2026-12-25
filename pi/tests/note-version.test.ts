@@ -44,7 +44,8 @@ console.log(args[0] === '--version' ? ${reported} : '[]');
 test('task creation checks compatibility before consumption and never retries uncertain creation', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-proposal-'));
   const env = process.env;
-  process.env = { ...env, PINOTE_NOTE_COMMAND: 'note', PATH: `${dir}:${env.PATH}`, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
+  // Like backend/bin/note, the wrapper stays in place when the CLI behind it changes.
+  process.env = { ...env, PINOTE_NOTE_COMMAND: join(dir, 'note'), PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
   t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
   const log = join(dir, 'log');
   await writeFile(join(dir, 'note'), `#!${process.execPath}

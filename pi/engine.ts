@@ -99,13 +99,15 @@ async function executable(command: string): Promise<string | null> {
     return [await fs.realpath(command), stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
   } catch { return null; } // Running it reports the actual error.
 }
-async function prepareNote(signal: AbortSignal) {
+async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
   signal.throwIfAborted();
   // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
   // A parent shell's Pi session is not the creator of this conversation's suggestions.
   const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PI_SESSION_ID: undefined } };
   const command = noteCommand(), identity = await executable(command);
-  let capabilities = identity === null ? undefined : supported.get(identity);
+  // The same wrapper can point to a rebuilt CLI. Check its creation commands
+  // before writing rather than retrying a possibly successful creation.
+  let capabilities = identity === null || forCreation ? undefined : supported.get(identity);
   if (!capabilities) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
@@ -622,7 +624,7 @@ return {
   if (action === 'proposal:accept' || action === 'proposal:dismiss') {
     const proposal = before.state.proposal;
     if (!proposal || before.task) throw new Error('Suggestion no longer available');
-    const cli = action === 'proposal:accept' ? await prepareNote(signal) : null;
+    const cli = action === 'proposal:accept' ? await prepareNote(signal, { forCreation: true }) : null;
     await consume(proposal.id); // Fail closed before any task mutation; never replay uncertain creation.
     next.proposal = null;
     if (cli) {
@@ -657,11 +659,11 @@ return {
     next.selectedId = id; next.proposal = null;
     if (dispatch) { next.dispatchedId = id; next.worker = { launch: launchId!, session: caller.piSessionId! }; }
   } else if (action === 'add') {
+    const text = z.string().min(1).parse(value);
+    const cli = await prepareNote(signal, { forCreation: true });
     if (next.proposal) await consume(next.proposal.id);
     next.proposal = null;
     // The user typed this task. Before 0.51, only the legacy agent command returned its revision.
-    const cli = await prepareNote(signal);
-    const text = z.string().min(1).parse(value);
     const task: Task = JSON.parse(await cli.run(cli.addJson ? ['add', '--json', '--', text] : ['agent', 'add', `--text=${text}`]));
     await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
   } else if (action === 'done') {

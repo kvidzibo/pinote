@@ -342,9 +342,9 @@ test('invalid agent creation and worker options fail before opening the database
   const f = fixture(t), revision = '--expected-updated-at=x';
   for (const args of [
     ['assign', '1'], ['unassign', '1'], ['assign', '1', '--expected-updated-at= '], ['unassign', '1', revision, '--message=x'],
-    ['create'], ['add', '--text=x'], ['add', '--text=x', '--cwd', f.root], ['create', '--text=x', '--folder', f.root],
+    ['create'], ['create', '--text=x', '--folder', f.root],
     ['create', '--text=x', '--related-task-id=0'], ['create', '--text=x', '--related-task-id=9007199254740992'],
-    ['add', '--text=x', '--pi-session-id=session-1'], ['accept', '1', revision], ['work', '1'],
+    ['accept', '1', revision], ['work', '1'],
     ['work', '9007199254740992', revision], ['work', '1', revision, '--message=x'], ['needs-input', '1', revision],
     ['complete', '1', '--expected-updated-at='], ['complete', '1', revision, '--cwd', f.root],
   ]) assert.equal(f.cli('agent', ...args).status, 2, args.join(' '));
@@ -373,7 +373,9 @@ test('help/version/invalid input are side effect free',t=>{
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);
-  assert.match(f.cli('agent', 'add', '--text=x').stderr, /use pinote agent create/);
+  const removed = f.cli('agent', 'add', '--text=x');
+  assert.equal(removed.status, 2);
+  assert.match(removed.stderr, /use pinote agent create/);
   assert.match(f.ok('--help'),/^usage: pinote .*durable history.*Shortcuts: pinote /s);
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);
