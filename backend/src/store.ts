@@ -2,7 +2,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch } from './schema.ts';
+import { capacitySQL } from '../../pi/extension/local-store.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
@@ -47,16 +48,17 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==12n) {
+      if(this.row('PRAGMA user_version')!.user_version!==13n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===12) return;
-          if(version<0||version===10||version>12) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===13) return;
+          if(version<0||version===10||version>13) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
           if(version<9) migrateHistory(this.connection);
           if(version<11) migrateAgentTasks(this.connection);
-          migrateDispatch(this.connection);
+          if(version<12) migrateDispatch(this.connection);
+          migrateQueue(this.connection);
         });
       }
       this.append=eventWriter(this.connection);
@@ -195,10 +197,11 @@ export class Store {
   private capacity() {
     // Count reservations before Pi attaches, and include work started manually
     // or before migration. Waiting for a human still owns the worker.
-    return this.row(`SELECT max_parallel, (SELECT count(*) FROM notes n
-      LEFT JOIN agent_dispatches d ON d.note_id=n.id
-      WHERE n.agent_status IN ('working','needs_input') OR d.note_id IS NOT NULL) AS occupied
-      FROM agent_limits`) as {max_parallel:bigint;occupied:bigint};
+    return this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
+  }
+  managerCounts() {
+    const {occupied,max_parallel,waiting}=this.capacity();
+    return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
   }
   private requireCapacity() {
     const {occupied,max_parallel}=this.capacity();
@@ -208,14 +211,15 @@ export class Store {
     return this.transaction(()=>{
       if(maxParallel!==undefined) {
         if(!Number.isSafeInteger(maxParallel)||maxParallel<1) throw new NoteError('Maximum parallel tasks must be a positive safe integer.');
-        this.run('UPDATE agent_limits SET max_parallel=?',maxParallel);
+        this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+(max_parallel<?),max_parallel=?',maxParallel,maxParallel);
       }
       const tasks=this.query(`SELECT n.id,n.updated_at,n.agent_status,n.agent_report,n.agent_feedback,
         d.launch_id,d.manager_session,d.revision AS launch_revision,d.pi_session_id,
         CASE WHEN d.pi_session_id IS NULL THEN d.outcome ELSE 'attached' END AS launch_state
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id
         WHERE n.agent_status IS NOT NULL ORDER BY n.id`);
-      return {...this.capacity(),tasks};
+      const {occupied,max_parallel}=this.capacity();
+      return {max_parallel,occupied,tasks};
     });
   }
   reserveDispatch(id:Id,revision:string,launchId:string,manager:string|null=null) {
@@ -283,7 +287,9 @@ export class Store {
           change(null,'in_progress',{status:action,report:text,feedback}); break;
         case 'reply':
           if(status!=='needs_input'||!text) throw invalid();
-          change(null,'in_progress',{status:'working',feedback:text}); break;
+          this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',
+            change(null,'in_progress',{status:'working',feedback:text}),id);
+          break;
         case 'changes':
           if(status!=='complete'||!text) throw invalid();
           change('reset','active',{status:'assigned',feedback:text}); break;
@@ -299,6 +305,9 @@ export class Store {
         default: throw invalid();
       }
       if(['unassign','requeue','complete'].includes(action)) this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
+      // A slot can be filled and freed while the manager is busy or offline.
+      if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete'].includes(action))
+        this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
       return this.get(id);
     });
   }

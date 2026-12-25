@@ -97,6 +97,16 @@ export function migrateDispatch(db: import('node:sqlite').DatabaseSync) {
   `);
 }
 
+// Feedback survives handoff and later edits. Only an actual reply, never a
+// replacement's change request, should wake the original dispatcher.
+export function migrateQueue(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    ALTER TABLE agent_dispatches ADD COLUMN reply_revision TEXT;
+    ALTER TABLE agent_limits ADD COLUMN capacity_epoch INTEGER NOT NULL DEFAULT 0;
+    PRAGMA user_version=13;
+  `);
+}
+
 export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {
   // SCHEMA already includes migration 2.
   const steps = [version === 0 ? SCHEMA : MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];

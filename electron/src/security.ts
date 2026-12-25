@@ -1,7 +1,7 @@
 import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
-import type { MenuRequest, Operation, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
+import type { MenuRequest, Operation, Operations, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
 export { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
@@ -39,7 +39,10 @@ const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= 
 const disabledFields = (v: unknown) => v === undefined || Array.isArray(v) && v.length <= 65 &&
   [...v].every(name => typeof name === 'string' && /^[^\x00-\x1f\x7f-\x9f\p{Cs}]{1,64}$/u.test(name));
 const actionProject = { tag: (v: unknown) => v === undefined || nullable(v), folder: (v: unknown) => v === undefined || nullable(v) };
-const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
+export function validManagerParams(value: unknown): value is Operations['manager']['params'] {
+  return exact(value, ['action']) && ['status', 'start', 'stop', 'focus'].some(action => action === value.action);
+}
+const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable, assign: v => v === undefined || typeof v === 'boolean' },
   agent_action: { id, revision,
@@ -66,9 +69,10 @@ const specs: Record<Operation, Record<string, (v: unknown) => boolean>> = {
       typeof task.state === 'string' && ['open', 'in_progress', 'done'].includes(task.state)) },
 };
 export function validParams(op: unknown, value: unknown): op is Operation {
+  if (op === 'manager') return validManagerParams(value);
   if (typeof op !== 'string' || !Object.hasOwn(specs, op) || !record(value)) return false;
   if (op === 'agent_action' && (value.action === 'reply' || value.action === 'changes' ? value.message === undefined : Object.hasOwn(value, 'message'))) return false;
-  const spec = specs[op as Operation];
+  const spec = specs[op as Exclude<Operation, 'manager'>];
   return Object.keys(value).every(k => Object.hasOwn(spec, k)) && Object.entries(spec).every(([k, check]) => check(value[k]));
 }
 export function validMenuRequest(value: unknown): value is MenuRequest {
@@ -99,7 +103,8 @@ export function validPreviewRequest(value: unknown): value is PreviewRequest {
     id(value.token) && validPreviewData(value.data) && record(value.point) && Object.keys(value.point).every(k => ['x','y'].includes(k)) &&
     validMenuRequest({ ...value.point, kind: 'app' });
 }
-export const mutating = (op: string) => !['handshake','snapshot','completions','image','stats','action_command'].includes(op);
+export const mutating = (op: string, params?: unknown) => op === 'manager' ?
+  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -215,6 +220,9 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'phone_transfer') return exact(result, ['report']) && (result.report === null ||
     exact(result.report, ['tags', 'added']) && Array.isArray(result.report.tags) && result.report.tags.every(tag => str(tag, 256)) &&
     Array.isArray(result.report.added) && result.report.added.every(entry => exact(entry, ['id', 'text']) && id(entry.id) && taskText(entry.text)));
+  if (operation === 'manager') return exact(result, ['state', 'occupied', 'max_parallel', 'waiting']) &&
+    ['stopped', 'starting', 'running', 'disconnected'].includes(result.state as string) &&
+    count(result.occupied) && count(result.max_parallel) && count(result.waiting);
   if (operation === 'handshake') return result.protocol === 1 && str(result.version,128) && absolute(result.database);
   if (operation === 'stats') {
     const { database, log, tasks, images } = result;

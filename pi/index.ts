@@ -45,6 +45,9 @@ export default function pinote(pi: ExtensionAPI): void {
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
   const live = liveSession(pi), local = localSessions(pi);
   let phone: { token: string; revision: string } | undefined;
+  let queueRequest = process.env.PINOTE_QUEUE_MANAGER;
+  delete process.env.PINOTE_QUEUE_MANAGER;
+  delete process.env.PINOTE_MANAGER_LEASE; // A Pi child never inherits its parent's queue role.
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
@@ -133,6 +136,7 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.registerCommand('pinote', { description: 'Open Pinote tasks and settings', handler: open });
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
     live.stop(); local.stop(); phone = undefined; turnStarted = false;
+    const manager = queueRequest; queueRequest = undefined;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
@@ -195,7 +199,7 @@ export default function pinote(pi: ExtensionAPI): void {
       const piSessionId = ctx.sessionManager.getSessionId(), conversation = piSessionId || randomUUID();
       await session.start(branch, conversation, carried, piSessionId || undefined);
       let unselected: SavedState | undefined; // Set while this tab's task is being picked up.
-      if (request === undefined && (fresh || reason === 'new') && ctx.mode === 'tui' && session.view?.state.selectedId == null) {
+      if (!manager && request === undefined && (fresh || reason === 'new') && ctx.mode === 'tui' && session.view?.state.selectedId == null) {
         // A new conversation in a Kitty tab named after a task continues it, unless another Pi in the tab
         // holds that task. Opening Pi there is the consent; resume and reload never pick up. The task is
         // offered as a launch handoff of its current revision, so it is selected the same way, without
@@ -283,7 +287,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (registering) register(ctx);
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
-    local.listen(database(), ctx);
+    local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined);
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
@@ -317,7 +321,7 @@ export default function pinote(pi: ExtensionAPI): void {
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event) => {
-    live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted'); phone = undefined;
+    live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
       if (transfers.size >= 32) transfers.delete(transfers.keys().next().value!);

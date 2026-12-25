@@ -1,0 +1,133 @@
+// Exercise the real sandboxed UI and IPC through a one-request bridge fixture. No Kitty or Pi is started.
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { _electron } from 'playwright';
+import { closeApp } from './close-app.mjs';
+import { saveFailure } from './diagnostics.mjs';
+
+assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
+assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
+const root = await mkdtemp(join(tmpdir(), 'pinote-manager-e2e-'));
+const env = { ...process.env, HOME: join(root, 'home'), XDG_DATA_HOME: join(root, 'data'), XDG_STATE_HOME: join(root, 'state'),
+  XDG_CONFIG_HOME: join(root, 'config'), XDG_CACHE_HOME: join(root, 'cache'), XDG_RUNTIME_DIR: join(root, 'runtime'),
+  PI_CODING_AGENT_DIR: join(root, 'pi-agent'), NO_AT_BRIDGE: '1', GIO_USE_VFS: 'local', GSETTINGS_BACKEND: 'memory',
+  PINOTE_BRIDGE_COMMAND: join(root, 'bridge.cjs'), TEST_MANAGER_ROOT: root };
+for (const name of Object.keys(env)) if (/^(KITTY_|PINOTE_(?!BRIDGE_COMMAND$)|PI_SESSION)|^(WAYLAND_DISPLAY|I3SOCK|SWAYSOCK|ELECTRON_RUN_AS_NODE)$/.test(name)) delete env[name];
+for (const key of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[key], { mode: 0o700 });
+const data = join(env.XDG_DATA_HOME, 'pinote'), profile = join(data, 'electron');
+await mkdir(profile, { recursive: true });
+await writeFile(join(profile, 'window.json'), JSON.stringify({ startup: { size: { width: 568, height: 380 } } }));
+const stateFile = join(root, 'manager.json'), record = join(root, 'requests');
+const set = (state, occupied = 0, waiting = 0) => writeFile(stateFile, JSON.stringify({ state, occupied, waiting, max_parallel: 3 }));
+await set('stopped');
+await writeFile(record, '');
+await writeFile(env.PINOTE_BRIDGE_COMMAND, `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const root = process.env.TEST_MANAGER_ROOT, file = path.join(root, 'manager.json');
+const { operation, params } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const success = result => console.log(JSON.stringify({ protocol: 1, ok: true, result }));
+switch (operation) {
+  case 'handshake': success({ version: '0.91.0', database: ${JSON.stringify(join(data, 'notes.sqlite'))}, protocol: 1 }); break;
+  case 'snapshot': success({ notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: false } }); break;
+  case 'image_prune': success({ changed: false, removed: [] }); break;
+  case 'manager': {
+    assert.deepEqual(Object.keys(params), ['action']);
+    assert.ok(['status', 'start', 'stop', 'focus'].includes(params.action));
+    fs.appendFileSync(path.join(root, 'requests'), params.action + '\\n');
+    const current = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (params.action === 'start') {
+      assert.ok(['stopped', 'disconnected'].includes(current.state));
+      setTimeout(() => { current.state = 'starting'; fs.writeFileSync(file, JSON.stringify(current)); success(current); }, 400);
+    } else if (params.action === 'stop') {
+      assert.equal(current.state, 'running');
+      Object.assign(current, { state: 'stopped', occupied: 0, waiting: 0 });
+      fs.writeFileSync(file, JSON.stringify(current)); success(current);
+    } else success(current);
+    break;
+  }
+  default: throw Error('Unexpected test operation: ' + operation);
+}
+`, { mode: 0o700 });
+const calls = async () => (await readFile(record, 'utf8')).trim().split('\n').filter(Boolean);
+const pause = ms => new Promise(done => setTimeout(done, ms));
+const until = async (check, description) => {
+  for (let i = 0; i < 100; i++) { if (await check()) return; await pause(50); }
+  assert.fail(description);
+};
+let app, page, passed = false; const errors = [];
+try {
+  app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: [resolve('dist/main.cjs')], env, chromiumSandbox: true, timeout: 20000 });
+  page = await app.firstWindow();
+  // Playwright otherwise emulates focus, overriding Electron's actual window lifecycle.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  page.on('pageerror', error => errors.push(String(error)));
+  const control = page.locator('#toolbar .manager-control'), panel = page.getByRole('dialog', { name: 'Queue manager', exact: true });
+  const waitName = name => page.getByRole('button', { name, exact: true }).waitFor();
+  await waitName('Start manager');
+  const initial = await calls(); assert.ok(initial.length >= 1 && initial.every(action => action === 'status'));
+  await pause(2250); assert.deepEqual(await calls(), initial, 'Stopped managers are not polled');
+  for (const params of [{ action: 'resume' }, { action: 'start', session: 'override' }, { action: 'focus', path: '/override' }, { action: 'status', command: ['kitty'] }]) {
+    assert.equal((await page.evaluate(params => window.pinote.manager(params), params)).error.code, 'invalid');
+  }
+  assert.deepEqual(await calls(), initial, 'Malformed IPC never reaches the bridge');
+
+  await control.press('Enter');
+  await waitName('Queue manager: Connecting'); assert.ok(await control.isDisabled());
+  // A second click while the start request is pending must not enqueue another one.
+  await control.evaluate(el => el.click());
+  await page.waitForFunction(() => document.querySelector('.manager-control')?.dataset.state === 'starting');
+  // Wait for the start fixture's acknowledgement, then simulate Pi registering.
+  await until(async () => JSON.parse(await readFile(stateFile, 'utf8')).state === 'starting', 'The bridge acknowledged start');
+  await set('running');
+  await waitName('Queue manager: Idle · 0 of 3 slots in use');
+  assert.equal((await calls()).filter(action => action === 'start').length, 1);
+  await set('running', 2, 1);
+  await waitName('Queue manager: Running · 2 of 3 slots in use');
+  assert.equal(await control.textContent(), '2/3');
+  await control.press('Enter'); await panel.waitFor();
+  assert.deepEqual(await panel.locator('dd').allTextContents(), ['2 of 3', '1']);
+  const open = panel.getByRole('button', { name: 'Open in Kitty', exact: true });
+  assert.ok(await open.evaluate(el => el === document.activeElement));
+  assert.ok(await panel.locator('img').evaluateAll(images => images.every(img => img.complete && img.naturalWidth > 0)));
+  await page.screenshot({ path: join(root, 'running.png') });
+  await page.keyboard.press('Escape'); await panel.waitFor({ state: 'hidden' });
+  assert.ok(await control.evaluate(el => el === document.activeElement));
+  await control.click(); await panel.waitFor();
+  await page.locator('#ordinary').click({ position: { x: 15, y: 15 } }); await panel.waitFor({ state: 'hidden' });
+  await control.click(); await open.click();
+  await until(async () => (await calls()).includes('focus'), 'Open in Kitty forwarded focus');
+  // Simulate the running manager going away while the desktop is inactive.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
+  await until(() => page.evaluate(() => document.hidden || !document.hasFocus()), 'The hidden window is inactive');
+  await pause(200); const hidden = await calls(); assert.equal(hidden.filter(action => action === 'focus').length, 1);
+  await set('disconnected');
+  await pause(2250); assert.deepEqual(await calls(), hidden, 'Manager polling pauses while the window is hidden');
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.show(); w.focus(); });
+  await waitName('Resume manager');
+  const disconnected = await calls();
+  await pause(2250); assert.deepEqual(await calls(), disconnected, 'Disconnected managers are not polled');
+  await control.click();
+  await waitName('Queue manager: Connecting');
+  await until(async () => JSON.parse(await readFile(stateFile, 'utf8')).state === 'starting', 'The bridge acknowledged start');
+  await set('running', 1);
+  await waitName('Queue manager: Running · 1 of 3 slots in use');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(280, 120));
+  await page.waitForFunction(() => innerWidth === 280 && innerHeight === 120);
+  assert.ok(await page.locator('#toolbar').evaluate(el => el.scrollWidth <= el.clientWidth), 'Default toolbar fits the minimum width');
+  await control.click();
+  const stop = panel.getByRole('button', { name: 'Stop manager', exact: true });
+  assert.match(await stop.getAttribute('title'), /Current workers keep running/);
+  await stop.click(); await waitName('Start manager'); await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'focus', 'start', 'stop']);
+  assert.deepEqual(errors, []);
+  passed = true; console.log('Queue manager states, keyboard, IPC, and foreground polling verified.');
+} finally {
+  if (!passed && page) await saveFailure(app, root);
+  const closed = await closeApp(app);
+  if (passed && closed) await rm(root, { recursive: true, force: true });
+  else console.error(`Manager E2E artifacts: ${root}`);
+}

@@ -22,7 +22,7 @@ import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
-import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
+import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
@@ -202,7 +202,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.50.0+ with protocol 1.');
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.51.0+ with protocol 1.');
   const database = identity.database;
   const hash = createHash('sha256').update(database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
@@ -330,6 +330,7 @@ async function boot() {
   window.webContents.setWindowOpenHandler(() => ({ action:'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
+  let managerWork: ReturnType<Backend['call']> | undefined;
   window.webContents.on('render-process-gone', () => {
     if (exiting) return;
     activeMenu?.closePopup(window);
@@ -338,7 +339,7 @@ async function boot() {
     void (async () => {
       // Revoke Pi's database access before recovery can block on tasks or a draft prompt.
       await stopPhone();
-      await tasks;
+      await tasks; await managerWork;
       await phoneWrites.catch(() => {});
       if (!readonly) for (;;) {
         try { await persist(); break; }
@@ -647,8 +648,17 @@ async function boot() {
         throw error;
       }
     },
+    // Only the profile's backend chooses the session and how to launch it. The backend owns
+    // manager recovery; an unacknowledged request is reconciled with status, not the draft journal.
+    manager: async (_event, params: unknown) => {
+      if (closing || !validManagerParams(params)) return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Invalid manager request.' } };
+      if ((readonly || state.warning) && mutating('manager', params)) return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Resolve the draft storage warning before changing the manager.' } };
+      if (managerWork) return { protocol: 1, ok: false, error: { code: 'busy', message: 'A manager request is already in progress.' } };
+      managerWork = backend.call('manager', { action: params.action });
+      try { return await managerWork; } finally { managerWork = undefined; }
+    },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'phone_transfer'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'phone_transfer' || op === 'manager'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -891,7 +901,7 @@ async function boot() {
       }
       // After a close that fails, the link stays off.
       await stopPhone();
-      await tasks; await stateWrites; await backups.idle(); await saveGeometry(); await phoneWrites.catch(() => {});
+      await tasks; await managerWork; await stateWrites; await backups.idle(); await saveGeometry(); await phoneWrites.catch(() => {});
       exiting = true; window?.destroy(); app.quit(); return true;
     },
   };

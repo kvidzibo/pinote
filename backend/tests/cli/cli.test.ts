@@ -66,6 +66,23 @@ fi
   assert.equal(await dispatch(0), 1, 'old revision cannot redispatch');
 });
 
+test('a stopped manager or a shell missing session identity cannot dispatch', t => {
+  const f = fixture(t);
+  const item = JSON.parse(f.ok('agent', 'add', '--text', 'task', '--tag', 'project', '--folder', join(f.root, 'project')));
+  const rev = JSON.parse(f.ok('agent', 'assign', '1', '--expected-updated-at', item.updated_at)).updated_at;
+  const local = LocalStore.open(f.database, true)!;
+  t.after(() => local.close());
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, 'manager'));
+  const dispatch = () => f.cli('kitty', '1', '--dispatch', '--expected-updated-at', rev);
+  Object.assign(f.env, { PINOTE_MANAGER_LEASE: token });
+  assert.match(dispatch().stdout, /PI_SESSION_ID/);
+  f.env.PI_SESSION_ID = 'manager';
+  local.stopManager(token);
+  assert.match(dispatch().stdout, /no longer active/);
+  assert.equal(JSON.parse(f.ok('agent', 'executions')).occupied, 0);
+});
+
 test('a restarted manager reads without replay, resumes the same worker after human input, and releases the slot', t => {
   const f = fixture(t);
   const manager = 'manual-manager', key = { launch_id: 'launch', worker_session: 'worker' };
@@ -365,7 +382,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.50.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.51.0\n');
   assert.match(f.ok('--help'),/^usage: pinote .*durable history.*Shortcuts: pinote /s);
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);

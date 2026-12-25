@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { backendEnvironment } from './backend-command.ts';
 import { PROTOCOL, type Operation, type Result } from './protocol.ts';
-import { mutating, validEnvelope, validParams } from './security.ts';
+import { mutating, validEnvelope, validManagerParams, validParams } from './security.ts';
 
 export class Backend {
   private tail: Promise<unknown> = Promise.resolve();
@@ -15,7 +15,7 @@ export class Backend {
   }
   private run(operation: Operation, params: unknown): Promise<Result<unknown>> {
     return new Promise(resolve => {
-      const write = mutating(operation);
+      const write = mutating(operation, params);
       const chunks: Buffer[] = []; let bytes = 0; let done = false; let stopping = '';
       let killTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (result: Result<unknown>) => { if (!done) { done = true; clearTimeout(timer); clearTimeout(killTimer); resolve(result); } };
@@ -29,7 +29,8 @@ export class Backend {
         if (child.exitCode !== null || child.signalCode !== null) { closePipes(); return; }
         child.kill('SIGTERM'); killTimer = setTimeout(() => child.kill('SIGKILL'), 1000);
       };
-      const timer = setTimeout(() => stop('Backend response timed out.'), operation === 'kitty' ? 30000 : 10000);
+      const kitty = operation === 'kitty' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus');
+      const timer = setTimeout(() => stop('Backend response timed out.'), kitty ? 30000 : 10000);
       child.on('error', () => { if (child.pid) stop('Cannot stop the configured Pinote backend.'); else failed('Cannot start the configured Pinote backend.'); });
       child.on('exit', () => { if (stopping) closePipes(); });
       child.stdin.on('error', () => {});

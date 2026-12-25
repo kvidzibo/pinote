@@ -22,7 +22,10 @@ type ActionParams = Target & {
   tag?: string | null; folder?: string | null; directory: string;
   disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean;
 };
+export type ManagerAction = 'status' | 'start' | 'stop' | 'focus';
+export type ManagerStatus = { state: 'stopped' | 'starting' | 'running' | 'disconnected'; occupied: number; max_parallel: number; waiting: number };
 export type Operations = {
+  manager: { params: { action: ManagerAction }; result: ManagerStatus };
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
   add: { params: { text: string; tag: string | null; assign?: boolean }; result: Mutation };
@@ -206,7 +209,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */
@@ -224,7 +227,9 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields:
   // Built-ins added since this layout was saved follow the saved ones, with their default visibility.
   const defaults = defaultToolbar();
   for (const id of TOOLBAR_ITEMS) if (!order.includes(id)) {
-    order.push(id); if (defaults.hidden.includes(id)) hidden.add(id);
+    if (id === 'manager') order.splice(order.indexOf('assign') + 1, 0, id);
+    else order.push(id);
+    if (defaults.hidden.includes(id)) hidden.add(id);
   }
   // New pickers join the last picker, or start beside Template. Ignore fields no longer in the composer.
   let at = value.order.indexOf('fields');
@@ -292,7 +297,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   return undefined;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer' | 'manager'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
@@ -383,6 +388,7 @@ export type BackupInfo = {
 };
 
 export type PinoteApi = BackendApi & {
+  manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;

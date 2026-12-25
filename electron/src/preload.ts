@@ -4,6 +4,7 @@ import type { BackendApi, PinoteApi } from './protocol.ts';
 const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','delete_tag','tag_folder','completions','image_add','image_prune'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
 const api: PinoteApi = {
   ...backend,
+  manager: params => ipcRenderer.invoke('manager', params),
   piPromptNames: () => ipcRenderer.invoke('pi-prompt-names'),
   agentFields: () => ipcRenderer.invoke('agent-fields'),
   fieldSettings: () => ipcRenderer.invoke('field-settings'),
