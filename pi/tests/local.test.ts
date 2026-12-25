@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -472,6 +472,9 @@ test('unhandled PR feedback survives pushes, but outages and rebases do not reis
   });
   const initial = { head: 'a', comments: 'thread', hasFeedback: true };
   assert.ok(send(record(initial)!.event_id), 'comments predating the first check can be handled');
+  const empty = createHash('sha256').update('[]').digest('hex');
+  assert.equal(record({ ...initial, inline: empty, reviews: empty, requests: empty, decision: 'none' }), undefined,
+    'a first successful empty metadata scan must not rearm a consumed thread');
   assert.ok(store.take(w.key, store.queued(w.key)!.reply_to));
   const discussion = { ...initial, inline: 'more' };
   assert.match(record(discussion)!.next, /in progress/);
@@ -491,6 +494,24 @@ test('unhandled PR feedback survives pushes, but outages and rebases do not reis
   assert.equal(baseChange.decision, undefined, 'do not present stale decisions as fresh evidence');
   assert.equal(send(baseChange.event_id), undefined);
   assert.equal(record({ ...feedback, base: 'd' }), undefined);
+});
+
+test('a first empty review scan after an outage does not wake a Manager or warrant a follow-up', async t => {
+  const { database, notes, store, manager, dispatch } = reviews(t);
+  const w = await dispatch(), task = Number(w.id), launch = w.key.launch_id;
+  const url = 'https://github.com/org/project/pull/19';
+  notes.update_agent(w.id, { PRs: [url] }, [], { expected_updated_at: w.rev() });
+  const record = (data: object) => store.recordPRs(task, launch, [{ url, state: 'passing', observation: { head: 'a', ...data } }]);
+  record({});
+  const [first] = store.prNotices(database, manager);
+  store.notified(manager, first.event_id);
+  const empty = createHash('sha256').update('[]').digest('hex');
+  record({ comments: empty, inline: empty, reviews: empty, requests: empty, decision: 'none' });
+  assert.deepEqual(store.prNotices(database, manager), []);
+  assert.equal(store.queue(task, manager, w.rev(), 'Fix', { launch, event: w.read().events.at(-1)!.event_id,
+    prEvent: first.event_id, prLinks: [url] }), undefined);
+  record({ comments: 'first comment', hasFeedback: true });
+  assert.match(store.prNotices(database, manager)[0].next, /Coordinate once/);
 });
 
 test('a failed attempt warrants one follow-up, not another when unrelated checks finish', async t => {

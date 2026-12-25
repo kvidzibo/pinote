@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { watcherPullRequests } from '../pull-requests.js';
 
@@ -13,6 +13,9 @@ type Observation = {
 export type PRItem = { url: string; state?: string; observation?: Observation; notification?: { key: string } };
 type Snapshot = Observation & { state: string; failure?: string; lastDecision?: string };
 const FAILURE = 1, CONFLICT = 2, FEEDBACK = 4;
+// Both providers fingerprint sorted JSON arrays. A first successful *empty*
+// scan after an outage is a baseline, not new comments or a review action.
+const EMPTY = createHash('sha256').update('[]').digest('hex');
 type Row = { event_id: string; launch_id: string; url: string; snapshot: string; changes: string; work: number };
 
 function commentsChanged(old: Snapshot, current: Snapshot) {
@@ -47,8 +50,10 @@ export function recordPRs(db: DatabaseSync, launch: string, items: PRItem[]) {
     if (state === 'merged' && old?.state === 'merged' && !observation?.head) continue;
     // Optional metadata outages aren't deletions. Retain fingerprints for
     // comparison, never infer a fresh approval from a previous decision.
-    const current: Snapshot = { comments: old?.comments, reviews: old?.reviews, inline: old?.inline, requests: old?.requests,
-      ...observation, state, lastDecision: observation?.decision ?? old?.lastDecision, failure: observation?.failures ?? notification?.key };
+    const current: Snapshot = {
+      comments: old?.comments ?? EMPTY, reviews: old?.reviews ?? EMPTY, inline: old?.inline ?? EMPTY, requests: old?.requests ?? EMPTY,
+      ...observation, state, lastDecision: observation?.decision ?? old?.lastDecision ?? 'none', failure: observation?.failures ?? notification?.key,
+    };
     const delta = changes(old, current);
     if (!delta.length) continue;
     // Bits describe outstanding issues, not permission to act. Consuming a
@@ -63,8 +68,10 @@ export function recordPRs(db: DatabaseSync, launch: string, items: PRItem[]) {
       if (state === 'conflict' && (reset || old.state !== 'conflict' || (prior & CONFLICT))) work |= CONFLICT;
       // An unhandled thread may still need attention after a push/rebase.
       // Conversely, changing a SHA doesn't make consumed feedback new again.
-      const feedback = !old || old.state === 'closed' ? current.hasFeedback
-        : commentsChanged(old, current) || old.reviews !== current.reviews;
+      const feedback = current.hasFeedback && (!old || old.state === 'closed' ||
+        old.comments !== current.comments && current.comments !== EMPTY ||
+        old.inline !== current.inline && current.inline !== EMPTY ||
+        old.reviews !== current.reviews && current.reviews !== EMPTY);
       if (feedback || (prior & FEEDBACK) ||
           current.decision === 'changes_requested' && (old?.state === 'closed' || old?.lastDecision !== current.decision)) work |= FEEDBACK;
     }

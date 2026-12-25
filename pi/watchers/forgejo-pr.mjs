@@ -165,7 +165,9 @@ async function observePR(request, number, pr, checks, terminal) {
       if (!decisions.has(key)) decisions.set(key, review);
     }
     // A summary of visible reviews, not a branch-protection or merge authorization decision.
-    const effective = [...decisions.values()].filter((review) => active(review) && review.official !== false);
+    // A push may invalidate an approval, but isn't dismissal of requested changes.
+    const effective = [...decisions.values()].filter(review => review.official !== false && !review.dismissed
+      && (!review.stale || review.state === 'REQUEST_CHANGES'));
     observation.decision = effective.some((review) => review.state === 'REQUEST_CHANGES') ? 'changes_requested'
       : effective.some((review) => review.state === 'APPROVED') ? 'approved'
         : requests.some((source) => source.length) ? 'review_required' : 'none';
@@ -187,7 +189,8 @@ async function observePR(request, number, pr, checks, terminal) {
       } catch { /* Never fingerprint a partial scan of inline feedback. */ }
     }
     observation.reviews = digest(submittedReviews.map((review) => [
-      fields(review, 'id', 'state', 'body', 'commit_id', 'submitted_at', 'updated_at', 'dismissed', 'stale', 'official', 'comments_count'),
+      // A push can toggle stale and updated_at without new human feedback.
+      fields(review, 'id', 'state', 'body', 'commit_id', 'submitted_at', 'dismissed', 'official', 'comments_count'),
       reviewer(review.user), reviewer(review.team),
     ]));
     // A partial set without REQUEST_REVIEW rows cannot be compared with a complete scan.

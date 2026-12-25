@@ -384,6 +384,10 @@ test('Forgejo manager observations track PR, status attempts, reviews and commen
   const changed = updated(reviewsPath, { pages: [[approval, request, changes]] });
   assert.equal(changed?.decision, 'changes_requested');
   assert.notEqual(changed?.reviews, reviewHash);
+  const stale = updated(reviewsPath, { pages: [[approval, request, { ...changes, stale: true, updated_at: '2026-12-25T10:00:00Z' }]] });
+  assert.equal(stale?.reviews, changed?.reviews, 'a push is not new feedback');
+  assert.equal(stale?.decision, 'changes_requested', 'a push cannot dismiss a rejection');
+  assert.equal(updated(reviewsPath, { pages: [[{ ...approval, stale: true }]] })?.decision, 'none', 'stale approvals are not evidence');
   assert.equal(updated(reviewsPath, { pages: [[{ ...changes, dismissed: true }, approval, request]] })?.decision, 'review_required');
   assert.equal(updated(reviewsPath, { pages: [] })?.decision, 'none');
   for (const flag of [undefined, false, 'true']) {
