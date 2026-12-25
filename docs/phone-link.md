@@ -68,8 +68,8 @@ run Pi or transfer tasks.
    `pi` is on Electron's PATH, Kitty works and Pi can start in the project's
    folder without interactive setup. The folder must be assigned to an existing
    desktop tag. No folder or command supplied by Android is run.
-2. Pair normally. On the PC enable **Settings → Phone → Live tasks** and
-   confirm the separate warning. **Anyone with the pairing code can now run Pi
+2. Pair normally. On the PC, turn on **Settings → Phone → Live tasks**.
+   **Anyone with the pairing code can now run Pi
    with your permissions in any configured project, read live output, send
    prompts and interrupt active turns.** Trust the phone and everyone with the code. This permission keeps
    the listener open until disabled or Electron quits. It is off at startup.

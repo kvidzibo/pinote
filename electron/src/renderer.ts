@@ -1205,7 +1205,7 @@ function configurePhone(modal: Pane): void {
     'The link starts off. Send to Phone turns it on. The phone stays paired between sessions.',
     'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.']) how.append(el('li', text));
   modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown),
-    settingRow('Live tasks', live, 'Let the phone start Pi in Kitty, see output, send prompts and stop active turns. Turning this off ends sharing, not Pi.'), row, pairing), settingSection('How it works', how));
+    settingRow('Live tasks', live, 'Anyone with the pairing code can run Pi with your permissions in configured tag folders, read live output, send prompts and stop active turns. The link stays on without an idle timeout. Turning this off ends sharing, not Pi.'), row, pairing), settingSection('How it works', how));
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, seen = '';
   const load = () => {

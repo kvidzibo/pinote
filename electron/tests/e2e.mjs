@@ -2648,7 +2648,6 @@ try {
   // A renderer failure must retain state adopted by main even when its disk save failed.
   reopened=await reopen();
   // Keep a Pi connection alive across the crash, with an undelivered phone reply.
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
   assert.ok((await reopened.evaluate(()=>window.pinote.setPhoneLink(true,false))).listening);
   assert.ok((await reopened.evaluate(()=>window.pinote.setLiveTasks(true))).live);
   const {key}=JSON.parse(await readFile(join(stateDir,'phone.json'),'utf8'));

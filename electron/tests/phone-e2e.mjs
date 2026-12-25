@@ -1,4 +1,4 @@
-// Phone link in the running desktop: pairing, live task consent, and a phone transferring selected tasks, with the report that follows.
+// Phone link in the running desktop: pairing, live task access, and a phone transferring selected tasks, with the report that follows.
 // The phone below implements docs/phone-link.md on its own, as a phone client must.
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -105,16 +105,13 @@ try {
   assert.deepEqual(capped.prompts.slice(0,2), ['check','extra']);
   assert.ok(!capped.prompts.includes('review'));
 
-  // Pairing alone cannot run Pi. Live tasks still require native confirmation.
+  // Pairing alone cannot run Pi. The separate Live tasks switch grants access immediately.
   const live = pane.getByRole('checkbox', {name:'Allow live tasks'});
   const action = {op:'live',run:'2955e788-a81b-4a7e-9889-ed40b79beab2',after:0};
   assert.match((await phone(pairing,action)).error, /Enable Live tasks/);
-  await answer(app, 0); await live.click();
-  await live.and(page.locator(':enabled:not(:checked)')).waitFor();
-  assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), ['Let this phone run Pi on this computer?']);
-  assert.equal((await page.evaluate(() => window.pinote.phoneLink())).live, false);
-  await answer(app, 1); await live.click();
-  await live.and(page.locator(':enabled:checked')).waitFor();
+  assert.equal(await live.isChecked(), false);
+  await live.click(); await live.and(page.locator(':enabled:checked')).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), []);
   assert.match((await phone(pairing,action)).error, /Unknown live task/);
   await live.click(); await live.and(page.locator(':enabled:not(:checked)')).waitFor();
   assert.match((await phone(pairing,action)).error, /Enable Live tasks/);
