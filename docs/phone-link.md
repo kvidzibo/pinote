@@ -15,7 +15,7 @@ the updated sender asks you to update it rather than dropping attachments.
 The phone side is [Pinote for Android](android.md).
 
 1. Open **Settings → Phone** in the Electron window and turn on **Allow
-   connection**. Pinote asks for confirmation before it opens the port.
+   connection**. Pinote starts listening on the local network.
 2. In the app on the phone, open **Tasks → More → Pair with computer** and scan
    the QR code. The code holds this computer's local addresses, the port and
    the pairing key. This is needed once: the phone stays paired while the link
@@ -25,7 +25,7 @@ The phone side is [Pinote for Android](android.md).
    and keeps the selection. The PC lists the new tasks and any new tags,
    which have no folder until you choose one.
 4. **PC → phone:** Ctrl/Cmd+click a title, select tasks and click **Phone**.
-   Allow the connection if prompted. Open Pinote on the phone and leave
+   This turns on the link if it’s off. Open Pinote on the phone and leave
    both apps open until the PC confirms delivery. No incoming phone port
    or background service is needed.
 5. The link switches off when you turn it off, when Electron closes or

@@ -1200,9 +1200,9 @@ function configurePhone(modal: Pane): void {
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
   live.addEventListener('change', () => { void track(apply(live.checked, false, true)); });
   const how = el('ul', undefined, 'settings-list');
-  for (const text of ['Sends selected tasks and their images as independent copies between this computer and a paired phone on the same network.',
-    'Open Pinote on the phone to receive them. Edits and deletions stay local.',
-    'Pinote always starts with the link off; the phone stays paired.',
+  for (const text of ['Anyone on the local network with the pairing code can send and receive selected tasks and images, and see your tag and personal Pi prompt names (not folders or templates).',
+    'Open Pinote on the phone to receive copies. Edits and deletions stay local.',
+    'The link starts off. Send to Phone turns it on. The phone stays paired between sessions.',
     'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.']) how.append(el('li', text));
   modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown),
     settingRow('Live tasks', live, 'Let the phone start Pi in Kitty, see output, send prompts and stop active turns. Turning this off ends sharing, not Pi.'), row, pairing), settingSection('How it works', how));
