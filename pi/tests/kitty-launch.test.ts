@@ -104,13 +104,16 @@ if (process.argv[5] === 'kitten') {
   await worker.handlers.get('agent_start')!({}, worker.ctx);
   assert.equal(response().detached_busy, true, 'reload restores activity tracking, not delivery');
   await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
-  assert.equal(response().events.at(-1).outcome, 'settled');
+  const beforeTree = response().events.at(-1);
+  assert.equal(beforeTree.outcome, 'settled');
   await worker.handlers.get('session_tree')!({}, worker.ctx);
   assert.equal(worker.selection().selectedId, task.id);
   await worker.handlers.get('agent_start')!({}, worker.ctx);
   assert.equal(response().detached_busy, true, 'same-task tree navigation retains lifecycle signals');
   await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
-  assert.equal(response().events.at(-1).outcome, 'settled');
+  const afterTree = response().events.at(-1);
+  assert.equal(afterTree.outcome, 'settled');
+  assert.notEqual(afterTree.event_id, beforeTree.event_id);
   assert.deepEqual(worker.userMessages, []);
   const fork = await open(undefined, structuredClone(worker.entries), 'fork');
   assert.equal(fork.selection().selectedId, null, 'fork does not inherit worker ownership');
