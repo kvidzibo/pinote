@@ -18,7 +18,8 @@ function fixture(t: {after(fn:()=>void):void}) {
   const database = join(root,'data/pinote/notes.db');
   const capture = join(root,'render');
   writeFileSync(join(bin,'dunstify'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\n', {mode:0o700});
-  const env = {...process.env, HOME:root, PI_SESSION_ID:undefined as string | undefined, XDG_DATA_HOME:join(root,'data'), XDG_STATE_HOME:join(root,'state'), PATH:`${bin}:/usr/bin:/bin`, CAPTURE:capture, TZ:'UTC'};
+  const env = {...process.env, HOME:root, PI_SESSION_ID:undefined as string | undefined, PINOTE_MANAGER_LEASE:undefined as string | undefined,
+    XDG_DATA_HOME:join(root,'data'), XDG_STATE_HOME:join(root,'state'), PATH:`${bin}:/usr/bin:/bin`, CAPTURE:capture, TZ:'UTC'};
   const cli = (...args:string[]) => spawnSync(process.execPath,['--experimental-strip-types',entry,...args],{env,encoding:'utf8'});
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
   return {root,bin,database,capture,cli,ok,env};
