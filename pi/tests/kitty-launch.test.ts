@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';
+import { LocalStore } from '../extension/local-store.ts';
 import { registerTaskEntries } from '../extension/ui.ts';
 import { kittySession } from './kitty-session.ts';
 
@@ -65,6 +66,7 @@ if (process.argv[5] === 'launch') {
   const result = response();
   assert.equal(result.launch_id, receipt.launch_id);
   assert.equal(result.manager_session, 'manager-1');
+  assert.equal('worker_cost_label' in result, false, 'ordinary Pi dispatch');
   assert.deepEqual(result.events.map((e: any) => e.text), ['Which branch?']);
   assert.equal(cli('message', String(task.id), '/review as text').reply_to, result.events[0].event_id);
   await worker.handlers.get('input')!({ source: 'interactive', text: 'manual takeover' }, worker.ctx);
@@ -98,6 +100,54 @@ if (process.argv[5] === 'launch') {
   assert.equal(turns(expired.entries), 0);
   assert.equal(cli('agent', 'get', id).agent_status, 'assigned');
   assert.equal(cli('agent', 'release', id, '--launch-id', delayed.launch_id, '--expected-updated-at', revision).agent_status, 'assigned');
+});
+
+test('new and resumed queue Managers get summary rules and the settled worker estimate', async t => {
+  const { cli, open, temp } = kittySession(t);
+  writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });
+  writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  const task = cli('agent', 'create', '--text=Demo', '--tag=Project', '--folder', join(temp, 'project'));
+  const id = String(task.id);
+  const assigned = cli('agent', 'assign', id, '--expected-updated-at', task.updated_at);
+  const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;
+  t.after(() => inbox.close());
+  const prompt = async (client: Awaited<ReturnType<typeof open>>, options: any = {}) => {
+    await client.handlers.get('before_agent_start')!({ systemPromptOptions: options }, client.ctx);
+    return options;
+  };
+  process.env.PINOTE_QUEUE_MANAGER = inbox.startManager().token;
+  const owner = await open(undefined);
+  const manager = owner.ctx.sessionManager.getSessionId();
+  process.env.PI_SESSION_ID = manager;
+  const rule = (await prompt(owner)).promptGuidelines.at(-1);
+  assert.match(rule, /30 words.*estimated worker cost in USD.*worker_cost_label.*usage unavailable/);
+  assert.match(rule, /Preview:.*Verification:/);
+  const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
+    { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
+  delete process.env.PI_SESSION_ID;
+  // Opening the worker here disconnects the Manager before the result arrives.
+  const worker = await open({ dispatch: true, task_id: task.id, updated_at: assigned.updated_at, launch_id: launch.launch_id });
+  assert.ok(!(await prompt(worker)).promptGuidelines.includes(rule));
+  worker.ctx.sessionManager.getEntries = () => worker.entries;
+  const message = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done. Cost $99' }], usage: { cost: { total: 0.12345 } } };
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  worker.entries.push({ type: 'message', message });
+  await worker.handlers.get('message_end')!({ message }, worker.ctx);
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  process.env.PINOTE_QUEUE_MANAGER = inbox.startManager(manager).token;
+  const resumed = await open(undefined, owner.entries, 'startup', '', 'tui', manager);
+  process.env.PI_SESSION_ID = manager;
+  assert.equal((await prompt(resumed, { customPrompt: 'Preset' })).sections.pinote_manager, rule);
+  assert.ok((await prompt(resumed, { forceSystemPrompt: 'Forced' })).forceSystemPrompt.includes(rule));
+  const response = cli('response', id, '--json');
+  assert.equal(response.estimated_worker_cost_usd, 0.12345);
+  assert.equal(response.worker_cost_label, 'Estimated worker cost: $0.12345 USD');
+  assert.equal(cli('response', id, '--json').worker_cost_label, response.worker_cost_label);
+  const rev = cli('agent', 'get', id).updated_at;
+  const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\nPreview: Open demo.');
+  assert.equal(report.agent_report, 'Fixed. Estimated worker cost: $0.12345 USD\n\nPreview: Open demo.');
+  const ordinary = await open(undefined);
+  assert.ok(!(await prompt(ordinary)).promptGuidelines.includes(rule));
 });
 
 test('replacement workers get only the claimed Request changes feedback in their initial task context', async (t) => {

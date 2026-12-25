@@ -140,9 +140,41 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   const complete = command(...change('complete'), '--message', 'Done.\\n\\nPreview: open the demo.');
   assert.equal(complete.agent_status, 'complete');
   assert.equal(complete.state, 'in_progress');
+  assert.equal(complete.agent_report, 'Done.\\n\\nPreview: open the demo.', 'ordinary Pi report is unchanged');
   assert.equal(command('agent', 'executions').occupied, 0);
   local.finish(key, 'exited');
   assert.deepEqual(local.notifications(manager), []);
+});
+
+test('queue completion reserves five of 30 words for the estimate and preserves preview and evidence', t => {
+  const f = fixture(t);
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const manager = 'queue-owner', { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  for (const [usd, value] of [[null, 'usage unavailable.'], [0, '$0.00 USD'],
+    [1.875, '$1.875 USD'], [0.0000001, '<$0.000001 USD']] as const) {
+    const id = store.add('task', { assign: true }), rev = () => store.get(id).updated_at;
+    const key = { launch_id: 'launch-' + id, worker_session: 'worker-' + id };
+    store.reserveDispatch(id, rev(), key.launch_id, manager);
+    local.reserve(key.launch_id, Number(id), rev(), manager, true);
+    assert.ok(local.bind(key, Number(id), rev()));
+    store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+    local.finish(key, 'response', 'Worker claims $999', rev(), usd);
+    const complete = ['agent', 'complete', String(id), '--expected-updated-at', rev(), '--message'];
+    const summary = Array(25).fill('word').join(' ');
+    const details = 'Preview: Open the app.\n\nVerification:\n' + 'long test output\n'.repeat(20).trim();
+    if (usd === null) {
+      assert.match(f.cli(...complete, summary + '\textra\n' + details).stdout, /25 words/);
+      assert.match(f.cli(...complete, summary).stdout, /Preview:/);
+      assert.match(f.cli(...complete, summary + '\nPreview:\nVerification: passed').stdout, /Preview:/);
+      assert.equal(store.get(id).agent_status, 'working');
+    }
+    const result = JSON.parse(f.ok(...complete, summary + '\n\n' + details));
+    assert.equal(result.agent_report, summary + ' Estimated worker cost: ' + value + '\n\n' + details);
+    assert.equal(result.agent_report.split('\n')[0].split(/\s+/).length, 30);
+  }
 });
 
 test('backup skips unchanged days and prunes only reviewed automatic copies', async t => {
@@ -431,7 +463,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.54.2\n');
+  assert.equal(f.ok('--version'),'pinote 0.55.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

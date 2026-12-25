@@ -36,16 +36,16 @@ function setup(t: TestContext) {
     const ctx = {
       shutdown: () => { state.sessionId = ''; },
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
-      sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch },
+      sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch, getEntries: () => branch },
     } as unknown as ExtensionContext;
     const emit = (name: string, data: unknown = {}) => handlers.get(name)!(data, ctx);
     return { local, state, ctx, emit, sent, branch };
   }
-  function worker(task: number, startupBusy = false) {
+  function worker(task: number, startupBusy = false, queueManager = false) {
     const client = open(randomUUID()), { local, state, ctx, emit } = client;
     state.task = task;
     const key = { launch_id: randomUUID(), worker_session: state.sessionId };
-    store.reserve(key.launch_id, task, 'assigned', manager);
+    store.reserve(key.launch_id, task, 'assigned', manager, queueManager);
     const session = {
       get view() { return { state: { selectedId: state.task } }; },
       tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status }),
@@ -290,6 +290,55 @@ test('human reply wakes only the dispatcher at capacity and reaches the same wor
   assert.equal(again.branch.length, 2);
   assert.doesNotMatch(again.branch[1].content, /"outcome":"reply"/);
   assert.deepEqual(other.branch, []);
+});
+
+test('Manager costs replace each settlement with the worker session total, including follow-ups', async t => {
+  const { store, manager, worker, tick } = setup(t);
+  const w = worker(1, false, true), cost = () => store.workerCost(w.key.launch_id, manager);
+  const usage = (total: number) => ({ cost: { total }, totalTokens: 42 });
+  w.branch.push(
+    { type: 'message', message: { role: 'assistant', usage: usage(0.25) } },
+    { type: 'message', message: { role: 'toolResult', usage: usage(0.125) } },
+    { type: 'message', message: { role: 'toolResult' } },
+    { type: 'usage', usage: usage(0.0625) },
+    { type: 'compaction', usage: usage(0.0625) },
+    { type: 'custom', usage: usage(99) },
+  );
+  w.assistant('Which OS?');
+  await w.settle();
+  await w.settle();
+  assert.equal(cost(), 0.5);
+  assert.equal(store.workerCost(w.key.launch_id, 'other'), null);
+  w.read();
+  assert.ok(store.queue(1, manager, 'working', 'Linux'));
+  await tick();
+  assert.equal(cost(), null, 'never quote a previous total during a running follow-up');
+  w.emit('agent_start');
+  w.emit('message_end', { message: { role: 'user' } });
+  w.branch.push({ type: 'message', message: { role: 'assistant', usage: usage(0.25) } });
+  w.assistant('Done');
+  await w.settle();
+  store.finish(w.key, 'response', 'duplicate', 'working', 99);
+  assert.equal(cost(), 0.75);
+  w.local.stop('exited');
+  assert.equal(cost(), 0.75);
+  const replacement = worker(1, false, true);
+  replacement.assistant('New run');
+  await replacement.settle();
+  assert.equal(store.workerCost(replacement.key.launch_id, manager), null);
+});
+
+test('missing or invalid worker usage is not a zero or partial estimate', async t => {
+  const { worker, store, manager } = setup(t);
+  for (const [i, total] of [undefined, -1, NaN, Infinity, '0.25', 0].entries()) {
+    const w = worker(i + 1, false, true);
+    const entry = (value: unknown) => ({ type: 'message', message: { role: 'assistant', usage: { cost: { total: value }, totalTokens: 10 } } });
+    if (total !== 0) w.branch.push(entry(1));
+    w.branch.push(entry(total));
+    w.assistant('Result');
+    await w.settle();
+    assert.equal(store.workerCost(w.key.launch_id, manager), total === 0 ? 0 : null);
+  }
 });
 
 test('two executions: only settled text wakes the owning idle manager, once across restart', async t => {

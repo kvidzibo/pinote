@@ -251,6 +251,16 @@ Preview: open the demo and select Settings.'
   when to report completion. Include a summary and preview steps in the
   report. No second review, merge or human acceptance is performed by Pinote.
 
+For Electron's queue Manager only (backend 0.55.0+, pi-note 0.91.0+),
+`pinote response ID --json` includes `estimated_worker_cost_usd` (or
+`null`) and `worker_cost_label` for the current launch. The estimate
+already includes follow-ups. Don't add earlier results or the Manager's
+own usage. For `agent complete --message`, give a one-line summary of at
+most 25 words **without** cost, then a separate `Preview:` section and
+any `Verification:` evidence. The CLI adds the five-word label, for
+example: “Verified on Linux. Estimated worker cost: $0.42 USD”. If usage
+is missing it adds “Estimated worker cost: usage unavailable.”
+
 #### Start in Kitty
 
 With pinote 0.50.0+ and pi-note 0.84.0+, use `pinote kitty` (or `note kitty`)
