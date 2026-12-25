@@ -50,7 +50,7 @@ desktop is open. Tasks changed while it is closed are picked up on the next star
 Pi sessions read watcher results and alerts from the shared watcher state.
 
 - **Environment:** watchers use the desktop's, including any tokens they need and
-  `PINOTE_NOTE_COMMAND` (default `note` on `PATH`; it must use the desktop's database).
+  `PINOTE_NOTE_COMMAND` (default: the `note` alias on `PATH`; it must use the desktop's database).
 - **Logs:** start and stop lines go to the desktop's `app.log`. Beside the watcher
   state, `watchers.log` records failed checks and [`github-requests.log`](../pi/FIELD_EVENTS.md#github-pr)
   records each GitHub PR lookup. If watchers cannot start, the desktop stays usable.
@@ -69,7 +69,7 @@ Pi sessions read watcher results and alerts from the shared watcher state.
   copies as **Bundled**; the desktop hides one when a saved entry is a copy of it
   and runs whichever executable path is saved.
 
-Version requirements: task events need `note` 0.27.0+ (otherwise they are skipped
+Version requirements: task events need Pinote CLI 0.27.0+ (otherwise they are skipped
 and field watchers keep running); non-default settings need pi-note 0.48.0+ in
 Pi; app events, time limits and cooldowns need pi-note 0.53.0+.
 
@@ -136,7 +136,7 @@ last tabs. Settings reopens on the tab used last.
   including saves requested with **Ctrl+S** or a Save button, so tabs sharing
   `pi-note.json` never refuse each other's save as stale.
 - **Data** sets the **Export** folder (see [Export](#export)), saved when chosen
-  or cleared. **Backups** shares its folder and policy with [note backup](usage.md#desktop-backups).
+  or cleared. **Backups** shares its folder and policy with [pinote backup](usage.md#desktop-backups).
   The icons in the folder field open, choose or reset it.
   **Back up now** creates a protected manual copy. The refresh icon updates the
   count, size and oldest/latest times. Auto backup and cleanup are independent
@@ -430,7 +430,7 @@ the same button in the task editor exports the text as edited, saved or not.
   **Later or reminder…** and use the local date-time picker with quick times (**+1 h**,
   **Today 18:00** until then, **Tomorrow 09:00** and the next **Mon 09:00**) and
   says how far away the chosen time is. Skipped or repeated
-  daylight-saving times are rejected; choose another time or use `note schedule`
+  daylight-saving times are rejected; choose another time or use `pinote schedule`
   with an explicit offset. See [scheduled reminders](usage.md#scheduled-reminders).
 
 ### Custom actions
@@ -601,7 +601,7 @@ To pass an optional flag such as `--pi-child` to a Pi setup that supports it:
 Requirements:
 
 - `kitty` and `pi` in absolute `PATH` directories, the
-  [pi-note extension](../pi/README.md), and a `note` CLI using the same database.
+  [pi-note extension](../pi/README.md), and the Pinote CLI using the same database.
 - To reuse Kitty, enable `allow_remote_control socket-only` and point
   `KITTY_LISTEN_ON` at its socket; if that Kitty rejects the command, launch fails.
 - Without `KITTY_LISTEN_ON`, or if nothing listens at its address (for example

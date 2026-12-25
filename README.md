@@ -1,6 +1,6 @@
 # pinote
 
-Pinned desktop reminders with a small `note` CLI, stable IDs, and durable history.
+Pinned desktop reminders with a small `pinote` CLI, stable IDs, and durable history.
 Linux/i3 first, with Dunst notifications and an Electron desktop frontend for
 editing, tags, progress, scheduled reminders, and archived tasks.
 
@@ -29,8 +29,8 @@ Requires **Node.js 22.19+** and npm. From a checkout:
 ```sh
 npm --prefix backend ci --ignore-scripts
 npm --prefix backend run build
-./backend/bin/note --help
-npm install -g ./backend   # optional: put `note` on PATH
+./backend/bin/pinote --help
+npm install -g ./backend   # optional: put `pinote` and its `note` alias on PATH
 ```
 
 Dunst (`dunstify`), a graphical session, and session D-Bus are needed only for
@@ -48,24 +48,24 @@ existing reminders.
   [Google Drive backups](docs/android.md#google-drive-backups) are off by default.
 - **Pi:** `pi install npm:pi-note`, then open **`/pinote`**. The
   [pi-note extension](pi/README.md) adds task menus, footer status, suggestions
-  and handoff fields through the `note` CLI; it needs Pi 1.4.0+ and `note` on
+  and handoff fields. It needs Pi 1.4.0+ and uses the `note` alias on
   `PATH`. Completing a task from Pi closes Pi by default. Former HTTP-service users: follow the [migration steps](pi/README.md#migration).
 
 ## Use
 
 ```sh
-note "check backups"                     # save and refresh the Dunst reminder
-note                                    # list active notes
-note list --json                        # machine-readable tasks for integrations
-note edit 2 "check offsite backups"      # replace a task's text
-note start 2                            # mark a task in progress
-note done 2                             # complete a task
-note rm 3                               # archive, never erase
-note restore 3                          # restore a task or clear its progress
-note schedule 2 "2030-09-18 14:30"        # use a future local date/time
-note reminders                          # list scheduled tasks
-note history 3                          # inspect retained history
-note --no-notify "GUI-only reminder"     # save without refreshing Dunst
+pinote "check backups"                     # save and refresh the Dunst reminder
+pinote                                     # list active notes
+pinote list --json                         # machine-readable tasks for integrations
+pinote edit 2 "check offsite backups"      # replace a task's text
+pinote start 2                             # mark a task in progress
+pinote done 2                              # complete a task
+pinote rm 3                                # archive, never erase
+pinote restore 3                           # restore a task or clear its progress
+pinote schedule 2 "2030-09-18 14:30"       # use a future local date/time
+pinote reminders                           # list scheduled tasks
+pinote history 3                           # inspect retained history
+pinote --no-notify "GUI-only reminder"     # save without refreshing Dunst
 ```
 
 See the [CLI and data guide](docs/usage.md) for all commands, Markdown
@@ -75,13 +75,13 @@ for desktop actions.
 ## Important constraints
 
 - **Reminders are not wake-up alarms.** Due tasks return while the GUI is open,
-  when it next opens/resumes, or when a `note` command runs. There is no timer
+  when it next opens/resumes, or when a `pinote` command runs. There is no timer
   service or automatic Dunst notification. GUI changes do not refresh Dunst.
 - IDs and history are retained; completion and deletion are recoverable. The
   checklist initially filters for tasks without a tag (`#`). Later launches restore
   your filter, so tagged tasks may be hidden until you change it.
 - Data is saved before notification delivery. Do not repeat an add just because
-  Dunst failed. Quote shell metacharacters; use `note add "done"` for reserved names.
+  Dunst failed. Quote shell metacharacters; use `pinote add "done"` for reserved names.
 - Notes default to `~/.local/share/pinote/notes.db`; logs to
   `~/.local/state/pinote/app.log` (XDG overrides supported). Desktop data stays local, apart
   from the phone link if you turn it on, but is **not encrypted**, and desktop notifications may remain in Dunst history.
@@ -89,7 +89,7 @@ for desktop actions.
   fields, project selections, and history. Close Electron and stop CLI writes
   before copying `notes.db` and the `electron/` directory beside it; see
   [backup details](docs/usage.md#data-privacy-and-backup).
-- Back up before upgrading, and update the CLI and Electron together. `note`
+- Back up before upgrading, and update the CLI and Electron together. CLI
   versions before 0.41.0 cannot read schema 9; see the
   [upgrade guide](docs/usage.md#upgrading-for-scheduled-reminders).
 

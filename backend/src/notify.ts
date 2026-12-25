@@ -14,9 +14,9 @@ export function render(notes: Pick<Note, 'id' | 'text' | 'state'>[]): string {
     const escaped = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     return `${note.id}. ${note.state === 'in_progress' ? '[in progress] ' : ''}${escaped}`;
   });
-  if (notes.length > 10) lines.push(`… ${notes.length - 10} more; run note for the full list.`);
+  if (notes.length > 10) lines.push(`… ${notes.length - 10} more; run pinote for the full list.`);
   if (!notes.length) lines.push('No active reminders.');
-  lines.push('<span size="small">note · note done ID · note rm ID</span>');
+  lines.push('<span size="small">pinote · pinote done ID · pinote rm ID</span>');
   return lines.join('\u2028');
 }
 export async function show(notes: Note[]): Promise<void> {

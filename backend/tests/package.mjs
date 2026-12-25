@@ -18,9 +18,12 @@ try {
   delete env.NODE_OPTIONS;delete env.NODE_PATH;
   delete env.TZDIR;
   assert.equal(spawnSync('date',['--version'],{env}).error?.code,'ENOENT');
+  const pinote=join(root,'install/node_modules/.bin/pinote');
   const note=join(root,'install/node_modules/.bin/note');
-  const cli=(...args)=>JSON.parse(run(note,['--no-notify',...args],{env,cwd:root}));
+  const cli=(...args)=>JSON.parse(run(pinote,['--no-notify',...args],{env,cwd:root}));
+  assert.equal(run(note,['--version'],{env,cwd:root}),run(pinote,['--version'],{env,cwd:root}));
   let task=cli('agent','add','--text','Packaged CLI task','--tag','Work');
+  assert.deepEqual(JSON.parse(run(note,['agent','get',String(task.id)],{env,cwd:root})),task);
   task=cli('agent','start',String(task.id),'--expected-updated-at',task.updated_at,'--pi-session-id','package-session');
   task=cli('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json','{"Next":"Verify packaged workflow"}');
   assert.deepEqual(task['pi-sessions'],['package-session']);
@@ -32,7 +35,7 @@ try {
   // Japan has no daylight saving; Node's bundled time zone data needs no system date program.
   env.TZ='Asia/Tokyo';
   const wall='2090-01-01 12:00', label='2090-01-01 12:00:00 GMT+9', utc='2090-01-01T03:00:00.000000+00:00';
-  const reminder=(...args)=>run(note,['--no-notify',...args],{env,cwd:root});
+  const reminder=(...args)=>run(pinote,['--no-notify',...args],{env,cwd:root});
   assert.equal(reminder('add','Packaged reminder'),'Added note 2.\n');
   assert.equal(reminder('schedule','2',wall),`Note 2 scheduled for ${label}.\n`);
   assert.equal(reminder('reminders'),`2. ${label} Packaged reminder\n`);

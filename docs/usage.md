@@ -11,9 +11,12 @@ Requires **Node.js 22.19+** and npm. From a checkout:
 ```sh
 npm --prefix backend ci --ignore-scripts
 npm --prefix backend run build
-./backend/bin/note --help
+./backend/bin/pinote --help
 npm install -g ./backend   # optional global installation
 ```
+
+Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
+with the same database, so existing scripts and integrations keep working.
 
 - Use the checkout executable or keep npm's global bin directory on `PATH`. After
   source changes, rebuild, and reinstall a global copy.
@@ -28,31 +31,31 @@ npm install -g ./backend   # optional global installation
 ## Use
 
 ```sh
-note "check backups"     # Add, save, then refresh/reopen the desktop reminder
-note                     # List active notes in the terminal
-note edit 2 "new text"   # Replace the text of active or in-progress note 2
-note done 2              # Complete note 2
-note rm 3                # Archive note 3; never erase it
-note restore 3           # Reactivate a note, clear progress, or bring a reminder back early
-note schedule 2 "2030-09-18 14:30" # Move note 2 to reminders until this local date/time
-note reminders           # List scheduled reminders, earliest first
-note history             # All timestamped events, oldest first (UTC)
-note history 3           # Activity for one note
-note list --all          # Include done, removed, and scheduled notes
-note list --json         # JSON array of {id, text, state, tag} objects
-note start 2             # Mark a task in progress
-note show                # Show/reopen the persistent desktop notification
-note --no-notify "later" # Save without refreshing the desktop
-note export              # Active notes as Markdown on stdout
-note export --all        # Active and done notes; removed/scheduled notes remain in the DB
+pinote "check backups"     # Add, save, then refresh/reopen the desktop reminder
+pinote                     # List active notes in the terminal
+pinote edit 2 "new text"   # Replace the text of active or in-progress note 2
+pinote done 2              # Complete note 2
+pinote rm 3                # Archive note 3; never erase it
+pinote restore 3           # Reactivate a note, clear progress, or bring a reminder back early
+pinote schedule 2 "2030-09-18 14:30" # Move note 2 to reminders until this local date/time
+pinote reminders           # List scheduled reminders, earliest first
+pinote history             # All timestamped events, oldest first (UTC)
+pinote history 3           # Activity for one note
+pinote list --all          # Include done, removed, and scheduled notes
+pinote list --json         # JSON array of {id, text, state, tag} objects
+pinote start 2             # Mark a task in progress
+pinote show                # Show/reopen the persistent desktop notification
+pinote --no-notify "later" # Save without refreshing the desktop
+pinote export              # Active notes as Markdown on stdout
+pinote export --all        # Active and done notes; removed/scheduled notes remain in the DB
 ```
 
 - IDs are permanent, never renumbered or reused.
 - Repeating a transition to the current state is a no-op, not a history event.
 - Restore a removed note before marking it done. Removing a completed note is allowed.
 - In-progress tasks stay in the active list, marked **[in progress]**.
-- Command names are reserved: use `note add "done"` for the literal text `done`,
-  or `note add -- "--starts-with-a-dash"` for leading dashes. Quote shell
+- Command names are reserved: use `pinote add "done"` for the literal text `done`,
+  or `pinote add -- "--starts-with-a-dash"` for leading dashes. Quote shell
   metacharacters.
 - Notes can contain Unicode, quotes, and newlines, up to 32768 characters. The operating
   system also bounds one command-line argument (commonly 128 KiB on Linux), which
@@ -61,25 +64,25 @@ note export --all        # Active and done notes; removed/scheduled notes remain
 
 ### Agent handoffs
 
-`note agent` commands return JSON and never refresh Dunst. Fields belong to the
+`pinote agent` commands return JSON and never refresh Dunst. Fields belong to the
 task, not a session.
 
 ```sh
-note agent select 2 --cwd "$PWD"    # start and select atomically
-note agent selected --cwd "$PWD"    # task or null
-note agent get 2                    # task, Markdown, fields, updated_at revision
-note agent start 2 --expected-updated-at 'REVISION_FROM_GET' # no project selection
-note agent update 2 --expected-updated-at 'REVISION_FROM_GET' \
+pinote agent select 2 --cwd "$PWD"    # start and select atomically
+pinote agent selected --cwd "$PWD"    # task or null
+pinote agent get 2                    # task, Markdown, fields, updated_at revision
+pinote agent start 2 --expected-updated-at 'REVISION_FROM_GET' # no project selection
+pinote agent update 2 --expected-updated-at 'REVISION_FROM_GET' \
   --set-json '{"PR":"[Fix #42](https://github.com/org/repo/pull/42)","Next":"Review"}'
-note agent update 2 --expected-updated-at 'LATEST_REVISION' --remove Next
-note agent done 2 --expected-updated-at 'LATEST_REVISION'
-note agent tags
-note agent image HASH               # pasted image as {mime, data (base64)}, or null
-note agent add --text "check backups" --tag pinote
-note agent add --text "review changes" --tag Website --folder "$HOME/projects/site"
-note agent add --text "follow up" --tag pinote --cwd "$PWD"
-note agent tag 2 --expected-updated-at 'REVISION' --tag Work
-note agent tag 2 --expected-updated-at 'REVISION' --clear
+pinote agent update 2 --expected-updated-at 'LATEST_REVISION' --remove Next
+pinote agent done 2 --expected-updated-at 'LATEST_REVISION'
+pinote agent tags
+pinote agent image HASH               # pasted image as {mime, data (base64)}, or null
+pinote agent add --text "check backups" --tag pinote
+pinote agent add --text "review changes" --tag Website --folder "$HOME/projects/site"
+pinote agent add --text "follow up" --tag pinote --cwd "$PWD"
+pinote agent tag 2 --expected-updated-at 'REVISION' --tag Work
+pinote agent tag 2 --expected-updated-at 'REVISION' --clear
 ```
 
 Use the returned `updated_at` for guarded starts, updates, tagging, and
@@ -90,7 +93,7 @@ completion; a stale revision fails without changing anything.
   removal and scheduling clear selections; restoring does not reselect.
 - **`start`** starts an active task without storing a selection, atomically with
   its revision check. An unchanged in-progress task is accepted without adding
-  history. `--pi-session-id ID` (note 0.25.0+, up to 256 characters) also appends
+  history. `--pi-session-id ID` (CLI 0.25.0+, up to 256 characters) also appends
   the ID to the task's `pi-sessions` array. Duplicates are ignored, and recording
   an ID alone changes neither `updated_at` nor history. The array appears in task
   JSON, survives edits, completion and restoration, is not an editable field, and
@@ -110,13 +113,13 @@ completion; a stale revision fails without changing anything.
 - **`update`** merges label/value pairs; it never overwrites task text or tag.
   Labels are trimmed, Unicode-normalized and case-sensitive (64 characters
   maximum). A value is a Markdown string following task-text rules or, with
-  note 0.31.0+, a list: a JSON array of 1–256 single-line strings, stored as an
+  CLI 0.31.0+, a list: a JSON array of 1–256 single-line strings, stored as an
   array. Up to 64 fields / 32 KiB JSON per task. Empty values and empty lists
   are rejected; use `--remove`. Conflicting set/remove labels are rejected.
   `field-events` and `task-events` report a list as text, one entry per line.
   A [choice field](../pi/README.md#field-types) is a string; the CLI does not
   check it against the field's options.
-- **`image`** (note 0.30.0+) reads an image pasted in Electron by the
+- **`image`** (CLI 0.30.0+) reads an image pasted in Electron by the
   64-character hash in its `![image](pinote:sha256-HASH)` reference.
 
 Fields are kept as history snapshots and shown under `## Agent` in terminal
@@ -131,7 +134,7 @@ line, shown as Markdown text).
 
 See the [Pi extension](../pi/README.md) for `/pinote`, settings, footer status and
 tools, and [field watchers](../pi/FIELD_EVENTS.md) for trusted executables that
-run while the desktop is open. `note field-events` and `note task-events` expose
+run while the desktop is open. `pinote field-events` and `pinote task-events` expose
 bounded, read-only field and task history. There is no cross-machine sync.
 
 ### Scheduled reminders
@@ -142,11 +145,11 @@ as unchecked active tasks with the same ID, text, tag, and history. Scheduling
 an in-progress task clears its progress.
 
 Due reminders return when Electron refreshes, including after it next opens or
-resumes, or when a `note` command runs. There is **no background service,
+resumes, or when a `pinote` command runs. There is **no background service,
 wake-up alarm, or automatic Dunst notification** for timers.
 
-- **CLI:** `note schedule ID "YYYY-MM-DD HH:MM"`, `note reminders`, and
-  `note restore ID` to bring one back early. `note rm ID` archives a scheduled
+- **CLI:** `pinote schedule ID "YYYY-MM-DD HH:MM"`, `pinote reminders`, and
+  `pinote restore ID` to bring one back early. `pinote rm ID` archives a scheduled
   note and cancels its timer.
 - **Electron:** **Later or reminder… → Set reminder** in a task's actions; **Menu → Scheduled
   reminders** lists, reschedules and releases them. The tag filter still applies
@@ -157,14 +160,14 @@ wake-up alarm, or automatic Dunst notification** for timers.
   `2030-09-18T14:30:00+02:00`; reminders then display in UTC.
 - Ambiguous or nonexistent local times at daylight-saving changes are rejected;
   choose another time or use an explicit offset.
-- Reminder changes and automatic activations are recorded in `note history ID`.
+- Reminder changes and automatic activations are recorded in `pinote history ID`.
 
 ### Desktop behavior
 
 Add, start, schedule, done, remove, restore, and import refresh **one** persistent
 Dunst notification. Electron changes do not.
 
-- A dismissed notification reopens on the next mutation or `note show`. Closing
+- A dismissed notification reopens on the next mutation or `pinote show`. Closing
   it never changes the notes. `--no-notify` suppresses the automatic refresh, not
   an explicit `show`.
 - It previews the first 10 active notes, up to 180 characters each, as literal
@@ -173,20 +176,20 @@ Dunst notification. Electron changes do not.
   unavailable, mutations still succeed (exit 0) with a warning (silently on
   macOS when Dunst is missing). Do not repeat an
   add just because delivery failed.
-- Exit codes: `note show` returns 1 on notification failure; validation/storage
+- Exit codes: `pinote show` returns 1 on notification failure; validation/storage
   errors return 1; CLI syntax errors return 2.
 
-To show the reminder at i3 login, use the absolute path from `command -v note`.
+To show the reminder at i3 login, use the absolute path from `command -v pinote`.
 Pinote does not edit i3 configuration.
 
 ```i3
-exec --no-startup-id /home/your-user/.local/bin/note show
+exec --no-startup-id /home/your-user/.local/bin/pinote show
 ```
 
 ## Import existing reminders
 
 ```sh
-note import ~/Documents/reminders.md
+pinote import ~/Documents/reminders.md
 ```
 
 Import is explicit, never runs during installation, and only reads the file.
@@ -201,7 +204,7 @@ child notes:
   - [x] send invoice
 ```
 
-- Missing tags use the same base folder as `note agent add` without `--folder`;
+- Missing tags use the same base folder as `pinote agent add` without `--folder`;
   existing tags are reused case-insensitively. If an import fails, database
   changes roll back but directories already created may remain.
 - Headings, blank lines, and other non-list text are ignored. Only one child-list
@@ -243,11 +246,11 @@ notes and times (even with `--all`), agent fields, project selections, and histo
 ### Desktop backups
 
 ```bash
-note backup                   # manual copy; prints the snapshot directory
-note backup list              # JSON, newest first (times in Unix milliseconds)
-note backup stats             # folder, policy, count, bytes and time range
-note backup cleanup           # preview only (also accepts --dry-run)
-note backup cleanup --yes     # apply the current policy, even if automatic cleanup is off
+pinote backup                   # manual copy; prints the snapshot directory
+pinote backup list              # JSON, newest first (times in Unix milliseconds)
+pinote backup stats             # folder, policy, count, bytes and time range
+pinote backup cleanup           # preview only (also accepts --dry-run)
+pinote backup cleanup --yes     # apply the current policy, even if automatic cleanup is off
 ```
 
 Backups default to `backups/` beside the canonical database. **Settings → Data**
@@ -270,7 +273,7 @@ Snapshots are **not encrypted**. Each contains an online SQLite copy of
 `notes.db` (including stored images), plus Electron's saved `state.json` and
 `window.json` when present. They do not include unsaved edits, phone pairing
 keys, custom icon files or Pi configuration. To restore, stop Electron and all
-`note` commands, set aside the current database and any `-wal`, `-shm` and
+`pinote` commands, set aside the current database and any `-wal`, `-shm` and
 `-journal` sidecars, then copy the snapshot database into place. To restore
 drafts and window settings, also copy the saved JSON files into the adjacent
 `electron/` directory. Never replace a live database.
@@ -284,7 +287,7 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 9 requires `note` 0.41.0+ and Electron 0.64.0+. Older clients cannot open the upgraded database.
+- Schema 9 requires CLI 0.41.0+ and Electron 0.64.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
 - The first database open upgrades schema 1–8 to **9** atomically, keeping note
@@ -299,7 +302,7 @@ Back up `notes.db` first, then update every installation that opens the database
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
 `note` cannot open schema 9. Before upgrading the database, run
-`npm install -g ./backend` after building, then check that `note` resolves to the
-Node CLI. Electron does not read GTK's unsaved input or edit drafts
+`npm install -g ./backend` after building, then check that `pinote` and `note`
+both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits
 before upgrading, or copy their text from those files.
