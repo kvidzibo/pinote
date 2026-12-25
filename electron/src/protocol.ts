@@ -155,20 +155,40 @@ export const defaultTaskActions = (): TaskActionSettings => ({
   in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.in_progress) },
   marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked) },
 });
+export const findCustomAction = (id: string, actions?: readonly CustomAction[]) =>
+  actions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
+export function unavailableForAgent(status: NonNullable<Task['agent_status']>, id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
+  const custom = findCustomAction(id, actions);
+  return id === 'start' && status === 'assigned' || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && status === 'complete'
+    || !!(custom?.start || custom?.handoff);
+}
 /** Gives the other states the row and menu of `from`, in normalized `settings`. Each state keeps the actions only it has,
  * and its own primary button where `from` shows its own: Start there is Complete on an in-progress task, and the two
  * change places when `from` shows both. */
-export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState): void {
+export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState, custom?: readonly CustomAction[]): void {
   const source = settings[from], shared = (id: string) => (source.order as string[]).includes(id);
+  // Queued tasks have no primary button. Copy only what the tab can show, keeping other actions in their target slots.
+  function copyAssigned<T extends TaskRowElementId>(items: T[], target: T[]): T[] {
+    const keep = (id: T) => id === 'unmark' || unavailableForAgent('assigned', id, custom);
+    const result = items.filter(id => !keep(id));
+    target.forEach((id, index) => { if (keep(id)) result.splice(index, 0, id); });
+    return result;
+  }
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
+    const styles = source.styles ? { styles: { ...source.styles } } : {};
+    if (from === 'assigned') {
+      settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
+        row: copyAssigned(source.row, target.row), ...styles };
+      continue;
+    }
     const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
     const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : both && id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
     // An action only this state has stays in its row, where it was.
     for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
     settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
-      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...(source.styles && { styles: { ...source.styles } }) };
+      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...styles };
   }
 }
 // Custom actions follow the saved ones in each menu until placed; those since deleted are left out.

@@ -490,6 +490,29 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.equal(shownCommand(['ls', 'a b', 'x\u202ey']), 'ls "a b" "x\\u202ey"');
   assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} {title|no title} {a b}'), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}', '{title|no title}', '{a', 'b}']);
 });
+test('applying the queued layout preserves actions unavailable to the manager in their original slots', () => {
+  const custom = [{ ...KITTY_ACTION, id: 'a1', start: false }];
+  const settings = normalizeTaskActions(undefined, custom);
+  const { assigned, active, in_progress, marked } = settings;
+  assigned.row = ['start', 'task-text', 'copy', 'task-tag', 'archive'];
+  assigned.hidden = ['copy', 'done'];
+  assigned.order.reverse();
+  active.order.reverse();
+  active.hidden = ['duplicate'];
+  active.row = ['archive', 'start', 'task-tag', 'task-text', 'custom:a1'];
+  in_progress.row = ['task-tag', 'schedule', 'task-text', 'done'];
+  marked.row = ['task-tag', 'task-text'];
+  applyTaskActions(settings, 'assigned', custom);
+  assert.deepEqual(settings.active.row, ['archive', 'start', 'task-text', 'copy', 'custom:a1', 'task-tag']);
+  assert.deepEqual(settings.in_progress.row, ['task-text', 'schedule', 'copy', 'done', 'task-tag']);
+  assert.deepEqual(settings.marked.row, ['task-text', 'copy', 'task-tag']);
+  assert.deepEqual(settings.active.hidden, ['duplicate', 'copy']);
+  assert.deepEqual(settings.in_progress.hidden, ['copy']);
+  assert.equal(settings.in_progress.order.indexOf('duplicate'), in_progress.order.indexOf('duplicate'));
+  assert.ok(settings.in_progress.order.indexOf('preview') < settings.in_progress.order.indexOf('copy'));
+  assert.ok(validState({ ...initialState(), customActions: custom, taskActions: settings }));
+});
+
 test('one state\'s row and menu apply to the others, which keep their own first button and actions', () => {
   const settings = normalizeTaskActions(undefined, [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }]);
   settings.active = { order: ['custom:a1', ...settings.active.order.filter(id => id !== 'custom:a1')], hidden: ['copy'], row: ['task-text', 'start', 'custom:a1', 'task-tag'] };
