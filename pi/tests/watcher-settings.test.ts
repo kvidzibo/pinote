@@ -295,6 +295,7 @@ console.log(JSON.stringify({ cursor: events.length === limit ? events.at(-1).id 
   const history = (ids: number[]) => writeFileSync(state, JSON.stringify({ tail: ids.at(-1) ?? 0, events: ids.map((id) => ({ id, taskId: id, event: 'completed', fields: {} })) }));
   history([]);
   const script = fileURLToPath(new URL('../watchers/run-command.mjs', import.meta.url));
+  writeFileSync(command, `#!/bin/sh\nprintf '%s %s\\n' "$PINOTE_WATCHER_EVENT" "$1" >> ${JSON.stringify(calls)}\n`);
   const entries = [{ path: script, enabled: true, cooldownSeconds: 2, params: { command, args: args('check') } }];
   const watcher = discoverFieldWatchers({ fieldWatchers: entries })[0];
   assert.deepEqual([watcher.name, watcher.appEvents, watcher.taskEvents, watcher.coalesceTaskEvents, watcher.timeoutSeconds, watcher.problem], ['Run command', ['startup'], ['completed'], true, 300, undefined]);
@@ -314,6 +315,7 @@ console.log(JSON.stringify({ cursor: events.length === limit ? events.at(-1).id 
   await new Promise((resolve) => setTimeout(resolve, 2100));
   for (let i = 0; i < 3; i++) await automation.tick();
   assert.equal(runs(), 2, 'One run covers every completion queued before it');
+  assert.equal(readFileSync(calls, 'utf8'), 'app:startup check\ntask:completed check\n');
   // Outside the cooldown, a burst spanning several history pages runs at once and once more after the cooldown.
   history(Array.from({ length: 80 }, (_, i) => i + 1));
   await until(3);

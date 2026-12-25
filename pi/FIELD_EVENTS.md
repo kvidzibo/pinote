@@ -319,8 +319,9 @@ task is completed (pi-note 0.55.0+, Electron 0.28.0+). Set **Command** to its
 absolute path and add **Arguments**, one per row. For example, Command
 `/home/me/AI/settings/scripts/pi-updates.sh` with Argument `--check`.
 
-- It runs from the command's directory with the desktop's environment. Output is
-  discarded; a nonzero exit is logged in `watchers.log`.
+- It runs from the command's directory with the desktop's environment plus
+  `PINOTE_WATCHER_EVENT` set to `app:startup` or `task:completed`. Arguments are
+  unchanged. Output is discarded; a nonzero exit is logged in `watchers.log`.
 - Defaults: 300-second time limit, 60-second cooldown. Completions during the
   cooldown or a run merge into one later run. Completions made while the desktop
   is closed are not replayed; the startup run covers them.
