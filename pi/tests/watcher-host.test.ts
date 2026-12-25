@@ -75,11 +75,17 @@ echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid
 
 async function githubFixture(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-review-'));
-  const env = process.env;
-  process.env = { ...env, PATH: dir, GH_HOST: 'enterprise.example', PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, XDG_CONFIG_HOME: dir };
+  // Node 24 can inherit the native environment when spawning. Mutate it rather
+  // than replacing process.env so the CLI, watcher and bridge share this fixture.
+  const env = { PATH: dir, GH_HOST: 'enterprise.example', PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, XDG_CONFIG_HOME: dir };
+  const previous = new Map([...Object.keys(env), 'PI_SESSION_ID', 'PINOTE_MANAGER_LEASE'].map(name => [name, process.env[name]]));
+  t.after(async () => {
+    for (const [name, value] of previous) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    await rm(dir, { recursive: true, force: true });
+  });
+  Object.assign(process.env, env);
   delete process.env.PI_SESSION_ID;
   delete process.env.PINOTE_MANAGER_LEASE;
-  t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
   const note = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
   const bridge = fileURLToPath(new URL('../../backend/bin/pinote-electron-backend', import.meta.url));
   const path = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
