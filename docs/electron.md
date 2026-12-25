@@ -433,9 +433,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means
   **Working**, amber **Reply** means **Needs input**, and green **Review**
-  means **Agent complete**. These three stay in progress. A robot alone
-  marks an agent-created task with no current assignment. Hover for the full
-  status. The **Agent status** filter applies to both lists and resets on restart.
+  means **Agent complete**. In Progress shows manual tasks first, then these
+  three managed statuses together, preserving task order within each group.
+  A robot alone marks an agent-created task with no current assignment.
+  Hover for the full status. The **Agent status** filter applies to both lists
+  and resets on restart.
 - Select the status or title to open agent review in the full Pinote window.
   **Back** or **Escape** returns to the list. Wide windows show the report and
   task on the left, saved fields and Pi sessions on the right. In narrower
