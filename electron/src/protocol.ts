@@ -133,7 +133,8 @@ export const isLayoutField = (id: string): id is LayoutFieldId => id.startsWith(
 export const MAX_LAYOUT_FIELDS = 128;
 export type TaskRowLabelId = LayoutFieldId | 'task-tag';
 export type TaskRowStyle = 'text' | 'both' | 'icon';
-export type TaskRowElementId = TaskActionId | TaskRowLabelId | 'task-text' | 'actions';
+export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
+export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
@@ -143,7 +144,7 @@ export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden:
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
-const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', 'preview', 'actions'];
+const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
 /** The first button of each state's row as shipped. */
 const PRIMARY_ACTIONS = { active: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
@@ -185,7 +186,10 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
       if (keep.size >= MAX_LAYOUT_FIELDS) return false;
       keep.add(id); return true;
     });
+    // Older layouts rendered both indicators immediately after the title, before any fields.
     let at = row.indexOf('task-text') + 1;
+    row.splice(at, 0, ...TASK_ROW_INDICATORS.filter(id => !row.includes(id)));
+    while (TASK_ROW_INDICATORS.some(id => id === row[at])) at++;
     row.forEach((id, index) => { if (isLayoutField(id) && fields.includes(id)) at = index + 1; });
     row.splice(at, 0, ...fields.filter(id => !row.includes(id)));
     const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));

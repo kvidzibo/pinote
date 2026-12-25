@@ -447,7 +447,7 @@ try {
   await rowEngine.dragTo(previewRow.locator('[data-row-element="task-tag"]'),{targetPosition:{x:2,y:10}});
   await rowEngine.press('ArrowRight');
   assert.deepEqual(await previewRow.locator('[data-row-element]').evaluateAll(nodes=>nodes.map(n=>n.dataset.rowElement)),
-    ['start','task-tag','field:Engine','task-text','preview','actions']);
+    ['start','task-tag','field:Engine','task-text','agent-status','more-lines','preview','actions']);
   await settingsSaved(page,'Actions');
   await resize(420);
   await page.screenshot({path:join(root,'task-row-styles.png')});

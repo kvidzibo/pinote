@@ -803,7 +803,7 @@ try {
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts Resume, Duplicate, Export and assignment next to related actions.
     const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','resume','copy','duplicate','export','start','delegate',...original.slice(3)];
-    const defaultRow = primary => [primary,'task-tag','task-text','preview','actions'];
+    const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','actions'];
     const defaults = {
       active:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
       in_progress:{order:[...current,'preview'],hidden:[],row:defaultRow('done')},
@@ -885,11 +885,16 @@ try {
     // Tag and task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys.
     for(const label of ['Tag','Task text']) assert.equal(await inRow(label).count(),0);
     await settings.getByRole('button',{name:'Reorder Tag in row',exact:true}).dragTo(settings.locator('.layout-preview [data-row-element="start"]'),{targetPosition:{x:2,y:10}});
-    assert.deepEqual(await rowOrder(),['task-tag','start','task-text','preview','actions']);
+    assert.deepEqual(await rowOrder(),['task-tag','start','task-text','agent-status','more-lines','preview','actions']);
     await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).focus();
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
-    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','preview','actions']);
+    assert.deepEqual(await rowOrder(),['task-text','task-tag','start','agent-status','more-lines','preview','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
+    const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
+    const count = settings.getByRole('button',{name:'Reorder Extra line count in row'});
+    assert.equal(await count.textContent(),'+1');
+    await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
+    await count.press('ArrowLeft');
     await remove('Preview'); await remove('Actions');
     for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview']) await add(label);
     await add('Actions');
@@ -901,7 +906,7 @@ try {
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
     const customRow=await rowOrder();
-    assert.deepEqual(customRow,['task-text','task-tag','start','copy','duplicate','export','kitty','delegate','done','archive','edit','schedule','tag','preview','actions']);
+    assert.deepEqual(customRow,['agent-status','task-text','task-tag','more-lines','start','copy','duplicate','export','kitty','delegate','done','archive','edit','schedule','tag','preview','actions']);
     // The preview shows every element, wrapping instead of hiding what does not fit, and its buttons run nothing.
     assert.equal(await settings.locator('.layout-preview [data-row-element]:visible').count(),customRow.length);
     await settings.locator('.layout-preview [data-row-element="start"]').click();
@@ -927,7 +932,21 @@ try {
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
     await resize(1100);
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
-    assert.deepEqual(await liveOrder(),customRow.filter(id=>id!=='task-tag'));
+    const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status');
+    assert.deepEqual(await liveOrder(),untagged);
+    const {id: suggested} = cli(['agent','create','--text=Suggested task\n\nDetails','--pi-session-id',sessions[0]]);
+    const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
+    const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
+    await movedBadge.waitFor();
+    assert.equal(await suggestion.locator('.agent-status + .task-title + .more-lines').textContent(),'+1');
+    await movedBadge.click();
+    await suggestion.locator('.agent-details').waitFor();
+    assert.equal(await suggestion.locator('.more-lines').count(),0);
+    await movedBadge.press('Enter');
+    await suggestion.locator('.more-lines').waitFor();
+    const note = call('snapshot',{view:'active'}).notes.find(n=>n.id===suggested);
+    call('transition',{id:suggested,revision:note.updated_at,state:note.state,action:'rm'});
+    await suggestion.waitFor({state:'detached'});
     await checkRowDecoration(row);
     await page.screenshot({path:join(root,'task-actions-custom-row.png')});
     const expected=call('snapshot',{view:'active'}).notes.find(n=>n.id===first);
@@ -971,7 +990,7 @@ try {
     await page.screenshot({path:join(root,'task-actions-settings-narrow.png')});
     await remove('Actions'); await save();
     await row.locator('[data-overflow-menu]').click(); assert.ok(await bar.isVisible()); await page.keyboard.press('Escape');
-    await resize(1100); assert.deepEqual(await liveOrder(),customRow.filter(id=>id!=='actions' && id!=='task-tag'));
+    await resize(1100); assert.deepEqual(await liveOrder(),untagged.filter(id=>id!=='actions'));
     assert.equal(await row.locator('[data-overflow-menu]').isVisible(),false);
     await row.locator('.task-title').click({button:'right'}); assert.ok(await bar.isVisible());
     assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Close task actions']);

@@ -1,4 +1,4 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
 import type { MenuRequest, Operation, Operations, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
@@ -122,9 +122,10 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const order = value.order;
   if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
-  if (!Array.isArray(value.row) || value.row.length > ids.length + 3 + MAX_LAYOUT_FIELDS) return false;
+  const elements = [...ids, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'actions'];
+  if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
   const fields = value.row.filter(validLayoutField);
-  if (fields.length > MAX_LAYOUT_FIELDS || !uniqueList(value.row, [...ids, 'task-tag', 'task-text', 'actions', ...fields]) ||
+  if (fields.length > MAX_LAYOUT_FIELDS || !uniqueList(value.row, [...elements, ...fields]) ||
       !value.row.includes('task-tag') || !value.row.includes('task-text')) return false;
   return !Object.hasOwn(value, 'styles') || record(value.styles) && Object.entries(value.styles).every(([id, style]) =>
     (id === 'task-tag' || fields.includes(id)) && (style === 'text' || style === 'both' || style === 'icon'));
