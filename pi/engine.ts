@@ -227,9 +227,25 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
 type FooterItem = { text: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean } & NonNullable<FieldResult['display']>; width?: number };
+/** Ordinary field text, including any non-PR lines alongside a PR group. */
+function fieldContent(field: FooterField, raw: string | undefined, label: string) {
+  if (!raw) return;
+  const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
+  const url = link?.[2] ?? (/^https?:\/\/[^\s]+$/.test(raw) ? raw : undefined);
+  // A choice shows its option's label.
+  const text = link?.[1] ?? raw, value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : text;
+  const number = parsePR(raw)?.number ?? (/^\d+$/.test(text) ? text : undefined);
+  if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) return;
+  const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
+  const format = withoutDiff(field.format);
+  if (!format && field.format) return;
+  const rendered = ` · ${label}${format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
+  const target = field.link && url && url.length <= 2048 ? url : undefined;
+  return { rendered, target };
+}
 /** A PR group shares one field width. Retry without counts rather than clip a count or lose a link. */
 function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, field: FooterField, label: string,
-    width: number, slots: number, features: { fieldEvents?: boolean; footerNativeActions?: boolean }) {
+    width: number, slots: number, features: { fieldEvents?: boolean; footerNativeActions?: boolean }, remainder: ReturnType<typeof fieldContent>) {
   const plainFormat = withoutDiff(field.format);
   const colors = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
   function render(expanded: boolean) {
@@ -262,6 +278,11 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
       if (diff) for (const part of parts.slice(1)) {
         if (!append(`+${diff.additions}`, 'success') || !append(` −${diff.deletions}`, 'error') || !append(format(part))) return;
       }
+    }
+    if (expanded && remainder) {
+      // The legacy PR text shares this field. Don't let optional counts displace it or its link icon.
+      const icon = features.footerNativeActions && remainder.target ? ` ${icons['external-link']}` : '';
+      if (room < Math.max(3, visibleWidth(remainder.rendered) + visibleWidth(icon)) || items.length + (icon ? 2 : 1) > slots) return;
     }
     return { items, room };
   }
@@ -401,32 +422,21 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
       const legacy = field.name === 'PRs' ? notes.PR : undefined;
       const legacyRemainder = (legacy ?? '').split(/\r?\n/).filter((line) => !parsePullRequests(line).length).join('\n');
       const legacyExtra = Boolean(prs.length && legacyRemainder.trim());
-      let room = field.width ?? config.config.fieldWidth;
+      let raw = Object.hasOwn(notes, field.name) ? notes[field.name] : undefined;
+      if (field.name === 'PRs') raw = legacyExtra ? legacyRemainder : raw?.trim() ? raw : legacy;
+      const label = fieldLabel(field);
+      const content = prs.length && !legacyExtra ? undefined : fieldContent(field, raw, label);
+      let width = field.width ?? config.config.fieldWidth;
       if (prs.length) {
-        const group = prFooter(data, prs, field, fieldLabel(field), room, slots - footer.length, features);
+        const group = prFooter(data, prs, field, label, width, slots - footer.length, features, content);
         footer.push(...group.items);
-        room = group.room;
+        width = group.room;
         if (group.items.length) fieldCount++;
-        if (!legacyExtra || room < 3) continue;
+        if (width < 3) continue;
       }
       if (footer.length >= slots) break;
-      // Preserve custom legacy text/links alongside valid plural URLs, using
-      // the same field slot and the group's remaining column budget.
-      let raw: string | undefined = Object.hasOwn(notes, field.name) ? notes[field.name] : undefined;
-      if (field.name === 'PRs') raw = legacyExtra ? legacyRemainder : raw?.trim() ? raw : legacy;
-      if (!raw) continue;
-      const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
-      const url = link?.[2] ?? (/^https?:\/\/[^\s]+$/.test(raw) ? raw : undefined);
-      // A choice shows its option's label.
-      const text = link?.[1] ?? raw, value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : text;
-      const number = parsePR(raw)?.number ?? (/^\d+$/.test(text) ? text : undefined);
-      if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) continue;
-      const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
-      const format = withoutDiff(field.format);
-      if (!format && field.format) continue;
-      const rendered = ` · ${fieldLabel(field)}${format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
-      const target = field.link && url && url.length <= 2048 ? url : undefined;
-      const width = room;
+      if (!content) continue;
+      const { rendered, target } = content;
       const status = data.fieldStatuses.find((item) => item.field === (legacyExtra ? 'PR' : field.name))
         ?? (field.name === 'PRs' ? data.fieldStatuses.find((item) => item.field === 'PR') : undefined);
       const style = features.fieldEvents && status ? { ...(status.result.display ?? {}), ...(status.stale ? { color: 'muted' as const } : {}) } : undefined;

@@ -237,7 +237,24 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       const combined = await view();
       assert.ok(combined.footer!.some((item) => item.url === pr), 'Plural PR links remain visible');
       assert.ok(combined.footer!.some((item) => item.text.includes(value.startsWith('[') ? 'Review' : value.split('\n')[0])), 'Legacy custom values coexist in the same field slot');
-      if (value.startsWith('[')) assert.ok(combined.footer!.some((item) => item.url === 'https://forgejo.example/repo/pulls/42'));
+      if (value.startsWith('[')) {
+        const link = 'https://forgejo.example/repo/pulls/42';
+        assert.ok(combined.footer!.some((item) => item.url === link));
+        await setMode({ state: 'multiple', items: [{ url: pr, state: 'passing', diff: { additions: 128, deletions: 43 } }] });
+        for (let i = 0; i < 3; i++) await automation.tick();
+        const mixed = (width: number) => writeFile(configPath, JSON.stringify({ footer: {
+          fields: [{ name: 'PRs', label: '', format: '<value> <diff>', width }],
+        } }));
+        await mixed(100);
+        const wide = (await view()).footer!;
+        assert.ok(wide.some(item => item.text === '+128'));
+        await mixed(visibleWidth(` · ${pr} · Review ↗`));
+        const tight = (await view()).footer!;
+        assert.ok(tight.some(item => item.url === link));
+        assert.ok(tight.some(item => item.text.includes('Review')), 'Counts never displace a legacy link or its label');
+        assert.ok(!tight.some(item => item.style?.italic));
+        await mixed(1000);
+      }
       await update({}, ['PRs']);
     }
     await update({ PR: pr });
