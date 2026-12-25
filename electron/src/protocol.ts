@@ -29,6 +29,7 @@ export type Operations = {
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
   add: { params: { text: string; tag: string | null; assign?: boolean }; result: Mutation };
+  pr_review: { params: Target & { database: string; merged: string[] }; result: Mutation & { changed: true; id: number; revision: string } };
   agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
@@ -328,7 +329,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   return undefined;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer' | 'manager'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer' | 'manager' | 'pr_review'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };

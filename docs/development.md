@@ -42,7 +42,7 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 
 | Changed path | Jobs |
 | --- | --- |
-| `backend/**`, `pi/extension/local-store.ts` | `backend`, `desktop`, `pi`, `electron`, `macos` |
+| `backend/**`, `pi/extension/local-store.ts`, `pi/notes-version.ts`, `pi/pull-requests.js`, `pi/pr-url.js` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | Other `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
 | `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-profile`, `android-launch`, `android-launch-comment` |

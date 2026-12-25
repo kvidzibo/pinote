@@ -62,10 +62,20 @@ fi
   const args = readFileSync(f.capture, 'utf8').split('\n');
   assert.equal(args.filter(arg => arg === 'launch').length, 2);
   assert.equal(args.includes('--location=first'), false, 'standalone dispatch has no manager');
+  const activity = LocalStore.open(f.database)!;
+  t.after(() => activity.close());
+  assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'starting');
   const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
   assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
+  const future = Date.now() + 180_000;
+  const clock = t.mock.method(Date, 'now', () => future);
+  activity.reap('');
+  clock.mock.restore();
+  assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'closed');
+  assert.deepEqual(activity.notifications(''), [], 'Standalone timeouts have no manager to notify');
   const released = agent(...release, snapshot[0].launch_id);
   assert.notEqual(released.updated_at, tasks[0].updated_at);
+  assert.equal(activity.inspect(snapshot[0].launch_id, ''), undefined);
   assert.equal(agent('executions').occupied, 1);
   assert.equal(await dispatch(0), 1, 'old revision cannot redispatch');
 });
@@ -499,7 +509,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.59.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.60.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { appendFileSync, lstatSync, realpathSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { parsePullRequests } from '../pull-requests.js';
+import { watcherPullRequests } from '../pull-requests.js';
 import { checkPRBatch, prDiff, withInterval } from '../pr-batch.js';
 
 const run = promisify(execFile);
@@ -45,11 +45,11 @@ export async function handleFieldEvent(event) {
     || typeof event.eventId !== 'string'
     || (event.previousResult !== undefined && !object(event.previousResult))) throw new Error('Invalid event');
   if (!['PR', 'PRs'].includes(event.field) || event.event === 'removed') return {};
-  const parsed = parsePullRequests(event.value ?? undefined);
+  const parsed = watcherPullRequests(event.value ?? undefined);
   const requests = parsed.filter((pr) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\//.test(pr.url))
     .map((pr, index) => ({ ...pr, item: index + 1 }));
-  if (event.field === 'PR') {
-    const value = event.value?.trim() ?? '';
+  if (event.field === 'PR' && !event.value?.trim().includes('\n')) {
+    const value = event.value?.trim().replace(/^-\s+/, '') ?? '';
     const url = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(value)?.[1] ?? value;
     try { if (new URL(url).hostname !== 'github.com') return {}; } catch { /* Invalid GitHub values remain errors. */ }
     if (requests.length !== 1) return withInterval(event, errorResult());
@@ -76,7 +76,7 @@ function logRequest({ taskId, field, event }, item) {
 async function checkPullRequest({ url, number, item }, signal, event) {
   const [, owner, repo] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\//.exec(url);
   signal.throwIfAborted();
-  const execution = run('gh', ['pr', 'view', number, '--repo', `${owner}/${repo}`, '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions'], { timeout: 20_000, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
+  const execution = run('gh', ['pr', 'view', number, '--repo', `github.com/${owner}/${repo}`, '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions'], { timeout: 20_000, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
   execution.child.once('spawn', () => logRequest(event, item));
   // execFile's signal cancellation uses SIGTERM independently of its timeout killSignal.
   const abort = () => execution.child.kill('SIGKILL');
@@ -110,7 +110,7 @@ async function checkPullRequest({ url, number, item }, signal, event) {
   if (!checks.length && pr.mergeable === 'MERGEABLE') {
     // Checks may not have been queued yet. Only the same empty observation of this head on two consecutive checks means there are none.
     const head = `(head ${pr.headRefOid.toLowerCase().slice(0, 12)})`;
-    const previous = event.field === 'PR' ? event.previousResult : event.previousResult?.items?.find((item) => item.url === url);
+    const previous = event.previousResult?.items ? event.previousResult.items.find((item) => item.url === url) : event.previousResult;
     const confirmed = [`${summary} awaiting checks ${head}`, `${summary} has no checks ${head}`].includes(previous?.summary);
     return confirmed ? result(false, `has no checks ${head}`) : result(true, `awaiting checks ${head}`);
   }

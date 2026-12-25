@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.58.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.59.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -441,6 +441,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
   changing active/in-progress state or stopping a running process.
+- For tasks with linked PRs, **Working** continues until every current link
+  in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
+  [field watchers](#field-watchers). Open, closed without merge and unavailable
+  PRs keep the report private and the worker slot reserved. Correct any
+  unrecognized entries to one supported PR link per line. Electron checks
+  again on restart. Pinote never merges a PR or accepts a report automatically.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task
   to Assigned. **Accept & mark Done** completes the task and triggers normal
@@ -741,7 +747,7 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
 | Autostart | Choose **Always** or **Never**, or check for endings on the whole task (default), the title (first line), the title or task, or any line. **If any line ends with** ignores trailing whitespace on each line and requires pi-note 0.86.0+. Enter one ending per line, e.g. `?` and `!` on separate lines. Default: `?`. Up to 100 endings of 1–100 characters each. The prompt is independent of which ending matches. Multiple endings require pi-note 0.78.0+; older versions draft instead. |
 | Autostart without prompt | Off by default. Start with just the task whenever **Autostart** matches. The saved autostart prompt is ignored, even if blank. If a turn has already started, Pi skips the automatic turn. Requires pi-note 0.77.0+; older versions still use the prompt. |
-| Invoke command on start | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. For command and autostart matching, pi-note 0.95.0+ ignores previews appended by the CLI, but not ordinary pasted images. |
+| Invoke command on start | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. For command and autostart matching, pi-note 0.96.0+ ignores previews appended by the CLI, but not ordinary pasted images. |
 | Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Task context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |

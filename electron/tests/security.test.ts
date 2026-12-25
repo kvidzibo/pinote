@@ -20,6 +20,9 @@ test('delegation accepts only human actions with the appropriate message and a c
   for (const assign of [true, false]) assert.ok(validParams('add', { ...add, assign }));
   for (const assign of [null, 1, 'true']) assert.ok(!validParams('add', { ...add, assign }));
   assert.ok(mutating('agent_action'));
+  const merged = Array.from({ length: 512 }, (_, i) => `https://github.com/org/repo/pull/${i + 1}`);
+  assert.ok(validParams('pr_review', { ...target, database: '/notes.db', merged }));
+  assert.ok(!validParams('pr_review', { ...target, database: '/notes.db', merged: [...merged, merged[0]] }));
   for (const action of ['assign','unassign','requeue','accept','undo_accept']) {
     assert.ok(validParams('agent_action', { ...target, action }));
     assert.ok(!validParams('agent_action', { ...target, action, message: 'unexpected' }));

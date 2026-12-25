@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -192,7 +192,7 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const rule = (await prompt(owner)).promptGuidelines.at(-1);
   assert.match(rule, /30 words.*estimated worker cost in USD.*worker_cost_label.*usage unavailable/);
   assert.match(rule, /Preview:.*Verification:/);
-  assert.match(rule, /pinote --version.*0\.59\.0\+.*--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
+  assert.match(rule, /pinote --version.*0\.60\.0\+.*--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
   const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
     { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
   delete process.env.PI_SESSION_ID;
@@ -447,7 +447,13 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   holder = String(tabTask.id);
   assert.equal((await open(undefined)).selection().selectedId, null, 'Another Pi in the tab already holds the task');
   holder = String(keptTask.id);
+  // A pre-upgrade tab kept the alias spelling even for link/child/..
+  symlinkSync(join(temp, 'data'), join(temp, 'link'));
+  mkdirSync(join(temp, 'data/child'));
+  writeFileSync(join(temp, 'run/pinote/kitty-tabs', `${process.pid}-5`), `${tabTask.id}\n${join(temp, 'link/pinote/notes.db')}`);
+  process.env.XDG_DATA_HOME = join(temp, 'link/child') + '/..';
   const continued = await open(undefined);
+  process.env.XDG_DATA_HOME = join(temp, 'data');
   assert.equal(continued.selection().selectedId, tabTask.id);
   assert.deepEqual(continued.cards(), [{ id: tabTask.id, text: tabTask.text }]);
   assert.deepEqual(continued.notices, [`Pinote: continuing this Kitty tab's task #${tabTask.id}.`]);

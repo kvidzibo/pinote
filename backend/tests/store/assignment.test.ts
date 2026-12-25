@@ -252,6 +252,85 @@ test('assignment, questions, review and guarded acceptance preserve handoff and 
   assert.throws(()=>run('undo_accept'),NoteError);
 });
 
+test('a pending report keeps its dispatch and slot until every current PR is confirmed merged',t=>{
+  const path=fixture(t), first=new Store(path);
+  const id=first.add('work',{assign:true});
+  const start=first.get(id).updated_at, launchId='run', piSessionId='worker', manager='manager';
+  first.reserveDispatch(id,start,launchId,manager);
+  const work=first.agentAction(id,'work',start,undefined,{launchId,piSessionId,boundManager:manager});
+  const pr='https://github.com/org/repo/pull/353', other='https://forge.example/org/repo/pulls/353';
+  const fields=first.update_agent(id,{PRs:[pr,'[fix](https://github.com/ORG/repo/pull/353/)']},[],{expected_updated_at:work.updated_at});
+  assert.throws(()=>first.agentAction(id,'complete',fields.updated_at,'wrong manager'),/manager/);
+  const waiting=first.agentAction(id,'complete',fields.updated_at,'Ready to preview',{manager});
+  assert.equal(waiting.waiting_for_prs,true);
+  assert.equal(waiting.worker_launch_id,launchId);
+  assert.equal(waiting.agent_status,'working');
+  assert.equal(waiting.state,'in_progress');
+  assert.equal(waiting.agent_report,null);
+  first.close();
+
+  const s=new Store(path); t.after(()=>s.close());
+  const snapshot=s.executions();
+  assert.equal(snapshot.occupied,1n);
+  assert.equal(snapshot.tasks[0].waiting_for_prs,true);
+  assert.equal(snapshot.tasks[0].agent_report,null);
+  assert.throws(()=>s.agentAction(id,'accept',waiting.updated_at),NoteError);
+  const latest=s.update_agent(id,{PR:other},[],{expected_updated_at:waiting.updated_at});
+  const publish=(rev:string,...merged:string[])=>s.agentAction(id,'publish_review',rev,undefined,{merged});
+  assert.throws(()=>publish(waiting.updated_at,pr),/changed/);
+  assert.throws(()=>publish(latest.updated_at,pr),NoteError);
+  assert.throws(()=>publish(latest.updated_at,other),NoteError);
+  const review=publish(latest.updated_at,pr,other);
+  assert.equal(review.agent_status,'complete');
+  assert.equal(review.state,'in_progress');
+  assert.equal(review.agent_report,'Ready to preview');
+  assert.equal(review.review_launch_id,launchId);
+  assert.equal(review.worker_launch_id,undefined);
+  assert.equal(s.executions().occupied,0n);
+  assert.throws(()=>publish(review.updated_at,pr,other),NoteError);
+  assert.equal(s.agentAction(id,'accept',review.updated_at,undefined,{launchId,piSessionId}).state,'done');
+});
+
+test('unrecognised PR entries cannot bypass the gate alone or alongside known merges',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('work',{assign:true}), rev=()=>s.get(id).updated_at;
+  s.agentAction(id,'work',rev());
+  const merged='https://github.com/org/repo/pull/352', open='https://github.com/org/repo/pull/353';
+  for(const entry of [open+'/files',open+'#issuecomment-1','PR: '+open,'* '+open,'#353',merged+' '+open]) {
+    s.update_agent(id,{PR:entry},[],{expected_updated_at:rev()});
+    const pending=s.agentAction(id,'complete',rev(),'Report');
+    assert.equal(pending.waiting_for_prs,true);
+    assert.equal(pending.agent_report,null);
+    assert.throws(()=>s.agentAction(id,'publish_review',rev(),undefined,{merged:[]}),NoteError);
+  }
+  s.update_agent(id,{PRs:[merged,open+'/files']},['PR'],{expected_updated_at:rev()});
+  assert.throws(()=>s.agentAction(id,'publish_review',rev(),undefined,{merged:[merged]}),NoteError);
+  s.update_agent(id,{PRs:[merged,open]},[],{expected_updated_at:rev()});
+  assert.equal(s.agentAction(id,'publish_review',rev(),undefined,{merged:[merged,open]}).agent_report,'Report');
+});
+
+test('pending reviews never survive a question, requeue or unassignment',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('work',{assign:true});
+  const run=(action:string,message?:string)=>s.agentAction(id,action,s.get(id).updated_at,message);
+  const pr='https://github.com/org/repo/pull/1';
+  s.update_agent(id,{PR:pr},[],{expected_updated_at:s.get(id).updated_at});
+  run('work');
+  for(const action of ['needs_input','requeue','unassign']) {
+    assert.equal(run('complete').waiting_for_prs,true);
+    if(action==='needs_input') {
+      run(action,'Question?'); run('reply','Answer');
+    } else {
+      run(action);
+      if(action==='unassign') run('assign');
+      run('work');
+    }
+    assert.throws(()=>s.agentAction(id,'publish_review',s.get(id).updated_at,undefined,{merged:[pr]}),NoteError);
+  }
+  s.update_agent(id,{},['PR'],{expected_updated_at:s.get(id).updated_at});
+  assert.equal(run('complete','No links').agent_status,'complete');
+});
+
 test('requeue, unassignment, pending edits and mixed tag archive rollback',t=>{
   const s=new Store(fixture(t)); t.after(()=>s.close());
   const ordinary=s.add('one',{tag:'tag'}), id=s.add('two',{tag:'tag',assign:true});
