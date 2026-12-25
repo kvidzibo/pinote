@@ -328,6 +328,24 @@ test('Manager costs replace each settlement with the worker session total, inclu
   assert.equal(store.workerCost(replacement.key.launch_id, manager), null);
 });
 
+test('losing a running follow-up clears the earlier total even after the worker closes', async t => {
+  const { worker, store, manager, tick } = setup(t);
+  const w = worker(1, false, true);
+  w.branch.push({ type: 'message', message: { role: 'assistant', usage: { cost: { total: 0.25 } } } });
+  w.assistant('First result');
+  await w.settle();
+  const response = () => store.response(1, manager, true)!;
+  assert.equal(response().estimated_worker_cost_usd, 0.25);
+  assert.ok(store.queue(1, manager, 'working', 'Check again'));
+  await tick();
+  w.emit('agent_start');
+  assert.equal(response().status, 'running');
+  w.local.stop('exited');
+  const closed = response();
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.estimated_worker_cost_usd, null);
+});
+
 test('missing or invalid worker usage is not a zero or partial estimate', async t => {
   const { worker, store, manager } = setup(t);
   for (const [i, total] of [undefined, -1, NaN, Infinity, '0.25', 0].entries()) {
