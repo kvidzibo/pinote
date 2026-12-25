@@ -310,6 +310,8 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
         throw new NoteError('Worker verification unavailable.');
       if (action !== 'work') checkManager(local, manager);
       const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;
+      if (action === 'work' && launch && boundManager === undefined && local?.inspect(launch, '')?.last_outcome === 'exited')
+        throw new NoteError('This standalone worker exited before pickup. Check pinote agent executions.');
       let message = args.message;
       if (local && (settling || action === 'reply')) local.reap(manager ?? '');
       if (queueReport && (!local || !manager)) throw new NoteError('Queue completion requires the dispatching Manager session.');

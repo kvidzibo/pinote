@@ -116,16 +116,18 @@ export class LocalStore {
   // The task stays reserved for reconciliation. Only a durable exit receipt
   // for the exact current dispatch discounts a slot, never a closed inbox.
   static releasedSlots(notes: DatabaseSync, database: string, local?: LocalStore) {
-    const attached = notes.prepare(`SELECT note_id,launch_id,manager_session,pi_session_id FROM agent_dispatches
-      WHERE pi_session_id IS NOT NULL`).all();
-    if (!attached.length) return 0;
+    const dispatches = notes.prepare('SELECT note_id,launch_id,manager_session,pi_session_id FROM agent_dispatches').all();
+    if (!dispatches.length) return 0;
     const path = local ? undefined : LocalStore.path(database, false);
     const db = local?.db ?? (path && new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true }));
     if (!db) return 0;
     try {
+      // Pi binds before agent work records pi_session_id. In that window
+      // require a bound worker in the sidecar, never just a launch timeout.
       const exited = db.prepare(`SELECT 1 FROM executions JOIN responses USING(launch_id)
-        WHERE task_id=? AND launch_id=? AND manager_session=? AND worker_session=? AND outcome='exited'`);
-      return attached.filter(d => exited.get(d.note_id, d.launch_id, d.manager_session ?? '', d.pi_session_id)).length;
+        WHERE task_id=? AND launch_id=? AND manager_session=? AND worker_session=coalesce(?,worker_session)
+          AND outcome='exited'`);
+      return dispatches.filter(d => exited.get(d.note_id, d.launch_id, d.manager_session ?? '', d.pi_session_id)).length;
     } finally { if (!local) db.close(); }
   }
 
@@ -370,7 +372,15 @@ export class LocalStore {
     return this.path + '.' + encodeURIComponent(launch) + '.busy';
   }
 
-  pendingActivity(launch: string) { return existsSync(this.busyFile(launch)); }
+  pendingActivity(launch: string) {
+    const file = this.busyFile(launch);
+    if (!existsSync(file)) return false;
+    // A crash after the exit COMMIT can leave its marker behind. That
+    // immutable launch can never resume, even if cleanup fails again.
+    if (!this.db.prepare("SELECT 1 FROM responses WHERE launch_id=? AND outcome='exited'").get(launch)) return true;
+    try { rmSync(file, { force: true }); } catch { /* The receipt is authoritative. */ }
+    return false;
+  }
 
   // Never hold this gate while acquiring the inbox or notes lock. It covers
   // just the final marker check + COMMIT. Process death releases it.

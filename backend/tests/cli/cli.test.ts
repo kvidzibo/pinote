@@ -379,6 +379,68 @@ for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} rel
   assert.deepEqual(local.notifications(''), []);
 });
 
+for (const manager of ['owner', null]) test(`exit between binding and pickup releases only the ${manager ?? 'standalone'} launch slot`, t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  store.executions(1);
+  const id = store.add('Pickup', { assign: true }), next = store.add('Next', { assign: true });
+  const key = { launch_id: 'reserved', worker_session: 'worker' };
+  const revision = store.get(id).updated_at;
+  store.reserveDispatch(id, revision, key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), revision, manager ?? '');
+  assert.equal(store.managerCounts().occupied, 1);
+  assert.ok(local.bind(key, Number(id), revision));
+  assert.equal(store.managerCounts().occupied, 1);
+  const inbox = new DatabaseSync(f.database + '.local.db');
+  inbox.exec('UPDATE executions SET pid=2147483647');
+  inbox.close();
+  const state = JSON.parse(f.ok('agent', 'executions'));
+  assert.equal(state.occupied, 0);
+  assert.equal(state.tasks[0].launch_id, key.launch_id);
+  assert.equal(state.tasks[0].agent_status, 'assigned');
+  assert.equal(state.tasks[0].pi_session_id, null);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.last_outcome, 'exited');
+  assert.throws(() => store.reserveDispatch(id, revision, 'duplicate', manager), /already reserved/);
+  store.reserveDispatch(next, store.get(next).updated_at, 'next', manager);
+  assert.notEqual(f.cli('agent', 'work', '1', '--launch-id', key.launch_id, '--pi-session-id', key.worker_session,
+    '--expected-updated-at', revision).status, 0);
+  assert.equal(store.managerCounts().occupied, 1);
+  assert.deepEqual(local.notifications(manager ?? '').map(e => e.outcome), manager ? ['exited'] : []);
+});
+
+test('a stale activity marker after exit COMMIT blocks neither verified reporting nor PR publication', t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const manager = f.env.PI_SESSION_ID = 'manager';
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'bound', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, boundManager: manager, piSessionId: key.worker_session });
+  const merged = ['https://github.com/org/repo/pull/123'];
+  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
+  local.finish(key, 'response', 'PR opened', rev());
+  local.finish(key, 'interrupted');
+  local.defer(key, 'settled');
+  const file = f.database + '.local.db.bound.busy', marker = readFileSync(file);
+  local.finish(key, 'exited');
+  writeFileSync(file, marker);
+  const response = JSON.parse(f.ok('response', '1', '--json'));
+  assert.deepEqual(response.events.map((e: any) => e.outcome), ['response', 'interrupted', 'settled', 'exited']);
+  assert.equal(response.detached_busy, undefined);
+  const report = 'Resolved.\nPreview: demo\nVerification: verified final PR, tests and review; no CI.';
+  writeFileSync(file, marker);
+  const note = JSON.parse(f.ok('agent', 'complete', '1', '--expected-updated-at', rev(),
+    '--reply-to', response.events.at(-1).event_id, '--message', report));
+  assert.equal(note.waiting_for_prs, true);
+  writeFileSync(file, marker);
+  assert.equal(local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
+    { merged, launchId: key.launch_id, inbox: local }))?.agent_report, report);
+  assert.equal(existsSync(file), false);
+  assert.equal(store.get(id).state, 'in_progress');
+});
+
 test('Manager counts use the same reservation snapshot when an exited dispatch is reconciled', t => {
   const f = fixture(t), manager = 'owner', launchId = 'launch';
   const writer = new Store(f.database);
