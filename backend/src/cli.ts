@@ -232,6 +232,22 @@ function checkManager(local: LocalStore | undefined, manager: string | undefined
   if (local && manager && !local.allowsManager(manager, checkedEnv('PINOTE_MANAGER_LEASE')))
     throw new NoteError('This queue manager is no longer active. Resume it from Electron.');
 }
+function workerCostLabel(usd: number | null) {
+  if (usd === null) return 'Estimated worker cost: usage unavailable.';
+  const amount = usd > 0 && usd < 0.000001 ? '<$0.000001' : '$' + usd.toFixed(6).replace(/(\.\d{2,}?)0+$/, '$1');
+  return `Estimated worker cost: ${amount} USD`;
+}
+
+function managerReport(message: string | undefined, usd: number | null) {
+  const [summary, ...rest] = (message ?? '').trim().split(/\r?\n/);
+  const details = rest.join('\n').trim();
+  if (!summary || summary.trim().split(/\s+/).length > 25 || /estimated worker cost:/i.test(summary))
+    throw new NoteError('Give a one-line summary of at most 25 words without cost. Pinote adds the five-word estimate.');
+  if (!/^Preview:\s*\S/i.test(details) || /^Preview:\s*Verification:/i.test(details))
+    throw new NoteError('Put Preview: steps below the summary, then any Verification: evidence separately.');
+  return `${summary.trim()} ${workerCostLabel(usd)}\n\n${details}`;
+}
+
 export function execute_agent(args: Arguments, store: Store, database: string): void {
   const action = args.agent_action!;
   if (action === 'executions') {
@@ -270,17 +286,23 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
     const manager = checkedEnv('PI_SESSION_ID');
     const settling = action === 'complete' || action === 'needs-input';
     const launch = settling ? store.get(args.id!).worker_launch_id : args.launch_id;
-    const local = launch && (manager || action === 'work') ? LocalStore.open(database) : undefined;
+    const queueReport = action === 'complete' && !!checkedEnv('PINOTE_MANAGER_LEASE');
+    const local = queueReport || (launch && (manager || action === 'work')) ? LocalStore.open(database) : undefined;
     try {
       if (action !== 'work') checkManager(local, manager);
       const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;
+      let message = args.message;
       if (local && launch && manager && settling) {
         local.reap(manager);
         const worker = local.inspect(launch, manager);
         if (worker && !['idle', 'closed'].includes(String(worker.worker_state)))
           throw new NoteError('This worker is not settled. Check pinote agent executions.');
       }
-      note = store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, args.message,
+      if (queueReport) {
+        if (!local || !manager) throw new NoteError('Queue completion requires the dispatching Manager session.');
+        message = managerReport(message, launch ? local.workerCost(launch, manager) : null);
+      }
+      note = store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, message,
         { piSessionId: args.pi_session_id, launchId: args.launch_id, manager, boundManager });
       if (launch && action === 'release') local?.cancel(launch);
       if (launch && action === 'complete') local?.retire(launch);
@@ -396,9 +418,10 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             local?.reap(manager);
             const task = Number(args.id);
             if (args.command === 'response') {
-              const result = local?.response(task, manager);
+              const result = local?.response(task, manager, !!checkedEnv('PINOTE_MANAGER_LEASE'));
               if (!result) throw new NoteError('No execution for this manager and task.');
-              print(jsonStringify(result));
+              const usd = result.estimated_worker_cost_usd;
+              print(jsonStringify(usd === undefined ? result : { ...result, worker_cost_label: workerCostLabel(usd) }));
             } else {
               const note = store.get(args.id!);
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
@@ -428,7 +451,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           try {
             if (manager) checkManager(local, manager);
             if (args.dispatch) store.reserveDispatch(note.id, note.updated_at, launch_id, manager);
-            if (manager) local!.reserve(launch_id, Number(note.id), note.updated_at, manager);
+            if (manager) local!.reserve(launch_id, Number(note.id), note.updated_at, manager, queueDispatch);
           } catch (error) {
             local?.close();
             if (args.dispatch) store.finishDispatch(launch_id, 'failed');

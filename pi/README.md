@@ -174,6 +174,13 @@ editor for unreserved assignments with capacity, including newly freed slots.
 An Electron reply wakes the original dispatching session, not a different
 queue manager. The notification carries identifiers, not feedback text.
 Review the latest revision and response before continuing the same worker.
+
+With pi-note 0.91.0+ and backend 0.55.0+, new and resumed queue managers
+keep each task summary to 30 words including the estimated worker cost in
+USD. The local inbox stores one cumulative estimate per launch from Pi's
+recorded session usage. A follow-up replaces the estimate; a replacement
+worker starts fresh. Missing usage is reported as unavailable. Preview
+steps and verification details go below the summary.
 A replacement worker gets Request changes feedback as `requestChangesFeedback`
 in its initial task context.
 
