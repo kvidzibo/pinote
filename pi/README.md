@@ -114,7 +114,8 @@ With `never`, it tells the agent to propose tasks only on explicit request.
 With `github-remote`, that restriction applies unless Git reports an HTTPS or
 SSH remote hosted on `github.com` in Pi’s working directory. Pi checks locally
 at the start of each run without contacting GitHub. In all three modes, you
-can ask for a proposal and must accept it before the task is created.
+can ask for a proposal when the [session CLI](#agent-tools-and-context) is
+available. You must accept it before the task is created.
 
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and
@@ -300,33 +301,37 @@ no Git commands, but an enabled watcher such as
 
 The selected task arrives automatically, independently of tools. With Pi's
 built-in Bash on Linux or macOS, pi-note 0.99.0+ supplies one session CLI
-command prefix instead of declaring up to four routine tools. The agent
-appends one of these commands:
+command prefix for routine actions. The agent appends one of these commands:
 
 | Command | Direct tool without local Bash |
 | --- | --- |
 | `tags` | `pinote_list_tags` |
+| `propose TITLE [DESCRIPTION [TAG]]` (0.103.0+) | None |
 | `follow-up ID TITLE [DESCRIPTION [TAG]]` | `pinote_create_follow_up` |
 | `pr ID URL` | `pinote_add_prs` |
 | `worktree ID ROOT` | `pinote_add_worktrees` |
 
 The prefix runs the packaged Node client through a private Unix socket in
 a temporary directory. Pi closes it when the session stops. Commands require
-the matching Pi session ID during a run. Writes also require the current
-task ID and use the same checks and queue as the direct tools. Do not reuse
+the matching Pi session ID during a run. Writes to a selected task require
+its ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
 reply is lost, check the task before retrying. If the socket cannot be
-created, Pi keeps the direct tools. If a run starts without a selection and
+created, Pi keeps the direct tools listed above. Proposals require the session
+CLI; there is no direct proposal tool. If a run starts without a selection and
 you select a task mid-run, Pi offers the direct tools until the next run
-can include the task commands in its prompt.
+can include the task commands in its prompt. The CLI prompt always includes
+`propose` in case you deselect a task mid-run. The command rejects proposals
+while a task is selected.
 
 The available actions follow the selection:
 
-- **No task selected:** **`pinote_propose`** proposes a new task (a
+- **No task selected:** **`propose`** proposes a new task (a
   single-line `title` of 1–60 characters, optional `description` and a saved
   `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
-  **`tags`** lists saved tags on demand. A tagged proposal must
-  match a saved tag at the time of the proposal, without reloading Pi.
+  Pass an empty description to specify just a title and tag, for example
+  `propose 'Review backups' '' ops`. **`tags`** lists saved tags on demand.
+  Pinote checks the tag against the current saved tags without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
   With note 0.47.0+, accepted suggestions are marked as agent-created.
   The creator is the Pi session that proposed the task (if known), even

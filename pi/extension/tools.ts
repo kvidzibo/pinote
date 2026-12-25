@@ -30,7 +30,7 @@ export async function proposalGuidance(pi: ExtensionAPI, ctx: ExtensionContext, 
         /^[^\s]+\t(?:(?:https|ssh):\/\/(?:[^\s/@?#\\]+@)?github\.com(?::\d+)?\/|(?:[\w.-]+@)?github\.com:)\S/i.test(line));
     }
   } catch { /* Invalid policy or no verified Git remote: explicit requests only. */ }
-  if (!offer) return 'While no Pinote task is selected: Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.';
+  if (!offer) return 'While no Pinote task is selected: Do not offer Pinote tasks unless the user explicitly asks.';
 }
 const CHANGED = 'The active Pinote task changed; wait for the updated Pinote context message.';
 /** The id of the task in the latest context message, if it shows one. */
@@ -82,8 +82,19 @@ async function followUp(current: PinoteSession, task_id: number, task: unknown, 
 }
 
 export async function runCommand(current: PinoteSession, ctx: ExtensionContext, fields: CommandField[], args: string[], signal: AbortSignal) {
+  if (args[0] === 'tags' && args.length === 1) return current.tool('tags', {}, signal);
+  if (args[0] === 'propose') {
+    if (args.length < 2 || args.length > 4) throw new Error('Usage: propose TITLE [DESCRIPTION [TAG]]');
+    if (current.view?.state.selectedId != null) throw new Error('A task is already selected.');
+    const [, title, description, tag] = args;
+    proposalText(title, description);
+    if (tag !== undefined) {
+      const tags = await current.tool('tags', {}, signal);
+      if (!Array.isArray(tags) || !tags.includes(tag)) throw new Error('Use a saved tag or omit tag.');
+    }
+    return current.tool('propose', { title, description, tag }, signal);
+  }
   const [command, id, value, description, tag] = args;
-  if (command === 'tags' && args.length === 1) return current.tool('tags', {}, signal);
   const task_id = writeTarget(current, ctx);
   if (String(task_id) !== id) throw new Error(CHANGED);
   if (command === 'follow-up' && args.length >= 3 && args.length <= 5) {
@@ -103,28 +114,7 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
     tag: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: 'A saved Pinote tag, if one fits.' })),
   }, { additionalProperties: false });
-  const taskInput = (args: unknown) => {
-    const input = args as { title: string; description?: string; tag?: string };
-    proposalText(input.title, input.description); // Report safe input errors before attempting a write.
-    return input;
-  };
-  pi.registerTool<TSchema>({
-    name: 'pinote_propose', label: 'Pinote propose', namespace, defaultActive: false,
-    description: 'Propose a new task. The user accepts or declines in the UI.',
-    promptSnippet: 'Propose a new Pinote task for the user to accept',
-    parameters: taskParameters,
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    async execute(_id, args, signal) {
-      const current = session();
-      const input = taskInput(args);
-      if (input.tag !== undefined) {
-        const tags = await current.tool('tags', {}, signal);
-        if (!Array.isArray(tags) || !tags.includes(input.tag)) throw new Error('Use a saved tag or omit tag.');
-      }
-      return result(current, JSON.stringify(await current.tool('propose', input, signal)));
-    },
-  });
-  pi.registerTool<TSchema>({
+  pi.registerTool({
     name: 'pinote_create_follow_up', label: 'Pinote create follow-up', namespace, defaultActive: false,
     description: 'Create a follow-up linked to the active task without switching tasks. Use only after explicit user approval.',
     promptSnippet: 'Create a user-approved Pinote follow-up linked to the current task',
@@ -133,7 +123,8 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async execute(_id, args, signal, _update, ctx) {
       const current = session(), task_id = writeTarget(current, ctx);
-      return result(current, JSON.stringify(await followUp(current, task_id, taskInput(args), signal)));
+      proposalText(args.title, args.description);
+      return result(current, JSON.stringify(await followUp(current, task_id, args, signal)));
     },
   });
   pi.registerTool({
@@ -188,6 +179,6 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
       },
     });
   }
-  return { unselected: ['pinote_propose', 'pinote_list_tags'], selected: ['pinote_create_follow_up', 'pinote_list_tags', ...tools.map((tool) => tool.name)],
+  return { unselected: ['pinote_list_tags'], selected: ['pinote_create_follow_up', 'pinote_list_tags', ...tools.map((tool) => tool.name)],
     image: 'pinote_get_image', skipped, routine, commands, toolFields: new Map(tools.map(({ name, field }) => [name, field.name])) };
 }
