@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
@@ -73,7 +73,7 @@ echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid
   } finally { await host.close(); }
 });
 
-test('desktop releases the saved report only after every linked GitHub PR merges', async t => {
+async function githubFixture(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-review-'));
   const env = process.env;
   process.env = { ...env, PATH: dir, GH_HOST: 'enterprise.example', PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, XDG_CONFIG_HOME: dir };
@@ -93,6 +93,41 @@ if [ "$3" = 353 ]; then read state < "$PI_CODING_AGENT_DIR/state" || exit 1; fi
 echo '{"state":"'"$state"'","mergeable":"MERGEABLE","statusCheckRollup":[],"headRefOid":"${'a'.repeat(40)}"}'
 `, { mode: 0o700 });
   const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
+  return { cli, note, bridge, dir };
+}
+
+test('an unbound single PR cannot confirm the first github.com check after a failed retry', async t => {
+  const { cli, note, dir } = await githubFixture(t);
+  const initial = await cli('add', '--json', '--', 'Watch PR');
+  const task = await cli('agent', 'update', '1', '--expected-updated-at', initial.updated_at,
+    '--set-json', JSON.stringify({ PR: 'https://github.com/org/repo/pull/353' }));
+  const automation = await FieldAutomation.open({ noteCommand: note });
+  t.after(() => automation.close());
+  const db = new DatabaseSync(automation.path);
+  t.after(() => db.close());
+  await writeFile(join(dir, 'state'), 'OPEN\n');
+  await automation.tick();
+  await automation.tick();
+  assert.equal(automation.statuses(task)[0].result.state, 'pending');
+
+  // Simulate another scheduler writing a matching head after reconciliation.
+  db.exec("UPDATE fw_jobs SET job=json_set(job,'$.githubHost','enterprise.example','$.stale',json('true'),'$.due',0)");
+  assert.deepEqual(automation.statuses(task), []);
+  assert.deepEqual(automation.failures(), []);
+  await writeFile(join(dir, 'state'), 'unavailable\n');
+  await automation.tick();
+  assert.equal(automation.statuses(task)[0].result.state, 'error');
+  assert.deepEqual(automation.failures()[0].fields, ['PR']);
+  await writeFile(join(dir, 'state'), 'OPEN\n');
+  for (const expected of ['pending', 'passing']) {
+    db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+    await automation.tick();
+    assert.equal(automation.statuses(task)[0].result.state, expected);
+  }
+});
+
+test('desktop releases the saved report only after every linked GitHub PR merges', async t => {
+  const { cli, note, bridge, dir } = await githubFixture(t);
   const read = () => cli('agent', 'get', '1');
   let task = await cli('add', '--json', '--', 'Wait for merges');
   const PRs = ['https://github.com/org/repo/pull/352', '[fix](https://github.com/Org/Repo/pull/353/)'];

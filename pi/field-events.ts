@@ -398,7 +398,8 @@ export class FieldAutomation {
     this.reconcile();
     return this.enabled.flatMap((watcher) => {
       const fields = [...new Set((this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=?').all(watcher.id) as Row[])
-        .map(({ job }) => JSON.parse(job) as Job).filter((job) => (job.stale || job.result?.items?.some((item) => item.state === 'error')) && job.event.value !== null && !this.disabled.has(job.event.field)).map((job) => job.event.field))].sort();
+        .map(({ job }) => JSON.parse(job) as Job).filter((job) => !unboundGitHub(watcher, job)
+          && (job.stale || job.result?.items?.some((item) => item.state === 'error')) && job.event.value !== null && !this.disabled.has(job.event.field)).map((job) => job.event.field))].sort();
       return fields.length ? [{ watcherId: watcher.id, name: watcher.name.slice(0, 256), fields: fields.slice(0, 8), moreFields: Math.max(0, fields.length - 8) }] : [];
     });
   }
