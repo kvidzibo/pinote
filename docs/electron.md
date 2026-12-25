@@ -83,10 +83,12 @@ Upgrading from older versions:
 
 ## Controls
 
-Rows are single-line: **+N** after a title counts the task's further lines. Click
-a task's play icon to start it, then its checkmark to complete it. The toolbar's
-**Menu** button holds **Select tasks…**, **Find tasks…**, **Later**, scheduled reminders,
-Archive (with a search, a time range and restore), draft recovery and **Quit Pinote**.
+Each row shows the task's first line as its title. **+N** counts the words
+below the title. For example, **+281** means 281 words. Click a task's play
+icon to start it, then its checkmark to complete it.
+The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
+scheduled reminders, Archive (with a search, a time range and restore), draft
+recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items. The list keeps the tasks whose text or
@@ -467,8 +469,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
-    but movable. You can also move the agent badge and the **+N** extra
-    line count independently. The preview shows both; actual tasks show
+    but movable. You can also move the agent badge and the **Body word count**
+    independently. The preview shows both; actual tasks show
     only the indicators that apply. Fields enabled with **Show in task list**
     start after the title and its indicators. Move each one independently.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
