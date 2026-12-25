@@ -117,7 +117,7 @@ export class LocalStore {
   // for the exact current dispatch discounts a slot, never a closed inbox.
   static releasedSlots(notes: DatabaseSync, database: string, local?: LocalStore) {
     const attached = notes.prepare(`SELECT note_id,launch_id,manager_session,pi_session_id FROM agent_dispatches
-      WHERE manager_session IS NOT NULL AND pi_session_id IS NOT NULL`).all();
+      WHERE pi_session_id IS NOT NULL`).all();
     if (!attached.length) return 0;
     const path = local ? undefined : LocalStore.path(database, false);
     const db = local?.db ?? (path && new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true }));
@@ -125,7 +125,7 @@ export class LocalStore {
     try {
       const exited = db.prepare(`SELECT 1 FROM executions JOIN responses USING(launch_id)
         WHERE task_id=? AND launch_id=? AND manager_session=? AND worker_session=? AND outcome='exited'`);
-      return attached.filter(d => exited.get(d.note_id, d.launch_id, d.manager_session, d.pi_session_id)).length;
+      return attached.filter(d => exited.get(d.note_id, d.launch_id, d.manager_session ?? '', d.pi_session_id)).length;
     } finally { if (!local) db.close(); }
   }
 
@@ -216,6 +216,10 @@ export class LocalStore {
     });
   }
 
+  ownsLaunch(manager: string) {
+    return !!this.db.prepare('SELECT 1 FROM executions WHERE manager_session=? LIMIT 1').get(manager);
+  }
+
   tracksCost(launch: string) {
     return !!this.db.prepare('SELECT 1 FROM worker_costs WHERE launch_id=?').get(launch);
   }
@@ -289,7 +293,7 @@ export class LocalStore {
     if (owner) this.reap(String(owner.manager_session));
     return this.write(() => {
       if (this.pendingActivity(launch) || this.db.prepare(`SELECT 1 FROM executions e WHERE launch_id=? AND (
-          status NOT IN ('idle','closed') OR (status='closed' AND manager_session<>'' AND NOT EXISTS (
+          status NOT IN ('idle','closed') OR (status='closed' AND NOT EXISTS (
             SELECT 1 FROM verified_reports v WHERE v.launch_id=e.launch_id AND v.event_id=(
               SELECT event_id FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1))))`).get(launch)) return;
       const review = publish();
@@ -321,6 +325,14 @@ export class LocalStore {
       .get(launch, worker)?.manager_session as string | undefined;
   }
 
+  // Standalone launches have no inbox. Keep only lifecycle receipts, already
+  // acknowledged, for the same review and capacity checks as managed launches.
+  private record(launch: string, outcome: Outcome, text = '') {
+    this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at,seen,notified)
+      SELECT ?,launch_id,?,CASE WHEN manager_session='' THEN '' ELSE ? END,?,manager_session='',manager_session=''
+      FROM executions WHERE launch_id=?`).run(randomUUID(), outcome, text, Date.now(), launch);
+  }
+
   // One result per running turn. Closing a session is a separate event even
   // if its last response is unread. Never let an exit replace the response.
   finish(key: Binding, outcome: Outcome, text = '', revision?: string, cost: number | null = null) {
@@ -341,9 +353,7 @@ export class LocalStore {
       const changed = this.db.prepare(`UPDATE executions SET status=?,revision=coalesce(?,revision),reply=NULL
         ${exit ? ',pid=NULL' : ''} WHERE launch_id=? AND worker_session=? AND ${guard} RETURNING manager_session`)
         .get(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
-      // An empty owner tracks standalone activity only. Never save its replies.
-      if (changed?.manager_session) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
-        VALUES(?,?,?,?,?)`).run(randomUUID(), key.launch_id, outcome, text, Date.now());
+      if (changed && (changed.manager_session || closing)) this.record(key.launch_id, outcome, text);
       return !!changed;
     }, outcome === 'interrupted' || outcome === 'error' && revision === undefined);
     if (recorded && outcome === 'exited') rmSync(this.busyFile(key.launch_id), { force: true });
@@ -399,10 +409,9 @@ export class LocalStore {
   // transition once, before any subsequent settlement or confirmed exit.
   private recoverDisconnect(key: Binding, pid?: number) {
     if (this.db.prepare(`UPDATE executions SET status='closed',reply=NULL
-        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','running','queued') RETURNING manager_session`)
-        .get(key.launch_id, key.worker_session, pid ?? null)?.manager_session)
-      this.db.prepare("INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'interrupted','',?)")
-        .run(randomUUID(), key.launch_id, Date.now());
+        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','running','queued')`)
+        .run(key.launch_id, key.worker_session, pid ?? null).changes)
+      this.record(key.launch_id, 'interrupted');
   }
 
   // Activity after takeover is metadata only. Never reopen the inbox, read
@@ -415,13 +424,11 @@ export class LocalStore {
         if (pending) this.recoverDisconnect(key, process.pid);
         const change = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
           AND pid=? AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
-          AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))
-          RETURNING manager_session`);
+          AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))`);
         // A whole turn can finish before the busy write gets the lock.
-        if (pending || phase === 'busy') change.get('detached', key.launch_id, key.worker_session, process.pid, 'closed');
-        if (phase !== 'busy' && change.get('closed', key.launch_id, key.worker_session, process.pid, 'detached')?.manager_session)
-          this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
-            VALUES(?,?,?,'',?)`).run(randomUUID(), key.launch_id, phase, Date.now());
+        if (pending || phase === 'busy') change.run('detached', key.launch_id, key.worker_session, process.pid, 'closed');
+        if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, process.pid, 'detached').changes)
+          this.record(key.launch_id, phase);
       }, true);
     } catch (error) {
       if ((error as { errcode?: number }).errcode !== 5) throw error;
@@ -446,9 +453,8 @@ export class LocalStore {
       });
     }
     for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid,identity FROM executions
-      LEFT JOIN worker_processes USING(launch_id) WHERE manager_session=? AND pid IS NOT NULL AND (status IN ('running','idle','queued','detached','retired')
-        OR (status='closed' AND (SELECT outcome FROM responses r WHERE r.launch_id=executions.launch_id
-          ORDER BY seq DESC LIMIT 1) IN ('interrupted','error','settled')))`).all(manager)) {
+      LEFT JOIN worker_processes USING(launch_id) WHERE manager_session IN (?,'') AND pid IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`).all(manager)) {
       const pid = Number(row.pid);
       const identity = row.identity && processIdentity(pid);
       if (!identity || identity === row.identity) {

@@ -613,7 +613,7 @@ test('standalone dispatch protects watcher turns without creating a manager repl
   assert.equal(w.local.beginWatcher(2, false), true);
 });
 
-test('manual takeover of a standalone worker delays PR publication without creating messages', async t => {
+test('standalone takeover invalidates PR publication without creating a manager inbox', async t => {
   const { worker, store } = setup(t);
   const w = worker(1, { standalone: true });
   w.assistant('private');
@@ -621,10 +621,18 @@ test('manual takeover of a standalone worker delays PR publication without creat
   w.emit('agent_start');
   const publish = () => store.publishReview(w.key.launch_id, () => 'published');
   assert.equal(publish(), undefined);
+  await w.settle(true);
+  assert.equal(publish(), undefined);
+  w.emit('agent_start');
+  w.assistant('private takeover');
   await w.settle();
-  assert.equal(publish(), 'published');
+  assert.equal(publish(), undefined);
   w.local.stop('exited');
-  assert.deepEqual(store.response(1, '')!.events, []);
+  assert.equal(publish(), undefined);
+  assert.deepEqual(store.notifications(''), []);
+  const events = store.response(1, '')!.events;
+  assert.deepEqual(events.map(e => e.outcome), ['interrupted', 'settled', 'exited']);
+  assert.ok(events.every(e => e.text === ''));
 });
 
 test('standalone launches from older CLIs start without activity reservations', t => {

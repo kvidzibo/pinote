@@ -260,12 +260,14 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
   const action = args.agent_action!;
   if (action === 'executions') {
     const manager = validatePiSession(checkedEnv('PI_SESSION_ID') || undefined);
-    const local = manager ? LocalStore.open(database) : undefined;
+    const local = LocalStore.open(database);
     try {
-      if (manager) local?.reap(manager);
+      local?.reap(manager ?? '');
       const snapshot = store.executions(args.max_parallel);
       for (const task of snapshot.tasks) {
-        if (manager && task.manager_session === manager) {
+        if (task.launch_id && !task.manager_session) {
+          Object.assign(task, local?.inspect(task.launch_id, ''));
+        } else if (manager && task.manager_session === manager) {
           Object.assign(task, local?.inspect(task.launch_id, manager) ?? { worker_state: 'unavailable' });
           if (task.agent_status === 'working' && local?.pendingReply(task.launch_id, task.reply_revision)) task.pending_human_reply = true;
         }
@@ -300,7 +302,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
       if (action !== 'work') checkManager(local, manager);
       const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;
       let message = args.message;
-      if (local && manager && (settling || action === 'reply')) local.reap(manager);
+      if (local && (settling || action === 'reply')) local.reap(manager ?? '');
       if (queueReport && (!local || !manager)) throw new NoteError('Queue completion requires the dispatching Manager session.');
       if (action === 'reply') {
         if (!local || !manager || !launch) throw new NoteError('Reply from the dispatching Pi manager session.');
@@ -312,13 +314,16 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
         note = answered;
       } else {
         const apply = () => {
-          if (local && launch && manager && settling) {
-            const worker = local.inspect(launch, manager);
-            if (worker && !['idle', 'closed'].includes(String(worker.worker_state)))
+          if (local && launch && settling) {
+            const owned = manager ? local.inspect(launch, manager) : undefined;
+            const worker = owned ?? local.inspect(launch, '');
+            // A connected standalone worker submits its own report mid-turn.
+            if (worker && !['idle', 'closed'].includes(String(worker.worker_state)) && (owned || worker.worker_state !== 'running'))
               throw new NoteError('This worker is not settled. Check pinote agent executions.');
             if (action === 'complete' && worker?.worker_state === 'closed') {
               if (worker.unread || !['settled', 'exited'].includes(String(worker.last_outcome)))
-                throw new NoteError('Wait for settlement or exit, then read pinote response before verifying delivery.');
+                throw new NoteError(owned ? 'Wait for settlement or exit, then read pinote response before verifying delivery.'
+                  : 'Wait for standalone settlement or exit. Check pinote agent executions before verifying delivery.');
               const [, ...details] = (message ?? '').trim().split(/\r?\n/);
               const evidence = details.findIndex(line => /^Verification:[ \t]*\S/i.test(line));
               if (evidence < 1 || !/^Preview:\s*\S/i.test(details.slice(0, evidence).join('\n').trim()))
@@ -493,6 +498,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           const local = args.dispatch ? LocalStore.open(paths.database, true) : undefined;
           try {
             if (manager) checkManager(local, manager);
+            local?.reap(manager ?? '');
             if (args.dispatch) store.reserveDispatch(note.id, note.updated_at, launch_id, manager);
             // Standalone workers also reserve their turns, but have no manager inbox.
             local?.reserve(launch_id, Number(note.id), note.updated_at, manager ?? '', queueDispatch);

@@ -178,6 +178,28 @@ if (process.argv[5] === 'kitten') {
   assert.equal(title, 'Different selection');
 });
 
+test('individual dispatch owners get chat answer and verification guidance without queue cost rules', async t => {
+  const { cli, open, temp } = kittySession(t);
+  cli('agent', 'create', '--text=Demo');
+  const owner = await open(undefined);
+  const manager = owner.ctx.sessionManager.getSessionId();
+  const prompt = async (client: typeof owner) => {
+    const options: any = { customPrompt: 'Preset' };
+    await client.handlers.get('before_agent_start')!({ systemPromptOptions: options }, client.ctx);
+    return options.sections.pinote_manager;
+  };
+  assert.equal(await prompt(owner), undefined);
+  const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;
+  t.after(() => inbox.close());
+  inbox.reserve('launch', 1, 'assigned', manager);
+  const rule = await prompt(owner);
+  assert.match(rule, /explicit human answer.*pinote agent reply.*--launch-id.*--reply-to.*--expected-updated-at/);
+  assert.match(rule, /manual takeover.*settled.*exited.*tests, review and available CI.*acceptance to the human/);
+  assert.doesNotMatch(rule, /worker_cost_label/);
+  const resumed = await open(undefined, owner.entries, 'startup', '', 'tui', manager);
+  assert.equal(await prompt(resumed), rule);
+});
+
 test('new and resumed queue Managers get summary rules and the settled worker estimate', async t => {
   const { cli, open, temp } = kittySession(t);
   writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });

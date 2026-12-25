@@ -294,15 +294,15 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   assert.equal(store.get(id).agent_status, 'complete');
 });
 
-test('a saved PR report cannot publish across new private work without fresh verification', t => {
-  const f = fixture(t), manager = 'owner';
+for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'standalone'} PR report requires fresh verification after takeover`, t => {
+  const f = fixture(t), manager = managed ? 'owner' : undefined;
   const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
   t.after(() => { local.close(); store.close(); });
   f.env.PI_SESSION_ID = manager;
   const id = store.add('PR delivery', { assign: true }), rev = () => store.get(id).updated_at;
   const key = { launch_id: 'launch', worker_session: 'worker' };
   store.reserveDispatch(id, rev(), key.launch_id, manager);
-  local.reserve(key.launch_id, Number(id), rev(), manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager ?? '');
   assert.ok(local.bind(key, Number(id), rev()));
   store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
   const merged = ['https://github.com/org/repo/pull/353'];
@@ -312,15 +312,20 @@ test('a saved PR report cannot publish across new private work without fresh ver
   const publish = () => local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
     { merged, launchId: key.launch_id, inbox: local }));
   assert.equal(save('Original').waiting_for_prs, true);
-  assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'idle');
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
   local.finish(key, 'interrupted');
   assert.equal(publish(), undefined);
   const verified = 'Resolved conflicts.\nPreview: demo\nVerification: tested and reviewed, CI green.';
   for (let i = 0; i < 2; i++) {
     local.detached(key, 'busy');
     assert.equal(publish(), undefined);
+    const submit = () => f.cli('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', verified);
+    assert.notEqual(submit().status, 0);
+    local.detached(key, 'interrupted');
+    assert.notEqual(submit().status, 0);
+    local.detached(key, 'busy');
     local.detached(key, 'settled');
-    local.response(Number(id), manager);
+    if (manager) local.response(Number(id), manager);
     assert.equal(publish(), undefined, 'reading the settlement is not verification');
     assert.equal(save(verified).waiting_for_prs, true);
   }
@@ -328,7 +333,39 @@ test('a saved PR report cannot publish across new private work without fresh ver
   assert.equal(store.get(id).agent_status, 'complete');
   assert.equal(store.get(id).state, 'in_progress');
   local.finish(key, 'exited');
-  assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
+  assert.deepEqual(local.notifications(manager ?? '').map(e => e.outcome), managed ? ['exited'] : []);
+});
+
+for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} releases just the exited slot across restart`, t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  store.executions(1);
+  const id = store.add('Standalone', { assign: true }), other = store.add('Other', { assign: true });
+  const key = { launch_id: 'first', worker_session: 'worker' };
+  const rev = store.get(id).updated_at;
+  store.reserveDispatch(id, rev, key.launch_id);
+  local.reserve(key.launch_id, Number(id), rev, '');
+  assert.ok(local.bind(key, Number(id), rev));
+  store.agentAction(id, 'work', rev, undefined, { launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'interrupted', 'private');
+  const snapshot = () => JSON.parse(f.ok('agent', 'executions'));
+  assert.equal(snapshot().occupied, 1);
+  if (quit) local.finish(key, 'exited');
+  else {
+    const db = new DatabaseSync(f.database + '.local.db');
+    db.exec("UPDATE executions SET pid=2147483647 WHERE launch_id='first'");
+    db.close();
+  }
+  const state = snapshot();
+  assert.equal(state.occupied, 0);
+  assert.equal(state.tasks[0].last_outcome, 'exited');
+  assert.equal(state.tasks[0].agent_status, 'working');
+  assert.equal(state.tasks[0].launch_id, key.launch_id);
+  assert.equal(store.managerCounts().occupied, 0);
+  store.reserveDispatch(other, store.get(other).updated_at, 'second');
+  local.finish(key, 'exited');
+  assert.equal(snapshot().occupied, 1);
+  assert.deepEqual(local.notifications(''), []);
 });
 
 test('Manager counts use the same reservation snapshot when an exited dispatch is reconciled', t => {

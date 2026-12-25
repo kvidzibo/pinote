@@ -164,8 +164,9 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
   const store = new Store(paths.database, { timeout: 0.1, readOnly: !create });
   let local: LocalStore | undefined;
   try {
-    const counts = store.managerCounts();
     local = LocalStore.open(paths.database, create);
+    local?.reap('');
+    const counts = store.managerCounts();
     const resume = (session: string | null) => session && (store.hasManagerDispatch(session) || local?.awaitingExit(session)) ? session : null;
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');

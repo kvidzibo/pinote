@@ -259,6 +259,10 @@ Preview: open the demo and select Settings.'
   a queued or running message. A disconnect is not permission to relaunch.
   An `exited` event frees only that launch's slot, keeping the reservation
   and task for reconciliation. It neither finishes nor requeues the task.
+  Standalone dispatches (no Manager session) show lifecycle metadata in
+  `agent executions` without recording worker text or sending notifications.
+  After takeover, wait for `last_outcome` of `settled` or `exited`, verify
+  delivery and resubmit the report with preview and verification evidence.
 - After a human answer, check `pending_human_reply` in the owner's execution
   and use **both** the latest reviewed task revision and the latest reviewed
   event ID for that launch. If a nested turn followed the question, review
