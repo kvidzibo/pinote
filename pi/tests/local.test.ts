@@ -90,7 +90,7 @@ test('one opted-in manager wakes on assignments and freed capacity, not on idle 
   assert.match(owner.branch[0].content, /"outcome":"assigned"/);
   assert.doesNotMatch(owner.branch[0].content, /private task/);
   owner.local.stop(); // Sent but not acknowledged in the inbox yet.
-  const resumed = open(manager, owner.branch), second = store.startManager();
+  const resumed = open(manager, owner.branch), second = store.startManager(manager);
   assert.equal(second.session, manager);
   assert.equal(store.connectManager(second.token, randomUUID()), false);
   resumed.local.listen(database, resumed.ctx, second.token);

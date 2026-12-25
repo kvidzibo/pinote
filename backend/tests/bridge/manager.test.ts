@@ -115,7 +115,33 @@ test('start reserves once, launches fixed Pi argv in an existing Kitty and focus
   assert.equal(calls().length, beforeStop);
 });
 
-test('a disconnected manager resumes its prior Pi session with a fresh token', async () => {
+function reserve(session: string) {
+  return withStore(store => {
+    const id = store.add('managed task', { assign: true }), launchId = randomUUID();
+    store.reserveDispatch(id, store.get(id).updated_at, launchId, session);
+    return { id, launchId };
+  });
+}
+
+test('a disconnected manager starts fresh with only queued assignments', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  assert.deepEqual(await manager('start'), status('starting'));
+  const { token } = managerState(); assert.ok(token);
+  const local = LocalStore.open(paths.database)!;
+  try {
+    assert.ok(local.connectManager(token, randomUUID()));
+    local.disconnectManager(token, false);
+    withStore(store => store.add('queued task', { assign: true }));
+    assert.deepEqual(await manager('status'), status('stopped'));
+    assert.deepEqual(await manager('start'), status('starting'));
+    const next = local.managerState();
+    assert.equal(next.session, null);
+    assert.equal(calls().filter(args => args[3] === 'launch').at(-1)!.at(-1), `:${join(bin, 'pi')}`);
+    assert.ok(local.connectManager(next.token!, randomUUID()));
+  } finally { local.close(); }
+});
+
+test('a disconnected manager resumes its own worker waiting for input with a fresh token', async () => {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
   assert.deepEqual(await manager('start'), status('starting'));
   const { token } = managerState(); assert.ok(token);
@@ -124,14 +150,28 @@ test('a disconnected manager resumes its prior Pi session with a fresh token', a
     assert.equal(local.connectManager(token, session), true);
     assert.deepEqual(await manager('status'), status('running'));
     assert.equal((await manager('start')).error.code, 'busy');
+    const { id, launchId } = reserve(session);
+    withStore(store => {
+      store.agentAction(id, 'work', store.get(id).updated_at, undefined, { launchId, piSessionId: randomUUID(), boundManager: session });
+      store.agentAction(id, 'needs_input', store.get(id).updated_at, 'Which OS?', { manager: session });
+    });
     local.disconnectManager(token, false);
-    assert.deepEqual(await manager('status'), status('disconnected'));
-    assert.deepEqual(await manager('start'), status('starting'));
+    assert.deepEqual(await manager('status'), status('disconnected', 1, 3, 1));
+    assert.deepEqual(await manager('start'), status('starting', 1, 3, 1));
     const resumed = local.managerState(); assert.ok(resumed.token); assert.notEqual(resumed.token, token);
     assert.equal(resumed.session, session);
     const launch = calls().filter(args => args[3] === 'launch').at(-1)!;
     assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${resumed.token}`));
     assert.deepEqual(launch.slice(-3), [`:${join(bin, 'pi')}`, ':--session-id', `:${session}`]);
+    assert.ok(local.connectManager(resumed.token, session));
+    withStore(store => store.agentAction(id, 'reply', store.get(id).updated_at, 'Linux'));
+    assert.deepEqual(await manager('stop'), status('disconnected', 1));
+    // Start must recheck ownership even if the last status still offered Resume.
+    withStore(store => store.agentAction(id, 'requeue', store.get(id).updated_at));
+    reserve(randomUUID());
+    assert.deepEqual(await manager('start'), status('starting', 1));
+    assert.equal(local.managerState().session, null);
+    assert.ok(!calls().filter(args => args[3] === 'launch').at(-1)!.includes(':--session-id'));
   } finally { local.close(); }
 });
 
@@ -154,7 +194,8 @@ test('a configured queue preset is resolved anew on start and resume, without a 
   const session = randomUUID();
   for (const [index, fingerprint] of ['a'.repeat(64), 'b'.repeat(64)].entries()) {
     configure(fingerprint);
-    assert.deepEqual(await manager('start'), status('starting'));
+    if (index) reserve(session);
+    assert.deepEqual(await manager('start'), status('starting', index));
     const launch = calls().filter(call => call[3] === 'launch').at(-1)!;
     assert.ok(launch.includes(':PI_CONTEXT_PRESET=My Manager'));
     assert.ok(launch.includes(`:PI_CONTEXT_FINGERPRINT=${fingerprint}`));
