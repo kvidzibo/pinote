@@ -11,7 +11,7 @@ import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pul
 import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, hiddenFields, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
 import { proposalText } from './proposal.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
@@ -555,12 +555,7 @@ export function redactDisabledContext(content: string, hidden: ReadonlySet<strin
   else delete snapshot.checks;
   return encodeContext(snapshot);
 }
-/** Fields kept from agents: globally disabled or marked internal, saved or preset. PR goes with PRs, which a saved PR is
- * shown as. Unreadable settings throw, so nothing is sent rather than a hidden value. */
-export function hiddenFields(config = readFooterDocument().config): Set<string> {
-  const names = [...(config.fields ?? []), ...fields(config)].filter((field) => field.internal).map((field) => field.name);
-  return new Set([...disabledFieldNames(config), ...names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name])]);
-}
+export { hiddenFields } from './footer-config.ts';
 /** Pending PRs use the warning colour even when no action is needed. */
 function needsAttention(result: FieldResult): boolean {
   return result.state !== 'error' && (result.notification !== undefined || result.state === 'failed' || result.state === 'conflict'

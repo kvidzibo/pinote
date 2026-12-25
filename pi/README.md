@@ -182,6 +182,11 @@ notifies the dispatching session on settlement. Resume that manager session
 to recover pending events. Escape pauses a managed turn without releasing
 its slot. The same Pi worker stays connected through `/reload` and waits
 for an explicit Manager reply; neither operation replays the launch.
+With pi-note 0.100.0+, desktop 0.108.0+ and CLI 0.64.0+, enable the
+[current bundled PR watchers](FIELD_EVENTS.md#github-pr) for the providers
+you use. On managed tasks the owner receives PR changes directly, even
+while a report awaits merges. No worker turn or selected task is required.
+See [handling PR events](../docs/usage.md#local-pi-responses).
 Manual input in the worker tab ends the link;
 ordinary sessions have no new tools or worker instructions.
 

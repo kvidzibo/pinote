@@ -5,11 +5,12 @@ import { mkdirSync, lstatSync, openSync, closeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { disabledFieldNames, parseFooterConfig, readConfigDocument } from './footer-config.ts';
+import { disabledFieldNames, hiddenFields, parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
 import { watcherPullRequests, reviewLinks } from './pull-requests.js';
 import { recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
+import { LocalStore } from './extension/local-store.ts';
 import { getStateDir } from './config-path.js';
 import { fieldText, type FieldValue } from './field-values.ts';
 
@@ -23,7 +24,17 @@ const Event = z.object({ id: integer, taskId: integer.positive(), field,
 const Batch = z.object({ cursor: integer, events: z.array(Event).max(3200) }).strict();
 const TaskEventSchema = z.object({ id: integer, taskId: integer.positive(), event: z.enum(TASK_EVENTS), fields: z.record(z.string(), z.string()) }).strict();
 const TaskBatch = z.object({ cursor: integer, events: z.array(TaskEventSchema).max(1000) }).strict();
+const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/).optional();
+const digest = z.string().regex(/^[0-9a-f]{64}$/).optional();
+const observation = z.object({
+  head: sha, base: sha, target: z.string().max(256).optional(), draft: z.boolean().optional(),
+  mergeable: z.enum(['yes', 'no', 'unknown']).optional(), checks: digest, failures: digest,
+  pending: integer.optional(), failed: integer.optional(), passed: integer.optional(),
+  requests: digest, comments: digest, reviews: digest, inline: digest,
+  decision: z.enum(['none', 'approved', 'changes_requested', 'review_required']).optional(),
+}).strict();
 const SingleFieldResult = z.object({
+  observation: observation.optional(),
   state: z.string().min(1).max(64).optional(), summary: z.string().max(1000).optional(),
   diff: z.object({ additions: integer, deletions: integer }).strict().optional(),
   display: z.object({ strikethrough: z.boolean().optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(),
@@ -35,14 +46,14 @@ export const FieldResult = SingleFieldResult.extend({ items: resultItems.max(64)
 const PRFieldResult = FieldResult.extend({ items: resultItems.max(256).optional() });
 export type FieldResult = z.infer<typeof FieldResult>;
 type FieldEvent = z.infer<typeof Event>;
-type Job = { watcherId: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
+type Job = { watcherId: string; managerLaunch?: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
 /** `field` is `task:<event>` for a task event and `app:startup` (without a task) for the startup event; neither is retried. */
 export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; lastSuccess: string | null; retryAt: string | null };
 class FieldHandlerFailure extends Error {}
 export type FieldStatus = { watcherId: string; field: string; value: string; result: FieldResult; checkedAt?: string; stale: boolean };
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
 // Watchers see a list in its text form, as the CLI's field events report it.
-type Task = { id: number; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
+type Task = { id: number; worker_launch_id?: string; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
 export type PublishReview = (params: { database: string; id: number; revision: string; merged: string[] }) => Promise<void>;
 const noteText = (task: Pick<Task, 'agent_notes'>, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
 type PRResult = FieldResult | NonNullable<FieldResult['items']>[number];
@@ -168,7 +179,8 @@ export class FieldAutomation {
   private lifetime = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
-  private configuration: () => { watchers: FieldWatcher[]; disabled: Set<string> };
+  private configuration: () => { watchers: FieldWatcher[]; disabled: Set<string>; privatePR?: boolean };
+  private privatePR = false;
   private disabled = new Set<string>();
   private enabled: FieldWatcher[] = [];
   private signature = '';
@@ -250,7 +262,8 @@ export class FieldAutomation {
     const configuration = () => {
       if (options.watchers) return { watchers: options.watchers(), disabled: options.disabledFields?.() ?? new Set<string>() };
       const { value } = readConfigDocument();
-      return { watchers: discoverFieldWatchers(value), disabled: disabledFieldNames(parseFooterConfig(value)) };
+      const config = parseFooterConfig(value);
+      return { watchers: discoverFieldWatchers(value), disabled: disabledFieldNames(config), privatePR: hiddenFields(config).has('PRs') };
     };
     try {
       const automation = new FieldAutomation(db, path, notes, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {}));
@@ -285,7 +298,8 @@ export class FieldAutomation {
     // A new CLI process resolves the profile again. Never use its cursor or
     // results with this cache if a symlink changed while the desktop was open.
     this.notes.assertProfile();
-    const { watchers, disabled } = this.configuration();
+    const { watchers, disabled, privatePR } = this.configuration();
+    this.privatePR = !!privatePR;
     const enabled = watchers.filter((watcher) => watcher.enabled && !watcher.problem);
     const disabledChanged = disabled.size !== this.disabled.size || [...disabled].some((name) => !this.disabled.has(name));
     this.disabled = disabled;
@@ -423,8 +437,7 @@ export class FieldAutomation {
         if (!watcher || !builtinPR(watcher) || status.stale) continue;
         const items = prResults(watcher, status.field, status.value, status.result) ?? [];
         for (const item of items) states.set(item.url, item.state);
-        // Closed PRs can reopen. Only keep checking terminal batches when a
-        // report actually depends on them; never treat closed as merged.
+        // Closed PRs can reopen. Keep checking even without a managed launch.
         if (items.some(item => item.state === 'closed')) {
           const due = status.checkedAt ? Date.parse(status.checkedAt) + recheckSeconds(watcher) * 1000 : Date.now();
           this.db.prepare(`UPDATE fw_jobs SET job=json_set(job,'$.due',?)
@@ -449,7 +462,16 @@ export class FieldAutomation {
     this.claim(task.id, contextId);
     const owner = this.db.prepare('SELECT context_id FROM owners WHERE task_id=?').get(task.id);
     if (owner?.context_id !== contextId) return [];
-    const received = new Set(receipts), statuses = this.statuses(task);
+    const received = new Set(receipts);
+    let statuses = this.statuses(task);
+    // A selected worker tab (including a resumed tab) is not the owner of a
+    // managed PR alert. This also fences notices cached by older schedulers.
+    if (!this.privatePR && task.worker_launch_id && statuses.some(s => s.field === 'PR' || s.field === 'PRs')) {
+      this.notes.read();
+      if (this.notes.managedDispatches().get(task.id) === task.worker_launch_id) {
+        statuses = statuses.filter(s => !this.enabled.some(w => w.id === s.watcherId && builtinPR(w)) || (s.field !== 'PR' && s.field !== 'PRs'));
+      }
+    }
     const managed = new Set<string>(), result: FieldNotice[] = [];
     for (const watcher of this.enabled) {
       const observations = new Map<string, { field: string; item: NonNullable<FieldResult['items']>[number] }>();
@@ -623,6 +645,19 @@ export class FieldAutomation {
       }
       if (drained) this.changed();
       else if (intake && !more) { this.drained = version; this.drainDue = Date.now() + RECHECK_MS; }
+      // A dispatch can inherit a PR with a terminal cached result and no
+      // field edit. Obtain fresh evidence for this launch before publication.
+      if (!drained && intake && !this.privatePR) {
+        const launches = this.notes.managedDispatches();
+        for (const [id, launch] of launches) {
+          const rows = this.db.prepare("SELECT job FROM fw_jobs WHERE task_id=? AND field IN ('PR','PRs')").all(id) as Row[];
+          for (const { job: raw } of rows) {
+            const job = JSON.parse(raw) as Job;
+            if (job.managerLaunch !== launch && job.result && this.enabled.some(w => w.id === job.watcherId && builtinPR(w)))
+              this.save({ watcherId: job.watcherId, event: job.event, due: Date.now(), attempts: 0 });
+          }
+        }
+      }
       // Superseded pending changes are coalesced before any field check runs; startup and task events need not wait.
       this.dispatch(!drained);
       if (!drained && (intake || this.reviewsDirty)) await this.releaseReviews(valid);
@@ -731,7 +766,12 @@ export class FieldAutomation {
       delete job.checkedAt;
       job.githubHost = 'github.com';
     }
+    const managerLaunch = !this.privatePR && builtinPR(watcher) && (event.field === 'PR' || event.field === 'PRs') && task?.worker_launch_id
+      ? this.notes.managedDispatches().get(task.id) : undefined;
+    if (managerLaunch && task.worker_launch_id !== managerLaunch) return;
+    job.managerLaunch = managerLaunch;
     const run = await this.invoke(watcher, {
+      ...(managerLaunch ? { managerPR: true } : {}),
       version: 1, eventId: `${event.id}:${event.field}`, taskId: event.taskId, field: event.field,
       event: job.checkedAt ? 'check' : event.event, value: event.value, previousValue: event.previousValue,
       ...(job.result ? { previousResult: job.result } : {}),
@@ -757,6 +797,18 @@ export class FieldAutomation {
     const saved = this.transaction(() => {
       if (!unchanged()) return false;
       if (event.value === null) { this.clear(job.watcherId, event.taskId, event.field); this.prunePRNotices(job.watcherId, event.taskId); return true; }
+      const items = managerLaunch ? prResults(watcher, event.field, event.value, result) : undefined;
+      if (managerLaunch && items?.length) {
+        if (latest.worker_launch_id !== managerLaunch || this.notes.managedDispatches().get(task.id) !== managerLaunch) return false;
+        const local = LocalStore.open(this.notes.database);
+        if (!local) throw new Error('Manager inbox unavailable');
+        try { local.recordPRs(task.id, managerLaunch, items); } finally { local.close(); }
+        // Keep provider metadata out of the worker context and subsequent
+        // script inputs. A closed PR can reopen even before report submission.
+        delete result.observation;
+        for (const item of items) delete item.observation;
+        if (!result.recheckAfterSeconds && items.some(item => item.state === 'closed')) result.recheckAfterSeconds = recheckSeconds(watcher);
+      }
       const managed = this.recordPRNotices(watcher, job, latest, result);
       const notification = result.notification;
       if (managed || !notification) this.db.prepare('DELETE FROM fw_notices WHERE watcher_id=? AND task_id=? AND field=?').run(job.watcherId, event.taskId, event.field);
@@ -765,7 +817,7 @@ export class FieldAutomation {
           .run(job.watcherId, event.taskId, event.field, randomUUID(), notification.message);
       }
       this.save({ watcherId: job.watcherId, event, result, due: result.recheckAfterSeconds ? Date.now() + result.recheckAfterSeconds * 1000 : null,
-        githubHost: job.githubHost, fullPRs: builtinPR(watcher) || undefined,
+        managerLaunch, githubHost: job.githubHost, fullPRs: builtinPR(watcher) || undefined,
         attempts: 0, checkedAt: new Date().toISOString(), stale: false });
       return true;
     });

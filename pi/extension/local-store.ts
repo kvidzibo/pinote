@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pendingPRs, recordPRs, type PRItem, type PRNotice } from './pr-events.ts';
 
 const BUSY_MS = 2000;
 const START_MS = 120_000;
@@ -101,6 +102,11 @@ export class LocalStore {
         manager TEXT NOT NULL, task_id INTEGER NOT NULL, revision TEXT NOT NULL, outcome TEXT NOT NULL,
         event_id TEXT UNIQUE NOT NULL, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0,
         folder TEXT, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(manager,task_id));
+      CREATE TABLE IF NOT EXISTS pr_events (
+        seq INTEGER PRIMARY KEY, launch_id TEXT NOT NULL REFERENCES executions(launch_id) ON DELETE CASCADE,
+        url TEXT NOT NULL, event_id TEXT UNIQUE NOT NULL, snapshot TEXT NOT NULL, changes TEXT NOT NULL,
+        work INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS pr_history ON pr_events(launch_id,url);
       CREATE TABLE IF NOT EXISTS verified_reports (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, event_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS worker_processes (
@@ -301,7 +307,7 @@ export class LocalStore {
         AND (pid IS NOT NULL OR status='starting')
         AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`)
         .run(session, active);
-      return launches.length ? { state: 'disconnected', session } as const : { state: 'stopped', session: null } as const;
+      return launches.length || pendingPRs(this.db, notes, session).length ? { state: 'disconnected', session } as const : { state: 'stopped', session: null } as const;
     });
   }
 
@@ -548,6 +554,23 @@ export class LocalStore {
     return row;
   }
 
+  // Called by the desktop before committing the matching watcher result. A
+  // crash between databases retries the check, not the same transition.
+  recordPRs(task: number, launch: string, items: PRItem[]) {
+    this.write(() => {
+      const run = this.latest(task);
+      if (run?.launch_id === launch && run.manager_session && run.worker_session) recordPRs(this.db, launch, items);
+    });
+  }
+
+  prNotices(database: string, manager: string): PRNotice[] {
+    if (!this.db.prepare(`SELECT 1 FROM pr_events JOIN executions USING(launch_id)
+        WHERE manager_session=? AND notified=0 LIMIT 1`).get(manager)) return [];
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try { return pendingPRs(this.db, notes, manager); }
+    finally { notes.close(); }
+  }
+
   notifications(manager: string) {
     return this.db.prepare(`SELECT task_id,launch_id,event_id,outcome FROM executions JOIN responses USING(launch_id)
       WHERE manager_session=? AND notified=0 AND seen=0 ORDER BY responses.seq LIMIT 32`).all(manager) as Notice[];
@@ -612,7 +635,7 @@ export class LocalStore {
 
   // Two copies of the same manager session must not both wake for a result.
   // A crash before Pi journals the message leaves a short, recoverable lease.
-  claimNotices(manager: string, events: (Notice | WakeNotice)[], worker?: Binding, token?: string) {
+  claimNotices(manager: string, events: (Notice | WakeNotice | PRNotice)[], worker?: Binding, token?: string) {
     if (!events.length) return [];
     return this.write(() => {
       if (!this.allowsManager(manager, token)) return [];
@@ -626,7 +649,9 @@ export class LocalStore {
       const claim = this.db.prepare(`UPDATE responses SET lease=? WHERE event_id=? AND lease<=? AND seen=0 AND notified=0
         AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
       const wake = this.db.prepare('UPDATE wakes SET lease=? WHERE event_id=? AND lease<=? AND notified=0 AND manager=?');
-      const fresh = events.filter(event => (event.outcome === 'assigned' || event.outcome === 'reply' ? wake : claim)
+      const pr = this.db.prepare(`UPDATE pr_events SET lease=? WHERE event_id=? AND lease<=? AND notified=0
+        AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
+      const fresh = events.filter(event => (event.outcome === 'pr' ? pr : event.outcome === 'assigned' || event.outcome === 'reply' ? wake : claim)
         .run(now + 30000, event.event_id, now, manager).changes);
       if (worker && fresh.length) this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=?").run(worker.launch_id);
       return fresh;
@@ -634,6 +659,11 @@ export class LocalStore {
   }
 
   notified(manager: string, id: string) {
+    this.db.prepare(`UPDATE pr_events SET notified=1 WHERE event_id=? AND launch_id IN
+      (SELECT launch_id FROM executions WHERE manager_session=?)`).run(id, manager);
+    // Retain only the latest snapshot for comparison once delivery is durable.
+    this.db.prepare(`DELETE FROM pr_events WHERE event_id=? AND notified=1 AND EXISTS
+      (SELECT 1 FROM pr_events p WHERE p.launch_id=pr_events.launch_id AND p.url=pr_events.url AND p.seq>pr_events.seq)`).run(id);
     this.db.prepare('UPDATE wakes SET notified=1 WHERE event_id=? AND manager=?').run(id, manager);
     this.db.prepare(`UPDATE responses SET notified=1 WHERE event_id=? AND launch_id IN
       (SELECT launch_id FROM executions WHERE manager_session=?)`).run(id, manager);
@@ -686,7 +716,7 @@ export class LocalStore {
     });
   }
 
-  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; token?: string; event?: string; replyRevision?: string | null; feedback?: string | null }) {
+  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; token?: string; event?: string; replyRevision?: string | null; feedback?: string | null; prEvent?: string; prLinks?: string[] }) {
     return this.write(() => {
       if (!this.allowsManager(manager, target?.token)) return;
       const run = this.latest(task);
@@ -701,6 +731,15 @@ export class LocalStore {
       if (pending && target?.feedback != null && text !== target.feedback) return;
       const event = this.reviewed(run.launch_id);
       if (!event || (target?.event !== undefined && event !== target.event)) return;
+      if (target?.prEvent !== undefined) {
+        if (!target.event || pending || run.status !== 'idle' || this.pendingActivity(run.launch_id)) return;
+        // Consume the current issue together with the worker reservation. A
+        // stale event, removed link or concurrent retry cannot start a turn.
+        if (!this.db.prepare(`UPDATE pr_events SET work=0 WHERE event_id=? AND launch_id=? AND work<>0
+          AND url IN (SELECT value FROM json_each(?)) AND NOT EXISTS
+          (SELECT 1 FROM pr_events p WHERE p.launch_id=pr_events.launch_id AND p.url=pr_events.url AND p.seq>pr_events.seq)`)
+          .run(target.prEvent, run.launch_id, JSON.stringify(target.prLinks ?? [])).changes) return;
+      }
       this.db.prepare("UPDATE executions SET status='queued',revision=?,reply=?,reply_to=? WHERE launch_id=?")
         .run(revision, text, event, run.launch_id);
       this.db.prepare('INSERT OR REPLACE INTO last_messages(launch_id,revision) VALUES(?,?)').run(run.launch_id, revision);

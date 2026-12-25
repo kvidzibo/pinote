@@ -16,6 +16,12 @@ import type { PinoteSession } from '../extension/session.ts';
 
 function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'pinote-local-')), database = join(root, 'notes.db');
+  const original = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = root;
+  t.after(() => {
+    if (original === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = original;
+  });
   writeFileSync(database, '');
   const store = LocalStore.open(database, true)!;
   const manager = randomUUID();
@@ -385,6 +391,88 @@ test('an unrelated nested turn settling at the answered revision does not consum
   assert.ok(send(latest));
   await tick(); await tick();
   assert.deepEqual(w.sent, [['Human answer', { deliverAs: 'followUp' }]]);
+});
+
+test('PR-only turns use the owner journal, not worker responses; stale launches cannot wake or act', async t => {
+  const { database, notes, store, manager, tick, dispatch, open } = reviews(t);
+  const w = await dispatch(), task = Number(w.id), launch = w.key.launch_id;
+  const url = 'https://github.com/org/project/pull/17';
+  notes.update_agent(w.id, { PRs: [url] }, [], { expected_updated_at: w.rev() });
+  w.read();
+  const owner = open(manager), other = open(randomUUID());
+  owner.local.listen(database, owner.ctx);
+  other.local.listen(database, other.ctx, store.startManager().token);
+  assert.match(owner.local.managerRule!, /pinned to the verified head/);
+  assert.match(owner.local.managerRule!, /--pr-event/);
+  const head = 'a'.repeat(40);
+  const record = (state: string, data = {}) => store.recordPRs(task, launch, [{ url, state, observation: { head, ...data } }]);
+  owner.state.idle = false;
+  record('pending');
+  await tick();
+  assert.equal(owner.branch.length, 0);
+  record('passing');
+  record('passing');
+  owner.state.idle = true;
+  const config = join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json');
+  writeFileSync(config, JSON.stringify({ footer: { fields: [{ name: 'PRs', internal: true }] } }));
+  await tick();
+  assert.equal(owner.branch.length, 0, 'a private PR field cannot start a Manager turn');
+  rmSync(config);
+  await tick();
+  assert.equal(owner.branch.length, 1);
+  assert.equal(owner.branch[0].details.length, 2);
+  assert.match(owner.branch[0].content, /Superseded/);
+  assert.match(owner.branch[0].content, /notify the user/);
+  assert.deepEqual(owner.branch[0].options, { triggerTurn: true, deliverAs: 'followUp' });
+  assert.deepEqual(other.branch, []);
+  assert.deepEqual(store.claimNotices(manager, store.prNotices(database, manager)), [], 'leased to one listener');
+  owner.local.stop();
+  const resumed = open(manager, owner.branch);
+  resumed.local.listen(database, resumed.ctx);
+  await tick();
+  assert.deepEqual(store.prNotices(database, manager), [], 'delivery confirmed from the journal after restart');
+  record('passing', { requests: '1', decision: 'review_required' });
+  record('passing', { requests: '1', decision: 'changes_requested', reviews: '2', comments: '3' });
+  await tick();
+  assert.equal(resumed.branch.length, 2);
+  assert.match(resumed.branch[1].content, /review requests changed/);
+  assert.match(resumed.branch[1].content, /comments changed, reviews changed, review decision changed/);
+  assert.match(resumed.branch[1].content, /Coordinate once/);
+  assert.deepEqual(store.notifications(manager), []);
+  await tick();
+  record('passing', { requests: '1', decision: 'changes_requested' });
+  record('passing', { requests: '1', decision: 'changes_requested', reviews: '2', comments: '3' });
+  assert.deepEqual(store.prNotices(database, manager), [], 'a missing metadata page and recovery are not new feedback');
+  record('conflict', { base: 'b'.repeat(40), draft: true });
+  const stale = store.prNotices(database, manager)[0];
+  assert.match(stale.changed, /base changed, draft/);
+  record('pending', { head: 'c'.repeat(40) });
+  assert.equal(store.queue(task, manager, w.rev(), 'Fix', { launch, event: w.read().events.at(-1)!.event_id,
+    prEvent: stale.event_id, prLinks: [url] }), undefined);
+  notes.agentAction(w.id, 'requeue', w.rev());
+  await tick();
+  assert.equal(resumed.branch.length, 2);
+  assert.deepEqual(store.prNotices(database, manager), []);
+  assert.deepEqual(store.prNotices(database, other.state.sessionId), []);
+});
+
+test('a failed attempt warrants one follow-up, not another when unrelated checks finish', async t => {
+  const { database, notes, store, manager, dispatch } = reviews(t);
+  const w = await dispatch(), task = Number(w.id), launch = w.key.launch_id;
+  const url = 'https://github.com/org/project/pull/18';
+  notes.update_agent(w.id, { PRs: [url] }, [], { expected_updated_at: w.rev() });
+  function send(failures: string, pending: number) {
+    store.recordPRs(task, launch, [{ url, state: 'failed', observation: { failures, failed: 1, pending } }]);
+    const prEvent = store.prNotices(database, manager).at(-1)!.event_id;
+    store.notified(manager, prEvent);
+    const event = w.read().events.at(-1)!.event_id;
+    return store.queue(task, manager, w.rev(), 'Fix', { launch, event, prEvent, prLinks: [url] });
+  }
+  assert.ok(send('attempt1', 1));
+  assert.ok(store.take(w.key, store.queued(w.key)!.reply_to));
+  store.finish(w.key, 'response', 'Investigated', w.rev());
+  assert.equal(send('attempt1', 0), undefined);
+  assert.ok(send('attempt2', 0));
 });
 
 test('an expired manager cannot heartbeat or take ownership back from a replacement', t => {

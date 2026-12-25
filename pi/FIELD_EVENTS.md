@@ -236,8 +236,8 @@ must be executable (`chmod u+x`).
   Invalid entries ignored by the watcher still block an agent report until corrected.
 - Checks repeat at the **Check interval (seconds)** parameter (`interval`,
   default 60, limited to 10–86,400) until every entry is closed or merged.
-  Exception for both PR watchers: when an agent report is waiting for merges,
-  closed PRs are rechecked in case they reopen. Only `merged` for every linked
+  For managed tasks and reports waiting for merges, both PR watchers
+  recheck closed PRs in case they reopen. Only `merged` for every linked
   PR releases the report for human review. Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
   entries retry without repeating alerts. If the deadline cuts later checks
@@ -250,7 +250,15 @@ must be executable (`chmod u+x`).
   (`at`), task ID, field, event and 1-based position among GitHub links (`item`).
   No URLs, tokens or command output are logged. At 5 MiB the log rolls over,
   keeping one previous file (`.1`).
-- Each PR has its own durable acknowledgement. New failures, and recovery
+- For managed launches the desktop requests per-PR change metadata
+  (`managerPR: true`). The watcher compares head, base, draft, mergeability,
+  check runs, review requests, comments and decisions using provider data.
+  Comment/review bodies and check names are hashed, not sent to the Manager.
+  Each observed change wakes only the dispatching session, not its worker.
+  This is snapshot-based: a transition between checks may not be observed;
+  optional review data depends on provider access. Use current watcher
+  scripts; an older saved path may provide only aggregate states.
+- Otherwise each PR has its own durable acknowledgement. New failures, and recovery
   followed by failure, alert again; adding or removing other URLs does not.
 - **Passing** means reported checks passed, not that review or protection rules did.
 - A mergeable PR without checks is pending on the first check and passing once
@@ -290,8 +298,9 @@ be enabled.
 Status rules:
 
 - Checks use the head commit's latest commit statuses, including Forgejo Actions
-  jobs. Failures alert the owning worker; merged and closed PRs stop polling
-  unless a report is waiting on a closed PR.
+  jobs. Managed launches use the same Manager events as GitHub; otherwise
+  failures alert the owning worker. Closed PRs are rechecked for managed
+  tasks and saved reports.
 - A mergeable PR without statuses is passing where Actions are disabled. Where
   enabled, it is pending while a run is queued or running or the runs API is
   unavailable, and passing after two consecutive checks find no run.
@@ -379,7 +388,11 @@ a minute.
 
 **Alerts.**
 
-- Alerts belong to the conversation that last explicitly selected or updated the
+- Managed PR changes are the exception: visible PR fields wake the owning
+  Manager independently of selection. Unacknowledged changes survive restart;
+  earlier changes for the same PR are marked superseded. Internal fields
+  remain user-only.
+- Other alerts belong to the conversation that last explicitly selected or updated the
   task; for an unowned task, the first selected-task view claims them. Other
   sessions still see field status. None is delivered while that conversation
   has another task selected.

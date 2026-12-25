@@ -1,4 +1,5 @@
 import { LocalStore } from '../../pi/extension/local-store.ts';
+import { watcherPullRequests } from '../../pi/pull-requests.js';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_START_PROMPT, start_in_kitty, tab_title, UncertainLaunch } from './kitty.ts';
 import { readFileSync, statSync } from 'node:fs';
@@ -57,7 +58,7 @@ export interface Arguments {
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean; agent_status?: string; dispatch?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
-  launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string;
+  launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string; pr_event?: string;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
   preview?: string; alt?: string; attachment?: Preview;
   help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; message?: string;
@@ -97,7 +98,7 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
   if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
-  if (args.command === 'message') allowValue('--reply-to', '--expected-updated-at');
+  if (args.command === 'message') allowValue('--reply-to', '--expected-updated-at', '--pr-event');
   if (args.command === 'agent') {
     const action = args.agent_action!;
     if (['selected', 'select', 'create'].includes(action)) allowValue('--cwd');
@@ -162,7 +163,8 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'response') count = 1;
   if (args.command === 'message') {
     count = 2;
-    if (args.reply_to !== undefined || args.expected_updated_at !== undefined) {
+    if (args.pr_event !== undefined && !args.pr_event.trim()) throw new ArgumentError('--pr-event requires a nonempty event');
+    if (args.reply_to !== undefined || args.expected_updated_at !== undefined || args.pr_event !== undefined) {
       if (!args.reply_to?.trim() || !args.expected_updated_at?.trim()) throw new ArgumentError('Use --reply-to EVENT and --expected-updated-at REVISION together');
     }
     if (!positionals[1]?.trim()) throw new ArgumentError('message requires a task ID and nonempty text');
@@ -484,12 +486,15 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               const note = store.get(args.id!);
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
-              // A watcher or nested turn can be interrupted while a report
-              // awaits merges. Only an explicit continuation may unblock it.
+              const prTarget = args.pr_event === undefined ? {} : { prEvent: args.pr_event,
+                prLinks: [note.agent_notes.PRs, note.agent_notes.PR].flatMap(value =>
+                  watcherPullRequests(Array.isArray(value) ? value.join('\n') : value).map(pr => pr.url)) };
+              // While awaiting merges, require a PR event or an explicit continuation of an interrupted turn.
               const result = note.agent_status === 'working' && note.worker_launch_id &&
-                (!note.waiting_for_prs || local?.inspect(note.worker_launch_id, manager)?.worker_state === 'paused') &&
+                (!note.waiting_for_prs || args.pr_event !== undefined ||
+                  (args.reply_to !== undefined && local?.inspect(note.worker_launch_id, manager)?.worker_state === 'paused')) &&
                 local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
-                  replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback });
+                  replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback, ...prTarget });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check pinote agent executions and read the latest response first.');
               print(jsonStringify(result));
             }
@@ -607,7 +612,7 @@ function help(args: Arguments): string {
     'field-events': 'read bounded active field changes as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     'task-events': 'read bounded task changes (created, edited, tagged, started, completed, removed, restored, scheduled) as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     response: 'read local Pi worker events (JSON)\n  ID --json',
-    message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT [--reply-to EVENT --expected-updated-at REVISION]',
+    message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT [--reply-to WORKER_EVENT --expected-updated-at REVISION [--pr-event EVENT]]',
     kitty: 'launch Pi in the task tag folder (JSON)\n  ID [--expected-updated-at REVISION] [--json]\n  ID --dispatch --expected-updated-at REVISION  claim an assigned task in Pi and start once\n  Exit 3: uncertain launch. Check Kitty before retrying.',
     show: 'show or reopen the desktop reminder\n  show ID --json  read one task without refreshing the desktop', import: 'import a Markdown file once, without changing it\n  path  Markdown file',
     export: 'write active notes as Markdown to stdout\n  --all  include active/in-progress/done notes',
