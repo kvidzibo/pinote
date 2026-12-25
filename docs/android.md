@@ -111,6 +111,11 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
   and clear the tag filter. The app remembers this setting on this phone.
 - **Search** finds text anywhere in a task.
 - **More → Show completed** lists completed tasks too.
+- Tap **Select tasks** (stacked checkmark next to Search), then tap rows to
+  check or uncheck them. **Select all** checks every task matching the current
+  tag, search and completed-task settings, including rows offscreen.
+  **Clear all** unchecks everything without leaving selection mode.
+  Tap **×** or press Back to return to the same list without a selection.
 - **More → Keep running in background** keeps the app open after you leave it,
   so that it is back at once from the launcher. After the phone restarts or the
   app is updated it starts again in the background, which makes the next
@@ -152,8 +157,8 @@ where you set them; sending a task only sends a copy of the task.
    Android, open **Tasks → More → Pair with computer** and scan the QR code.
    Repeat once per computer. **More → Paired computers** lets you forget a
    computer and its sent history without deleting tasks.
-2. Check one or more tasks, tap **Send to PC** (up arrow) and choose a
-   computer by name, port and address. After success, the rows show where
+2. Tap **Select tasks**, check one or more tasks, then tap **Send to PC**
+   (up arrow). Choose a computer by name, port and address. The rows show where
    they went and stay checked. Send to another PC, or tap **Delete selected**
    and confirm to delete only the phone copies. Sending to the same PC again
    asks before making duplicates.

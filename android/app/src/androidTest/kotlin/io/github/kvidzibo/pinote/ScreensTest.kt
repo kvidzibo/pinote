@@ -21,11 +21,16 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -187,8 +192,9 @@ class ScreensTest : AppTest() {
             reopen("Check cable")
 
             tap("Tasks")
-            tap("Select Device check")
-            await("1 selected")
+            tap("Select tasks")
+            tap("Device check")
+            await("1 of 1")
             back()
             await("IN PROGRESS")
             assertTrue(app.model.selected.isEmpty())
@@ -866,22 +872,155 @@ class ScreensTest : AppTest() {
         type("Beta")
         tap("Tasks")
         await("Alpha")
-        screen.onNodeWithText("Alpha").performTouchInput { longClick() }
-        tap("Start")
+        tap("Select tasks")
+        tap("Alpha")
+        back()
+        fun action(title: String, name: String) {
+            screen.onNodeWithText(title).performTouchInput { longClick() }
+            tap(name)
+        }
+        action("Alpha", "Start")
         await("IN PROGRESS")
-        screen.onNodeWithText("Beta").performTouchInput { longClick() }
-        tap("Complete")
+        action("Alpha", "Stop")
+        gone("IN PROGRESS")
+        action("Beta", "Complete")
         gone("Beta")
         tap("More")
         tap("Show completed")
         await("Beta")
-        screen.onNodeWithText("Beta").performTouchInput { longClick() }
-        tap("Delete")
+        action("Beta", "Reopen")
+        gone("COMPLETED")
+        action("Beta", "Delete")
         tap("Delete")
         gone("Beta")
         tap("Search")
         screen.onNode(hasContentDescription("Search") and hasSetTextAction()).performTextInput("zzz")
         await("No tasks to show.")
+    }
+
+    @Test fun taskSelectionTogglesRowsAndSupportsSelectAllAndClearAll() {
+        val now = System.currentTimeMillis()
+        val titles = listOf("Fix offline sync", "Review onboarding copy", "Test the Android build", "Update release notes")
+        val (first, second) = titles
+        TaskStore(dir).write(Saved()
+            .put(1, "# $first", "pinote", now, TaskState.IN_PROGRESS)
+            .put(2, "# $second", "design", now - 1_800_000, TaskState.IN_PROGRESS)
+            .put(3, "# ${titles[2]}", "pinote", now - 3_600_000)
+            .put(4, "# ${titles[3]}", "pinote", now - 7_200_000)
+            .put(5, "# Old release", "pinote", now, TaskState.DONE))
+        launch()
+        tap("Tasks")
+        await(titles.last())
+        val toggleable = isToggleable()
+        val toggles = screen.onAllNodes(toggleable, useUnmergedTree = true)
+        toggles.assertCountEquals(0)
+        shot("task-selection-browse")
+
+        val send = screen.onNodeWithContentDescription("Send to PC")
+        val delete = screen.onNodeWithContentDescription("Delete selected")
+        val selectAll = hasText("Select all") and toggleable
+        val clearAll = hasText("Clear all") and toggleable
+        tap("Select tasks")
+        await("0 of 4")
+        send.assertIsNotEnabled()
+        delete.assertIsNotEnabled()
+        screen.onNode(selectAll).assertIsOff()
+        toggles.assertCountEquals(5) // One toggle per row, plus the toolbar toggle.
+
+        tap(first)
+        await("1 of 4")
+        screen.onNodeWithText(first).assertIsOn()
+        tap(first)
+        await("0 of 4")
+        screen.onNodeWithText(first).assertIsOff()
+        tap(first)
+        tap(second)
+        await("2 of 4")
+        send.assertIsEnabled()
+        delete.assertIsEnabled()
+        assertEquals(ToggleableState.Indeterminate, screen.onNode(selectAll).fetchSemanticsNode().config[SemanticsProperties.ToggleableState])
+        shot("task-selection-partial")
+
+        tap("Select all", selectAll)
+        await("4 of 4")
+        assertEquals(setOf(1L, 2L, 3L, 4L), app.model.selected) // Completed tasks are hidden by default.
+        screen.onNode(clearAll).assertIsOn()
+        titles.forEach { screen.onNodeWithText(it).assertIsOn() }
+        shot("task-selection-all")
+        tap("Clear all", clearAll)
+        await("0 of 4")
+        screen.onNode(selectAll).assertIsOff()
+        titles.forEach { screen.onNodeWithText(it).assertIsOff() }
+        send.assertIsNotEnabled()
+        delete.assertIsNotEnabled()
+    }
+
+    @Test fun taskSelectionIncludesOffscreenMatchesAndKeepsFiltersOnExit() {
+        val openIds = 1L..24L
+        val completed = "Recycle used cells"
+        val matching = openIds.toSet() + 25L
+        val saved = openIds.fold(Saved()) { tasks, id -> tasks.put(id, "# Battery check $id", "Lab", 1000 + id) }
+            .put(25, "# $completed\nBattery disposal", "Lab", 1025, TaskState.DONE)
+            .put(26, "# Battery order", "Office", 1026)
+            .put(27, "# Calibrate meter", "Lab", 1027)
+        TaskStore(dir).write(saved)
+        launch()
+        tap("Tasks")
+        tap("Filter by tag")
+        tap("Lab", hasText("Lab") and hasAnyAncestor(isPopup()))
+        tap("More")
+        tap("Show completed")
+        tap("Search")
+        val search = screen.onNode(hasContentDescription("Search") and hasSetTextAction())
+        search.performTextInput("battery")
+
+        tap("Select tasks")
+        await("0 of 25")
+        screen.onNodeWithText(completed).assertDoesNotExist() // Beyond the visible open rows.
+        tap("Select all", hasText("Select all") and isToggleable())
+        await("25 of 25")
+        screen.runOnIdle { assertEquals(matching, app.model.selected) }
+
+        fun assertFilteredBrowsing() {
+            screen.onNodeWithContentDescription("Select tasks").assertIsDisplayed()
+            screen.onNodeWithContentDescription("Cancel selection").assertDoesNotExist()
+            search.assertTextContains("battery")
+            screen.onNode(hasContentDescription("Filter by tag") and hasText("25")).assertExists()
+            screen.runOnIdle { assertTrue(app.model.selected.isEmpty()) }
+        }
+        tap("Cancel selection")
+        assertFilteredBrowsing()
+        tap("Select tasks")
+        await("0 of 25")
+        back() // Back exits even with no rows checked.
+        assertFilteredBrowsing()
+    }
+
+    @Test fun tasksLeavingTheListAreDeselectedAndDismissPendingActions() {
+        TaskStore(dir).write(Saved()
+            .put(1, "# First", "work", 1000, TaskState.IN_PROGRESS)
+            .put(2, "# Second", "work", 2000, TaskState.IN_PROGRESS))
+        launch()
+        tap("Tasks")
+        tap("Select tasks")
+        tap("Select all")
+        tap("Delete selected")
+        await("Delete 2 selected tasks")
+
+        // A live task can finish on the computer while an action is open.
+        screen.runOnIdle { app.model.setState(1, TaskState.DONE) }
+        await("1 of 1")
+        screen.onNodeWithText("Delete").assertDoesNotExist()
+        assertEquals(setOf(2L), app.model.selected)
+
+        tap("Send to PC")
+        await("Pair with computer")
+        screen.runOnIdle { app.model.setState(2, TaskState.DONE) }
+        await("0 of 0")
+        gone("Pair with computer")
+        assertTrue(app.model.selected.isEmpty())
+        screen.onNodeWithContentDescription("Send to PC").assertIsNotEnabled()
+        screen.onNodeWithContentDescription("Delete selected").assertIsNotEnabled()
     }
 
     @Test fun rescanningALegacyPairingAfterAnAddressChangePreservesItsHistory() {
@@ -929,15 +1068,16 @@ class ScreensTest : AppTest() {
             tap("Tasks")
             FakeComputer(ByteArray(32) { 7 }).use { other ->
                 pair("pinote://pair?v=2&h=127.0.0.1&p=${other.port}&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=laptop")
-                tap("Select Mine")
-                tap("Select From the desk")
+                tap("Select tasks")
+                tap("Mine")
+                tap("From the desk")
                 tap("Send to PC")
                 await("laptop")
                 shot("destinations")
                 tap("desk", hasText("desk ·", substring = true))
                 await("Sent 2 to desk")
                 tap("Done")
-                await("2 selected")
+                await("2 of 3")
                 shot("sent-tasks")
                 sendTo("desk · ${computer.port} ·")
                 await("Already sent 2")
@@ -952,6 +1092,7 @@ class ScreensTest : AppTest() {
                 gone("Mine")
                 gone("From the desk")
                 await("Keep")
+                screen.onNodeWithContentDescription("Select tasks").assertIsDisplayed()
                 // The computer deliberately repeats its previous delivery. Even after
                 // deleting the copies and restarting, the phone acknowledges rather than reimporting.
                 val before = computer.requests.size
@@ -1004,7 +1145,8 @@ class ScreensTest : AppTest() {
         // A pairing that cannot be saved leaves the one before, with its key.
         pair("pinote://pair?v=2&h=127.0.0.2&p=2048&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&n=other", "This phone could not save the pairing. Scan the code again.")
         tap("Tasks")
-        tap("Select Kept later still")
+        tap("Select tasks")
+        tap("Kept later still")
         sendTo("desk ·")
         await("The last change is not saved")
         tap("Done")
