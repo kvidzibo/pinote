@@ -148,7 +148,7 @@ where you set them; sending a task only sends a copy of the task.
 
 ## Send and receive
 
-1. In Electron, open **Settings → Phone**, allow connections and confirm. On
+1. In Electron, turn on **Settings → Phone → Allow connection**. On
    Android, open **Tasks → More → Pair with computer** and scan the QR code.
    Repeat once per computer. **More → Paired computers** lets you forget a
    computer and its sent history without deleting tasks.
