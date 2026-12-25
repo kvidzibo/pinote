@@ -188,7 +188,7 @@ test('individual dispatch owners get chat answer and verification guidance witho
   const prompt = async (client: typeof owner) => {
     const options: any = { customPrompt: 'Preset' };
     await client.handlers.get('before_agent_start')!({ systemPromptOptions: options }, client.ctx);
-    return options.sections.pinote_manager;
+    return options.sections?.pinote_manager;
   };
   assert.equal(await prompt(owner), undefined);
   const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;

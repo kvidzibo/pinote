@@ -398,8 +398,9 @@ export default function pinote(pi: ExtensionAPI): void {
     // Selection can change mid-run, even after another extension freezes the rendered prompt.
     // Keep both sets of rules independent of which tools were active at the start.
     const options = event.systemPromptOptions;
-    const proposal = `While no Pinote task is selected: ${await proposalGuidance(pi, ctx, settings)}`;
-    const rules = [...RULES, proposal];
+    const rules = [...RULES];
+    const proposal = await proposalGuidance(pi, ctx, settings);
+    if (proposal) rules.push(proposal);
     cliGuide = 'none';
     if (cli && pi.getActiveTools().includes('bash')) {
       cliGuide = shownSelection == null ? 'tags' : 'all';
@@ -419,8 +420,8 @@ export default function pinote(pi: ExtensionAPI): void {
     (options.promptGuidelines ??= []).push(...rules);
     // A custom prefix omits Pi's rules; a forced prompt omits all structured sections.
     if (options.customPrompt) {
-      (options.sections ??= {}).pinote_task_offers = proposal;
-      if (managerRule) options.sections.pinote_manager = managerRule;
+      if (proposal) (options.sections ??= {}).pinote_task_offers = proposal;
+      if (managerRule) (options.sections ??= {}).pinote_manager = managerRule;
     }
     const forced = options.forceSystemPrompt, missing = rules.filter((rule) => !forced?.includes(rule));
     if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
