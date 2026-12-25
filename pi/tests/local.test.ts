@@ -79,14 +79,14 @@ function reviews(t: TestContext) {
   const { database, worker, manager, store } = setup_;
   const notes = new Store(database);
   t.after(() => notes.close());
-  async function dispatch(verify = async () => true, id = notes.add('Review', { assign: true })) {
+  async function dispatch(verify = async () => true, id = notes.add('Review', { assign: true }), stopReason = 'stop') {
     const w = worker(Number(id), { queueManager: true, verify });
     const { launch_id, worker_session } = w.key;
     const rev = () => notes.get(id).updated_at;
     notes.reserveDispatch(id, rev(), launch_id, manager);
     notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker_session, launchId: launch_id, boundManager: manager });
     w.branch.push({ type: 'message', message: { role: 'assistant', usage: { cost: { total: 0.125 } } } });
-    w.assistant('Result');
+    w.assistant('Result', stopReason);
     await w.settle();
     const complete = () => {
       notes.agentAction(id, 'complete', rev(), 'Report', { manager });
@@ -921,6 +921,27 @@ test('never-attached and preempted launches wake the manager without retrying', 
   assert.equal(missed.status, 'closed');
   assert.deepEqual(missed.events.map(e => [e.outcome, e.worker_session]), [['error', null]]);
   assert.equal(busy.read().events[0].outcome, 'interrupted');
+});
+
+for (const reason of ['aborted', 'error']) test(`takeover after a first ${reason} turn invalidates usage without a report`, async t => {
+  const { dispatch, database, notes, store, manager, tick } = reviews(t);
+  const w = await dispatch(undefined, undefined, reason);
+  const preview = () => LocalStore.previewCosts(notes.connection, database, false)?.[String(w.id)];
+  assert.equal(preview(), 0.125);
+  const lock = new DatabaseSync(database + '.local.db');
+  t.after(() => lock.close());
+  if (reason === 'error') lock.exec('BEGIN IMMEDIATE');
+  w.emit('input', { source: 'interactive', text: 'Take over' });
+  await w.emit('agent_start');
+  assert.equal(preview(), null);
+  await w.settle();
+  if (reason === 'error') lock.exec('ROLLBACK');
+  await tick();
+  assert.equal(store.pendingActivity(w.key.launch_id), false);
+  assert.equal(preview(), null);
+  const result = store.response(Number(w.id), manager, true)!;
+  assert.equal(result.estimated_worker_cost_usd, null);
+  assert.ok(!result.events.some(e => e.outcome === 'settled' || e.outcome === 'response'));
 });
 
 test('manual conflict resolution after a report wakes only the resumed owner on settlement without sharing the turn', async t => {

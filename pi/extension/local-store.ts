@@ -520,15 +520,19 @@ export class LocalStore {
       if (this.db.prepare('SELECT 1 FROM responses WHERE event_id=?').get(pendingId)) return;
       this.recoverDisconnect(key, pid);
     }
-    const change = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
-      AND pid=coalesce(?,pid) AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
+    const current = `launch_id=? AND worker_session=? AND pid=coalesce(?,pid)
+      AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)`;
+    const binding = [key.launch_id, key.worker_session, pid ?? null];
+    const change = this.db.prepare(`UPDATE executions SET status=? WHERE ${current} AND status=?
       AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))`);
     // A whole turn can finish before the busy write gets the lock.
-    if ((pendingId || phase === 'busy') && change.run('detached', key.launch_id, key.worker_session, pid ?? null, 'closed').changes) {
-      // We cannot include private turns. Don't revive a partial total on settlement.
-      this.db.prepare('UPDATE worker_costs SET usd=NULL WHERE launch_id=?').run(key.launch_id);
+    if (pendingId || phase === 'busy') {
+      // Private work invalidates usage even when no report exists to notify the Manager about.
+      this.db.prepare(`UPDATE worker_costs SET usd=NULL WHERE launch_id=(
+        SELECT launch_id FROM executions WHERE ${current} AND status='closed')`).run(...binding);
+      change.run('detached', ...binding, 'closed');
     }
-    if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, pid ?? null, 'detached').changes)
+    if (phase !== 'busy' && change.run('closed', ...binding, 'detached').changes)
       this.record(key.launch_id, phase, '', pendingId);
   }
 
