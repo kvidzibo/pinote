@@ -8,10 +8,10 @@ import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir, getStateDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues } from './pull-requests.js';
-import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, type FieldValue } from './field-values.ts';
+import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
 import { proposalText } from './proposal.ts';
 import type { FieldAutomation, FieldResult, FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
@@ -226,6 +226,69 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   }));
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
+type FooterItem = { text: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean } & NonNullable<FieldResult['display']>; width?: number };
+const footerLine = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+/** Ordinary field text, including any non-PR lines alongside a PR group. */
+function fieldContent(field: FooterField, raw: string | undefined, label: string) {
+  if (!raw) return;
+  const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
+  const url = link?.[2] ?? (/^https?:\/\/[^\s]+$/.test(raw) ? raw : undefined);
+  // A choice shows its option's label.
+  const text = link?.[1] ?? raw, value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : text;
+  const number = parsePR(raw)?.number ?? (/^\d+$/.test(text) ? text : undefined);
+  if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) return;
+  const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
+  const format = withoutDiff(field.format);
+  if (!format && field.format) return;
+  const rendered = ` · ${label}${format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
+  const target = field.link && url && url.length <= 2048 ? url : undefined;
+  return { rendered, target };
+}
+/** A PR group shares one field width. Retry without counts rather than clip a count or lose a link. */
+function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, field: FooterField, label: string,
+    width: number, slots: number, features: { fieldEvents?: boolean; footerNativeActions?: boolean }, remainder: ReturnType<typeof fieldContent>) {
+  const plainFormat = withoutDiff(field.format);
+  const colors = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
+  function render(expanded: boolean) {
+    const items: FooterItem[] = [];
+    let room = width;
+    for (const pr of prs) {
+      if (room <= 0 || items.length >= slots) return expanded ? undefined : { items, room };
+      const { status, result } = prObservation(data, pr.url);
+      const color = status?.stale ? 'muted' : colors[result?.state as keyof typeof colors] ?? result?.display?.color ?? 'muted';
+      const diff = expanded && !status?.stale && result?.state !== 'error' ? result?.diff : undefined;
+      if (!diff && !plainFormat && field.format) continue;
+      const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
+      const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
+      const prefix = items.length ? ' ' : ` · ${label}`;
+      // Split the template, never a substituted label. Keep the original link for terminal resizes.
+      const parts = diff ? field.format.split('<diff>') : [plainFormat];
+      const compact = diff && features.footerNativeActions ? (plainFormat ? prefix + format(plainFormat) : '') : undefined;
+      const append = (plain: string, count?: 'success' | 'error', narrow = '') => {
+        if (!plain) return true;
+        if (room <= 0 || items.length >= slots) return false;
+        const text = truncateToWidth(plain.slice(0, 20_000), room);
+        items.push({ text, width: Math.max(3, room), ...(field.link ? { url: pr.url } : {}),
+          ...(compact !== undefined ? { compact: narrow } : {}),
+          ...(features.fieldEvents ? { style: { color: count ?? color, strikethrough: false, ...(count ? { italic: true } : {}) } } : {}) });
+        room -= visibleWidth(text);
+        return text === plain;
+      };
+      if (!append(prefix + format(parts[0]), undefined, compact)) return expanded ? undefined : { items, room };
+      if (diff) for (const part of parts.slice(1)) {
+        if (!append(`+${diff.additions}`, 'success') || !append(` −${diff.deletions}`, 'error') || !append(format(part))) return;
+      }
+    }
+    if (expanded && remainder) {
+      // The legacy PR text shares this field. Don't let optional counts displace it or its link icon.
+      const icon = features.footerNativeActions && remainder.target ? ` ${icons['external-link']}` : '';
+      if (room < Math.max(3, visibleWidth(footerLine(remainder.rendered).slice(0, 20_000)) + visibleWidth(icon)) || items.length + (icon ? 2 : 1) > slots) return;
+    }
+    return { items, room };
+  }
+  const expanded = features.fieldEvents && plainFormat !== field.format ? render(true) : undefined;
+  return expanded ?? render(false)!;
+}
 function humanStatus(state: string): string {
   return state === 'in_progress' ? 'In progress' : state === 'active' ? 'Not started' : state;
 }
@@ -309,7 +372,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     controls.push({ id: 'disabled', label: 'Disable field globally', kind: 'toggle', value: field.disabled === true, description: 'Hide this field from the footer, agent tools, task context and field watcher checks. Retains saved values and layout.', confirm: 'Change this global field setting?' });
     controls.push({ id: 'instructions', label: 'Agent instructions', kind: 'text', multiline: true, value: field.instructions ?? defaultFieldInstructions(field.name), description: 'What to save and when; up to 4096 characters. Trusted shared rule for the enabled field\'s agent tool, applied from the next session start; not task data. A field without instructions gets no agent tool.', confirm: 'Save these shared agent instructions?' });
     controls.push({ id: 'label', label: 'Label', kind: 'text', value: field.label, description: 'Up to 64 characters; blank hides the label.', confirm: 'Save this global field label?' });
-    controls.push({ id: 'format', label: 'Format', kind: 'text', value: field.format, description: 'Up to 4096 characters; placeholders: <value>, <url>, <number>. URL/number formats hide fields without matching values.', confirm: 'Save this global field format?' });
+    controls.push({ id: 'format', label: 'Format', kind: 'text', value: field.format, description: `Up to 4096 characters; placeholders: <value>, <url>, <number>.${field.name === 'PRs' ? ' Use #<number> <diff> for PR line counts from the watcher.' : ''} URL/number formats hide fields without matching values.`, confirm: 'Save this global field format?' });
     controls.push({ id: 'width', label: 'Width', kind: 'number', value: field.width ?? config.config.fieldWidth, description: `3–1000 terminal cells. ${field.width === undefined ? 'Inherited from Default field width; saving creates an override.' : 'Custom width override; not inherited.'}`, confirm: 'Save this global field width?' });
     controls.push({ id: 'link', label: 'Link', kind: 'toggle', value: field.link, description: 'Make recognized HTTP(S) URLs clickable.', confirm: 'Change this global link setting?' });
     action('remove-field', 'Remove field', { confirm: 'Remove this global display definition? Task values are retained.' });
@@ -330,7 +393,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     for (const candidate of matches.slice(0, 200)) action(`select:${candidate.id}`, taskTitle(candidate.text), { description: `#${candidate.id} · ${candidate.tag || 'No tag'} · ${humanStatus(candidate.state)}${candidate.id === task?.id ? ' · CURRENT' : ''} · Select and start this task for this conversation` });
     if (matches.length > 200) body += '\nShowing the first 200 matches; use Filter tasks to narrow the list.';
   }
-  const footer: { text: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean } & NonNullable<FieldResult['display']>; width?: number }[] = [
+  const footer: FooterItem[] = [
     { text: `${icons.note} `, width: 3, ...(features.footerNativeActions ? { openApp: true as const } : {}) },
   ];
   if (features.footerNativeActions) {
@@ -359,42 +422,21 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
       const legacy = field.name === 'PRs' ? notes.PR : undefined;
       const legacyRemainder = (legacy ?? '').split(/\r?\n/).filter((line) => !parsePullRequests(line).length).join('\n');
       const legacyExtra = Boolean(prs.length && legacyRemainder.trim());
-      let room = field.width ?? config.config.fieldWidth;
+      let raw = Object.hasOwn(notes, field.name) ? notes[field.name] : undefined;
+      if (field.name === 'PRs') raw = legacyExtra ? legacyRemainder : raw?.trim() ? raw : legacy;
+      const label = fieldLabel(field);
+      const content = prs.length && !legacyExtra ? undefined : fieldContent(field, raw, label);
+      let width = field.width ?? config.config.fieldWidth;
       if (prs.length) {
-        for (const [index, pr] of prs.entries()) {
-          if (room <= 0 || footer.length >= slots) break;
-          const { status, result } = prObservation(data, pr.url);
-          const colors = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
-          const color = status?.stale ? 'muted' : colors[result?.state as keyof typeof colors] ?? result?.display?.color ?? 'muted';
-          const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
-          const prefix = index === 0 ? ` · ${fieldLabel(field)}` : ' ';
-          const rendered = prefix + field.format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]);
-          const plain = stripVTControlCharacters(rendered).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
-          const text = truncateToWidth(plain.slice(0, 20_000), room);
-          footer.push({ text, width: Math.max(3, room), ...(field.link ? { url: pr.url } : {}),
-            ...(features.fieldEvents ? { style: { color, strikethrough: false } } : {}) });
-          room -= visibleWidth(text);
-          if (text !== plain) break;
-        }
-        fieldCount++;
-        if (!legacyExtra || room < 3) continue;
+        const group = prFooter(data, prs, field, label, width, slots - footer.length, features, content);
+        footer.push(...group.items);
+        width = group.room;
+        if (group.items.length) fieldCount++;
+        if (width < 3) continue;
       }
       if (footer.length >= slots) break;
-      // Preserve custom legacy text/links alongside valid plural URLs, using
-      // the same field slot and the group's remaining column budget.
-      let raw: string | undefined = Object.hasOwn(notes, field.name) ? notes[field.name] : undefined;
-      if (field.name === 'PRs') raw = legacyExtra ? legacyRemainder : raw?.trim() ? raw : legacy;
-      if (!raw) continue;
-      const link = /^\[([^\n]*)\]\((https?:\/\/[^\s]+)\)$/.exec(raw);
-      const url = link?.[2] ?? (/^https?:\/\/[^\s]+$/.test(raw) ? raw : undefined);
-      // A choice shows its option's label.
-      const text = link?.[1] ?? raw, value = fieldType(field) === 'choice' ? optionLabel(field.options, raw) : text;
-      const number = parsePR(raw)?.number ?? (/^\d+$/.test(text) ? text : undefined);
-      if (field.format.includes('<url>') && !url || field.format.includes('<number>') && !number) continue;
-      const substitutions: Record<string, string> = { value, url: url ?? '', number: number ?? '' };
-      const rendered = ` · ${fieldLabel(field)}${field.format.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key])}`;
-      const target = field.link && url && url.length <= 2048 ? url : undefined;
-      const width = room;
+      if (!content) continue;
+      const { rendered, target } = content;
       const status = data.fieldStatuses.find((item) => item.field === (legacyExtra ? 'PR' : field.name))
         ?? (field.name === 'PRs' ? data.fieldStatuses.find((item) => item.field === 'PR') : undefined);
       const style = features.fieldEvents && status ? { ...(status.result.display ?? {}), ...(status.stale ? { color: 'muted' as const } : {}) } : undefined;
@@ -403,7 +445,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
         // Clip before splitting: each field still consumes one field slot, and
         // the icon (including its space) shares the field's cell budget.
         const icon = target ? ` ${icons['external-link']}` : '';
-        const plain = stripVTControlCharacters(rendered).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+        const plain = footerLine(rendered);
         footer.push({ text: truncateToWidth(plain.slice(0, 20_000), Math.max(0, width - visibleWidth(icon)), ''), width, ...(style ? { style } : {}) });
         if (target) footer.push({ text: icon, url: target });
       } else footer.push({ text: rendered.slice(0, 20_000), ...(target ? { url: target } : {}), width, ...(style ? { style } : {}) });

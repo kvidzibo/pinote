@@ -402,6 +402,13 @@ number is its own footer link: green for passing CI, red for failures/conflicts,
 amber for pending checks, the theme accent for merged, neutral when closed or
 unavailable.
 
+- To show lines added and deleted in Pi, set the **PRs** field's **Format** to
+  `#<number> <diff>`. Each linked PR keeps its status colour, followed by
+  italic green additions and red deletions (e.g. `#342 +128 −43`). The counts
+  come from the same watcher check, not local changes or a separate command.
+  They are omitted when unavailable, stale or too wide. GitHub supplies both
+  counts; Forgejo support depends on the server returning them. Remove `<diff>`
+  to go back to the number alone.
 - Status needs the corresponding enabled [watcher](#field-watchers) and, for
   Forgejo, a trusted instance. Unwatched links work but stay neutral; display
   recognition never authorizes network access.

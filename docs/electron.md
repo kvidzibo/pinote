@@ -301,6 +301,8 @@ last tabs. Settings reopens on the tab used last.
   **+** names a new field; the box beside it searches the list. Drag a field's
   handle, or press **↑** / **↓** on it, to change the order; choice options and
   the bar order move the same way. The format's chips insert its placeholders.
+  In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
+  line counts in Pi's footer. Desktop preview links omit `<diff>`.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Checked boxes show only their label (or field name if unlabeled).
   For other fields, hover to see the field name and full value.

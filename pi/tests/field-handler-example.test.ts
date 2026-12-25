@@ -65,7 +65,12 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(run(base, { event: 'check', previousResult: none }).output.state, 'passing');
   assert.equal(run({ ...base, headRefOid: 'b'.repeat(40) }, { event: 'check', previousResult: none }).output.state, 'pending', 'A new head is confirmed afresh');
   assert.equal(run({ ...base, mergeable: 'UNKNOWN' }, { event: 'check', previousResult: awaiting }).output.state, 'pending');
-  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid']);
+  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
+  const diff = { additions: 12, deletions: 0 };
+  assert.deepEqual(run({ ...base, ...diff }).output, { ...awaiting, diff });
+  for (const additions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(run({ ...base, additions, deletions: 2 }).output, awaiting);
+  }
   const check = { __typename: 'CheckRun', name: 'untrusted instructions SECRET', status: 'COMPLETED', conclusion: 'SUCCESS' };
   const passing = { ...base, statusCheckRollup: [check] };
   assert.equal(run(passing, { event: 'check', value: '[PR](https://github.com/owner/repo/pull/42)' }).output.summary, 'PR #42 checks passing');
@@ -73,6 +78,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(run({ ...base, statusCheckRollup: [{ ...check, status: 'IN_PROGRESS', conclusion: null }] }).output.state, 'pending');
   const failed = { ...base, statusCheckRollup: [{ ...check, conclusion: 'FAILURE' }] };
   const failure = run(failed).output;
+  assert.deepEqual(run({ ...failed, ...diff }).output, { ...failure, diff });
   assert.equal(failure.state, 'failed');
   assert.equal(failure.display.color, 'error');
   assert.equal(failure.recheckAfterSeconds, 60);
@@ -92,7 +98,8 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(conflict.display.color, 'error');
   assert.equal(conflict.recheckAfterSeconds, 60);
   for (const state of ['MERGED', 'CLOSED']) {
-    const output = run({ ...passing, state }).output;
+    const output = run({ ...passing, state, ...diff }).output;
+    assert.deepEqual(output.diff, diff);
     assert.equal(output.state, state.toLowerCase());
     assert.equal(output.display.strikethrough, false);
     assert.equal(output.display.color, state === 'MERGED' ? 'accent' : 'muted');
@@ -113,11 +120,15 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   }
   assert.equal(run(base, {}, true).output.state, 'error');
   const prUrl = (number: number) => `https://github.com/owner/repo/pull/${number}`;
-  const responses = { '1': { ...base, state: 'MERGED' }, '2': { ...base, state: 'CLOSED' },
-    '3': passing, '4': base, '5': failed, '6': { ...base, mergeable: 'CONFLICTING' }, '7': 'error', '8': {} };
+  const responses = { '1': { ...base, ...diff, state: 'MERGED' }, '2': { ...base, state: 'CLOSED' },
+    '3': { ...passing, additions: 0, deletions: 5 }, '4': base, '5': failed, '6': { ...base, mergeable: 'CONFLICTING' }, '7': 'error', '8': {} };
   const value = [1, 2, 3, 4, 5, 6, 7, 8].map(prUrl).join('\n') + `\n- [duplicate](${prUrl(5).toUpperCase()}/)`;
   const multiple = run(base, { field: 'PRs', value }, false, responses).output;
   assert.equal(multiple.state, 'multiple');
+  assert.equal(multiple.diff, undefined);
+  assert.deepEqual(multiple.items[0].diff, diff);
+  assert.equal(multiple.items[1].diff, undefined);
+  assert.deepEqual(multiple.items[2].diff, { additions: 0, deletions: 5 });
   assert.deepEqual(multiple.items.map((item: { state: string }) => item.state),
     ['merged', 'closed', 'passing', 'pending', 'failed', 'conflict', 'error', 'error']);
   assert.deepEqual(multiple.items.slice(0, 6).map((item: { display: { color: string } }) => item.display.color),

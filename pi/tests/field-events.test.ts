@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
+import { visibleWidth } from '@earendil-works/pi-tui';
+import { NativeFooter } from '../extension/footer.ts';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -154,8 +156,14 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     }
     await setMode({ state: 'conflict', recheckAfterSeconds: 10 }); forceDue(); await automation.tick();
     assert.match(await agentContext(), /conflict/, 'Even without an alert');
-    await setMode({ state: 'failed', recheckAfterSeconds: 10 }); forceDue(); await automation.tick();
+    await setMode({ state: 'failed', diff: { additions: 128, deletions: 43 }, recheckAfterSeconds: 10 }); forceDue(); await automation.tick();
     assert.match(await agentContext(), /failed/);
+    const diffField = { name: 'PRs', label: '', format: '#<number> <diff>' };
+    await writeFile(configPath, JSON.stringify({ footer: { fields: [diffField] } }));
+    const legacyDiff = (await view()).footer!.filter(item => item.url === pr);
+    assert.deepEqual(legacyDiff.map(item => [item.text, item.style?.color, item.style?.italic]), [
+      [' · #42 ', 'error', undefined], ['+128', 'success', true], [' −43', 'error', true],
+    ], 'Legacy PR stats stay linked and inherit neither status colour nor upright text');
 
     // Invalid output and reported errors retain the last known result, marked stale.
     await setMode({ invalid: true }); forceDue(); await automation.tick();
@@ -169,6 +177,8 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.ok(Date.parse(diagnostics[0].retryAt!) > Date.now());
     assert.ok(!JSON.stringify(diagnostics).includes(pr), 'No field values or script output in diagnostics');
     const failureView = await view();
+    assert.deepEqual(failureView.footer!.filter(item => item.url === pr).map(item => item.text), [' · #42'], 'Stale stats leave no trailing space');
+    await writeFile(configPath, originalConfig);
     assert.equal(failureView.watcherDiagnostics?.logPath, join(dir, 'app.log'));
     assert.deepEqual(failureView.watcherDiagnostics?.failures[0].fields, ['PR']);
     assert.doesNotMatch(await agentContext(), /"checks"|Invalid watcher|app\.log/);
@@ -227,7 +237,29 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       const combined = await view();
       assert.ok(combined.footer!.some((item) => item.url === pr), 'Plural PR links remain visible');
       assert.ok(combined.footer!.some((item) => item.text.includes(value.startsWith('[') ? 'Review' : value.split('\n')[0])), 'Legacy custom values coexist in the same field slot');
-      if (value.startsWith('[')) assert.ok(combined.footer!.some((item) => item.url === 'https://forgejo.example/repo/pulls/42'));
+      if (value.startsWith('[')) {
+        const link = 'https://forgejo.example/repo/pulls/42';
+        assert.ok(combined.footer!.some((item) => item.url === link));
+        await setMode({ state: 'multiple', items: [{ url: pr, state: 'passing', diff: { additions: 128, deletions: 43 } }] });
+        for (let i = 0; i < 3; i++) await automation.tick();
+        const mixed = (width: number) => writeFile(configPath, JSON.stringify({ footer: {
+          fields: [{ name: 'PRs', label: '', format: '<value> <diff>', width }],
+        } }));
+        await mixed(100);
+        const wide = (await view()).footer!;
+        assert.ok(wide.some(item => item.text === '+128'));
+        await mixed(visibleWidth(` · ${pr} · Review ↗`));
+        const tight = (await view()).footer!;
+        assert.ok(tight.some(item => item.url === link));
+        assert.ok(tight.some(item => item.text.includes('Review')), 'Counts never displace a legacy link or its label');
+        assert.ok(!tight.some(item => item.style?.italic));
+        await update({ PR: 'alpha\nbeta' });
+        await mixed(visibleWidth(` · ${pr} +128 −43 · alphabeta`));
+        const multiline = (await view()).footer!;
+        assert.ok(multiline.some(item => item.text === ' · alpha beta'), 'A legacy line break occupies one cell in the footer');
+        assert.ok(!multiline.some(item => item.style?.italic));
+        await mixed(1000);
+      }
       await update({}, ['PRs']);
     }
     await update({ PR: pr });
@@ -245,6 +277,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     const batchResult = { state: 'multiple', items: urls.map((url, index) => ({ url,
       state: ['passing', 'failed', 'pending', 'merged', 'closed', 'error'][index],
       ...(index === 1 ? { notification: { key: 'pr-43-failed', message: 'CI failed' } } : {}),
+      ...([1, 3].includes(index) ? { diff: { additions: index * 10, deletions: 0 } } : {}),
     })), notification: { key: 'batch-failure', message: 'PR #43 failed' }, recheckAfterSeconds: 10 };
     await setMode(batchResult);
     await automation.tick(); forceDue();
@@ -260,6 +293,23 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       assert.ok(links.every((item, index) => item.text.includes(`#${42 + index}`) && !item.style?.strikethrough));
       assert.ok(multiple.footer!.some((item) => item.text.includes('Next: Review all')), 'PRs consume only one field slot');
     }
+    const formatDiff = (width: number) => writeFile(configPath, JSON.stringify({ footer: { maxFields: 2, fields: [{ ...diffField, width }, 'Next'] } }));
+    await formatDiff(60);
+    const diffView = await view();
+    const prText = (v: typeof diffView) => v.footer!.filter(item => item.url).map(item => item.text).join('');
+    assert.equal(prText(diffView), ' · #42 #43 +10 −0 #44 #45 +30 −0 #46 #47');
+    assert.deepEqual(diffView.footer!.filter(item => item.style?.italic).map(item => item.url), [urls[1], urls[1], urls[3], urls[3]]);
+    assert.ok(diffView.footer!.some(item => item.text.includes('Next: Review all')), 'Diff segments consume no extra field slots');
+    const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text } as any;
+    const footer = new NativeFooter(() => [{ uri: 'pinote://ui', view: diffView }], theme, async () => false, () => {});
+    const wide = footer.render(160)[0];
+    assert.match(stripVTControlCharacters(wide), /#43 \+10 −0/);
+    const narrow = stripVTControlCharacters(footer.render(visibleWidth(wide) - 10)[0]);
+    assert.match(narrow, /#42 #43 #44 #45 #46 #47 · Next: Review all$/, 'Resizing favours links over counts without a new watcher check');
+    assert.equal(footer.render(160)[0], wide);
+    footer.dispose();
+    await formatDiff(28);
+    assert.equal(prText(await view()), ' · #42 #43 #44 #45 #46 #47', 'Drop counts before clipping PR links');
     await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'PR', label: '', format: '<value>', width: 1000 }] } }));
     const labeled = (await view()).footer!.filter((item) => item.url);
     assert.deepEqual(labeled.map((item) => item.url), urls);

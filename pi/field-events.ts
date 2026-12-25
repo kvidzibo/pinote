@@ -25,6 +25,7 @@ const TaskEventSchema = z.object({ id: integer, taskId: integer.positive(), even
 const TaskBatch = z.object({ cursor: integer, events: z.array(TaskEventSchema).max(1000) }).strict();
 const SingleFieldResult = z.object({
   state: z.string().min(1).max(64).optional(), summary: z.string().max(1000).optional(),
+  diff: z.object({ additions: integer, deletions: integer }).strict().optional(),
   display: z.object({ strikethrough: z.boolean().optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(),
   notification: z.object({ key: z.string().min(1).max(256), message: z.string().min(1).max(1000) }).strict().optional(),
   recheckAfterSeconds: z.number().int().min(10).max(86400).nullable().optional(),

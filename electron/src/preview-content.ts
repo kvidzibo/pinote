@@ -1,5 +1,6 @@
 import { fieldIconUrl, type FieldDisplay, type Task } from './protocol';
 import { fieldItems, fieldText, isListType, optionLabel } from '../../pi/field-values.ts';
+import { previewChipText } from './field-format';
 import { parsePR } from '../../pi/pr-url.js';
 import MarkdownIt from 'markdown-it';
 import { imageElement, imageSource } from './image-refs';
@@ -71,10 +72,7 @@ function fieldChips(items: string[], display: FieldDisplay | undefined, options:
     const link = /^\[([^\]\n]*)\]\((https?:\/\/[^\s()]+)\)$/.exec(item);
     const url = link?.[2] ?? (/^https?:\/\/\S+$/.test(item) ? item : undefined), value = link?.[1] || item;
     const number = parsePR(item)?.number ?? (/^\d+$/.test(value) ? value : undefined);
-    const parts: Record<string, string | undefined> = { value, url, number };
-    // An entry the format cannot show (no URL or number) stays as written.
-    const text = [...format.matchAll(/<(value|url|number)>/g)].every(match => parts[match[1]] !== undefined)
-      ? format.replace(/<(value|url|number)>/g, (_match, key: string) => parts[key]!) : item;
+    const text = previewChipText(format, item, { value, url, number });
     const chip = el('li'); chip.title = item;
     if (url && display?.link !== false && safeLink(url)) {
       const a = el('a', text); a.href = url; a.addEventListener('click', e => { e.preventDefault(); options.openLink(url); }); chip.append(a);

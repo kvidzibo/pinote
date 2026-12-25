@@ -1,4 +1,9 @@
 import { createHash } from 'node:crypto';
+/** Only report a complete pair from a single PR snapshot. */
+export function prDiff({ additions, deletions }) {
+    return Number.isSafeInteger(additions) && additions >= 0 && Number.isSafeInteger(deletions) && deletions >= 0
+        ? { diff: { additions, deletions } } : {};
+}
 /** Seconds between checks: the watcher's `interval` setting, kept within the scheduler's 10–86,400 range. */
 export function recheckSeconds(event) {
     const interval = event?.params?.interval;

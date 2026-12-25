@@ -50,11 +50,14 @@ export class NativeFooter implements Component {
     this.hits = [];
     return this.rows().filter(({ view }) => view.footer?.length).map(({ uri, view }, y) => {
       let rendered = '', x = 0;
+      const compact = view.footer?.some(item => item.compact !== undefined) && visibleWidth(footerText(view, truncateToWidth)) > width;
       for (const item of view.footer ?? []) {
         if (x >= width) break;
+        if (compact && item.compact === '') continue;
         // Kitty draws the glyph over the first space. The second separates it from the title.
         const display: Item = this.pinnedNote && item.openApp
-          ? { text: `${String.fromCodePoint(PINNED_NOTE)}  `, width: item.width, style: { color: 'accent' } } : item;
+          ? { text: `${String.fromCodePoint(PINNED_NOTE)}  `, width: item.width, style: { color: 'accent' } }
+          : compact && item.compact !== undefined ? { ...item, text: item.compact } : item;
         const text = footerText({ ...view, footer: [display] },
           (value, budget) => truncateToWidth(value, Math.max(0, Math.min(budget, width - x))),
           (value, style) => {

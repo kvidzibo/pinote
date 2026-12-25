@@ -12,7 +12,7 @@ import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
-import { checkboxValue, fieldItems, fieldOptions, fieldText, optionLabel } from '../../pi/field-values.ts';
+import { checkboxValue, fieldItems, fieldOptions, fieldText, formatPlaceholders, optionLabel } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -3707,7 +3707,10 @@ function footerProblem(footer: FooterSettings): string | undefined {
   if (!whole(footer.maxFields, 0, 64)) return 'Max fields must be a whole number from 0 to 64.';
   for (const field of footer.fields.filter(field => field.saved)) {
     if (control.test(field.label) || Array.from(field.label).length > 64) return `${field.name}: the label takes at most 64 characters on one line.`;
-    if (control.test(field.format) || field.format.length > 4096 || /<(?!value>|number>|url>)[^>]*>/u.test(field.format)) return `${field.name}: the format supports only <value>, <number> and <url>.`;
+    const tokens = formatPlaceholders(field.name);
+    if (control.test(field.format) || field.format.length > 4096 || field.format.match(/<[^>]*>/gu)?.some(token => !tokens.includes(token))) {
+      return `${field.name}: the format supports only <value>, <number>${tokens.includes('<diff>') ? ', <url> and <diff>' : ' and <url>'}.`;
+    }
     if (field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions)) return `${field.name}: instructions take at most 4096 characters.`;
     if (field.width !== undefined && !whole(field.width, 3, 1000)) return `${field.name}: the footer width must be a whole number from 3 to 1000.`;
     if (field.type === 'checkbox' && !checkboxValue(field.checkedValue)) return `${field.name}: the checked value takes 1 to 256 characters on one line.`;
@@ -3945,9 +3948,11 @@ function configureFields(modal: Pane): void {
         // A hidden field has no tool: there is nothing for agents to maintain.
         ...item.internal ? [] : [toggle('Maintained by agents', item.enabled, checked => { item.enabled = checked; touch(); draw(); }),
           settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions while the field is enabled.')]));
+    const tokens = formatPlaceholders(item.name);
     const display = [
       settingRow('Icon', iconLine, checkbox ? 'Choose Icon only in Editor → Toolbar to show this icon instead of the box and name.' : 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
-      settingRow('Label', label), settingRow('Format', format, placeholderChips(format, ['<value>', '<url>', '<number>']), 'Used for Pi\'s footer and for list entries in previews.'),
+      settingRow('Label', label), settingRow('Format', format, placeholderChips(format, tokens),
+        "Used for Pi's footer and for list entries in previews." + (tokens.includes('<diff>') ? " <diff> shows lines added and removed in Pi's footer only." : '')),
       number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
       toggle('Show in task list', !!item.taskList, checked => { item.taskList = checked; taskListOptions.hidden = !checked; touch(); },
         'Set the position and display style for each task state in Actions.'),

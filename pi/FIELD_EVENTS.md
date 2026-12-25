@@ -202,6 +202,7 @@ properties are rejected.
 |---|---|
 | `state` | Status name, 1–64 characters; `error` is reserved for unavailable/failed checks |
 | `summary` | Observation for agent context, at most 1,000 characters |
+| `diff` | Optional PR line counts: `{ "additions": 128, "deletions": 43 }`, both nonnegative safe integers. In a batch, put this on the matching URL item. |
 | `display` | `strikethrough` boolean; `color`: `accent`, `muted`, `text`, `warning`, `error`, `success` |
 | `notification` | Stable `key` (1–256 characters) and `message` (1–1,000); changes create a fresh alert |
 | `recheckAfterSeconds` | Integer 10–86,400; omitted/null stops successful checks |
