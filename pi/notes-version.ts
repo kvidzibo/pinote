@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, statSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -31,8 +31,12 @@ export function resolveAbsolutePath(absolute: string, decodeIdentity: (bytes: Ui
 export function profileDatabase() {
   const dataHome = process.env.XDG_DATA_HOME;
   const home = dataHome && isAbsolute(dataHome) ? dataHome : `${homedir()}/.local/share`;
-  // Keep the existing Kitty record spelling without folding symlink/.. before lookup.
-  return home.split('/').includes('..') ? `${home}/pinote/notes.db` : join(home, 'pinote/notes.db');
+  // As in backend xdgPath, let the filesystem resolve through the last '..'
+  // before join normalizes the rest of the path for existing Kitty records.
+  const parts = home.split('/'), parent = parts.lastIndexOf('..');
+  if (parent < 0) return join(home, 'pinote/notes.db');
+  const prefix = realpathSync.native(parts.slice(0, parent + 1).join('/') + '/', { encoding: 'buffer' });
+  return join(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(prefix), parts.slice(parent + 1).join('/'), 'pinote/notes.db');
 }
 
 /** In-process change detector for notes.db, so idle polling starts no CLI process.

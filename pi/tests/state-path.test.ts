@@ -29,7 +29,10 @@ test('a symlink before .. cannot share another profile’s watcher cursor or mer
     await automation.close();
     return automation.path;
   };
+  process.env.XDG_DATA_HOME = home + '/profile/child/..';
+  assert.equal(profileDatabase(), join(home, 'profile/pinote/notes.db'));
   process.env.XDG_DATA_HOME = home + '/alias/..';
+  assert.equal(profileDatabase(), join(home, 'profile/pinote/notes.db'));
   const automation = await FieldAutomation.open();
   const aliased = automation.path;
   try {
