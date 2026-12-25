@@ -381,6 +381,87 @@ test('footer double-click approves completion once without changing menu approva
   }
 });
 
+test('managed footer double-click confirms early completion but accepts a reviewed launch directly', async t => {
+  const { Store } = await import('../../backend/src/store.ts');
+  const { PinoteUI } = await import('../extension/ui.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'pinote-managed-')), env = process.env;
+  process.env = { ...env, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir,
+    PINOTE_NOTE_COMMAND: join(import.meta.dirname, '../../backend/bin/note') };
+  delete process.env.PINOTE_MANAGER_LEASE;
+  delete process.env.KITTY_WINDOW_ID;
+  const store = new Store(join(dir, 'pinote/notes.db'));
+  const session = new PinoteSession(() => {});
+  t.after(async () => { await session.stop(); store.close(); process.env = env; rmSync(dir, { recursive: true, force: true }); });
+  let footer: any, answer = 'Cancel', prompts = 0;
+  const notices: string[] = [], completed: number[] = [];
+  session.onCompleted = async id => {
+    if (id === 2 && !session.acceptingReview) notices.push('Worker exit was not deferred');
+    completed.push(id);
+  };
+  const theme = { fg: (_: string, text: string) => text };
+  const ctx = { mode: 'tui', isIdle: () => false, ui: { theme, setStatus() {}, custom: loader,
+    notify: (text: string) => notices.push(text),
+    setWidget: (_key: string, factory: any) => { footer = factory({ mode: 'fullscreen', requestRender() {} }, theme); },
+    select: async (title: string, choices: string[]) => {
+      assert.match(title, /still change files/);
+      assert.deepEqual(choices, ['Cancel', 'Force complete']);
+      prompts++;
+      return answer;
+    },
+  } } as any;
+  new PinoteUI({} as any, session).attach(ctx);
+  const click = (clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x: 7, y: 0, clickCount });
+  const doubleClick = async () => {
+    footer.render(80); click(1); click(2);
+    for (let i = 0; i < 300 && footer.render(80)[0].includes('Working…'); i++) await sleep(20);
+    assert.deepEqual(notices, []);
+  };
+  for (const kind of ['forced', 'accepted']) {
+    const id = store.add('Managed task', { assign: true }), launch = crypto.randomUUID(), worker = crypto.randomUUID();
+    const rev = () => store.get(id).updated_at;
+    store.reserveDispatch(id, rev(), launch);
+    store.agentAction(id, 'work', rev(), undefined, { launchId: launch, piSessionId: worker });
+    const saved = { ...restoreState([]), state: { selectedId: Number(id), dispatchedId: Number(id), worker: { launch, session: worker } } };
+    await session.start([], worker, saved, worker);
+    const icon = () => session.view!.footer![1];
+    assert.equal(icon().style?.color, 'accent');
+    const narrow = footer.render(11)[0];
+    assert.equal(visibleWidth(narrow), 11);
+    assert.match(narrow, /^📌 ⚙  Ma/);
+    if (kind === 'forced') {
+      await doubleClick();
+      assert.equal(prompts, 1);
+      assert.equal(store.get(id).agent_status, 'working');
+      assert.equal(store.managerCounts().occupied, 1);
+      assert.deepEqual(completed, []);
+      footer.render(80); click(1);
+      store.agentAction(id, 'needs_input', rev(), 'Which OS?');
+      await session.refresh();
+      assert.equal(icon().style?.color, 'warning');
+      footer.render(80); click(2); await sleep(10);
+      assert.equal(prompts, 1, 'a status change disarms the first click');
+      answer = 'Force complete';
+    } else {
+      store.agentAction(id, 'complete', rev(), 'Reviewed successfully');
+      await session.refresh();
+      assert.equal(icon().style?.color, 'success');
+      assert.equal((await session.context()).task, null, 'review does not reassign work to the model');
+      const view = session.view!;
+      const result = await session.action(view, view.controls.find(c => c.id === 'preview')!);
+      assert.match(result.preview!, /Agent report:\nReviewed successfully/);
+    }
+    await doubleClick();
+    assert.equal(prompts, 2);
+    assert.equal(session.view!.state.selectedId, null);
+    assert.equal(store.managerCounts().occupied, 0);
+    assert.equal(session.acceptingReview, false);
+    assert.equal(store.history(id).at(-1)!.completion_kind, kind);
+    assert.equal(store.get(id).state, 'done');
+  }
+  assert.deepEqual(completed, [1, 2]);
+  footer.dispose();
+});
+
 test('footer double-click accepts suggestions once while preserving menu review and stale/failure guards', async () => {
   const { PinoteUI } = await import('../extension/ui.ts');
   for (const scenario of ['ordinary', 'busy', 'stale', 'failed']) {
@@ -508,6 +589,12 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   const icons: string[] = JSON.parse(readFileSync(new URL('../fonts/icons.json', import.meta.url), 'utf8'));
   const pinned = String.fromCodePoint(0x100100 + icons.indexOf('pinned-note'));
   assert.deepEqual(footer.render(80), [`${pinned}  Task`]);
+  current.footer.splice(1, 0, { managed: 'Working', text: '⚙  ', style: { color: 'accent' } });
+  const network = String.fromCodePoint(0x100100 + icons.indexOf('network'));
+  assert.deepEqual(footer.render(80), [`${pinned}  ${network}  Task`]);
+  footer.handleMouse({ type: 'move', x: 3, y: 0 } as any);
+  assert.match(footer.render(80)[0], /Managed · Working/);
+  current.footer.splice(1, 1); footer.render(80);
   const click = (x: number, clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x, y: 0, clickCount } as any);
   click(3, 1); click(3, 2); await sleep(5);
   assert.deepEqual(calls, ['complete']);

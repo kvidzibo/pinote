@@ -184,8 +184,10 @@ pinote agent complete 3 --expected-updated-at 'REVISION_AFTER_REPLY' --message "
 `work` moves `assigned` to `working`. From `working`, use `needs-input` with a
 required report (`needs_input`) or `complete` with an optional report (`complete`).
 Messages follow the same rules as note text. Completion requests human review;
-neither `pinote done` nor `pinote agent done` can accept delegated work. Review
-and accept or request changes in Electron.
+ordinary `pinote done` and `pinote agent done` cannot accept delegated work.
+Review and accept or request changes in Electron. In the original worker's
+[Pi footer](../pi/README.md#footer), you can also accept a report or confirm
+early completion. The manager and worker do not get an acceptance tool.
 
 `list --json` adds `agent_status` only when delegated and `agent_origin` only
 when agent-created. `show ID --json` and `agent get ID` return the same detail,
@@ -198,7 +200,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.56.0+, pi-note 0.92.0+ and Electron 0.99.0+ together.
+Use pinote 0.58.0+, pi-note 0.94.0+ and Electron 0.100.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets
@@ -497,10 +499,10 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 14 requires CLI 0.56.0+ and Electron 0.99.0+. Older clients cannot open the upgraded database.
+- Schema 15 requires CLI 0.58.0+ and Electron 0.100.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schemas 1–9 and 11–13 to **14** atomically, keeping note
+- The first database open upgrades schemas 1–9 and 11–14 to **15** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged. Schema 11 keeps existing assignments and
   counts ongoing tasks toward the limit. Schema 12 keeps dispatches and does
@@ -508,6 +510,10 @@ Back up `notes.db` first, then update every installation that opens the database
   Tasks already in review before schema 14 have no automatic worker cleanup.
   No execution ownership is inferred from handoff fields or prior sessions. An incompatible, unreleased
   prototype used schema 10; this build refuses it rather than guessing.
+- New `done` events in `events` and `event_history` record `completion_kind`:
+  `normal` for ordinary completion, `accepted` for human acceptance of an agent
+  report, or `forced` for ending delegated work early. Earlier events and other
+  actions have `NULL`. Restoring a task does not rewrite its completion history.
 - History keeps the original event IDs and values. Events reference shared text
   and field versions. The migration does not discard old autosaves. Freed database
   pages are reused by SQLite; the file need not shrink immediately.
@@ -516,7 +522,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 14. Before upgrading the database, run
+`note` cannot open schema 15. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `pinote` and `note`
 both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits

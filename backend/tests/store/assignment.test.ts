@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, NoteError } from '../../src/store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue } from '../../src/schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews } from '../../src/schema.ts';
 import { migrateHistory } from '../../src/history.ts';
 
 function fixture(t:TestContext) {
@@ -81,6 +81,40 @@ test('v13 reviews never acquire shutdown authority from prior Pi sessions', t=>{
   assert.deepEqual(s.query('SELECT * FROM agent_reviews'),[]);
 });
 
+test('v14 completion history stays unknown and retains its event IDs after migration',t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  try {
+    migrateToEight(db,0);
+    db.exec(`INSERT INTO notes(id,text,state,created_at,updated_at) VALUES(1,'prior','done','old','old');
+      INSERT INTO events(id,note_id,action,state,occurred_at,text) VALUES(3,1,'add','active','old','prior');
+      INSERT INTO events(id,note_id,action,previous_state,state,occurred_at,text)
+        VALUES(8,1,'done','in_progress','done','old','prior');
+      UPDATE sqlite_sequence SET seq=20 WHERE name='events';`);
+    migrateHistory(db); migrateAgentTasks(db); migrateDispatch(db); migrateQueue(db); migrateReviews(db);
+    db.exec('UPDATE notes SET agent_accepted=1 WHERE id=1');
+  } finally { db.close(); }
+  assert.throws(()=>new Store(path,{readOnly:true}),/current version/);
+  const s=new Store(path); t.after(()=>s.close());
+  const history=()=>s.history(1n).map(e=>[e.id,e.action,e.completion_kind]);
+  assert.deepEqual(history(),[[3n,'add',null],[8n,'done',null]]);
+  assert.equal(s.transition(1n,'restore'),true);
+  assert.equal(s.transition(1n,'done'),true);
+  assert.deepEqual(history(),[[3n,'add',null],[8n,'done',null],[21n,'restore',null],[22n,'done','normal']]);
+  const reader=new Store(path,{readOnly:true}); t.after(()=>reader.close());
+  assert.deepEqual(reader.history(1n),s.history(1n));
+  assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]);
+});
+
+test('completion kind is only valid on done events with a done state',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('task'); s.transition(id,'done');
+  for(const sql of [
+    "UPDATE events SET completion_kind='unknown' WHERE action='done'",
+    "UPDATE events SET completion_kind='normal', state='done' WHERE action='add'",
+    "UPDATE events SET state='active' WHERE action='done'",
+  ]) assert.throws(()=>s.connection.exec(sql),/CHECK constraint failed/);
+});
+
 test('interrupted and late launches are fenced across restart and feedback',t=>{
   const path=fixture(t), first=new Store(path);
   const ids=['a','b','c','d'].map(text=>first.add(text,{assign:true}));
@@ -133,6 +167,21 @@ test('an incompatible prototype database is refused before any migration',t=>{
   db.close();
 });
 
+test('force-finishing a delegated task records a forced done event',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  for(const status of ['working','needs_input']) {
+    const id=s.add(status,{assign:true});
+    const owner={launchId:`launch-${id}`,piSessionId:`worker-${id}`};
+    const revision=s.get(id).updated_at;
+    s.reserveDispatch(id,revision,owner.launchId);
+    let note=s.agentAction(id,'work',revision,undefined,owner);
+    if(status==='needs_input') note=s.agentAction(id,'needs_input',note.updated_at,'Question?');
+    assert.equal(s.agentAction(id,'force_done',note.updated_at,undefined,owner).state,'done');
+    assert.deepEqual(s.history(id).map(e=>[e.action,e.completion_kind]),
+      [['add',null],['start',null],['done','forced']]);
+  }
+});
+
 test('a stale ordinary Undo cannot restore a later acceptance',t=>{
   const s=new Store(fixture(t)); t.after(()=>s.close());
   const id=s.add('task'), old=s.transition_with_revision(id,'done')!;
@@ -140,6 +189,8 @@ test('a stale ordinary Undo cannot restore a later acceptance',t=>{
   for(const action of ['assign','work','complete','accept']) s.agentAction(id,action,s.get(id).updated_at);
   assert.equal(s.transition(id,'restore',{expected_states:new Set(['done']),expected_updated_at:old}),false);
   assert.equal(s.get(id).state,'done');
+  assert.deepEqual(s.history(id).map(e=>[e.action,e.completion_kind]),
+    [['add',null],['done','normal'],['restore',null],['start',null],['done','accepted']]);
 });
 
 test('assignment, questions, review and guarded acceptance preserve handoff and origin',t=>{

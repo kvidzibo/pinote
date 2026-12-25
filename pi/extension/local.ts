@@ -65,12 +65,13 @@ export function localSessions(pi: ExtensionAPI) {
       if (typeof selected === 'number' && selected !== review.task) review = undefined;
     }
     if (!worker) return;
-    const selected = worker.session.view?.state.selectedId;
+    const view = worker.session.view;
+    const selected = view?.reviewing ? null : view?.state.selectedId;
     if (worker.ctx.sessionManager.getSessionId() !== worker.key.worker_session) { stop(); return; }
     // The inbox is bound while the CLI is still committing the selection.
     // The startup deadline in tick still limits this wait.
     if (worker.startup && selected == null) return;
-    // Agent completion clears selection before the final assistant message.
+    // A review may remain visible to the human after the worker is released.
     // Only allow the already running turn to settle, never a new selection.
     if (worker.running && selected === null) { worker.released = true; return; }
     if (worker.released || selected !== worker.task) stop();
@@ -79,7 +80,8 @@ export function localSessions(pi: ExtensionAPI) {
   async function checkReview(r: Review, database: string, ctx: ExtensionContext) {
     if (!r.settled || r.verifying) return;
     const accepted = () => {
-      if (review !== r) return false;
+      // The notes write can be visible before Pi has run its local completion hooks.
+      if (review !== r || r.session.acceptingReview) return false;
       if (ctx.sessionManager.getSessionId() !== r.key.worker_session || r.session.signal.aborted || !idle(ctx)) {
         review = undefined;
         return false;

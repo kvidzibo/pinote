@@ -3,7 +3,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
 import { capacitySQL } from '../../pi/extension/local-store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews } from './schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
@@ -17,6 +17,7 @@ const delegated = 'Unassign this task before using ordinary task actions.';
 const reviewing = 'Return this task for changes or unassign it before editing.';
 export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[];
   worker_launch_id?:string;
+  review_launch_id?:string;
   agent_status:AgentStatus; agent_report:string|null; agent_feedback:string|null;
   agent_origin:'agent'|null; creator_session:string|null; related_task_id:Id|null;
 }
@@ -55,18 +56,19 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==14n) {
+      if(this.row('PRAGMA user_version')!.user_version!==15n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===14) return;
-          if(version<0||version===10||version>14) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===15) return;
+          if(version<0||version===10||version>15) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
           if(version<9) migrateHistory(this.connection);
           if(version<11) migrateAgentTasks(this.connection);
           if(version<12) migrateDispatch(this.connection);
           if(version<13) migrateQueue(this.connection);
-          migrateReviews(this.connection);
+          if(version<14) migrateReviews(this.connection);
+          migrateCompletionKind(this.connection);
         });
       }
       this.append=eventWriter(this.connection);
@@ -217,8 +219,13 @@ export class Store {
       this.run('DELETE FROM agent_reviews WHERE note_id=?',id);
     // Only real task transitions go to watchers. Status-only changes invalidate
     // the revision, not the user's handoff fields or their unread marker.
-    if(action) this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
-      remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
+    if(action) {
+      const completion_kind=action==='done'&&target==='done'
+        ? review?.accepted?'accepted':r.agent_status?'forced':'normal'
+        : null;
+      this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
+        remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes,completion_kind});
+    }
     if(!live(target)||review?.status==='assigned') this.run('DELETE FROM agent_selections WHERE note_id=?',id);
     return when;
   }
@@ -280,7 +287,7 @@ export class Store {
   agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string}={}):Note {
     const {launchId,manager}=owner;
     const session=validatePiSession(owner.piSessionId);
-    if(session!==null&&action!=='work') throw new NoteError('Pi sessions can only be recorded when starting work.');
+    if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
     return this.transaction(()=>{
       const r=this.row('SELECT * FROM notes WHERE id=?',id);
       if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
@@ -334,8 +341,15 @@ export class Store {
         case 'requeue':
           if(!status||status==='assigned') throw invalid();
           change('reset','active',{status:'assigned'}); break;
+        case 'force_done':
+          if(!session||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==session||
+              (status!=='working'&&status!=='needs_input')) throw invalid();
+          change('done','done',{status:null,report,feedback}); break;
         case 'accept':
           if(status!=='complete') throw invalid();
+          // Desktop reviews the task directly. The Pi footer belongs to one launch only.
+          if((launchId!==undefined||session!==null)&&!this.row(
+            'SELECT 1 FROM agent_reviews WHERE note_id=? AND launch_id=? AND pi_session_id=?',id,launchId??null,session)) throw invalid();
           change('done','done',{status:null,accepted:true,report,feedback}); break;
         case 'undo_accept':
           if(!r.agent_accepted) throw invalid();
@@ -344,9 +358,9 @@ export class Store {
       }
       if(action==='complete'&&dispatch?.pi_session_id)
         this.run('INSERT INTO agent_reviews(note_id,launch_id,pi_session_id) VALUES (?,?,?)',id,dispatch.launch_id,dispatch.pi_session_id);
-      if(['unassign','requeue','complete'].includes(action)) this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
+      if(['unassign','requeue','complete','force_done'].includes(action)) this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
       // A slot can be filled and freed while the manager is busy or offline.
-      if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete'].includes(action))
+      if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
       return this.get(id);
     });
@@ -404,10 +418,12 @@ export class Store {
   get(note_id:Id):Note {
     const row=this.row(`SELECT notes.*,
       (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
+      (SELECT launch_id FROM agent_reviews WHERE note_id=notes.id AND notes.agent_status='complete') AS review_launch_id,
       COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id
       FROM notes WHERE id=?`,note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`);
     if(!row.worker_launch_id) delete row.worker_launch_id;
+    if(!row.review_launch_id) delete row.review_launch_id;
     return noteFromRow(row);
   }
   // Read the task and its project in one SQLite snapshot, including for untagged tasks.

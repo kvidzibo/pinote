@@ -56,7 +56,7 @@ export interface Arguments {
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean; agent_status?: string; dispatch?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
-  launch_id?: string; max_parallel?: number; reply_to?: string;
+  launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
   help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; message?: string;
 }
@@ -94,6 +94,7 @@ export function arguments_(input: string[]): Arguments {
   if (['add', 'list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
+  if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
   if (args.command === 'message') allowValue('--reply-to', '--expected-updated-at');
   if (args.command === 'agent') {
     const action = args.agent_action!;
@@ -164,6 +165,10 @@ export function arguments_(input: string[]): Arguments {
     args.message = positionals[1];
   }
   if (args.dispatch) requireOption('expected_updated_at', '--expected-updated-at');
+  if (args.command === 'done' && [args.from_footer, args.launch_id, args.pi_session_id, args.expected_updated_at].some(v => v !== undefined)) {
+    if (!['force', 'accept'].includes(args.from_footer ?? '') || !args.launch_id || !args.pi_session_id || !args.expected_updated_at)
+      throw new ArgumentError('Footer completion requires a mode, launch, Pi session and revision.');
+  }
   if (args.command === 'agent') {
     const action = args.agent_action!;
     count = ['selected', 'create', 'tags', 'executions'].includes(action) ? 0 : 1;
@@ -200,7 +205,7 @@ export function agent_task(note: Note | null): unknown {
   const task = { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
   const { agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id } = note;
   if (!agent_status && !agent_origin && !agent_report && !agent_feedback) return task;
-  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id };
+  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id, review_launch_id: note.review_launch_id };
 }
 function explicitTag(value: string): string {
   const tag = validate_tag(value);
@@ -404,6 +409,20 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           if (!notes.length) print('No scheduled reminders.'); break;
         }
         case 'done': case 'start': case 'rm': case 'restore': {
+          if (args.from_footer) {
+            // Human UI only. Never extend agent done or allow a worker shell to accept its task.
+            if (checkedEnv('PI_SESSION_ID') || checkedEnv('PINOTE_MANAGER_LEASE')) throw new NoteError('Complete this task from the Pi footer.');
+            store.agentAction(args.id!, args.from_footer === 'accept' ? 'accept' : 'force_done', args.expected_updated_at!, undefined,
+              { launchId: args.launch_id, piSessionId: args.pi_session_id });
+            if (args.from_footer === 'force') {
+              // The authoritative task and dispatch have already committed.
+              try {
+                const local = LocalStore.open(paths.database);
+                try { local?.retire(args.launch_id!); } finally { local?.close(); }
+              } catch { log('warning', 'Could not retire the completed task’s worker inbox.'); }
+            }
+            print(`Note ${args.id}: done.`); break;
+          }
           const changed = store.transition(args.id!, args.command);
           const state = { done: 'done', start: 'in progress', rm: 'removed', restore: 'active' }[args.command];
           print(changed ? `Note ${args.id}: ${state}.` : `Note ${args.id} is already ${state}.`); break;

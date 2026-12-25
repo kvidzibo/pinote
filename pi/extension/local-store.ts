@@ -28,7 +28,7 @@ type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: st
 export type Binding = { launch_id: string; worker_session: string };
 
 // Read the authoritative review, not a manager's current lease or the most
-// recent execution for a task. Only Desktop acceptance sets agent_accepted.
+// recent execution for a task. Only human acceptance sets agent_accepted.
 export function workerReview(database: string, task: number, key: Binding) {
   const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
   try {
@@ -263,7 +263,7 @@ export class LocalStore {
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
     try {
       notes.exec('BEGIN');
-      if (![13, 14].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
+      if (![13, 14, 15].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
       if (token) {
         const counts = notes.prepare(capacitySQL).get()!;
         epoch = Number(counts.capacity_epoch);

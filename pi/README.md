@@ -58,8 +58,16 @@ Regular mode shows status only. In fullscreen the footer is clickable:
 - **Pinned note** opens Pinote. Local Kitty sessions use the custom icon when
   the [Pinote Icons font](#field-icons) is installed and visible to `fc-list`.
   Other terminals and older fonts show **📌** instead.
-- **Task title:** single-click previews; double-click completes immediately,
-  without another confirmation (requires idle Pi).
+- **Task title:** single-click previews the task and any agent report.
+  Double-click completes an ordinary task immediately (requires idle Pi).
+- **Managed task** (pi-note 0.94.0+, backend 0.58.0+): a network icon (⚙
+  without the custom font) appears before the title. Hover for the status.
+  While **Working** (accent) or **Needs input** (warning), double-click the
+  title and choose **Force complete** to mark Done without waiting for a report.
+  This frees the slot and runs enabled completion handlers, including worktree
+  cleanup. It does not stop Pi or prevent further file edits. **Cancel** and
+  Esc leave the task alone. When **Ready for review** (green), double-click
+  the title to accept and mark Done without another prompt.
 - **Suggestion title:** single-click previews; double-click accepts, starts and
   selects it immediately.
 
@@ -161,10 +169,10 @@ with `task_id` and the actual `pi_session_id`, outside model context.
 An explicit `--dispatch` handoff is for an assigned task only. It consumes the
 assigned revision with `agent work`, then uses promptless autostart once,
 regardless of the interactive draft, command or autostart settings. Reloading
-or resuming never repeats that turn. Pi omits completion actions for delegated
-tasks; acceptance stays in Electron. **Agent complete** leaves Pi open.
-With pi-note 0.92.0+, backend 0.56.0+ and Desktop 0.99.0+, **Accept & mark
-Done** lets the original idle worker check its session, launch and dedicated
+or resuming never repeats that turn. **Agent complete** leaves Pi open
+for review. Only the original worker session retains the task in its footer.
+Acceptance in Electron or the footer lets the original idle worker check
+its session, launch and dedicated
 Kitty tab before exiting normally. Taking over the
 worker, switching sessions or splitting its tab prevents automatic closure.
 
@@ -258,7 +266,7 @@ containing control characters other than tabs are skipped.
 ### After completing a task
 
 `onTaskComplete` in `pi-note.json` (Electron: **Kitty… → When a task is completed
-in Pi**) applies after you complete the selected task from the menu or footer:
+in Pi**) applies after you complete an ordinary task from the menu or footer:
 
 - `close-pi` (default): exit Pi. A **Start in Kitty…** tab closes with it.
 - `close-pane`: exit Pi, then close its Kitty pane, ending the shell Pi ran in.
