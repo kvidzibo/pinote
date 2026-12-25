@@ -54,6 +54,10 @@ if (process.argv[5] === 'launch') {
   const working = cli('agent', 'get', String(task.id));
   assert.equal(working.agent_status, 'working');
   assert.deepEqual(working['pi-sessions'], [session]);
+  let choices: string[] = [];
+  worker.ctx.ui.select = async (_title: string, options: string[]) => { choices = options; return 'Cancel'; };
+  await worker.handlers.get('session_before_switch')!({ reason: 'new' }, worker.ctx);
+  assert.deepEqual(choices, ['Cancel', 'Start new session without completing'], 'Delegated work cannot be completed in Pi');
   await worker.handlers.get('session_start')!({ reason: 'reload' }, worker.ctx);
   await worker.discover('reload');
   assert.equal(turns(worker.entries), 1);

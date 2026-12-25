@@ -39,7 +39,7 @@ export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession |
         const branch = ctx.sessionManager.getLeafId();
         const done = view.controls.find((c) => c.id === 'done' && c.kind === 'action');
         const title = truncateToWidth(clean((view.body ?? view.title).split('\n', 1)[0]), 70);
-        const choice = await ctx.ui.select(`Pinote · ${title}`, ['Cancel', leave, complete], {
+        const choice = await ctx.ui.select(`Pinote · ${title}`, done ? ['Cancel', leave, complete] : ['Cancel', leave], {
           signal: AbortSignal.any([operation.signal, session.signal]),
         });
         if (!current()) return false;

@@ -160,7 +160,8 @@ with `task_id` and the actual `pi_session_id`, outside model context.
 An explicit `--dispatch` handoff is for an assigned task only. It consumes the
 assigned revision with `agent work`, then uses promptless autostart once,
 regardless of the interactive draft, command or autostart settings. Reloading
-or resuming never repeats that turn.
+or resuming never repeats that turn. Pi omits completion actions for delegated
+tasks; acceptance stays in Electron.
 
 For [live tasks](../docs/phone-link.md#live-tasks) the handoff has a one-use
 local session identifier instead of a draft. Only the matching new TUI session
