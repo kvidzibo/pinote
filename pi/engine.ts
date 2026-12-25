@@ -780,6 +780,19 @@ return {
       if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);
       changed();
       result = { status: 'Proposal pending the user\'s decision: the user can accept or decline it in the UI. No task is created or selected until accepted. Continue working without asking again.' };
+    } else if (name === 'create_follow_up') {
+      const { task_id, task } = z.object({ task_id: TaskId, task: ProposalInput }).strict().parse(input);
+      const parent = await selected(state, signal);
+      if (parent?.id !== task_id) throw new Error('The active Pinote task changed; wait for the updated Pinote context message.');
+      const cli = await prepareNote(signal, { forCreation: true });
+      if (!cli.agentCreate) {
+        result = { error: 'No task created. Linked follow-ups require note 0.47.0+.' };
+      } else {
+        const created = JSON.parse(await cli.run(['agent', 'create', `--text=${task.text}`, ...(task.tag ? [`--tag=${task.tag}`] : []),
+          ...(caller.piSessionId ? ['--pi-session-id', caller.piSessionId] : []), '--related-task-id', String(parent.id)]));
+        result = z.object({ id: TaskId, related_task_id: z.literal(parent.id) }).parse(created);
+        changed();
+      }
     } else if (name === 'get_task') {
       const args = TaskRead.parse(input);
       result = JSON.parse(await note(['agent', 'get', String(args.task_id)], signal));

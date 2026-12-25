@@ -100,7 +100,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const savedFields = footerCatalog(readFooterDocument().config);
     assert.ok(savedFields.some((f) => f.name === promoted && f.enabled !== false), 'The legacy name is a saved, enabled definition');
     const registered = [...agentTools(savedFields).values()];
-    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_propose', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_worktrees']);
+    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_propose', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_worktrees']);
     assert.ok(!JSON.stringify(registered).includes(promoted), 'No tool name, label, description, snippet or rule carries the task-derived name');
     // PRs and Worktrees are unique lists: saved as arrays; an existing entry is skipped.
     assert.deepEqual(await field('Worktrees', 'unique-list', '/tmp/example-worktree'), ['/tmp/example-worktree']);
@@ -398,6 +398,9 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(accepted.tag, 'MCP');
     assert.equal(accepted.agent_origin, 'agent');
     assert.equal(accepted.creator_session, 'original-session');
+    assert.equal(accepted.related_task_id, null, 'An accepted standalone proposal has no parent');
+    const followUp = (task_id: number) => client.callTool({ name: 'create_follow_up', arguments: { task_id, task: { title: 'Stale' } }, _meta: meta() });
+    assert.equal((await followUp(accepted.id + 1)).isError, true, 'Reject a different task ID at write time');
     assert.equal(accepted.state, 'in_progress');
     assert.ok(accepted['pi-sessions'].includes('12345678-1234-4234-8234-123456789012'), 'The accepting session starts the task');
     assert.equal(accepted.text, 'Replacement task\n\nReplacement details\n\n- Keep Markdown');
@@ -411,6 +414,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     view = await read();
     view = (await act(view, view.footer!.find((item) => item.action === 'preview')!.doubleAction!)).view;
     assert.equal(view.state.selectedId, null, 'Footer double-click completion clears selection');
+    assert.equal((await followUp(accepted.id)).isError, true, 'A completed task is no longer a target');
     assert.equal(view.footer?.[0].openApp, true);
     assert.equal(view.footer?.[1].text, 'Pinote · No task');
     native = false; scoped = false;
