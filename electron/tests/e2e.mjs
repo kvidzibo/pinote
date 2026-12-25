@@ -370,6 +370,13 @@ try {
     await page.keyboard.press('Enter');
     await details.getByRole('button',{name:'Reply to agent'}).click();
     const reply = page.getByRole('dialog',{name:'Reply to agent'});
+    // A background edit replaces the button that opened this child dialog.
+    await reply.waitFor();
+    cli(['agent','update',String(follow),'--expected-updated-at',task(follow).updated_at,'--set-json',JSON.stringify({Next:'Build target pending'})]);
+    await details.getByText('Build target pending').waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await details.evaluate(n=>n.contains(document.activeElement)));
+    await details.getByRole('button',{name:'Reply to agent'}).click();
     await reply.locator('textarea').fill('Linux');
     await reply.getByText('Send reply').click();
     await reply.waitFor({state:'detached'});
@@ -380,7 +387,7 @@ try {
     const worktree = '/tmp/pinote-review';
     cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
       JSON.stringify({PRs:[reviewPR],Worktrees:[worktree]})]);
-    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR);
+    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('github.com','GitHub.com'));
     await filter('complete');
     await checkBadge(review,'Agent complete','eye','Review');
     await checkManagerRow(review);
@@ -425,11 +432,13 @@ try {
     await details.locator('aside li[data-color=muted]').waitFor();
     assert.equal(await details.locator('aside .pr-diff').textContent(),'');
     assert.equal(await details.locator('.agent-review a').getAttribute('data-color'),'muted');
-    await writeFile(settingsPath,config);
+    // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
     await resize(420);
     await back.click();
     await row(review).locator('.task-title').click();
-    await details.waitFor();
+    await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
+    await writeFile(settingsPath,config);
     assert.equal(await row(follow).count(),0);
     await accept.click();
     const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});

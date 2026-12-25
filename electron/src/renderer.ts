@@ -424,7 +424,11 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     const index = layers.indexOf(item); if (index < 0) return;
     for (const child of layers.slice(index + 1).reverse()) child.close();
     layers.splice(index, 1); overlay.remove();
-    if (prior?.isConnected) prior.focus(); else composer.focus();
+    // A poll may have replaced the review controls while a child dialog was open.
+    const parent = layers.at(-1);
+    if (prior?.isConnected) prior.focus();
+    else if (parent?.kind === 'review') parent.panel.focus();
+    else composer.focus();
     renderSelected();
     if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'later' || kind === 'schedule') fitWindow();
   } };

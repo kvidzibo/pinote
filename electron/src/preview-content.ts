@@ -86,8 +86,9 @@ function reportText(text: string, options: PreviewOptions): HTMLElement {
   const p = el('p');
   for (const token of text.split(/(https?:\/\/[^\s<>()\[\]]+)/)) {
     const url = token.replace(/[.,;:!?]+$/, '');
-    if (!parsePR(url)) { p.append(token); continue; }
-    const a = previewLink(url, options); a.textContent = url;
+    const a = /^https?:\/\//.test(url) ? previewLink(url, options) : undefined;
+    if (!a?.dataset.pr) { p.append(token); continue; }
+    a.textContent = url;
     p.append(a, token.slice(url.length));
   }
   return p;
@@ -176,7 +177,17 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
       if (display?.type === 'checkbox') { agent.append(el('p', fieldText(value))); continue; }
       // A choice shows its option's label; a value whose option was removed shows as saved.
       if (display?.type === 'choice') { agent.append(el('p', optionLabel(display.options, fieldText(value)))); continue; }
-      const body = el('div'); markdownDOM(Array.isArray(value) ? value.map(item => `- ${item}`).join('\n') : value, body, options, false, false); agent.append(body);
+      let text = Array.isArray(value) ? value.map(item => `- ${item}`).join('\n') : value;
+      // Like Pi, recognise one PR per line even in a text field. Keep any other notes as Markdown.
+      if (options.review && name === 'PRs') {
+        const prs: string[] = [];
+        text = text.split(/\r?\n/).filter(line => {
+          if (!parsePullRequests(line).length) return true;
+          prs.push(line.trim().replace(/^-\s+/, '')); return false;
+        }).join('\n');
+        if (prs.length) agent.append(fieldChips(key, prs, display, options));
+      }
+      if (text) { const body = el('div'); markdownDOM(text, body, options, false, false); agent.append(body); }
     }
     sidebar.append(agent);
   }
