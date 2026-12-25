@@ -44,7 +44,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let cli: string | undefined;
   // A run's prompt can be frozen before the user selects a task. Keep direct
   // tools for actions the current prompt did not explain until the next run.
-  let cliGuide: 'none' | 'tags' | 'all' = 'none';
+  let cliGuide: 'none' | 'unselected' | 'all' = 'none';
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
@@ -63,7 +63,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (!tools || shownSelection === undefined) return;
     const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
     const same = applied?.id === id;
-    const shell = active.includes('bash') && (cliGuide === 'all' || id === null && cliGuide === 'tags');
+    const shell = active.includes('bash') && (cliGuide === 'all' || id === null && cliGuide === 'unselected');
     const { toolFields, routine, image: imageTool } = tools;
     let hidden: Set<string>;
     try { hidden = hiddenFields(); }
@@ -403,9 +403,11 @@ export default function pinote(pi: ExtensionAPI): void {
     if (proposal) rules.push(proposal);
     cliGuide = 'none';
     if (cli && pi.getActiveTools().includes('bash')) {
-      cliGuide = shownSelection == null ? 'tags' : 'all';
+      cliGuide = shownSelection == null ? 'unselected' : 'all';
       const usage = ['tags (saved tags)'];
-      if (cliGuide === 'all') {
+      if (cliGuide === 'unselected') {
+        usage.push('propose TITLE [DESCRIPTION [TAG]] for UI acceptance (single-line title ≤60, total ≤4000, saved tag only)');
+      } else {
         usage.push('follow-up ID TITLE [DESCRIPTION [TAG]] only with explicit user approval (active task ID, single-line title ≤60, total ≤4000)');
         let hidden: Set<string> | undefined;
         try { hidden = hiddenFields(); } catch { /* Do not advertise fields without settings. */ }
