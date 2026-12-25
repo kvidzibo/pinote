@@ -17,7 +17,7 @@ function fixture(t: {after(fn:()=>void):void}) {
   const database = join(root,'data/pinote/notes.db');
   const capture = join(root,'render');
   writeFileSync(join(bin,'dunstify'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\n', {mode:0o700});
-  const env = {...process.env, HOME:root, XDG_DATA_HOME:join(root,'data'), XDG_STATE_HOME:join(root,'state'), PATH:`${bin}:/usr/bin:/bin`, CAPTURE:capture, TZ:'UTC'};
+  const env = {...process.env, HOME:root, PI_SESSION_ID:undefined as string | undefined, XDG_DATA_HOME:join(root,'data'), XDG_STATE_HOME:join(root,'state'), PATH:`${bin}:/usr/bin:/bin`, CAPTURE:capture, TZ:'UTC'};
   const cli = (...args:string[]) => spawnSync(process.execPath,['--experimental-strip-types',entry,...args],{env,encoding:'utf8'});
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
   return {root,bin,database,capture,cli,ok,env};
@@ -138,6 +138,7 @@ test('agent update accepts a list and reports it as an array, as Markdown and in
 });
 test('agent create records provenance without selecting or delegating; add keeps the legacy JSON', t => {
   const f = fixture(t), folder = join(f.root, 'Docs');
+  f.env.PI_SESSION_ID = 'inherited-id';
   const ordinary = JSON.parse(f.ok('agent', 'add', '--text', 'Parent'));
   assert.deepEqual(ordinary, { id: 1, text: 'Parent', state: 'active', tag: null, updated_at: ordinary.updated_at,
     agent_notes: {}, 'pi-sessions': [], markdown: 'Parent' });
@@ -153,6 +154,9 @@ test('agent create records provenance without selecting or delegating; add keeps
   assert.deepEqual(JSON.parse(f.ok('list', '--json')).find((task: {id:number}) => task.id === 2),
     { id: 2, text: 'Follow up', state: 'active', tag: 'Docs', agent_origin: 'agent' });
   assert.deepEqual(JSON.parse(f.ok('show', '2', '--json')), created);
+  const automatic = JSON.parse(f.ok('agent', 'create', '--text', 'Another follow-up', '--related-task-id', '1'));
+  assert.deepEqual([automatic.agent_origin, automatic.creator_session, automatic.related_task_id, automatic.agent_status],
+    ['agent', 'inherited-id', 1, null]);
   assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
   assert.ok(!existsSync(f.capture));
 });

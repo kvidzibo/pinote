@@ -45,6 +45,7 @@ pinote list --all          # Include done, removed, and scheduled notes
 pinote list --json         # id, text, state, tag; agent_status and agent_origin when present
 pinote list --agent-status assigned --json  # Tasks waiting for an agent
 pinote start 2             # Mark a task in progress
+pinote kitty 2             # Open Pi in the task tag’s saved folder
 pinote show                # Show/reopen the persistent desktop notification
 pinote show 2 --json       # Read one task and its revision without notifying
 pinote --no-notify "later" # Save without refreshing the desktop
@@ -138,6 +139,8 @@ pinote agent create --text "Check the restore instructions" --tag Docs \
 ```
 
 The new task is active and unassigned. `create` does not accept `--cwd`.
+Without `--pi-session-id`, it uses `PI_SESSION_ID` when Pi exposes it to shell
+commands, otherwise the creator session is unknown.
 Its `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
 immutable. Creation does not delegate work. A person can assign an active or
 in-progress task in Electron or from the CLI:
@@ -179,6 +182,34 @@ including all six metadata fields for agent-created or delegated tasks, with
 For `agent`, `show ID --json` and `list --json`, validation and store errors
 return exit 1 and `{"error":"…"}` on stdout. On a stale revision, read the task
 again before deciding whether to retry. Syntax errors exit 2 with usage on stderr.
+
+#### Start in Kitty
+
+With pinote 0.48.0+ and pi-note 0.82.0+, use `pinote kitty` (or `note kitty`)
+to open a normal Pi session. The task must have a tag with an existing saved
+folder. There is no fallback to the caller's directory or a folder picker.
+
+```sh
+pinote kitty 2                         # interactive, ordinary task
+pinote show 3 --json                   # read updated_at of an assigned task
+pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
+```
+
+- Interactive launches use the default tab title and start draft, with Pi's
+  normal command and autostart settings. `--expected-updated-at` is optional.
+  `pinote start` still only changes progress.
+- Dispatch **replaces** the separate `agent work` step. Only the new Pi session
+  can start work through this handoff: it checks the assigned revision again,
+  moves it to `working` and records its Pi session ID atomically. A stale or
+  replayed handoff cannot start work. It starts one turn with the selected task
+  as context, without a draft, prompt template or additional instructions.
+- Output is JSON (`--json` optional). Exit 0 returns
+  `{"task_id":3,"launch_id":"…","outcome":"launched"}`: Kitty accepted the
+  launch, **not** confirmation that Pi selected the task. Exit 1 with
+  `outcome: "failed"` means no launch; syntax errors exit 2. Exit 3 with
+  `outcome: "uncertain"` includes the same launch ID and an error. A tab or
+  window may already exist. Check Kitty and the task before taking further
+  action. Never retry automatically, including after a lost CLI response.
 
 #### Agent fields
 

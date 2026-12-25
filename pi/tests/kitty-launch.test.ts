@@ -8,6 +8,61 @@ import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';
 import { registerTaskEntries } from '../extension/ui.ts';
 import { kittySession } from './kitty-session.ts';
 
+test('CLI dispatch claims one assigned revision and starts exactly one ordinary context-only turn', async (t) => {
+  const { cli, open, temp } = kittySession(t);
+  writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ autostart: 'never', commandOnStart: true }));
+  // Exercise the bundled CLI's actual remote-control envelope, without launching a real terminal.
+  const log = join(temp, 'launch');
+  writeFileSync(join(temp, 'kitty'), `#!${process.execPath}
+if (process.argv[5] === 'launch') {
+  const args = process.argv.slice(6);
+  require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+  console.log('42');
+}`, { mode: 0o700 });
+  writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  const task = cli('agent', 'add', '--text=Review this\n/audit', '--tag=Project', '--folder', join(temp, 'project'));
+  const assigned = cli('agent', 'assign', String(task.id), '--expected-updated-at', task.updated_at);
+  const receipt = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', String(task.id), '--dispatch', '--expected-updated-at', assigned.updated_at],
+    { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
+  assert.equal(receipt.outcome, 'launched');
+  const args: string[] = JSON.parse(readFileSync(log, 'utf8'));
+  assert.equal(args.at(-1), ':' + join(temp, 'pi'), 'plain pi without worker arguments');
+  const request = JSON.parse(args.find(arg => arg.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length));
+  assert.deepEqual(request, { task_id: task.id, updated_at: assigned.updated_at, dispatch: true, launch_id: receipt.launch_id });
+  const turns = (entries: any[]) => entries.filter(entry => entry.options?.triggerTurn).length;
+  for (const invalid of [{ ...request, updated_at: task.updated_at }, { ...request, launch_id: 'bad' },
+    { ...request, prompt: 'incompatible' }, { ...request, dispatch: undefined }]) {
+    const ignored = await open(invalid);
+    assert.equal(ignored.selection().selectedId, null);
+    assert.equal(turns(ignored.entries), 0);
+  }
+  assert.deepEqual(cli('agent', 'get', String(task.id)), assigned);
+  const worker = await open(request);
+  assert.deepEqual(worker.notices, []);
+  assert.equal(worker.selection().selectedId, task.id);
+  assert.deepEqual(worker.editor.writes, []);
+  assert.deepEqual(worker.userMessages, []);
+  assert.equal(turns(worker.entries), 1);
+  const session = worker.ctx.sessionManager.getSessionId();
+  assert.deepEqual(worker.entries.find(e => e.customType === 'pinote-launch').data,
+    { launch_id: receipt.launch_id, task_id: task.id, pi_session_id: session });
+  const messages = worker.entries.filter(e => e.type === 'custom_message').map(e => ({ ...e, role: 'custom' }));
+  const visible = await worker.handlers.get('context_with_system')!({ messages }, worker.ctx);
+  assert.deepEqual(visible.messages.map((m: any) => JSON.parse(m.content).task), [
+    { id: task.id, text: task.text, tag: task.tag, state: 'in_progress', fields: {} },
+  ]);
+  const working = cli('agent', 'get', String(task.id));
+  assert.equal(working.agent_status, 'working');
+  assert.deepEqual(working['pi-sessions'], [session]);
+  await worker.handlers.get('session_start')!({ reason: 'reload' }, worker.ctx);
+  await worker.discover('reload');
+  assert.equal(turns(worker.entries), 1);
+  const replay = await open(request);
+  assert.equal(turns(replay.entries), 0);
+  assert.equal(replay.selection().selectedId, null);
+  assert.deepEqual(cli('agent', 'get', String(task.id)), working);
+});
+
 test('GUI launch consent selects exactly one revision, persists, and never replaces or replays', async (t) => {
   const { cli, open, clients, temp, setExec } = kittySession(t);
   const task = cli('agent', 'add', '--text=Kitty launch target\n\n- A **Markdown** detail beyond the title.\n\n```python\nif ready:\n\tprocess()\n```');

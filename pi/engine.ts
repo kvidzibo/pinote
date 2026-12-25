@@ -96,7 +96,8 @@ async function executable(command: string): Promise<string | null> {
 async function prepareNote(signal: AbortSignal) {
   signal.throwIfAborted();
   // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
-  const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 };
+  // A parent shell's Pi session is not the creator of this conversation's suggestions.
+  const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PI_SESSION_ID: undefined } };
   const command = noteCommand(), identity = await executable(command);
   let capabilities = identity === null ? undefined : supported.get(identity);
   if (!capabilities) {

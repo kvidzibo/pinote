@@ -97,6 +97,62 @@ function fakeTools() {
   process.env.PATH = bin + ':' + env.PATH; process.env.TEST_KITTY_LOG = log;
   return { bin, log, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
 }
+test('CLI kitty requires the saved tag folder and exact eligible revision, never retries a launch', () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const cli = (...args: string[]) => spawnSync(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/cli-entry.ts'), ...args], { encoding: 'utf8' });
+  const launch = (status: number, ...args: string[]) => {
+    const result = cli('kitty', '1', ...args);
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.outcome, status === 0 ? 'launched' : status === 3 ? 'uncertain' : 'failed');
+    return receipt;
+  };
+  for (const args of [[], ['0'], ['9007199254740992'], ['1', '--dispatch'], ['1', '--folder', root]])
+    assert.equal(cli('kitty', ...args).status, 2);
+  assert.match(launch(1).error, /No note/);
+  const task = store(s => s.add_note('# Review this'));
+  assert.match(launch(1).error, /tag/);
+  const tagged = store(s => { s.set_tag(task.id, 'Project', { expected_updated_at: task.updated_at }); return s.get(task.id); });
+  assert.match(launch(1).error, /folder/);
+  const project = join(root, 'saved project');
+  mkdirSync(project);
+  store(s => s.set_tag_folder('Project', project));
+  rmdirSync(project);
+  assert.match(launch(1).error, /existing directory/);
+  mkdirSync(project);
+  assert.match(launch(1, '--expected-updated-at', task.updated_at).error, /changed/);
+  assert.match(launch(1, '--dispatch', '--expected-updated-at', tagged.updated_at).error, /assigned/);
+  assert.ok(!existsSync(tools.log));
+
+  const receipt = launch(0, '--json');
+  assert.equal(receipt.task_id, 1);
+  assert.match(receipt.launch_id, /^[0-9a-f-]{36}$/);
+  const calls = tools.calls();
+  assert.deepEqual(calls.map(call => call[3]), ['ls', 'launch', 'focus-window']);
+  assert.ok(calls[1].includes('--cwd=' + project));
+  assert.ok(calls[1].includes('--tab-title=[Project] Review this'));
+  const handoff = (args: string[]) => JSON.parse(args.find(a => a.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length));
+  assert.deepEqual(handoff(calls[1]), { task_id: 1, updated_at: tagged.updated_at, launch_id: receipt.launch_id, prompt: 'is task clear?' });
+  assert.equal(store(s => s.get(task.id)).state, 'active', 'Kitty alone is not a task start');
+  assert.equal(cli('--no-notify', 'start', '1').status, 0);
+  assert.equal(tools.calls().length, 3, 'start never launches Kitty');
+  const assigned = store(s => s.agentAction(task.id, 'assign', s.get(task.id).updated_at));
+  assert.match(launch(1).error, /dispatch/);
+  const dispatch = ['--dispatch', '--expected-updated-at', assigned.updated_at];
+  process.env.TEST_KITTY_FAIL = 'ls';
+  assert.match(launch(1, ...dispatch).error, /remote control failed/);
+  process.env.TEST_KITTY_FAIL = 'launch';
+  const lost = launch(3, ...dispatch);
+  assert.match(lost.error, /Check Kitty/);
+  assert.notEqual(lost.launch_id, receipt.launch_id);
+  assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'launch']);
+  assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
+  assert.deepEqual(store(s => s.get(task.id)), assigned);
+  store(s => { s.agentAction(task.id, 'unassign', assigned.updated_at); s.transition(task.id, 'done'); });
+  assert.match(launch(1).error, /restore/);
+  assert.equal(tools.calls().length, 6);
+});
+
 test('Kitty existing address, exact launch envelope and literal argv, no shell', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
   const id = await model.add('task'), note = store(s => s.get(id));
