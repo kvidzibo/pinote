@@ -123,7 +123,7 @@ if (process.argv[5] === 'kitten') {
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
   assert.equal(title, '🤖 [Project] Review this', 'Takeover and disconnect leave the original title alone');
   assert.equal(response().events.at(-1).outcome, 'exited', 'fork fixture quit the original Pi after settlement');
-  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed\nVerification: Checked final branch.');
+  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed\nPreview: Inspect the branch.\nVerification: Checked final branch.');
   const next = cli('add', '--json', '--', 'Follow up manually');
   const manual = await open(undefined);
   assert.equal(title, '🤖 [Project] Review this', 'Completion leaves the tab marked');

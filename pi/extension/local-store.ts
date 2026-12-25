@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const BUSY_MS = 2000;
 const START_MS = 120_000;
@@ -296,24 +297,36 @@ export class LocalStore {
 
   pendingActivity(launch: string) { return existsSync(this.busyFile(launch)); }
 
-  // The inbox writer can be waiting on notes. Only serialize the final
-  // fence check + notes COMMIT with publication of a contended takeover.
-  // As with display.lock, the OS releases the lock even on process death.
-  withActivityLock(action: () => void) {
+  // Never hold this gate while acquiring the inbox or notes lock. It covers
+  // just the final marker check + COMMIT. Process death releases it.
+  withActivityLock(action: () => void, timeout = BUSY_MS) {
     const path = this.path + '.activity.lock';
     closeSync(openSync(path, 'a', 0o600));
     const gate = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path);
     try {
-      gate.exec(`PRAGMA busy_timeout=${BUSY_MS}; BEGIN EXCLUSIVE`);
+      gate.exec(`PRAGMA busy_timeout=${timeout}; BEGIN EXCLUSIVE`);
       action();
     } finally { gate.close(); }
+  }
+
+  // Publish intent without waiting on *either* database. If a report already
+  // passed its final check, let that COMMIT finish before Pi starts new work.
+  // Otherwise the marker prevents the report. Never block Pi's event loop.
+  async beforeManualWork(key: Binding) {
+    while (this.pendingActivity(key.launch_id)) {
+      try { this.withActivityLock(() => {}, 0); return; }
+      catch (error) {
+        if ((error as { errcode?: number }).errcode !== 5) throw error;
+        await delay(25);
+      }
+    }
   }
 
   defer(key: Binding, phase: Activity, shell?: ShellProgress) {
     const file = this.busyFile(key.launch_id), tmp = file + '.' + randomUUID();
     const progress = shell && { since: shell.since, count: shell.count, ready: shell.ready };
     writeFileSync(tmp, JSON.stringify({ phase, shell: progress }), { mode: 0o600, flag: 'wx' });
-    try { this.withActivityLock(() => renameSync(tmp, file)); }
+    try { renameSync(tmp, file); }
     catch (error) { rmSync(tmp, { force: true }); throw error; }
   }
 

@@ -319,8 +319,10 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
             if (action === 'complete' && worker?.worker_state === 'closed') {
               if (worker.unread || !['settled', 'exited'].includes(String(worker.last_outcome)))
                 throw new NoteError('Wait for settlement or exit, then read pinote response before verifying delivery.');
-              if (!/^Verification:\s*\S/im.test(message ?? ''))
-                throw new NoteError('Include Verification: final delivery, tests, review and available CI evidence after disconnect.');
+              const [, ...details] = (message ?? '').trim().split(/\r?\n/);
+              const evidence = details.findIndex(line => /^Verification:[ \t]*\S/i.test(line));
+              if (evidence < 1 || !/^Preview:\s*\S/i.test(details.slice(0, evidence).join('\n').trim()))
+                throw new NoteError('Below the summary and preview, include Verification: final delivery, tests, review and available CI evidence after disconnect.');
             }
           }
           if (queueReport) message = managerReport(message, launch ? local!.workerCost(launch, manager!) : null);

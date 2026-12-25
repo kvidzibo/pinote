@@ -254,6 +254,9 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   assert.equal(f.cli(...command, report).status, 1, 'unread');
   assert.equal(read(), 'settled');
   assert.equal(f.cli(...command, summary).status, 1);
+  for (const invalid of ['Verification: ' + summary, summary + '\nVerification:  \nPreview: demo',
+    'Fixed.\nVerification: passed\nPreview: demo'])
+    assert.match(f.cli(...command, invalid).stdout, /include Verification:/);
   const worker = LocalStore.open(f.database)!;
   t.after(() => worker.close());
   assert.throws(() => local.settle(key.launch_id, true, () => {
@@ -281,7 +284,31 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   assert.equal(store.get(id).agent_status, 'complete');
 });
 
-test('publication of new manual activity is serialized through the notes COMMIT', t => {
+test('Manager counts use the same reservation snapshot when an exited dispatch is reconciled', t => {
+  const f = fixture(t), manager = 'owner', launchId = 'launch';
+  const writer = new Store(f.database);
+  writer.connection.exec('PRAGMA journal_mode=WAL');
+  const status = new Store(f.database, { readOnly: true }), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); status.close(); writer.close(); });
+  const id = writer.add('Delivery', { assign: true }), rev = () => writer.get(id).updated_at;
+  const key = { launch_id: launchId, worker_session: 'worker' };
+  writer.reserveDispatch(id, rev(), launchId, manager);
+  local.reserve(launchId, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  writer.agentAction(id, 'work', rev(), undefined, { launchId, boundManager: manager, piSessionId: key.worker_session });
+  local.finish(key, 'exited');
+  assert.equal(status.managerCounts().occupied, 0);
+  const credit = LocalStore.releasedSlots;
+  t.mock.method(LocalStore, 'releasedSlots', (notes: DatabaseSync, path: string) => {
+    writer.agentAction(id, 'complete', rev(), 'Verified', { manager });
+    return credit(notes, path);
+  }, { times: 1 });
+  assert.equal(status.managerCounts().occupied, 0);
+  assert.equal(writer.get(id).agent_status, 'complete');
+  assert.equal(status.managerCounts().occupied, 0);
+});
+
+test('new manual work is serialized through the notes COMMIT', t => {
   const f = fixture(t), manager = 'owner', launchId = 'launch';
   const store = new Store(f.database), inbox = LocalStore.open(f.database, true)!;
   t.after(() => { inbox.close(); store.close(); });

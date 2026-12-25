@@ -13,7 +13,7 @@ const managerRule = 'For every user-facing task summary (chat and completion), u
   'For pinote agent complete --message give up to 25 words without cost on line one (the CLI adds it); use the returned first line in chat. ' +
   'Keep required Preview: steps and any detailed Verification: evidence in separate sections below the summary. ' +
   'Only for an explicit human answer here to your pending Needs input question: check pinote agent executions and pinote response ID --json, then pinote agent reply ID --launch-id UUID --reply-to EVENT --expected-updated-at REV --message ANSWER for the current idle launch and latest reviewed event. This records the answer like Electron. For pending_human_reply forward exact agent_feedback once via pinote message ID TEXT --reply-to EVENT --expected-updated-at NEW_REV. On conflict reread, never overwrite or ask twice. ' +
-  'A closed link is not completion. Respect manual takeover: never send, interrupt, redispatch or ask the user to monitor. Wait for settled (verification can resume) or exited notifications, not polling. Neither proves success. Check current launch and latest response, verify final delivery (including PR head and conflicts), tests, review and available CI evidence before reporting completion. After disconnect include Verification: evidence and gaps in the completion report; reserve Needs input for real human decisions or blockers. Leave acceptance to the human.';
+  'A closed link is not completion. Respect manual takeover: never send, interrupt, redispatch or ask the user to monitor. Wait for settled (verification can resume) or exited notifications, not polling. Neither proves success. Check current launch and latest response, verify final delivery (including PR head and conflicts), tests, review and available CI evidence before reporting completion. After disconnect add a line below Preview: starting with Verification: followed by evidence and gaps on that line; reserve Needs input for real human decisions or blockers. Leave acceptance to the human.';
 const idle = (ctx: ExtensionContext) => ctx.isIdle() && !ctx.hasPendingMessages?.() && !ctx.ui.getEditorText?.();
 
 // Match Pi's session stats, including compacted history and nested usage.
@@ -241,6 +241,7 @@ export function localSessions(pi: ExtensionAPI) {
     const ready = d.ctx.isIdle() ? 'settled' : undefined;
     if (d.shell) { d.shell.count++; d.shell.ready = ready; }
     else trackShell({ since: d.ctx.sessionManager.getEntries().length, count: 1, ready });
+    return d.store.beforeManualWork(d.key);
   });
   pi.on('agent_start', () => {
     if (review) {
@@ -248,7 +249,11 @@ export function localSessions(pi: ExtensionAPI) {
       else review.settled = false;
     }
     if (worker && !worker.pending && !worker.running) stop();
-    if (!worker) { activity('busy'); return; }
+    if (!worker) {
+      activity('busy');
+      if (detached && !detached.exitOnly) return detached.store.beforeManualWork(detached.key);
+      return;
+    }
     worker.pending = undefined;
     worker.running = true;
     worker.final = undefined;

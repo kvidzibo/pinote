@@ -334,8 +334,9 @@ pinote message 3 'Please use the existing branch.'
   turn is not a settlement. Actual process exit is a separate notification.
   After disconnect, read the settlement or exit and independently check
   the current launch, final delivery (including PR head and conflicts),
-  tests, review and available CI evidence. Include a `Verification:` section
-  below `Preview:` in the completion report. Neither signal proves success.
+  tests, review and available CI evidence. Below `Preview:` in the completion
+  report, start a new line with `Verification:` followed by evidence on that
+  line. Neither signal proves success.
   Use Needs input only for human decisions or blockers; acceptance is human.
 - Read the current response before sending one plain-text reply. A
   `queued` receipt names the event in `reply_to`; it does not confirm that

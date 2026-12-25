@@ -859,6 +859,37 @@ test('a contended inbox fences old settlements and retries only the latest priva
   assert.deepEqual(store.notifications(manager).map(n => n.outcome), ['settled']);
 });
 
+test('activity survives simultaneous inbox and report gate contention', async t => {
+  const { database, dispatch, tick, store, manager } = reviews(t);
+  const w = await dispatch();
+  const inbox = new DatabaseSync(database + '.local.db');
+  const gate = new DatabaseSync(database + '.local.db.activity.lock');
+  t.after(() => { gate.close(); inbox.close(); });
+  w.emit('input', { source: 'interactive', text: 'manual' });
+  await w.emit('agent_start');
+  await w.settle();
+  assert.equal(w.read().events.at(-1)?.outcome, 'settled');
+
+  inbox.exec('BEGIN IMMEDIATE');
+  gate.exec('BEGIN EXCLUSIVE');
+  let started = false;
+  const start = w.emit('agent_start').then(() => { started = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started, false, 'work cannot start in the middle of the report COMMIT');
+  assert.ok(store.pendingActivity(w.key.launch_id), 'prior settlement revoked immediately');
+  gate.exec('ROLLBACK');
+  await tick();
+  await start;
+  gate.exec('BEGIN EXCLUSIVE');
+  await w.settle();
+  assert.equal(store.deferred(w.key)?.phase, 'settled');
+  gate.exec('ROLLBACK');
+  inbox.exec('ROLLBACK');
+  await tick(); await tick();
+  assert.deepEqual(store.notifications(manager).map(e => e.outcome), ['settled']);
+  assert.equal(store.pendingActivity(w.key.launch_id), false);
+});
+
 test('takeover during inbox contention fences delivery and carries settlement across reload and reconnect', async t => {
   const { database, store, manager, dispatch, open } = reviews(t);
   const w = await dispatch();

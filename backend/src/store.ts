@@ -246,8 +246,13 @@ export class Store {
     return counts;
   }
   managerCounts() {
-    const {occupied,max_parallel,waiting}=this.capacity();
-    return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
+    // Status is also read outside the display lock. Count reservations and
+    // identify the exact dispatches eligible for exit credit in one snapshot.
+    this.connection.exec('BEGIN');
+    try {
+      const {occupied,max_parallel,waiting}=this.capacity();
+      return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
+    } finally { this.connection.exec('ROLLBACK'); }
   }
   hasManagerDispatch(session:string) {
     // A reserved launch needs its owner too, even before the worker attaches.
