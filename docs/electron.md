@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.56.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.58.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 

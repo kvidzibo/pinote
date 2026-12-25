@@ -1,3 +1,5 @@
+import { createEventHistoryView } from './history.ts';
+
 // Schema and migrations as released: existing databases depend on this SQL staying verbatim.
 export const SCHEMA = [
   "CREATE TABLE notes (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    text TEXT NOT NULL,\n    state TEXT NOT NULL CHECK (state IN ('active', 'in_progress', 'done', 'removed')),\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL\n)",
@@ -118,6 +120,19 @@ export function migrateReviews(db: import('node:sqlite').DatabaseSync) {
     );
     PRAGMA user_version=14;
   `);
+}
+
+// Prior completions cannot reliably be classified from the current note.
+export function migrateCompletionKind(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    ALTER TABLE events ADD COLUMN completion_kind TEXT CHECK (
+      completion_kind IS NULL OR
+      (action='done' AND state='done' AND completion_kind IN ('normal','accepted','forced'))
+    );
+    DROP VIEW event_history;
+  `);
+  createEventHistoryView(db, true);
+  db.exec('PRAGMA user_version=15');
 }
 
 export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {

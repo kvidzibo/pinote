@@ -61,7 +61,7 @@ function setup(t: TestContext) {
       message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'secret' }, { type: 'text', text }], stopReason },
     });
     const settle = (aborted = false) => emit('agent_settled', { aborted });
-    return { ...client, key, assistant, settle, read: () => store.response(task, manager)! };
+    return { ...client, session, key, assistant, settle, read: () => store.response(task, manager)! };
   }
   return { database, store, manager, tick, open, worker };
 }
@@ -164,6 +164,19 @@ test('missing or stale worker, user takeover and failed cleanup leave acceptance
     assert.equal(w.state.shutdowns, 0, reason);
     assert.equal(notes.get(w.id).state, 'done');
   }
+});
+
+test('worker exit waits for the footer acceptance and its local completion hooks', async t => {
+  const { dispatch, tick } = reviews(t);
+  const w = await dispatch();
+  w.complete();
+  w.session.acceptingReview = true;
+  w.accept();
+  await tick();
+  assert.equal(w.state.shutdowns, 0);
+  w.session.acceptingReview = false;
+  await tick();
+  assert.equal(w.state.shutdowns, 1);
 });
 
 test('a reconnect or busy final read defers exit until both worker and Kitty can be reverified', async t => {

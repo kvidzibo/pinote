@@ -4,7 +4,7 @@ import { truncateToWidth, visibleWidth, type Component, type TuiMouseEvent, type
 import { clean, footerText, type NativeView } from './protocol.ts';
 
 type Item = NonNullable<NativeView['footer']>[number];
-const PINNED_NOTE = 0x100145; // Stable code point in fonts/icons.json.
+const PINNED_NOTE = 0x100145, NETWORK = 0x10013b; // Stable code points in fonts/icons.json.
 type Row = { uri: string; view: NativeView };
 type Hit = Row & { item: Item; x: number; end: number; y: number };
 const line = (text: string) => clean(text).replace(/\n/g, ' ');
@@ -57,6 +57,7 @@ export class NativeFooter implements Component {
         // Kitty draws the glyph over the first space. The second separates it from the title.
         const display: Item = this.pinnedNote && item.openApp
           ? { text: `${String.fromCodePoint(PINNED_NOTE)}  `, width: item.width, style: { color: 'accent' } }
+          : this.pinnedNote && item.managed ? { ...item, text: `${String.fromCodePoint(NETWORK)}  ` }
           : compact && item.compact !== undefined ? { ...item, text: item.compact } : item;
         const text = footerText({ ...view, footer: [display] },
           (value, budget) => truncateToWidth(value, Math.max(0, Math.min(budget, width - x))),
@@ -66,7 +67,7 @@ export class NativeFooter implements Component {
             return style.strikethrough ? this.theme.strikethrough(italic) : italic;
           });
         const end = x + visibleWidth(text);
-        if (end > x && (item.openApp || item.action || item.doubleAction || item.secondaryAction)) {
+        if (end > x && (item.openApp || item.managed || item.action || item.doubleAction || item.secondaryAction)) {
           this.hits.push({ uri, view, item, x, end, y });
         }
         rendered += text;
@@ -74,7 +75,7 @@ export class NativeFooter implements Component {
       }
       const hovered = this.hits.find((hit) => hit.uri === uri && hit.uri === this.hover?.uri && hit.item === this.hover.item);
       if (hovered || this.pending) {
-        const hint = this.pending ? 'Working…' : `Open ${line(view.title)}`;
+        const hint = this.pending ? 'Working…' : hovered?.item.managed ? `Managed · ${line(hovered.item.managed)}` : `Open ${line(view.title)}`;
         const remaining = width - x - 3;
         if (remaining >= 12) rendered += this.theme.fg('muted', ` · ${truncateToWidth(hint, remaining)}`);
       }
@@ -103,7 +104,7 @@ export class NativeFooter implements Component {
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const hit = this.hits.find((item) => item.y === event.y && event.x >= item.x && event.x < item.end);
     if (event.type === 'move') {
-      const launcher = hit?.item.openApp ? hit : undefined;
+      const launcher = hit?.item.openApp || hit?.item.managed ? hit : undefined;
       const changed = launcher?.item !== this.hover?.item;
       this.hover = launcher;
       return changed ? { handled: true, render: true } : undefined;

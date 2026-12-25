@@ -101,7 +101,7 @@ export default function pinote(pi: ExtensionAPI): void {
     live.check(); local.check();
     const view = session?.view;
     if (!ready || !view) return;
-    const id = typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
+    const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
     shownSelection = id;
     if (id === null) applyTools(); // A task's set waits for the read that tells whether it has images.

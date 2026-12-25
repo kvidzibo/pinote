@@ -19,6 +19,7 @@ test('phone batches import independent copies atomically and only once',t=>{
   assert.deepEqual(report,{tags:['Garden'],added:[{id:2n,text:'first'},{id:3n,text:'second'}]});
   assert.equal(store.get(original).text,'local');
   assert.equal(store.get(2n).state,'done');
+  assert.deepEqual(store.history(2n).map(e=>[e.action,e.completion_kind]),[['add',null],['done','normal']]);
   assert.equal(store.get(3n).tag,'Work');
   assert.equal(store.get(3n).state,'in_progress');
   assert.equal(store.phone_transfer(request).report,null);

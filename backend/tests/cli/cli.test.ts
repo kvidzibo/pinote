@@ -428,6 +428,41 @@ test('delegated work requires fresh revisions, exposes feedback and leaves accep
     assert.ok(!existsSync(f.capture));
   } finally { store.close(); }
 });
+test('managed footer finishes only the current launch and revision, never through a worker shell', t => {
+  const f = fixture(t), store = new Store(f.database);
+  const local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  for (const mode of ['force', 'accept']) {
+    const id = store.add('managed', { assign: true }), launch = 'launch-' + id, session = 'worker-' + id;
+    const revision = () => store.get(id).updated_at;
+    const assigned = revision();
+    store.reserveDispatch(id, assigned, launch, 'manager');
+    local.reserve(launch, Number(id), assigned, 'manager');
+    const key = { launch_id: launch, worker_session: session };
+    assert.ok(local.bind(key, Number(id), assigned));
+    store.agentAction(id, 'work', assigned, undefined, { piSessionId: session, launchId: launch, boundManager: 'manager' });
+    if (mode === 'accept') {
+      store.agentAction(id, 'complete', revision(), 'Ready', { manager: 'manager' });
+      local.retire(launch);
+    }
+    const args = (rev = revision(), worker = session, token = launch, kind = mode) =>
+      ['--no-notify', 'done', String(id), '--from-footer', kind, '--pi-session-id', worker, '--launch-id', token, '--expected-updated-at', rev];
+    const before = revision();
+    f.env.PI_SESSION_ID = session;
+    assert.equal(f.cli(...args()).status, 1);
+    f.env.PI_SESSION_ID = undefined;
+    for (const bad of [args(assigned), args(before, 'other'), args(before, session, 'other'),
+      args(before, session, launch, mode === 'accept' ? 'force' : 'accept')]) assert.equal(f.cli(...bad).status, 1);
+    assert.equal(revision(), before);
+    assert.equal(store.managerCounts().occupied, mode === 'force' ? 1 : 0);
+    f.ok(...args());
+    assert.equal(store.get(id).state, 'done');
+    assert.equal(store.managerCounts().occupied, 0);
+    assert.equal(local.response(Number(id), 'manager')!.status, 'closed');
+    assert.equal(store.history(id).at(-1)!.completion_kind, mode === 'force' ? 'forced' : 'accepted');
+    assert.equal(f.cli(...args(before)).status, 1);
+  }
+});
 test('invalid agent creation and worker options fail before opening the database', t => {
   const f = fixture(t), revision = '--expected-updated-at=x';
   for (const args of [
@@ -463,7 +498,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.57.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.58.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

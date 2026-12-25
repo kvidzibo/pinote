@@ -63,8 +63,8 @@ export class PinoteUI {
           if (this.opening || this.acting) return false;
           if (item.openApp) { await this.open(ctx); return true; }
           const control = view.controls.find((c) => c.id === action && c.kind === 'action');
-          // Deliberate footer double-click approves completion or suggestion acceptance.
-          const approved = (action === 'done' || action === 'proposal:accept') && item.doubleAction === action;
+          // A double-click may accept a report, but never skips the force prompt.
+          const approved = item.doubleAction === action && action !== undefined;
           return control ? this.dispatch(ctx, view, control, undefined, approved) : false;
         }, this.repaint);
       if (process.env.KITTY_WINDOW_ID && !process.env.SSH_CONNECTION && !process.env.SSH_TTY) {
@@ -112,6 +112,7 @@ export class PinoteUI {
   async dispatch(ctx: ExtensionContext, view: NativeView, control: NativeControl, value?: NativeControl['value'], footerConfirmed = false): Promise<boolean> {
     if (ctx.mode !== 'tui') throw new Error('Pinote UI actions require TUI mode');
     if (this.acting) return false;
+    if ((control.id === 'force-done' || control.id === 'accept-done') && !footerConfirmed) return false;
     if (control.id === 'done' && !ctx.isIdle()) {
       ctx.ui.notify('Wait for the current agent run before completing this task.', 'warning'); return false;
     }
@@ -121,6 +122,12 @@ export class PinoteUI {
     const completion = control.id === 'done' ? this.completion() : 'keep-open';
     try {
       if (typeof value === 'string') editorText(value);
+      if (control.id === 'force-done') {
+        const title = view.footer?.find(item => item.action === 'preview')?.text ?? '';
+        const prompt = `Pinote / Mark task #${view.state.selectedId} Done now?\n${truncateToWidth(line(title), 100)}\n` +
+          'This frees the worker slot and runs enabled cleanup.\nPi stays open. A running worker can still change files.';
+        if (await ctx.ui.select(prompt, ['Cancel', 'Force complete'], { signal }) !== 'Force complete') return false;
+      }
       if (control.id === 'done' && !footerConfirmed) {
         const exits = completion !== 'keep-open';
         const accept = exits ? 'Complete task and exit' : 'Complete task';
@@ -138,6 +145,7 @@ export class PinoteUI {
       if (control.id === 'continue' && ctx.ui.getEditorText().length) {
         ctx.ui.notify('Draft not inserted: your editor already contains text. Clear or save it first.', 'warning'); return false;
       }
+      if (control.id === 'accept-done') this.session.acceptingReview = true;
       const result = await working(ctx, control.id === 'preview' || control.id.endsWith(':preview') ? 'Loading preview…' : 'Applying Pinote action…',
         () => this.session.action(view, control, value, () => control.id !== 'done' || ctx.isIdle()), signal);
       if (!current() || !result) return false;
@@ -171,7 +179,10 @@ export class PinoteUI {
         // Reconnection is an explicit read, never an automatic replay of a write.
       }
       return false;
-    } finally { this.acting = false; }
+    } finally {
+      if (control.id === 'accept-done') this.session.acceptingReview = false;
+      this.acting = false;
+    }
   }
   private async refresh(ctx: ExtensionContext): Promise<boolean> {
     try {
