@@ -1412,7 +1412,7 @@ function agentBadge(task: Task, interactive: boolean): HTMLElement {
   return badge;
 }
 
-function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
+function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
   const mark = marked.has(task.id);
   // A lower-cased title of another length has other offsets: such a title is listed without the mark.
   const text = compactTitle(task.text), lower = text.toLocaleLowerCase(), at = findQuery && !sample && lower.length === text.length ? lower.indexOf(findQuery) : -1;
@@ -1451,7 +1451,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (id === 'task-text') node = title;
     else if (id === 'agent-status') {
       if (!sample && !showAgentBadge(task, preferences)) continue;
-      node = agentBadge(task, !sample);
+      node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
     }
     else if (id === 'more-lines') {
       if (expandedTask === task.id) continue;
@@ -1463,7 +1463,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       node.title = `${words} word${words === 1 ? '' : 's'} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
-      const label = taskRowLabel(task, id, preferences, sample);
+      const label = taskRowLabel(task, id, preferences, !!sample);
       if (!label) continue;
       node = label;
     }
@@ -2370,11 +2370,11 @@ function configureTaskActions(modal: Pane): void {
   // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
   function drawPreview(focus?: TaskRowElementId): void {
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row\nDetails', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: previewStatus(), agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\nDetails', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
-    const content = taskContent(sample, { ...preferences, row }, true), wire = reorderer(row, locked, (id, to) => {
+    const content = taskContent(sample, { ...preferences, row }, { badgeStatus: previewStatus() }), wire = reorderer(row, locked, (id, to) => {
       preferences.row = mergeOrder(preferences.row, row);
       drawPreview(id); position(id, to, row.length);
     }, true);
