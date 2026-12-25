@@ -9,7 +9,8 @@ type Execution = {
   launch_id: string; task_id: number; manager_session: string; worker_session: string | null;
   status: 'starting' | 'running' | 'idle' | 'queued' | 'closed'; revision: string; pid: number;
 };
-type Event = { event_id: string; outcome: Outcome; text: string; at: number };
+type Notice = { event_id: string; launch_id: string; task_id: number; outcome: Outcome };
+type Event = Omit<Notice, 'task_id'> & { worker_session: string; text: string; at: number };
 export type Binding = { launch_id: string; worker_session: string };
 
 export class LocalStore {
@@ -19,15 +20,15 @@ export class LocalStore {
     db.exec(`PRAGMA busy_timeout=2000;
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS executions (
-        launch_id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, manager_session TEXT NOT NULL,
+        seq INTEGER PRIMARY KEY, launch_id TEXT UNIQUE NOT NULL, task_id INTEGER NOT NULL, manager_session TEXT NOT NULL,
         worker_session TEXT, pid INTEGER, revision TEXT NOT NULL, status TEXT NOT NULL,
         reply TEXT, reply_to TEXT);
       CREATE INDEX IF NOT EXISTS owners ON executions(manager_session,status);
       CREATE INDEX IF NOT EXISTS tasks ON executions(task_id);
       CREATE TABLE IF NOT EXISTS responses (
-        event_id TEXT PRIMARY KEY, launch_id TEXT NOT NULL REFERENCES executions(launch_id),
+        seq INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL, launch_id TEXT NOT NULL REFERENCES executions(launch_id),
         outcome TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
-        seen INTEGER NOT NULL DEFAULT 0, notified INTEGER NOT NULL DEFAULT 0);
+        seen INTEGER NOT NULL DEFAULT 0, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS timeline ON responses(launch_id);`);
   }
 
@@ -93,7 +94,15 @@ export class LocalStore {
 
   notifications(manager: string) {
     return this.db.prepare(`SELECT task_id,launch_id,event_id,outcome FROM executions JOIN responses USING(launch_id)
-      WHERE manager_session=? AND notified=0 AND seen=0 ORDER BY responses.rowid LIMIT 32`).all(manager);
+      WHERE manager_session=? AND notified=0 AND seen=0 ORDER BY responses.seq LIMIT 32`).all(manager) as Notice[];
+  }
+
+  // Two copies of the same manager session must not both wake for a result.
+  // A crash before Pi journals the message leaves a short, recoverable lease.
+  claimNotice(manager: string, id: string) {
+    const now = Date.now();
+    return !!this.db.prepare(`UPDATE responses SET lease=? WHERE event_id=? AND lease<=? AND seen=0 AND notified=0
+      AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`).run(now + 30000, id, now, manager).changes;
   }
 
   notified(manager: string, id: string) {
@@ -107,13 +116,18 @@ export class LocalStore {
 
   response(task: number, manager: string) {
     return this.write(() => {
-      const run = this.latest(task);
-      if (!run || run.manager_session !== manager) return;
+      const run = this.db.prepare(`SELECT * FROM executions WHERE task_id=? AND manager_session=? ORDER BY seq DESC LIMIT 1`)
+        .get(task, manager) as Execution | undefined;
+      if (!run) return;
       const { launch_id, worker_session, status } = run;
-      const events = this.db.prepare(`SELECT event_id,outcome,text,at FROM responses WHERE launch_id=? AND
-        (seen=0 OR rowid=(SELECT max(rowid) FROM responses WHERE launch_id=?)) ORDER BY rowid`)
-        .all(launch_id, launch_id) as Event[];
-      this.db.prepare('UPDATE responses SET seen=1 WHERE launch_id=? AND seen=0').run(launch_id);
+      // Unread events survive a replacement launch. Repeat the latest result
+      // (and a subsequent disconnect) even if the previous CLI output was lost.
+      const events = this.db.prepare(`SELECT event_id,launch_id,worker_session,outcome,text,at FROM responses r
+        JOIN executions USING(launch_id) WHERE task_id=? AND manager_session=? AND
+        (seen=0 OR r.seq IN (SELECT seq FROM responses WHERE launch_id=? ORDER BY seq DESC LIMIT ?)) ORDER BY r.seq`)
+        .all(task, manager, launch_id, status === 'closed' ? 2 : 1) as Event[];
+      this.db.prepare(`UPDATE responses SET seen=1 WHERE seen=0 AND launch_id IN
+        (SELECT launch_id FROM executions WHERE task_id=? AND manager_session=?)`).run(task, manager);
       return { task_id: task, launch_id, manager_session: manager, worker_session, status, events };
     });
   }

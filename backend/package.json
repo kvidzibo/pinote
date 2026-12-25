@@ -1,6 +1,6 @@
 {
   "name": "pinote-backend",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "private": true,
   "description": "Pinote's shared SQLite backend and pinote CLI",
   "license": "MIT",

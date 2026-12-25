@@ -13,14 +13,14 @@ export function localSessions(pi: ExtensionAPI) {
   };
   let worker: Worker | undefined, listener: LocalStore | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
-  let checking = false;
+  let checking = false, managed = false;
 
-  function stop(outcome: 'interrupted' | 'exited' | 'error' = 'interrupted') {
+  function stop(outcome: 'interrupted' | 'exited' | 'error' = 'interrupted', text?: string) {
     clearInterval(timer);
     listener?.close(); listener = undefined;
     const w = worker; worker = undefined;
     if (!w) return;
-    try { w.store.finish(w.key, outcome); }
+    try { w.store.finish(w.key, outcome, text); }
     catch { w.ctx.ui.notify('Pinote could not record the worker disconnect.', 'warning'); }
     finally { w.store.close(); }
   }
@@ -94,7 +94,8 @@ export function localSessions(pi: ExtensionAPI) {
     if (!w?.running) return;
     w.running = false;
     const { reason, text } = w.final ?? {};
-    const outcome = event.aborted || reason === 'aborted' ? 'interrupted' : reason === 'stop' ? 'response' : 'error';
+    if (event.aborted || reason === 'aborted') { stop('interrupted', text); return; }
+    const outcome = reason === 'stop' ? 'response' : 'error';
     try {
       const revision = await current(w);
       if (worker !== w) return;
@@ -109,6 +110,7 @@ export function localSessions(pi: ExtensionAPI) {
     const key = { launch_id: launch, worker_session: ctx.sessionManager.getSessionId() };
     try {
       if (!store.bind(key, task, revision)) return;
+      managed = true;
       const w = worker = { store, key, session, ctx, task };
       timer = setInterval(() => void tick(w), 500).unref();
     } finally { if (worker?.store !== store) store.close(); }
@@ -116,9 +118,9 @@ export function localSessions(pi: ExtensionAPI) {
 
   function listen(database: string, ctx: ExtensionContext) {
     if (worker || ctx.mode !== 'tui') return;
+    managed = false;
     const manager = ctx.sessionManager.getSessionId();
     if (!manager) return;
-    const pending = new Map<string, number>();
     timer = setInterval(() => {
       if (ctx.sessionManager.getSessionId() !== manager) { stop(); return; }
       try {
@@ -131,11 +133,13 @@ export function localSessions(pi: ExtensionAPI) {
         // after a restart between dispatch and acknowledgement.
         const delivered = new Set(ctx.sessionManager.getBranch().flatMap(entry =>
           entry.type === 'custom_message' && entry.customType === NOTICE ? (entry.details as string[]) : []));
-        for (const event of events) if (delivered.has(String(event.event_id))) listener.notified(manager, String(event.event_id));
-        for (const id of pending.keys()) if (delivered.has(id) || !events.some(e => e.event_id === id)) pending.delete(id);
-        const fresh = events.filter(e => !delivered.has(String(e.event_id)) && (pending.get(String(e.event_id)) ?? 0) < Date.now() - 30000);
+        const inbox = listener;
+        const fresh = events.filter(({ event_id }) => {
+          if (!delivered.has(event_id)) return inbox.claimNotice(manager, event_id);
+          inbox.notified(manager, event_id);
+          return false;
+        });
         if (!fresh.length) return;
-        for (const event of fresh) pending.set(String(event.event_id), Date.now());
         pi.sendMessage({ customType: NOTICE, display: true, details: fresh.map(e => e.event_id),
           content: 'Local Pi worker events (pinote response ID --json): ' + JSON.stringify(fresh),
         }, { triggerTurn: true, deliverAs: 'followUp' });
@@ -148,7 +152,7 @@ export function localSessions(pi: ExtensionAPI) {
 
   return { bind, listen, stop, check,
     begin() {
-      if (!worker) return true;
+      if (!worker) return !managed;
       if (!idle(worker.ctx)) { stop(); return false; }
       worker.pending = Date.now();
       return true;

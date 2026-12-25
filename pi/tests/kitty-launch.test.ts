@@ -10,6 +10,7 @@ import { kittySession } from './kitty-session.ts';
 
 test('CLI dispatch claims one assigned revision and starts exactly one ordinary context-only turn', async (t) => {
   const { cli, open, temp } = kittySession(t);
+  process.env.PI_SESSION_ID = 'manager-1';
   writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ autostart: 'never', commandOnStart: true }));
   // Exercise the bundled CLI's actual remote-control envelope, without launching a real terminal.
   const log = join(temp, 'launch');
@@ -54,6 +55,19 @@ if (process.argv[5] === 'launch') {
   const working = cli('agent', 'get', String(task.id));
   assert.equal(working.agent_status, 'working');
   assert.deepEqual(working['pi-sessions'], [session]);
+  const response = () => cli('response', String(task.id), '--json');
+  assert.equal(response().worker_session, session);
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  await worker.handlers.get('message_end')!({ message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Which branch?' }] } }, worker.ctx);
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  const result = response();
+  assert.equal(result.launch_id, receipt.launch_id);
+  assert.equal(result.manager_session, 'manager-1');
+  assert.deepEqual(result.events.map((e: any) => e.text), ['Which branch?']);
+  assert.equal(cli('message', String(task.id), '/review as text').reply_to, result.events[0].event_id);
+  await worker.handlers.get('input')!({ source: 'interactive', text: 'manual takeover' }, worker.ctx);
+  assert.equal(response().status, 'closed');
+  assert.deepEqual(worker.userMessages, []);
   let choices: string[] = [];
   worker.ctx.ui.select = async (_title: string, options: string[]) => { choices = options; return 'Cancel'; };
   await worker.handlers.get('session_before_switch')!({ reason: 'new' }, worker.ctx);
