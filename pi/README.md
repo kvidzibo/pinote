@@ -258,7 +258,8 @@ in Pi**) applies after you complete the selected task from the menu or footer:
 - `keep-open`: keep the conversation and editor.
 
 Outside the dispatched worker acceptance described above, external completion
-never closes Pi. Failed or uncertain completion never closes Pi. Completion itself runs no Git commands, but an enabled watcher such as
+and failed or uncertain completion never close Pi. Completion itself runs
+no Git commands, but an enabled watcher such as
 [Worktree cleanup](FIELD_EVENTS.md#worktree-cleanup) can.
 
 ### Agent tools and context

@@ -424,8 +424,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the manager has restarted. This leaves the manager and session history
   intact. A reused, shared or unverifiable tab is left alone; cleanup failure
   never reverses acceptance. **Undo** returns the task to review, but does
-  not reopen an exited worker or restore files removed by a handler. Restoring from
-  Archive instead reopens the task as active and unassigned.
+  not reopen an exited worker or restore files removed by a handler. Restoring
+  from Archive instead reopens the task as active and unassigned.
 - Unassign before using ordinary Start, completion, archival, duplication,
   handoff or Later. You can still use Preview. Origin is independent: a task
   created by an agent shows its creator session and related task number when
