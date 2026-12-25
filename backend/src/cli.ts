@@ -1,3 +1,4 @@
+import { LocalStore } from '../../pi/extension/local-store.ts';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_START_PROMPT, start_in_kitty, tab_title, UncertainLaunch } from './kitty.ts';
 import { readFileSync, statSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { validImageHash } from './images.ts';
 import { Backups } from './backups.ts';
 import * as notify from './notify.ts';
 
-const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'kitty', 'import', 'export', 'schedule', 'reminders', 'backup', 'agent']);
+const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'kitty', 'response', 'message', 'import', 'export', 'schedule', 'reminders', 'backup', 'agent']);
 const MUTATIONS = new Set(['add', 'edit', 'done', 'start', 'rm', 'restore', 'import', 'schedule']);
 const AGENT_STATUSES = ['none', 'assigned', 'working', 'needs_input', 'complete'];
 const DELEGATION_ACTIONS = new Set(['assign', 'unassign', 'work', 'needs-input', 'complete']);
@@ -88,7 +89,7 @@ export function arguments_(input: string[]): Arguments {
   const allowValue = (...names: string[]) => { for (const name of names) { allowed.add(name); values.add(name); } };
   if (['events', 'field-events', 'task-events'].includes(args.command)) allowValue('--after', '--limit');
   if (['list', 'export'].includes(args.command)) allowed.add('--all');
-  if (['list', 'show', 'kitty'].includes(args.command)) allowed.add('--json');
+  if (['list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
   if (args.command === 'agent') {
@@ -145,6 +146,12 @@ export function arguments_(input: string[]): Arguments {
   }
   if (['done', 'start', 'rm', 'restore', 'history', 'schedule'].includes(args.command)) { count = args.command === 'schedule' ? 2 : 1; optional = args.command === 'history'; }
   if (args.command === 'import' || args.command === 'kitty' || args.command === 'show' && args.json) count = 1;
+  if (args.command === 'response') count = 1;
+  if (args.command === 'message') {
+    count = 2;
+    if (!positionals[1]?.trim()) throw new ArgumentError('message requires a task ID and nonempty text');
+    args.message = positionals[1];
+  }
   if (args.dispatch) requireOption('expected_updated_at', '--expected-updated-at');
   if (args.command === 'agent') {
     const action = args.agent_action!;
@@ -165,7 +172,7 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'import') args.path = positionals[0];
   else if (args.agent_action === 'image') { if (!validImageHash(positionals[0])) throw new ArgumentError('hash must be 64 lowercase hexadecimal characters'); args.hash = positionals[0]; }
   else if (positionals.length) {
-    args.id = args.command === 'kitty' || DELEGATION_ACTIONS.has(args.agent_action ?? '') ? safeTaskId(positionals[0]) : positive_id(positionals[0]);
+    args.id = ['kitty', 'response', 'message'].includes(args.command) || DELEGATION_ACTIONS.has(args.agent_action ?? '') ? safeTaskId(positionals[0]) : positive_id(positionals[0]);
     if (args.command === 'schedule') args.when = positionals[1];
   }
   return args;
@@ -189,6 +196,7 @@ function parseAgentFields(value: string): unknown {
 }
 function validateCommand(args: Arguments): void {
   if (['add', 'edit'].includes(args.command)) validate_text(args.text!.join(' '));
+  if (args.command === 'message') validate_text(args.message!);
   if (args.command === 'schedule' && parse_reminder_time(args.when!) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   if (args.command !== 'agent') return;
   if (args.agent_action === 'create') args.pi_session_id ??= checkedEnv('PI_SESSION_ID') || undefined;
@@ -265,7 +273,7 @@ function readTagBaseFolder(database: string): string | null {
 type PreparedImport = { source: string; entries: markdown.Entry[] };
 const showsReminder = (args: Arguments) => args.command === 'show' && !args.json;
 const shouldNotify = (args: Arguments) => showsReminder(args) || MUTATIONS.has(args.command) && !args.no_notify;
-const needsDisplayLock = (args: Arguments) => args.command === 'kitty' || MUTATIONS.has(args.command) || showsReminder(args) || args.command === 'agent' && AGENT_MUTATIONS.has(args.agent_action!);
+const needsDisplayLock = (args: Arguments) => args.command === 'message' || args.command === 'kitty' || MUTATIONS.has(args.command) || showsReminder(args) || args.command === 'agent' && AGENT_MUTATIONS.has(args.agent_action!);
 async function execute(args: Arguments, paths: Paths, imported: PreparedImport | undefined): Promise<number> {
   const scheduled = args.command === 'schedule' ? parse_reminder_time(args.when!) : undefined;
   // Formatting can fail (e.g. missing system date); do it before committing.
@@ -309,6 +317,27 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           const state = { done: 'done', start: 'in progress', rm: 'removed', restore: 'active' }[args.command];
           print(changed ? `Note ${args.id}: ${state}.` : `Note ${args.id} is already ${state}.`); break;
         }
+        case 'response':
+        case 'message': {
+          const manager = validatePiSession(checkedEnv('PI_SESSION_ID'));
+          if (!manager) throw new NoteError('Run this command from the dispatching Pi session (PI_SESSION_ID).');
+          const local = LocalStore.open(paths.database);
+          try {
+            local?.reap(manager);
+            const task = Number(args.id);
+            if (args.command === 'response') {
+              const result = local?.response(task, manager);
+              if (!result) throw new NoteError('No execution for this manager and task.');
+              print(jsonStringify(result));
+            } else {
+              const note = store.get(args.id!);
+              const result = note.agent_status === 'working' && local?.queue(task, manager, note.updated_at, args.message!);
+              if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
+              print(jsonStringify(result));
+            }
+          } finally { local?.close(); }
+          break;
+        }
         case 'kitty': {
           const [note, folder] = store.get_with_folder(args.id!);
           if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
@@ -318,15 +347,20 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             throw new NoteError(args.dispatch ? 'Dispatch requires an assigned task.' : 'Use --dispatch for an assigned task or unassign it first.');
           if (!note.tag || !folder) throw new NoteError('Start in Kitty requires a tag with a saved project folder.');
           const launch_id = randomUUID(), receipt = { task_id: note.id, launch_id };
+          const manager = args.dispatch && validatePiSession(checkedEnv('PI_SESSION_ID') || undefined);
+          const local = manager ? LocalStore.open(paths.database, true) : undefined;
+          try {
+            if (manager) local!.reserve(launch_id, Number(note.id), note.updated_at, manager);
+          } catch (error) { local?.close(); throw error; }
           try {
             await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch });
           } catch (error) {
             // As in the desktop bridge, only NoteError guarantees no launch was attempted.
-            if (error instanceof NoteError) throw error;
+            if (error instanceof NoteError) { local?.cancel(launch_id); throw error; }
             const reason = error instanceof UncertainLaunch ? ` (${error.message})` : '';
             print(jsonStringify({ ...receipt, outcome: 'uncertain', error: `Kitty launch outcome is uncertain${reason}. Check Kitty before retrying.` }));
             return 3;
-          }
+          } finally { local?.close(); }
           print(jsonStringify({ ...receipt, outcome: 'launched' }));
           break;
         }
@@ -394,6 +428,8 @@ function help(args: Arguments): string {
     events: 'read bounded task-completion events as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     'field-events': 'read bounded active field changes as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     'task-events': 'read bounded task changes (created, edited, tagged, started, completed, removed, restored, scheduled) as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
+    response: 'read local Pi worker events (JSON)\n  ID --json',
+    message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT',
     kitty: 'launch Pi in the task tag folder (JSON)\n  ID [--expected-updated-at REVISION] [--json]\n  ID --dispatch --expected-updated-at REVISION  claim an assigned task in Pi and start once\n  Exit 3: uncertain launch. Check Kitty before retrying.',
     show: 'show or reopen the desktop reminder\n  show ID --json  read one task without refreshing the desktop', import: 'import a Markdown file once, without changing it\n  path  Markdown file',
     export: 'write active notes as Markdown to stdout\n  --all  include active/in-progress/done notes',
@@ -410,7 +446,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   catch (error) { process.stderr.write(`${usage}\npinote: error: ${(error as Error).message}\n`); return 2; }
   if (args.version) { print(`pinote ${VERSION}`); return 0; }
   if (args.help) { print(help(args)); return 0; }
-  const jsonOutput = args.json || args.command === 'agent' || args.command === 'kitty';
+  const jsonOutput = args.json || ['agent', 'kitty', 'response', 'message'].includes(args.command);
   let imported: PreparedImport | undefined;
   try {
     validateCommand(args);
