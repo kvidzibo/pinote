@@ -1456,9 +1456,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       if (titleEnd < 0) continue;
       const words = task.text.slice(titleEnd + 1).match(/\S+/g)?.length;
       if (!words) continue;
-      const count = `${words} word${words === 1 ? '' : 's'}`;
-      node = el('span', count, 'word-count');
-      node.title = `${count} below the title`;
+      node = el('span', `+${words}`, 'word-count');
+      node.title = `${words} word${words === 1 ? '' : 's'} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
       const label = taskRowLabel(task, id, preferences, sample);

@@ -922,7 +922,7 @@ try {
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
     const count = settings.getByRole('button',{name:'Reorder Body word count in row'});
-    assert.equal(await count.textContent(),'1 word');
+    assert.equal(await count.textContent(),'+1');
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
     await remove('Preview'); await remove('Actions');
@@ -970,16 +970,17 @@ try {
     const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
     const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
     await movedBadge.waitFor();
-    assert.equal(await suggestion.locator('.agent-status + .task-title + .word-count').textContent(),'281 words');
+    const wordCount = suggestion.locator('.agent-status + .task-title + .word-count');
+    assert.equal(await wordCount.textContent(),'+281');
+    assert.equal(await wordCount.getAttribute('title'),'281 words below the title');
     await movedBadge.click();
     await suggestion.locator('.agent-details').waitFor();
     assert.equal(await suggestion.locator('.word-count').count(),0);
     await movedBadge.press('Enter');
-    const wordCount = suggestion.locator('.word-count');
     await wordCount.waitFor();
     // Reserve space for a wide tag and status badge at minimum window width.
     const content = suggestion.locator('.task-content');
-    await content.evaluate(n=>n.style.maxWidth='150px');
+    await content.evaluate(n=>n.style.maxWidth='130px');
     await resize(280);
     await wordCount.waitFor({state:'hidden'});
     assert.ok(await content.evaluate(n=>n.scrollWidth<=n.clientWidth),'The word count must not push the menu offscreen');

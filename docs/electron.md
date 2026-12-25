@@ -83,9 +83,9 @@ Upgrading from older versions:
 
 ## Controls
 
-Each row shows the task's first line as its title. If there's text below the
-title, the row shows its word count (for example, **281 words**) when space
-allows. Click a task's play icon to start it, then its checkmark to complete it.
+Each row shows the task's first line as its title. **+N** counts the words
+below the title. For example, **+281** means 281 words. Click a task's play
+icon to start it, then its checkmark to complete it.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
 scheduled reminders, Archive (with a search, a time range and restore), draft
 recovery and **Quit Pinote**.
