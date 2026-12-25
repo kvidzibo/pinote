@@ -200,8 +200,11 @@ try {
     await openSettingsTab(page,'actions');
     const pane = page.locator('#settings-pane-actions');
     await pane.getByRole('tab',{name:'Assigned to manager',exact:true}).click();
+    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
     await pane.getByRole('checkbox',{name:'Show Copy note in row'}).check();
     await pane.getByRole('checkbox',{name:'Show Edit text… in menu'}).uncheck();
+    await pane.getByRole('tab',{name:'In progress',exact:true}).click();
+    await pane.getByRole('checkbox',{name:'Show Edit text… in row'}).check();
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     await resize(360);
     const row = id => page.locator(`.task-row[data-id="${id}"]`);
@@ -243,12 +246,22 @@ try {
     assert.equal(task(follow).agent_status,null);
     await checkBadge(review,'Assigned','clock');
     const copy = id => row(id).locator('[data-row-element="copy"]');
-    await copy(review).waitFor();
+    const checkManagerRow = async id => {
+      assert.ok(await row(id).locator('.agent-status + .task-title').isVisible());
+      assert.equal(await copy(id).count(),1);
+      assert.equal(await row(id).locator('[data-row-element="edit"], [data-row-element="start"]').count(),0);
+    };
+    const checkManagerMenu = async (id, canReset) => {
+      await row(id).locator('[data-row-element="actions"]').click();
+      const bar = row(id).locator('.task-actions');
+      await bar.waitFor();
+      assert.equal(await bar.getByRole('button',{name:'Edit text…'}).count(),0);
+      assert.equal(await bar.getByRole('button',{name:'Reset to Assigned'}).isVisible(),canReset);
+      await page.keyboard.press('Escape');
+    };
+    await checkManagerRow(review);
+    await checkManagerMenu(review,false);
     assert.equal(await copy(follow).count(),0);
-    await row(review).locator('[data-row-element="actions"]').click();
-    await row(review).locator('.task-actions').waitFor();
-    assert.equal(await row(review).locator('.task-actions').getByRole('button',{name:'Edit text…'}).count(),0);
-    await page.keyboard.press('Escape');
     assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
     assert.equal(await row(follow).locator('.agent-details').isVisible(),false);
@@ -265,7 +278,7 @@ try {
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
     assert.ok(await showOrigin.isChecked());
     await showOrigin.uncheck();
-    assert.ok(await pane.locator('.layout-preview .agent-status.working').isVisible());
+    assert.equal(await pane.locator('.layout-preview .agent-status').count(),0);
     assert.ok(await pane.locator('.layout-preview [data-row-element="done"].in-progress-check').isVisible());
     await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
     await showOrigin.uncheck();
@@ -310,7 +323,8 @@ try {
     await page.mouse.move(-20,-20);
     worker(follow,'work');
     await page.locator(`#pinned .task-row[data-id="${follow}"]`).waitFor();
-    assert.equal(await copy(follow).count(),0);
+    await checkManagerRow(follow);
+    await checkManagerMenu(follow,true);
     await filter('agent');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
     assert.deepEqual(await page.locator('#pinned .task-row').evaluateAll(rows => rows.map(r => Number(r.dataset.id))),[follow]);
@@ -328,6 +342,7 @@ try {
     await row(follow).waitFor({state:'detached'});
     await filter('needs_input');
     await checkBadge(follow,'Needs input','message-square','Reply');
+    await checkManagerRow(follow);
     await row(follow).locator('.agent-status').click();
     await row(follow).locator('.agent-details').filter({hasText:'Which build target?'}).waitFor();
     await row(follow).locator('.task-title').click();
@@ -345,6 +360,7 @@ try {
     worker(review,'complete','Patch verified on Linux');
     await filter('complete');
     await checkBadge(review,'Agent complete','eye','Review');
+    await checkManagerRow(review);
     await resize(420);
     const details = row(review).locator('.agent-details');
     const expand = async () => {
@@ -377,6 +393,9 @@ try {
     await copy(review).waitFor();
     assert.equal(task(review).agent_feedback,'Also verify macOS');
     await filter('all');
+    call('agent_action',{id:follow,revision:task(follow).updated_at,action:'unassign'});
+    await row(follow).locator('[data-row-element="edit"]').waitFor();
+    assert.equal(await copy(follow).count(),0);
     // The unsharded run continues with other workflows on this same database.
     if (!handoffOnly && !part) {
       for (const id of [suggested,follow,review]) {

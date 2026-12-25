@@ -147,7 +147,7 @@ type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: 
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
-/** Assigned keeps the Start slot for Apply to all, but cannot show Start while queued. */
+/** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
 const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
   active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active) },

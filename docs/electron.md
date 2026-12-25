@@ -468,9 +468,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   disappear, the first two after their [Undo](#controls) row.
 - **Settings → Actions** configures the row and the action menu separately
   for **Not started**, **Assigned to manager**, **In progress** and
-  **Marked for deletion** tasks. Queued tasks start with a copy of your
-  **Not started** layout. Once a worker starts a task it uses **In progress**.
-  Unavailable actions such as **Start** are omitted while queued.
+  **Marked for deletion** tasks. The **Assigned to manager** layout starts
+  as a copy of **Not started** and applies while queued, working, waiting for
+  input or awaiting review. Unassigning a task returns it to **Not started**
+  or **In progress** according to its progress. **Start** never appears in
+  a managed row. After work starts, the menu can offer **Reset to Assigned**.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
@@ -480,7 +482,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - Uncheck **Agent origin** under the preview to hide the robot for that
     state, including during multi-select. You can still click the task title
     to expand its details. Agent status badges stay visible. The **Assigned
-    to manager** tab has no origin checkbox because it always shows the clock.
+    to manager** tab has no origin checkbox. Its preview clock marks where
+    the current status badge appears.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
     for the tag and each field. Assign a field icon in **Fields** to use icon
     styles. Hover over an icon in the task list to see the tag or field value.

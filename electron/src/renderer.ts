@@ -1469,6 +1469,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     }
     else if (id === 'actions') node = menuButton();
     else {
+      // The manager layout retains a Start slot for Apply to all, not an inline Reset to Assigned.
+      if (id === 'start' && task.agent_status) continue;
       if (!sample && unavailable(task, id)) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
@@ -2150,7 +2152,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
-  return marked.has(task.id) ? 'marked' : task.agent_status === 'assigned' ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
+  return marked.has(task.id) ? 'marked' : task.agent_status ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
 }
 const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', assigned: 'Assigned to manager', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
@@ -2352,11 +2354,9 @@ function configureTaskActions(modal: Pane): void {
       styles.append(label);
     }
   }
-  // Keep the status slot movable even when the origin-only robot is hidden.
+  // Marked rows take priority over assignment, so keep their status slot movable.
   function previewStatus(): Task['agent_status'] {
-    if (selected === 'assigned') return 'assigned';
-    if (selected === 'active' || !draft[selected].hideAgentOrigin) return null;
-    return selected === 'in_progress' ? 'working' : 'assigned';
+    return selected === 'assigned' || (selected === 'marked' && draft.marked.hideAgentOrigin) ? 'assigned' : null;
   }
   const visible = (id: TaskRowElementId) => {
     if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
