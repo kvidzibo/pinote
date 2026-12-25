@@ -231,6 +231,7 @@ must be executable (`chmod u+x`).
 - `PRs` accepts one GitHub or Forgejo PR URL or Markdown link per line (optional
   `- ` bullets), up to 64 distinct links; invalid lines are ignored. See
   [footer colours](README.md#multiple-prs). Legacy `PR` accepts one.
+  Invalid entries ignored by the watcher still block an agent report until corrected.
 - Checks repeat at the **Check interval (seconds)** parameter (`interval`,
   default 60, limited to 10–86,400) until every entry is closed or merged.
   Exception for both PR watchers: when an agent report is waiting for merges,

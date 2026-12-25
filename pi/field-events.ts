@@ -361,6 +361,7 @@ export class FieldAutomation {
       if (!valid()) return;
       const task = { id: row.id, agent_notes: JSON.parse(row.agent_notes) };
       const links = reviewLinks(task.agent_notes);
+      if (!links) continue;
       // PR and PRs may refer to the same URL. A newer observation supersedes an older one.
       const states = new Map<string, string | undefined>();
       for (const status of this.statuses(task).sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? ''))) {

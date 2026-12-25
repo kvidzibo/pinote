@@ -1,7 +1,7 @@
 // Plain JavaScript: bundled watchers import this file, and Node does not strip types under node_modules.
 import { parsePR } from './pr-url.js';
 /** @param {string | undefined} value @returns {{ url: string; number: string; label?: string }[]} */
-export function parsePullRequests(value, limit = 64) {
+export function parsePullRequests(value) {
     /** @type {{ url: string; number: string; label?: string }[]} */
     const results = [];
     const seen = new Set();
@@ -27,18 +27,26 @@ export function parsePullRequests(value, limit = 64) {
                 results.find((pr) => pr.url === canonical).label ??= link[1];
             continue;
         }
-        if (results.length >= limit)
+        if (results.length >= 64)
             continue;
         seen.add(canonical);
         results.push({ url: canonical, number: parsed.number, ...(link ? { label: link[1] } : {}) });
     }
     return results;
 }
-// Review must never silently ignore links beyond the display/watchers' batch limit.
-/** @param {Record<string, string | string[]>} fields */
+// Unlike display, review cannot skip unknown entries or truncate at the batch limit.
+/** @param {Record<string, string | string[]>} fields @returns {string[] | null} null if any entry cannot be verified */
 export function reviewLinks(fields) {
-    const text = [fields.PRs, fields.PR].flat().filter(Boolean).join('\n');
-    return parsePullRequests(text, Infinity).map(({ url }) => url);
+    const urls = new Set();
+    for (const line of [fields.PRs, fields.PR].flat().join('\n').split(/\r?\n/)) {
+        if (!line.trim())
+            continue;
+        const [pr] = parsePullRequests(line);
+        if (!pr)
+            return null;
+        urls.add(pr.url);
+    }
+    return [...urls];
 }
 /** @param {Record<string, string>} notes @returns {string | undefined} */
 export function pullRequestValues(notes) {

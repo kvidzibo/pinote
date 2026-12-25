@@ -291,6 +291,24 @@ test('a pending report keeps its dispatch and slot until every current PR is con
   assert.equal(s.agentAction(id,'accept',review.updated_at,undefined,{launchId,piSessionId}).state,'done');
 });
 
+test('unrecognised PR entries cannot bypass the gate alone or alongside known merges',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('work',{assign:true}), rev=()=>s.get(id).updated_at;
+  s.agentAction(id,'work',rev());
+  const merged='https://github.com/org/repo/pull/352', open='https://github.com/org/repo/pull/353';
+  for(const entry of [open+'/files',open+'#issuecomment-1','PR: '+open,'* '+open,'#353',merged+' '+open]) {
+    s.update_agent(id,{PR:entry},[],{expected_updated_at:rev()});
+    const pending=s.agentAction(id,'complete',rev(),'Report');
+    assert.equal(pending.waiting_for_prs,true);
+    assert.equal(pending.agent_report,null);
+    assert.throws(()=>s.agentAction(id,'publish_review',rev(),undefined,{merged:[]}),NoteError);
+  }
+  s.update_agent(id,{PRs:[merged,open+'/files']},['PR'],{expected_updated_at:rev()});
+  assert.throws(()=>s.agentAction(id,'publish_review',rev(),undefined,{merged:[merged]}),NoteError);
+  s.update_agent(id,{PRs:[merged,open]},[],{expected_updated_at:rev()});
+  assert.equal(s.agentAction(id,'publish_review',rev(),undefined,{merged:[merged,open]}).agent_report,'Report');
+});
+
 test('pending reviews never survive a question, requeue or unassignment',t=>{
   const s=new Store(fixture(t)); t.after(()=>s.close());
   const id=s.add('work',{assign:true});

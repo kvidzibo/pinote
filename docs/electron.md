@@ -435,7 +435,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - For tasks with linked PRs, **Working** continues until every current link
   in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
   [field watchers](#field-watchers). Open, closed without merge and unavailable
-  PRs keep the report private and the worker slot reserved. Electron checks
+  PRs keep the report private and the worker slot reserved. Correct any
+  unrecognized entries to one supported PR link per line. Electron checks
   again on restart. Pinote never merges a PR or accepts a report automatically.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task

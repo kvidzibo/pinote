@@ -195,8 +195,9 @@ stays `working` and `in_progress`, with `waiting_for_prs: true` in `agent get`
 and `agent executions`. Keep Electron open with the corresponding
 [PR watchers](../pi/README.md#field-watchers) enabled. Only a confirmed merge
 for every current link releases the saved report. Open, closed without merge,
-unavailable and unwatched PRs all block review. No need to resubmit after a
-restart. Unassigning, requeuing or asking a new question discards the pending report.
+unavailable and unwatched PRs all block review. Unrecognized entries also
+block review: use one [supported PR link](../pi/README.md#multiple-prs) per line.
+No need to resubmit after a restart. Unassigning, requeuing or asking a new question discards the pending report.
 
 `list --json` adds `agent_status` only when delegated and `agent_origin` only
 when agent-created. `show ID --json` and `agent get ID` return the same detail,

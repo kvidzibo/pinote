@@ -346,10 +346,10 @@ export class Store {
           if(action==='publish_review') {
             // Only the desktop watcher can release a previously submitted report.
             const pending=this.row('SELECT report FROM pending_reviews WHERE note_id=?',id);
-            if(!pending||!merged||!links.every(url=>merged.includes(url))) throw invalid();
+            if(!pending||!merged||!links||!links.every(url=>merged.includes(url))) throw invalid();
             summary=pending.report;
             action='complete';
-          } else if(links.length) {
+          } else if(!links||links.length) {
             change(null,'in_progress',{status:'working',feedback});
             this.run('INSERT INTO pending_reviews(note_id,report) VALUES (?,?)',id,text);
             this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
