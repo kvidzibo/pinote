@@ -72,11 +72,11 @@ if (args[0] === '--version') {
   const meta = { 'native-ui/context': { conversationId: 'fork', piSessionId: 'starter', state: {} } };
   const read = async () => JSON.parse(await client.readView(meta));
   const accept = (revision: string) => client.act({ revision, action: 'proposal:accept', _meta: meta });
-  for (const version of ['0.50.0', '0.51.0']) {
+  for (const version of ['0.51.0', '0.52.0']) {
     process.env.TEST_VERSION = version;
     const { revision } = await read();
     await client.act({ revision, action: 'add', value: '--help', _meta: meta });
-    assert.equal(await readFile(log, 'utf8'), version === '0.50.0' ? 'add --text=--help\n' : 'add --json -- --help\n');
+    assert.equal(await readFile(log, 'utf8'), version === '0.51.0' ? 'add --text=--help\n' : 'add --json -- --help\n');
     await rm(log);
   }
   for (const version of ['0.46.0', '0.47.0', '1.0.0']) {

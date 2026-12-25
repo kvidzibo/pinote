@@ -66,6 +66,23 @@ fi
   assert.equal(await dispatch(0), 1, 'old revision cannot redispatch');
 });
 
+test('a stopped manager or a shell missing session identity cannot dispatch', t => {
+  const f = fixture(t);
+  const item = JSON.parse(f.ok('agent', 'create', '--text', 'task', '--tag', 'project', '--folder', join(f.root, 'project')));
+  const rev = JSON.parse(f.ok('agent', 'assign', '1', '--expected-updated-at', item.updated_at)).updated_at;
+  const local = LocalStore.open(f.database, true)!;
+  t.after(() => local.close());
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, 'manager'));
+  const dispatch = () => f.cli('kitty', '1', '--dispatch', '--expected-updated-at', rev);
+  Object.assign(f.env, { PINOTE_MANAGER_LEASE: token });
+  assert.match(dispatch().stdout, /PI_SESSION_ID/);
+  f.env.PI_SESSION_ID = 'manager';
+  local.stopManager(token);
+  assert.match(dispatch().stdout, /no longer active/);
+  assert.equal(JSON.parse(f.ok('agent', 'executions')).occupied, 0);
+});
+
 test('a restarted manager reads without replay, resumes the same worker after human input, and releases the slot', t => {
   const f = fixture(t);
   const manager = 'manual-manager', key = { launch_id: 'launch', worker_session: 'worker' };
@@ -101,12 +118,14 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   store.agentAction(id, 'reply', stale, 'Linux');
   const { agent_feedback, pi_session_id, updated_at } = inspect();
   assert.equal(pi_session_id, key.worker_session);
+  assert.equal(inspect().pending_human_reply, true);
   const answer = ['message', '1', agent_feedback, '--reply-to', question.event_id, '--expected-updated-at'];
   assert.equal(f.cli(...answer, stale).status, 1);
   assert.equal(f.cli('message', '1', agent_feedback).status, 1);
   command(...answer, updated_at);
   assert.equal(inspect().reply_to, question.event_id);
   assert.equal(inspect().worker_state, 'queued');
+  assert.equal(inspect().pending_human_reply, undefined);
   assert.equal(f.cli(...answer, updated_at).status, 1);
   assert.equal(local.queued(key)?.revision, updated_at);
   assert.equal(local.queued(key)?.reply, 'Linux');
@@ -369,7 +388,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.51.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.52.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

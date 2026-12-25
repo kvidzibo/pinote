@@ -159,6 +159,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.notEqual(lost.launch_id, receipt.launch_id);
   assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'launch']);
   assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
+  assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
   assert.deepEqual(store(s => s.get(task.id)), assigned);
   store(s => { s.agentAction(task.id, 'unassign', assigned.updated_at); s.transition(task.id, 'done'); });
   assert.match(launch(1).error, /restore/);

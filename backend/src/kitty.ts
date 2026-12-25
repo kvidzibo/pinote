@@ -57,28 +57,34 @@ function macosSockets(): string[] {
   }
   return sockets.sort(([a], [b]) => a - b).map(([, target]) => target);
 }
-export async function address(kitty: string): Promise<string | null> {
+export async function address(kitty: string, match?: string): Promise<string | null> {
   const { explicit } = kittyAddressEnv();
+  const probe = (target: string) => match ? remote(kitty, target, 'focus-tab', `--match=${match}`) : remote(kitty, target, 'ls');
   // Pinote may outlive the Kitty it inherited KITTY_LISTEN_ON from; then search like without it.
   // A Kitty that answers but refuses the command is still the chosen one, so that error stands.
-  if (explicit) try { await remote(kitty, explicit, 'ls'); return explicit; } catch (error) { if (!(error as Error).message.includes(': Error: Failed to connect to ')) throw error; }
+  if (explicit) try { await probe(explicit); return explicit; }
+  catch (error) {
+    if (!(error instanceof NoteError) || (!match && !error.message.includes(': Error: Failed to connect to '))) throw error;
+  }
   if (macos()) {
     for (const target of macosSockets()) {
-      try { await remote(kitty, target, 'ls'); return target; } catch { /* Stale or unavailable instance. */ }
+      try { await probe(target); return target; } catch (error) { if (!(error instanceof NoteError)) throw error; }
     }
     return null;
   }
   const display = x11Display(); // Read only now: a reachable explicit address does not need it.
-  if (!display) return null;
-  const matches = [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
+  // A Wayland-only launch also has an abstract control socket. Without an
+  // X display, only search for the exact manager token, never a launch target.
+  if (!display && !match) return null;
+  const matches = display && [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
   for (const pid of readdirSync('/proc')) {
     if (!/^\d+$/.test(pid)) continue;
     try {
       if (statSync(`/proc/${pid}`).uid !== process.getuid!() || strip(readFileSync(`/proc/${pid}/comm`, 'utf8')) !== 'kitty') continue;
       const fields = nulFields(readFileSync(`/proc/${pid}/environ`));
-      if (!Array.from(fields).some(field => matches.some(value => value.equals(field)))) continue;
-      const target = `unix:@mykitty-${pid}`; await remote(kitty, target, 'ls'); return target;
-    } catch { /* inaccessible or unavailable instance */ }
+      if (matches && !Array.from(fields).some(field => matches.some(value => value.equals(field)))) continue;
+      const target = `unix:@mykitty-${pid}`; await probe(target); return target;
+    } catch (error) { if ((error as Error).name === 'AbortError') throw error; /* Inaccessible or unavailable instance. */ }
   }
   return null;
 }
@@ -161,7 +167,7 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // Runs an action's expanded command in a Kitty tab; the task is handed over only when it asks. A program named without
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: boolean }): Promise<void> {
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: boolean; dataHome: string }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
@@ -169,7 +175,13 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
   const launch = live ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, live })
     : cli?.dispatch ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, launch_id: cli.launch_id, dispatch: true })
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
-  const run = custom_command([program, ...command.slice(1)], handoff);
+  // Existing Kitty instances need not share the dispatcher's profile.
+  const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
+  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), launch);
+}
+
+async function launchInKitty(kitty: string, folder: string, title: string, run: string[], launch = '') {
+  const handoff = !!launch;
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
@@ -193,12 +205,40 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
   target = `unix:${socket}${child.pid}`;
   const deadline = performance.now() + 5000; let last = '';
   while (!failed && child.exitCode === null && child.signalCode === null && performance.now() < deadline) {
-    checkCancelled();
-    try { await remote(kitty, target, 'set-tab-title', '--', title); return; } catch (error) { last = (error as Error).message; await sleep(100); }
+    try { await remote(kitty, target, 'set-tab-title', '--', title); return; }
+    catch (error) {
+      if (!(error instanceof NoteError)) throw new UncertainLaunch('Kitty may already have opened the window.');
+      last = error.message; await sleep(100);
+    }
   }
   if (failed) throw new NoteError(`Cannot start ${shown(kitty)}: ${shown(failed.code ?? failed.message)}`);
   // A command that succeeded has closed its window; a failed one keeps it open.
   if (child.exitCode === 0) return;
   if (child.exitCode !== null || child.signalCode !== null) throw new UncertainLaunch(`Kitty exited (${child.exitCode ?? child.signalCode}) before accepting remote control at ${shown(target)}`);
   throw new UncertainLaunch(`Kitty did not accept remote control within 5 s; ${last}`);
+}
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function managerBinding(token: string) {
+  if (!uuid.test(token)) throw new NoteError('Invalid queue manager token.');
+  return `PINOTE_QUEUE_MANAGER=${token}`;
+}
+
+export async function start_manager_in_kitty(token: string, session: string | null, dataHome: string): Promise<void> {
+  if (session !== null && !uuid.test(session)) throw new NoteError('Invalid saved queue manager session.');
+  const kitty = locate('kitty'), pi = locate('pi');
+  if (!kitty || !pi) throw new NoteError('Starting the queue manager requires Kitty and Pi on PATH or in their usual install locations.');
+  const path = checkedEnv('PATH');
+  // Scope the handoff to this one command, not the environment of later
+  // Kitty tabs. --session-id also works if Pi quit before saving a first turn.
+  const run = custom_command(['/usr/bin/env', managerBinding(token), `XDG_DATA_HOME=${dataHome}`, ...(path ? [`PATH=${path}`] : []),
+    pi, ...(session === null ? [] : ['--session-id', session])], false);
+  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run);
+}
+
+export async function focus_manager_in_kitty(token: string): Promise<void> {
+  const kitty = locate('kitty');
+  // The fixed shell wrapper retains the binding in its argv while Pi runs.
+  if (!kitty || !await address(kitty, `cmdline:${managerBinding(token)}`))
+    throw new NoteError('The queue manager tab could not be found in Kitty.');
 }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { Store } from '../../backend/src/store.ts';
 import { localSessions } from '../extension/local.ts';
 import { LocalStore } from '../extension/local-store.ts';
 import type { PinoteSession } from '../extension/session.ts';
@@ -33,7 +34,8 @@ function setup(t: TestContext) {
     clients.push(local);
     const state = { sessionId, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
     const ctx = {
-      mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft },
+      shutdown: () => { state.sessionId = ''; },
+      mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
       sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch },
     } as unknown as ExtensionContext;
     const emit = (name: string, data: unknown = {}) => handlers.get(name)!(data, ctx);
@@ -59,6 +61,236 @@ function setup(t: TestContext) {
   }
   return { database, store, manager, tick, open, worker };
 }
+
+test('one opted-in manager wakes on assignments and freed capacity, not on idle polls or resume', async t => {
+  const { database, store, open, manager, tick } = setup(t);
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  const ordinary = open(randomUUID()), owner = open(manager);
+  ordinary.local.listen(database, ordinary.ctx);
+  const first = store.startManager();
+  assert.throws(() => store.startManager());
+  owner.local.listen(database, owner.ctx, first.token);
+  assert.equal(store.managerState().state, 'running');
+  assert.equal(store.connectManager(first.token, manager), false);
+  assert.throws(() => store.startManager());
+  await tick();
+  assert.equal(owner.branch.length, 0);
+  owner.state.idle = false;
+  notes.executions(1);
+  const id = notes.add('private task', { assign: true });
+  await tick();
+  owner.state.idle = true;
+  owner.state.draft = 'unfinished';
+  await tick();
+  assert.equal(owner.branch.length, 0);
+  owner.state.draft = '';
+  await tick();
+  assert.equal(owner.branch.length, 1);
+  assert.match(owner.branch[0].content, /"outcome":"assigned"/);
+  assert.doesNotMatch(owner.branch[0].content, /private task/);
+  owner.local.stop(); // Sent but not acknowledged in the inbox yet.
+  const resumed = open(manager, owner.branch), second = store.startManager();
+  assert.equal(second.session, manager);
+  assert.equal(store.connectManager(second.token, randomUUID()), false);
+  resumed.local.listen(database, resumed.ctx, second.token);
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 1);
+  const launch = randomUUID();
+  notes.reserveDispatch(id, notes.get(id).updated_at, launch, manager);
+  const next = notes.add('waiting', { assign: true });
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 1, 'reservation occupies the only slot');
+  notes.executions(2);
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 2);
+  assert.match(resumed.branch[1].content, new RegExp('"task_id":' + next));
+  assert.doesNotMatch(resumed.branch[1].content, /"task_id":1/);
+  notes.executions(1);
+  await tick();
+  notes.agentAction(id, 'unassign', notes.get(id).updated_at);
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 3, 'capacity release wakes the manager even for an older assignment');
+  // No poll observes this intervening reservation. A free-count comparison
+  // alone would miss the release and leave the previously announced task stuck.
+  const temporary = notes.add('brief work', { assign: true });
+  notes.reserveDispatch(temporary, notes.get(temporary).updated_at, randomUUID(), manager);
+  notes.agentAction(temporary, 'unassign', notes.get(temporary).updated_at);
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 4);
+  assert.deepEqual(ordinary.branch, []);
+  store.stopManager(first.token);
+  assert.equal(store.managerState().state, 'running', 'stale stop cannot terminate a newer instance');
+  store.stopManager(second.token);
+  notes.add('stopped', { assign: true });
+  await tick();
+  assert.equal(resumed.state.sessionId, '');
+  assert.equal(resumed.branch.length, 4);
+  assert.equal(store.managerState().state, 'stopped');
+  assert.equal(store.allowsManager(manager, second.token), false);
+});
+
+test('a failed launch releases capacity for other assignments; saving a folder unblocks work', async t => {
+  const { database, store, open, manager, tick } = setup(t);
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  notes.executions(1);
+  const first = notes.add('broken project', { assign: true });
+  const second = notes.add('waiting', { tag: 'project', assign: true });
+  const owner = open(manager);
+  owner.local.listen(database, owner.ctx, store.startManager().token);
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 1);
+  const rev = notes.get(first).updated_at;
+  notes.reserveDispatch(first, rev, 'failed', manager);
+  store.reserve('failed', Number(first), rev, manager);
+  notes.finishDispatch('failed', 'failed');
+  store.cancel('failed');
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 2);
+  assert.match(owner.branch[1].content, /"task_id":2/);
+  assert.doesNotMatch(owner.branch[1].content, /"task_id":1/);
+  const unchanged = notes.get(second).updated_at;
+  notes.set_tag_folder('project', tmpdir());
+  assert.equal(notes.get(second).updated_at, unchanged);
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 3);
+  assert.match(owner.branch[2].content, /"task_id":2/);
+  notes.reserveDispatch(second, unchanged, 'only-slot', manager);
+  await tick(); // Full queue must not erase the failed attempt.
+  notes.agentAction(second, 'unassign', unchanged);
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 3);
+});
+
+test('an unrelated nested turn settling at the answered revision does not consume the human reply', async t => {
+  const { database, store, manager, worker, open, tick } = setup(t);
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  const id = notes.add('feature', { assign: true });
+  const rev = () => notes.get(id).updated_at;
+  const w = worker(Number(id)), { launch_id, worker_session } = w.key;
+  notes.reserveDispatch(id, rev(), launch_id, manager);
+  notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker_session, launchId: launch_id, boundManager: manager });
+  w.state.revision = rev();
+  w.assistant('Question?');
+  await w.settle();
+  notes.agentAction(id, 'needs_input', rev(), w.read().events[0].text, { manager });
+  const child = { launch_id: randomUUID(), worker_session: randomUUID() };
+  store.reserve(child.launch_id, 2, 'assigned', worker_session);
+  assert.ok(store.bind(child, 2, 'assigned'));
+  store.finish(child, 'response', 'Child result', 'working');
+  w.local.listen(database, w.ctx);
+  const owner = open(manager);
+  owner.local.listen(database, owner.ctx);
+  await tick();
+  assert.equal(w.branch.length, 1);
+  w.emit('agent_start');
+  notes.agentAction(id, 'reply', rev(), 'Human answer');
+  await tick();
+  assert.equal(owner.branch.length, 0);
+  w.state.revision = rev();
+  w.assistant('Nested result');
+  await w.settle();
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 1);
+  assert.match(owner.branch[0].content, /"outcome":"reply"/);
+  assert.match(owner.branch[0].content, /"outcome":"response"/);
+  assert.match(owner.branch[0].content, /latest reviewed event/);
+  const stale = w.read().events.at(-1)!.event_id;
+  // Another nested result arrives before the manager forwards the answer.
+  // Preserve the human wake receipt even if Pi restarts during that turn.
+  const second = { launch_id: randomUUID(), worker_session: randomUUID() };
+  store.reserve(second.launch_id, 3, 'assigned', worker_session);
+  assert.ok(store.bind(second, 3, 'assigned'));
+  store.finish(second, 'response', 'Another result', 'working');
+  owner.local.stop();
+  const resumed = open(manager, owner.branch);
+  resumed.local.listen(database, resumed.ctx);
+  await tick();
+  w.emit('agent_start');
+  await tick();
+  w.assistant('Second nested result');
+  await w.settle();
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 2);
+  assert.doesNotMatch(resumed.branch[1].content, /"outcome":"reply"/);
+  const latest = w.read().events.at(-1)!.event_id;
+  const target = { launch: launch_id, replyRevision: notes.replyRevision(launch_id) };
+  const send = (event?: string) => store.queue(Number(id), manager, rev(), 'Human answer', { ...target, event });
+  assert.equal(send(stale), undefined);
+  assert.equal(send(), undefined);
+  assert.ok(send(latest));
+  await tick(); await tick();
+  assert.deepEqual(w.sent, [['Human answer', { deliverAs: 'followUp' }]]);
+});
+
+test('an expired manager cannot heartbeat or take ownership back from a replacement', t => {
+  const { store, manager } = setup(t);
+  const first = store.startManager();
+  assert.ok(store.connectManager(first.token, manager));
+  const expired = Date.now() + 60_000;
+  t.mock.method(Date, 'now', () => expired);
+  assert.equal(store.managerState().state, 'disconnected');
+  const next = store.startManager();
+  assert.ok(store.connectManager(next.token, manager));
+  assert.equal(store.heartbeat(first.token, manager), false);
+  assert.equal(store.allowsManager(manager, first.token), false);
+  assert.ok(store.allowsManager(manager, next.token));
+});
+
+test('human reply wakes only the dispatcher at capacity and reaches the same worker once', async t => {
+  const { database, manager, store, open, worker, tick } = setup(t);
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  notes.executions(1);
+  const id = notes.add('feature', { assign: true });
+  const rev = () => notes.get(id).updated_at;
+  const w = worker(Number(id)), { launch_id, worker_session } = w.key;
+  notes.reserveDispatch(id, rev(), launch_id, manager);
+  notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker_session, launchId: launch_id, boundManager: manager });
+  w.state.revision = rev();
+  w.assistant('What OS?');
+  await w.settle();
+  const question = w.read().events[0];
+  notes.agentAction(id, 'needs_input', rev(), question.text, { manager });
+  const before = rev();
+  // Another Pi session is the queue manager. It must not inherit this worker.
+  const other = open(randomUUID()), current = store.startManager();
+  other.local.listen(database, other.ctx, current.token);
+  const owner = open(manager);
+  owner.local.listen(database, owner.ctx);
+  await tick();
+  assert.deepEqual(owner.branch, []);
+  owner.local.stop();
+  notes.agentAction(id, 'reply', before, 'Use Linux.');
+  await tick();
+  assert.deepEqual(other.branch, []);
+  const resumed = open(manager);
+  resumed.local.listen(database, resumed.ctx);
+  await tick();
+  assert.equal(resumed.branch.length, 1);
+  assert.match(resumed.branch[0].content, /"outcome":"reply"/);
+  assert.doesNotMatch(resumed.branch[0].content, /Use Linux/);
+  resumed.local.stop();
+  const again = open(manager, resumed.branch);
+  again.local.listen(database, again.ctx);
+  await tick(); await tick();
+  assert.equal(again.branch.length, 1);
+  const target = { launch: launch_id, event: question.event_id };
+  w.state.revision = rev();
+  assert.ok(store.queue(Number(id), manager, rev(), notes.get(id).agent_feedback!, target));
+  assert.equal(store.queue(Number(id), manager, rev(), 'duplicate', target), undefined);
+  await tick(); await tick();
+  assert.deepEqual(w.sent, [['Use Linux.', { deliverAs: 'followUp' }]]);
+  w.emit('agent_start');
+  w.assistant('Done');
+  await w.settle();
+  await tick(); await tick();
+  assert.equal(again.branch.length, 2);
+  assert.doesNotMatch(again.branch[1].content, /"outcome":"reply"/);
+  assert.deepEqual(other.branch, []);
+});
 
 test('two executions: only settled text wakes the owning idle manager, once across restart', async t => {
   const { database, store, manager, open, worker, tick } = setup(t);

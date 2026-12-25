@@ -36,6 +36,28 @@ test('delegation accepts only human actions with the appropriate message and a c
   for (const result of [{ ...target, changed: false }, { id: 1, changed: true }, { revision: 'rev', changed: true }]) assert.ok(!valid(result));
 });
 
+test('manager IPC accepts only a fixed profile action and only returns status counters', () => {
+  for (const action of ['status', 'start', 'stop', 'focus']) {
+    assert.ok(validParams('manager', { action }));
+    assert.equal(mutating('manager', { action }), action === 'start' || action === 'stop');
+    for (const key of ['command', 'argv', 'session', 'directory', 'profile', 'socket', 'env', 'prompt']) {
+      assert.ok(!validParams('manager', { action, [key]: '/override' }));
+    }
+  }
+  for (const params of [null, {}, { action: ['start'] }, { action: 'resume' }, Object.create({ action: 'start' })]) {
+    assert.ok(!validParams('manager', params));
+  }
+  const valid = (result: unknown) => validEnvelope('manager', { protocol: 1, ok: true, result });
+  const running = { state: 'running', occupied: 2, max_parallel: 3, waiting: 1 };
+  for (const state of ['stopped', 'starting', 'running', 'disconnected']) assert.ok(valid({ ...running, state }));
+  assert.ok(valid({ state: 'stopped', occupied: 0, max_parallel: 0, waiting: 0 }));
+  for (const patch of [{ state: 'idle' }, { occupied: true }, { occupied: -1 }, { max_parallel: '3' },
+    { waiting: 1.5 }, { waiting: Number.MAX_SAFE_INTEGER + 1 }, { session: 'private' }, { changed: true }]) {
+    assert.ok(!valid({ ...running, ...patch }));
+  }
+  assert.ok(!valid({ state: 'running', occupied: 0, waiting: 0 }));
+});
+
 const delegation = { agent_status: null, agent_report: null, agent_feedback: null, agent_origin: null, creator_session: null, related_task_id: null };
 
 test('privileged boundary rejects malformed commands, unsafe links and corrupt draft state', () => {
@@ -506,7 +528,7 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'assign', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'assign', 'manager', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
   assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));

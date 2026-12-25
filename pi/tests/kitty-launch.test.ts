@@ -100,6 +100,79 @@ if (process.argv[5] === 'launch') {
   assert.equal(cli('agent', 'release', id, '--launch-id', delayed.launch_id, '--expected-updated-at', revision).agent_status, 'assigned');
 });
 
+test('replacement workers get only the claimed Request changes feedback in their initial task context', async (t) => {
+  const { cli, open, temp } = kittySession(t);
+  delete process.env.PI_SESSION_ID;
+  writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });
+  writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  const task = cli('agent', 'create', '--text=Original task\n\nKeep the original scope.', '--tag=Project', '--folder', join(temp, 'project'));
+  const unrelated = cli('add', '--json', '--', 'Unrelated task');
+  const id = String(task.id);
+  const revision = () => cli('agent', 'get', id).updated_at;
+  const action = (name: string, message?: string) => cli('agent', name, id, '--expected-updated-at', revision(), ...(message ? ['--message', message] : []));
+  const review = (action: 'changes' | 'reply', message: string) => {
+    const output = execFileSync(join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend'), [], {
+      input: JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: task.id, revision: revision(), action, message } }), encoding: 'utf8',
+    });
+    const response = JSON.parse(output);
+    assert.equal(response.ok, true);
+    return response.result.revision;
+  };
+  const contents = (entries: any[]): string[] => entries.filter(entry => entry.customType === 'pinote-context').map(entry => entry.content);
+  const prepareRun = async ({ entries, handlers, ctx }: Awaited<ReturnType<typeof open>>) => {
+    ctx.sessionManager.buildSessionProjection = () => ({ messages: entries.filter(entry => entry.type === 'custom_message').map(entry => ({ ...entry, role: 'custom' })) });
+    await handlers.get('before_agent_start')!({ systemPromptOptions: {} }, ctx);
+  };
+  const launch = async (feedback: string) => {
+    action('complete', 'Earlier worker report');
+    const updated_at = review('changes', feedback);
+    const receipt = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', updated_at], {
+      encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' },
+    }));
+    assert.equal(receipt.outcome, 'launched');
+    return open({ dispatch: true, task_id: task.id, updated_at, launch_id: receipt.launch_id });
+  };
+  action('assign'); action('work');
+  action('needs-input', 'Which platform?'); review('reply', 'Earlier answer');
+  const feedback = 'Also test <macOS> & Linux.\nPreserve existing behavior.';
+  const worker = await launch(feedback);
+  await prepareRun(worker);
+  const content = contents(worker.entries);
+  assert.equal(content.length, 1, 'Startup and the first run share one snapshot');
+  assert.deepEqual(JSON.parse(content[0]).task,
+    { id: task.id, text: task.text, tag: task.tag, state: 'in_progress', fields: {}, requestChangesFeedback: feedback });
+  assert.doesNotMatch(content[0], /<macOS>|Earlier answer|Earlier worker report/);
+  assert.deepEqual(worker.userMessages, []);
+  assert.deepEqual(worker.editor.writes, []);
+
+  action('needs-input', 'Which version?'); review('reply', 'A later answer');
+  await prepareRun(worker);
+  const latest = contents(worker.entries).at(-1)!;
+  assert.equal(JSON.parse(latest).task.id, task.id);
+  assert.equal(JSON.parse(latest).task.requestChangesFeedback, undefined);
+  assert.doesNotMatch(latest, /A later answer/);
+
+  const large = '<&🌱\n'.repeat(7000) + 'feedback tail';
+  const replacement = await launch(large);
+  const [delivered] = contents(replacement.entries);
+  assert.ok(delivered.length <= 64_000 && delivered.length > 63_000, 'Budget is measured after JSON escaping');
+  assert.doesNotMatch(delivered, /[<&]|feedback tail|macOS|A later answer/);
+  const cut = JSON.parse(delivered).task;
+  assert.equal(cut.text, task.text);
+  assert.equal(cut.requestChangesFeedback, [...large].slice(0, [...cut.requestChangesFeedback].length).join(''));
+  assert.match(cut.requestChangesFeedbackTruncated, new RegExp(`first ${[...cut.requestChangesFeedback].length} of ${[...large].length} characters.*note agent get ${id}`));
+  assert.ok(JSON.stringify(replacement.selection()).length < 8192);
+  assert.doesNotMatch(JSON.stringify(replacement.selection()), /🌱/, 'Worker state does not hold feedback text');
+
+  const fork = await open(undefined, structuredClone(replacement.entries), 'fork');
+  await prepareRun(fork);
+  assert.deepEqual(JSON.parse(contents(fork.entries).at(-1)!), { service: 'pinote', task: null }, 'A fork cannot fetch the worker task');
+  const ordinary = await open({ task_id: unrelated.id, updated_at: unrelated.updated_at });
+  const [other] = contents(ordinary.entries);
+  assert.equal(JSON.parse(other).task.id, unrelated.id);
+  assert.doesNotMatch(other, /requestChangesFeedback|🌱/);
+});
+
 test('GUI launch consent selects exactly one revision, persists, and never replaces or replays', async (t) => {
   const { cli, open, clients, temp, setExec } = kittySession(t);
   const task = cli('add', '--json', '--', 'Kitty launch target\n\n- A **Markdown** detail beyond the title.\n\n```python\nif ready:\n\tprocess()\n```');

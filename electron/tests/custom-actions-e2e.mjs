@@ -474,6 +474,9 @@ try {
   };
   const single = resumeTask(one), multiple = resumeTask(one,two);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  // A poll during the external fixture writes can show a still-working
+  // revision. Wait for both resets before choosing an action on that snapshot.
+  for (const item of [single, multiple]) await page.locator(`.task-row:not(.progress)[data-id="${item.id}"]`).waitFor();
   const picker = page.getByRole('dialog',{name:'Resume in Kitty',exact:true});
   for (const item of [single, multiple]) {
     await writeFile(kittyLog,'');

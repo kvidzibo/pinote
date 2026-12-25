@@ -7,6 +7,7 @@ import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, R
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
+import { managerToolbar } from './manager-toolbar';
 import { agentLabels, fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
@@ -153,7 +154,7 @@ function report(message: string): void {
   if (readonly && state.warning) {
     if (message !== state.warning) notice.append(el('span', state.warning));
     notice.append(button('done', 'I checked saved tasks; enable writes', async () => {
-      if (await api.acknowledgeWarning()) { readonly = false; state.warning = ''; composerEditor.readOnly = false; notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
+      if (await api.acknowledgeWarning()) { readonly = false; manager.draw(); state.warning = ''; composerEditor.readOnly = false; notice.hidden = true; updateEditors(); renderTasks(); renderToolbar(); }
     }));
   } else notice.append(button('close', 'Dismiss notice', () => { notice.hidden = true; fitWindow(); }));
   fitWindow();
@@ -162,7 +163,7 @@ function message(error: unknown): string { return error instanceof Error ? error
 /** A main-process error without Electron's IPC prefix. */
 function ipcMessage(error: unknown): string { return message(error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
 function recoveryWarning(text: string, preserveDrafts = false): void {
-  readonly = true; state.warning = text; composerEditor.readOnly = true; updateEditors(); report(text); renderTasks(); renderToolbar();
+  readonly = true; manager.draw(); state.warning = text; composerEditor.readOnly = true; updateEditors(); report(text); renderTasks(); renderToolbar();
   if (preserveDrafts) void track(persist(true)).catch(() => undefined);
 }
 /** An application icon, or a custom action's own. */
@@ -400,7 +401,7 @@ $('composer').addEventListener('submit', e => { e.preventDefault(); void track(a
 type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: () => void; taskId?: number; kind?: string };
 const layers: Layer[] = [];
 function layer(title: string, kind = '', taskId?: number): Layer {
-  closeTaskActions();
+  manager.close(); closeTaskActions();
   const prior = document.activeElement as HTMLElement | null;
   const overlay = el('div', undefined, 'overlay');
   const panel = el('section', undefined, 'panel'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', title); panel.tabIndex = -1;
@@ -570,6 +571,7 @@ const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
 assignControl.id = 'assign-agent';
+const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span'); filterControl.append(filterCount);
 async function toggleChecklist(): Promise<void> {
@@ -586,6 +588,7 @@ const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
+  manager: { icon: { src: 'icons/lucide-network.svg' }, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
@@ -646,7 +649,8 @@ function placeToolbar(): void {
   const nodes = toolbarNodes(toolbarLayout(state.toolbar));
   if (!nodes.includes(assignControl)) assignNext = false;
   if (finding) nodes.unshift(findField);
-  toolbar.replaceChildren(...nodes);
+  if (!nodes.includes(manager.control)) manager.close();
+  toolbar.replaceChildren(...nodes); manager.sync();
   // Reloading field definitions also reattaches the unchanged toolbar buttons.
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
   const warning = document.querySelector<HTMLElement>('#settings-pane-fields .picker-warning');
@@ -1594,6 +1598,8 @@ function selectionMode(on: boolean, id?: number): void {
   if (id !== undefined) selectedTasks.add(id);
   if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions()));
   bulkBar.hidden = !on; $('composer').hidden = on;
+  if (on) manager.close();
+  manager.sync();
   rowKeys.clear(); renderTasks();
   if (on) selectVisible.focus(); else composer.focus();
 }
@@ -4394,6 +4400,7 @@ document.addEventListener('keydown', e => {
     && !(e.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) { e.preventDefault(); [...undoable.values()].pop()!.undo(); return; }
   if (nativeMenuOpen || e.key !== 'Escape') return;
   e.preventDefault(); e.stopPropagation();
+  if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
   if (expandedTask !== undefined) { const task = active?.notes.find(t => t.id === expandedTask); if (task) toggleDetails(task); return; }
@@ -4422,6 +4429,8 @@ function updateEditors(): void {
 }
 function setClosing(value: boolean): void {
   closing = value;
+  if (value) manager.close();
+  manager.sync();
   document.body.inert = value;
   checklist.inert = $('composer').inert = popupRoot.inert = notice.inert = value;
   composerEditor.readOnly = readonly || value; updateEditors();

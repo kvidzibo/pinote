@@ -18,9 +18,9 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
-**Upgrading to 0.51.0:** Replace `pinote agent add` with `pinote agent create`.
+**Upgrading to 0.52.0:** Replace `pinote agent add` with `pinote agent create`.
 All its options still work, including `--cwd`, and the task now records agent
-authorship. Upgrade pi-note to 0.88.0+ for its manual **New task** form.
+authorship. Upgrade pi-note to 0.89.0+ for its manual **New task** form.
 
 - Use the checkout executable or keep npm's global bin directory on `PATH`. After
   source changes, rebuild, and reinstall a global copy.
@@ -110,7 +110,7 @@ completion; a stale revision fails without changing anything.
   JSON, survives edits, completion and restoration, is not an editable field, and
   is omitted from Markdown exports.
 - **`create`** records agent authorship and registers a new tag if needed.
-  By default the task is active. With `--cwd` (0.51.0+), creation also starts and
+  By default the task is active. With `--cwd` (0.52.0+), creation also starts and
   selects it for that project in the same transaction.
 - **`tag`** only changes active or in-progress tasks; `--clear` removes the tag.
   Tags reuse a case-insensitive match's saved spelling: `--tag pi` saves `Pi` if
@@ -190,9 +190,14 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.50.0+, pi-note 0.84.0+ and Electron 0.87.0+ together. Start
-Pi yourself. Run these commands in that session's shell tool; Pinote never
-starts a manager, picks a task or dispatches on a timer.
+Use pinote 0.51.0+, pi-note 0.88.0+ and Electron 0.92.0+ together.
+[Start the queue manager](electron.md#agent-tasks) to process assignments in
+one dedicated Pi session, or dispatch individual tasks yourself from Pi.
+Only the dedicated session gets queue turns. Each dispatching session gets
+its own workers' responses and human replies. The manager decides what to
+dispatch; a wake-up never reserves or launches a worker by itself.
+
+Use these commands in the dispatching Pi session's shell tool:
 
 ```sh
 pinote agent executions                     # inspect first, also after a restart
@@ -230,8 +235,10 @@ Preview: open the demo and select Settings.'
   Read pending responses, including after a lost notification. Don't resend
   a queued or running message. If the worker exited, disconnected or never
   finished connecting, check the tab before requeuing in Electron.
-- After a human answer use **both** the latest reviewed task revision and
-  the event ID of the worker's question. A stale event or revision is rejected.
+- After a human answer, check `pending_human_reply` in the owner's execution
+  and use **both** the latest reviewed task revision and the latest reviewed
+  event ID for that launch. If a nested turn followed the question, review
+  that result first. A stale event or revision is rejected.
   The manager decides which questions matter, how to interpret results and
   when to report completion. Include a summary and preview steps in the
   report. No second review, merge or human acceptance is performed by Pinote.
@@ -467,13 +474,14 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 12 requires CLI 0.50.0+ and Electron 0.87.0+. Older clients cannot open the upgraded database.
+- Schema 13 requires CLI 0.51.0+ and Electron 0.92.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schemas 1–9 and 11 to **12** atomically, keeping note
+- The first database open upgrades schemas 1–9, 11 and 12 to **13** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged. Schema 11 keeps existing assignments and
-  counts ongoing tasks toward the limit. Earlier tasks are unassigned.
+  counts ongoing tasks toward the limit. Schema 12 keeps dispatches and does
+  not replay old feedback as a new reply. Earlier tasks are unassigned.
   No execution ownership is inferred from handoff fields or prior sessions. An incompatible, unreleased
   prototype used schema 10; this build refuses it rather than guessing.
 - History keeps the original event IDs and values. Events reference shared text
@@ -484,7 +492,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 12. Before upgrading the database, run
+`note` cannot open schema 13. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `pinote` and `note`
 both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits
