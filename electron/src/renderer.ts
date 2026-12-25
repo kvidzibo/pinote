@@ -1392,6 +1392,9 @@ function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: TaskActionPre
   if (style === 'icon') iconOnly(label);
   return label;
 }
+function showAgentBadge(task: Task, preferences: TaskActionPreferences): boolean {
+  return !!task.agent_status || (!!task.agent_origin && !preferences.hideAgentOrigin);
+}
 function agentBadge(task: Task, interactive: boolean): HTMLElement {
   const status = task.agent_status ?? 'origin';
   const label = status === 'origin' ? 'Agent origin' : agentLabels[status];
@@ -1409,7 +1412,7 @@ function agentBadge(task: Task, interactive: boolean): HTMLElement {
   return badge;
 }
 
-function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
+function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
   const mark = marked.has(task.id);
   // A lower-cased title of another length has other offsets: such a title is listed without the mark.
   const text = compactTitle(task.text), lower = text.toLocaleLowerCase(), at = findQuery && !sample && lower.length === text.length ? lower.indexOf(findQuery) : -1;
@@ -1447,8 +1450,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     let node: HTMLElement;
     if (id === 'task-text') node = title;
     else if (id === 'agent-status') {
-      if (!expandable && !sample) continue;
-      node = agentBadge(task, !sample);
+      if (!sample && !showAgentBadge(task, preferences)) continue;
+      node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
     }
     else if (id === 'more-lines') {
       if (expandedTask === task.id) continue;
@@ -1460,7 +1463,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
       node.title = `${words} word${words === 1 ? '' : 's'} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
-      const label = taskRowLabel(task, id, preferences, sample);
+      const label = taskRowLabel(task, id, preferences, !!sample);
       if (!label) continue;
       node = label;
     }
@@ -1677,7 +1680,7 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
   label.append(box);
   for (const id of preferences.row) {
     if (id === 'task-text') label.append(el('span', compactTitle(task.text), 'task-title'));
-    else if (id === 'agent-status' && (task.agent_status || task.agent_origin)) label.append(agentBadge(task, false));
+    else if (id === 'agent-status' && showAgentBadge(task, preferences)) label.append(agentBadge(task, false));
     else if (id === 'task-tag' || isLayoutField(id)) {
       const item = taskRowLabel(task, id, preferences);
       if (item) label.append(item);
@@ -1829,7 +1832,8 @@ function toggleDetails(task: Task): void {
   if (expandedTask && unread(task)) { state.read[String(task.id)] = task.agent_event_id; saveSoon(); }
   renderTasks();
   const row = rowNodes.get(task.id);
-  row?.querySelector<HTMLElement>('.agent-status')?.focus({ preventScroll: true });
+  const trigger = row?.querySelector<HTMLElement>('.agent-status') ?? row?.querySelector<HTMLElement>('.task-title');
+  trigger?.focus({ preventScroll: true });
   row?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -2235,8 +2239,8 @@ function configureTaskActions(modal: Pane): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, styles } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort()];
+      const { order, hidden, row, styles, hideAgentOrigin } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort(), hideAgentOrigin];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -2302,10 +2306,10 @@ function configureTaskActions(modal: Pane): void {
     : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
     : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body word count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
-  const name = (id: TaskRowElementId) => {
+  const name = (id: TaskRowElementId, title = choice(id).label) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
     image.src = iconUrl(choice(id).icon); image.alt = '';
-    label.append(image, el('span', choice(id).label)); return label;
+    label.append(image, el('span', title)); return label;
   };
   const position = (id: TaskRowElementId, to: number, of: number) => { mark(); status.textContent = `${choice(id).label}, position ${to + 1} of ${of}`; };
   const check = (label: string, checked: boolean, changed: (checked: boolean) => void) => {
@@ -2337,8 +2341,27 @@ function configureTaskActions(modal: Pane): void {
       label.append(field ? withFieldIcon(el('span', field.name, 'action-name'), field) : name(id), select);
       styles.append(label);
     }
+    if (selected !== 'assigned') {
+      const label = el('label');
+      label.title = 'Show the robot on agent-created tasks. Agent status stays visible.';
+      label.append(name('agent-status', 'Agent origin'), check('Show Agent origin in row', !preferences.hideAgentOrigin, shown => {
+        if (shown) delete preferences.hideAgentOrigin;
+        else preferences.hideAgentOrigin = true;
+        drawPreview();
+      }));
+      styles.append(label);
+    }
   }
-  const visible = (id: TaskRowElementId) => (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableForAgent('assigned', id, state.customActions));
+  // Keep the status slot movable even when the origin-only robot is hidden.
+  function previewStatus(): Task['agent_status'] {
+    if (selected === 'assigned') return 'assigned';
+    if (selected === 'active' || !draft[selected].hideAgentOrigin) return null;
+    return selected === 'in_progress' ? 'working' : 'assigned';
+  }
+  const visible = (id: TaskRowElementId) => {
+    if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
+    return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableForAgent('assigned', id, state.customActions));
+  };
   // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.
   function mergeOrder<T extends TaskRowElementId>(all: T[], shown: T[]): T[] {
     let index = 0;
@@ -2351,7 +2374,7 @@ function configureTaskActions(modal: Pane): void {
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
-    const content = taskContent(sample, { ...preferences, row }, true), wire = reorderer(row, locked, (id, to) => {
+    const content = taskContent(sample, { ...preferences, row }, { badgeStatus: previewStatus() }), wire = reorderer(row, locked, (id, to) => {
       preferences.row = mergeOrder(preferences.row, row);
       drawPreview(id); position(id, to, row.length);
     }, true);

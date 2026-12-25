@@ -137,7 +137,7 @@ export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; hideAgentOrigin?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
@@ -180,7 +180,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     const styles = source.styles ? { styles: { ...source.styles } } : {};
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
-        row: copyAssigned(source.row, target.row), ...styles };
+        row: copyAssigned(source.row, target.row), ...styles, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
       continue;
     }
     const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
@@ -188,7 +188,8 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     // An action only this state has stays in its row, where it was.
     for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
     settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
-      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...styles };
+      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...styles,
+      ...(state !== 'assigned' && source.hideAgentOrigin && { hideAgentOrigin: true }) };
   }
 }
 // Custom actions follow the saved ones in each menu until placed; those since deleted are left out.
@@ -216,7 +217,8 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     row.forEach((id, index) => { if (isLayoutField(id) && fields.includes(id)) at = index + 1; });
     row.splice(at, 0, ...fields.filter(id => !row.includes(id)));
     const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));
-    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row, ...(Object.keys(styles).length && { styles }) };
+    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row,
+      ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(Object.keys(styles).length && { styles }) };
   };
   // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
   const all = ({ active, assigned = active, in_progress, marked }: SavedPerStateActions): TaskActionSettings =>

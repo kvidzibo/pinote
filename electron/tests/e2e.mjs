@@ -257,7 +257,29 @@ try {
     const origin = task(suggested);
     assert.deepEqual([origin.agent_origin,origin.creator_session,origin.related_task_id,origin.agent_status],['agent',sessions[0],review,null]);
     await checkBadge(suggested,'Agent origin','bot');
+    await openSettingsTab(page,'actions');
+    const showOrigin = pane.getByRole('checkbox',{name:'Show Agent origin in row'});
+    assert.ok(await showOrigin.isChecked());
+    await showOrigin.uncheck();
+    assert.equal(await pane.locator('.layout-preview .agent-status').count(),0);
+    await pane.getByRole('tab',{name:'In progress',exact:true}).click();
+    assert.ok(await showOrigin.isChecked());
+    await showOrigin.uncheck();
+    assert.ok(await pane.locator('.layout-preview .agent-status.working').isVisible());
+    assert.ok(await pane.locator('.layout-preview [data-row-element="done"].in-progress-check').isVisible());
+    await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
+    await showOrigin.uncheck();
+    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    assert.ok(await pane.locator('.layout-preview .agent-status.assigned + .task-title').isVisible());
+    assert.ok(await pane.locator('.layout-preview [data-row-element="unmark"].checkbox').isVisible());
+    await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
+    assert.equal(await row(suggested).locator('.agent-status').count(),0);
+    await row(suggested).locator('.task-title').click({modifiers:['Control']});
+    await row(suggested).locator('.bulk-task').waitFor();
+    assert.equal(await row(suggested).locator('.agent-status').count(),0);
+    await page.keyboard.press('Escape');
     await row(suggested).locator('.task-title').press('Enter');
+    assert.ok(await row(suggested).locator('.task-title').evaluate(n=>n===document.activeElement));
     const created = row(suggested).locator('.agent-details');
     await created.getByText('Pi session: '+sessions[0]).waitFor();
     await created.getByText('Related task: #'+review,{exact:true}).waitFor();
@@ -271,6 +293,7 @@ try {
     await filter('assigned');
     await row(review).waitFor();
     await copy(suggested).waitFor();
+    await checkBadge(suggested,'Assigned','clock');
     await selectTaskAction(page,suggested,'Unassign');
     await row(suggested).waitFor({state:'detached'});
     const unassigned = task(suggested);
@@ -278,6 +301,7 @@ try {
     await filter('all');
     await row(suggested).waitFor();
     assert.equal(await copy(suggested).count(),0);
+    assert.equal(await row(suggested).locator('.agent-status').count(),0);
     await selectTaskAction(page,follow,'Assign to agent');
     await row(follow).locator('.agent-status').waitFor();
 
