@@ -84,9 +84,9 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
 function reportText(text: string, options: PreviewOptions): HTMLElement {
   if (!options.review) return el('p', text);
   const p = el('p');
-  for (const token of text.split(/(https?:\/\/[^\s<>()\[\]]+)/)) {
+  for (const token of text.split(/(https?:\/\/[^\s<>()\[\]]+)/i)) {
     const url = token.replace(/[.,;:!?]+$/, '');
-    const a = /^https?:\/\//.test(url) ? previewLink(url, options) : undefined;
+    const a = /^https?:\/\//i.test(url) ? previewLink(url, options) : undefined;
     if (!a?.dataset.pr) { p.append(token); continue; }
     a.textContent = url;
     p.append(a, token.slice(url.length));
@@ -177,16 +177,18 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
       if (display?.type === 'checkbox') { agent.append(el('p', fieldText(value))); continue; }
       // A choice shows its option's label; a value whose option was removed shows as saved.
       if (display?.type === 'choice') { agent.append(el('p', optionLabel(display.options, fieldText(value)))); continue; }
-      let text = Array.isArray(value) ? value.map(item => `- ${item}`).join('\n') : value;
-      // Like Pi, recognise one PR per line even in a text field. Keep any other notes as Markdown.
+      // Match the watcher's saved lines before adding Markdown bullets to old list values.
+      let remaining = value;
       if (options.review && name === 'PRs') {
-        const prs: string[] = [];
-        text = text.split(/\r?\n/).filter(line => {
-          if (!parsePullRequests(line).length) return true;
-          prs.push(line.trim().replace(/^-\s+/, '')); return false;
-        }).join('\n');
+        const prs: string[] = [], notes: string[] = [];
+        for (const line of fieldText(value).split(/\r?\n/)) {
+          if (parsePullRequests(line).length) prs.push(line.trim().replace(/^-\s+/, ''));
+          else notes.push(line);
+        }
         if (prs.length) agent.append(fieldChips(key, prs, display, options));
+        remaining = Array.isArray(value) ? notes : notes.join('\n');
       }
+      const text = Array.isArray(remaining) ? remaining.map(item => `- ${item}`).join('\n') : remaining;
       if (text) { const body = el('div'); markdownDOM(text, body, options, false, false); agent.append(body); }
     }
     sidebar.append(agent);

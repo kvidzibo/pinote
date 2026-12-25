@@ -386,8 +386,8 @@ try {
     cli(['agent','work',String(review),'--expected-updated-at',task(review).updated_at,'--pi-session-id',sessions[0]]);
     const worktree = '/tmp/pinote-review';
     cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
-      JSON.stringify({PRs:[reviewPR],Worktrees:[worktree]})]);
-    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('github.com','GitHub.com'));
+      JSON.stringify({PRs:['- '+reviewPR,'Review the release branch'],Worktrees:[worktree]})]);
+    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com'));
     await filter('complete');
     await checkBadge(review,'Agent complete','eye','Review');
     await checkManagerRow(review);
@@ -438,6 +438,7 @@ try {
     await back.click();
     await row(review).locator('.task-title').click();
     await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
+    await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
     await writeFile(settingsPath,config);
     assert.equal(await row(follow).count(),0);
     await accept.click();
