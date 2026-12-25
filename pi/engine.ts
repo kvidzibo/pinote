@@ -116,7 +116,8 @@ async function note(args: string[], signal: AbortSignal): Promise<string> {
 async function selected(state: State, signal: AbortSignal): Promise<Task | null> {
   if (!state.selectedId) return null;
   const task: Task | null = JSON.parse(await note(['agent', 'get', String(state.selectedId)], signal));
-  return task && ['active', 'in_progress'].includes(task.state) ? task : null;
+  // A task delegated since selection can no longer be started or completed here.
+  return task && !task.agent_status && ['active', 'in_progress'].includes(task.state) ? task : null;
 }
 function fields(config: ReturnType<typeof readFooterDocument>['config'], notes?: Record<string, FieldValue>) {
   return footerCatalog(config, fieldTexts(notes));

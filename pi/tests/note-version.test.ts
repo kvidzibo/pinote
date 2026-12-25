@@ -117,6 +117,16 @@ else process.exit(1);
   assert.deepEqual(controls.map((c: { id: string }) => c.id).filter((id: string) => id.startsWith('select:')), ['select:1']);
   await assert.rejects(client.act({ revision, action: 'select:1', _meta: meta }), /changed/);
   assert.deepEqual((await read()).state.proposal, state.proposal);
+
+  // An existing selection also becomes unavailable on delegation, including
+  // the title double-click, legacy check button and exit confirmation.
+  meta['native-ui/context'].state = { selectedId: 1 };
+  for (const native of [false, true]) {
+    const view = JSON.parse(await client.readView({ ...meta, 'native-ui/features': { footerNativeActions: native, footerDoubleActions: native } }));
+    assert.equal(view.state.selectedId, null);
+    assert.ok(!view.controls.some((control: { id: string }) => control.id === 'done'));
+    assert.ok(!view.footer.some((item: { action?: string; doubleAction?: string }) => item.action === 'done' || item.doubleAction === 'done'));
+  }
 });
 
 test('a note without image support reports that and keeps working', async (t) => {
