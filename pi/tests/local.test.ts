@@ -130,6 +130,69 @@ test('one opted-in manager wakes on assignments and freed capacity, not on idle 
   assert.equal(store.allowsManager(manager, second.token), false);
 });
 
+test('a failed launch releases capacity for other assignments; saving a folder unblocks work', async t => {
+  const { database, store, open, manager, tick } = setup(t);
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  notes.executions(1);
+  const first = notes.add('broken project', { assign: true });
+  const second = notes.add('waiting', { tag: 'project', assign: true });
+  const owner = open(manager);
+  owner.local.listen(database, owner.ctx, store.startManager().token);
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 1);
+  const rev = notes.get(first).updated_at;
+  notes.reserveDispatch(first, rev, 'failed', manager);
+  store.reserve('failed', Number(first), rev, manager);
+  notes.finishDispatch('failed', 'failed');
+  store.cancel('failed');
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 2);
+  assert.match(owner.branch[1].content, /"task_id":2/);
+  assert.doesNotMatch(owner.branch[1].content, /"task_id":1/);
+  const unchanged = notes.get(second).updated_at;
+  notes.set_tag_folder('project', tmpdir());
+  assert.equal(notes.get(second).updated_at, unchanged);
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 3);
+  assert.match(owner.branch[2].content, /"task_id":2/);
+});
+
+test('an unrelated nested turn settling at the answered revision does not consume the human reply', async t => {
+  const { database, store, manager, worker, open, tick } = setup(t);
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  const id = notes.add('feature', { assign: true });
+  const rev = () => notes.get(id).updated_at;
+  const w = worker(Number(id)), { launch_id, worker_session } = w.key;
+  notes.reserveDispatch(id, rev(), launch_id, manager);
+  notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker_session, launchId: launch_id, boundManager: manager });
+  w.state.revision = rev();
+  w.assistant('Question?');
+  await w.settle();
+  notes.agentAction(id, 'needs_input', rev(), w.read().events[0].text, { manager });
+  const child = { launch_id: randomUUID(), worker_session: randomUUID() };
+  store.reserve(child.launch_id, 2, 'assigned', worker_session);
+  assert.ok(store.bind(child, 2, 'assigned'));
+  store.finish(child, 'response', 'Child result', 'working');
+  w.local.listen(database, w.ctx);
+  const owner = open(manager);
+  owner.local.listen(database, owner.ctx);
+  await tick();
+  assert.equal(w.branch.length, 1);
+  w.emit('agent_start');
+  notes.agentAction(id, 'reply', rev(), 'Human answer');
+  await tick();
+  assert.equal(owner.branch.length, 0);
+  w.state.revision = rev();
+  w.assistant('Nested result');
+  await w.settle();
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 1);
+  assert.match(owner.branch[0].content, /"outcome":"reply"/);
+  assert.match(owner.branch[0].content, /"outcome":"response"/);
+});
+
 test('an expired manager cannot heartbeat or take ownership back from a replacement', t => {
   const { store, manager } = setup(t);
   const first = store.startManager();

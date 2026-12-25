@@ -470,10 +470,11 @@ Back up `notes.db` first, then update every installation that opens the database
 - Schema 13 requires CLI 0.51.0+ and Electron 0.92.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schemas 1–9 and 11 to **12** atomically, keeping note
+- The first database open upgrades schemas 1–9, 11 and 12 to **13** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged. Schema 11 keeps existing assignments and
-  counts ongoing tasks toward the limit. Earlier tasks are unassigned.
+  counts ongoing tasks toward the limit. Schema 12 keeps dispatches and does
+  not replay old feedback as a new reply. Earlier tasks are unassigned.
   No execution ownership is inferred from handoff fields or prior sessions. An incompatible, unreleased
   prototype used schema 10; this build refuses it rather than guessing.
 - History keeps the original event IDs and values. Events reference shared text

@@ -244,10 +244,11 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #queue-manager-details h2 { font-size: 14px; margin: 0; }
 .manager-state { color: #a0efda; white-space: nowrap; }
 .manager-state::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #73e6ba; }
-#queue-manager-details dl { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0; padding: 10px 0; border-block: 1px solid #465263; }
+#queue-manager-details dl:not([hidden]) { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0; padding: 10px 0; border-block: 1px solid #465263; }
 #queue-manager-details dt { color: #c6d0df; }
 #queue-manager-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 #queue-manager-details .has-replies { color: #ffd399; }
+#queue-manager-details[data-state="starting"] footer { margin-top: 8px; }
 #queue-manager-details footer { display: flex; justify-content: flex-end; gap: 6px; }
 #queue-manager-details footer button { min-width: 34px; min-height: 32px; background: #33455f; border-color: #6286bc; }
 #queue-manager-details footer button:last-child { background: #44313a; border-color: #88525e; }

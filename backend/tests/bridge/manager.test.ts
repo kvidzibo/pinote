@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { beforeEach, afterEach, test } from 'node:test';
 import { LocalStore } from '../../../pi/extension/local-store.ts';
 import { respond } from '../../src/bridge.ts';
-import { discoverPaths, type Paths } from '../../src/runtime.ts';
+import { discoverPaths, withDisplayLock, type Paths } from '../../src/runtime.ts';
 import { Store } from '../../src/store.ts';
 import { restoreEnv } from '../environment.ts';
 
@@ -102,6 +102,10 @@ test('start reserves once, launches fixed Pi argv in an existing Kitty and focus
   assert.deepEqual(await manager('focus'), status('starting'));
   assert.deepEqual(calls().at(-1), ['@', '--to', 'unix:@existing', 'focus-tab', `--match=cmdline:PINOTE_QUEUE_MANAGER=${token}`]);
   const beforeStop = calls().length;
+  await withDisplayLock(paths, false, async () => {
+    assert.equal((await manager('stop')).error.code, 'busy', 'dispatch holds the same lock');
+    assert.equal(managerState().token, token);
+  });
   assert.deepEqual(await manager('stop'), status('stopped'));
   assert.deepEqual(await manager('status'), status('stopped'));
   assert.equal((await manager('focus')).ok, false);

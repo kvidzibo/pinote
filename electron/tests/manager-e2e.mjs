@@ -42,7 +42,7 @@ switch (operation) {
       assert.ok(['stopped', 'disconnected'].includes(current.state));
       setTimeout(() => { current.state = 'starting'; fs.writeFileSync(file, JSON.stringify(current)); success(current); }, 400);
     } else if (params.action === 'stop') {
-      assert.equal(current.state, 'running');
+      assert.ok(['running', 'starting'].includes(current.state));
       Object.assign(current, { state: 'stopped', occupied: 0, waiting: 0 });
       fs.writeFileSync(file, JSON.stringify(current)); success(current);
     } else success(current);
@@ -80,11 +80,17 @@ try {
   // A second click while the start request is pending must not enqueue another one.
   await control.evaluate(el => el.click());
   await page.waitForFunction(() => document.querySelector('.manager-control')?.dataset.state === 'starting');
-  // Wait for the start fixture's acknowledgement, then simulate Pi registering.
+  // Once Kitty acknowledges the launch, the user can still revoke it before Pi connects.
+  await page.waitForFunction(() => document.querySelector('.manager-control')?.disabled === false);
+  await control.click();
+  await panel.getByRole('button', { name: 'Stop manager' }).click();
+  await waitName('Start manager');
+  assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop']);
+  await control.click();
   await until(async () => JSON.parse(await readFile(stateFile, 'utf8')).state === 'starting', 'The bridge acknowledged start');
   await set('running');
   await waitName('Queue manager: Idle · 0 of 3 slots in use');
-  assert.equal((await calls()).filter(action => action === 'start').length, 1);
+  assert.equal((await calls()).filter(action => action === 'start').length, 2);
   await set('running', 2, 1);
   await waitName('Queue manager: Running · 2 of 3 slots in use');
   assert.equal(await control.textContent(), '2/3');
@@ -122,7 +128,7 @@ try {
   const stop = panel.getByRole('button', { name: 'Stop manager', exact: true });
   assert.match(await stop.getAttribute('title'), /Current workers keep running/);
   await stop.click(); await waitName('Start manager'); await panel.waitFor({ state: 'hidden' });
-  assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'focus', 'start', 'stop']);
+  assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);
   assert.deepEqual(errors, []);
   passed = true; console.log('Queue manager states, keyboard, IPC, and foreground polling verified.');
 } finally {

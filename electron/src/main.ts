@@ -653,6 +653,8 @@ async function boot() {
     manager: async (_event, params: unknown) => {
       if (closing || !validManagerParams(params)) return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Invalid manager request.' } };
       if ((readonly || state.warning) && mutating('manager', params)) return { protocol: 1, ok: false, error: { code: 'invalid', message: 'Resolve the draft storage warning before changing the manager.' } };
+      // BrowserWindow.hide() need not change document.hidden on Linux.
+      if (params.action === 'status' && !window?.isVisible()) return { protocol: 1, ok: false, error: { code: 'busy', message: 'Window is hidden.' } };
       if (managerWork) return { protocol: 1, ok: false, error: { code: 'busy', message: 'A manager request is already in progress.' } };
       managerWork = backend.call('manager', { action: params.action });
       try { return await managerWork; } finally { managerWork = undefined; }

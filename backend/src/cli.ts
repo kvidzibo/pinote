@@ -418,7 +418,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             throw error;
           }
           try {
-            await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch });
+            await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch, dataHome: dirname(paths.data) });
           } catch (error) {
             // As in the desktop bridge, only NoteError guarantees no launch was attempted.
             if (error instanceof NoteError) {

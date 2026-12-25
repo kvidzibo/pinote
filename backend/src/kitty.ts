@@ -73,14 +73,16 @@ export async function address(kitty: string, match?: string): Promise<string | n
     return null;
   }
   const display = x11Display(); // Read only now: a reachable explicit address does not need it.
-  if (!display) return null;
-  const matches = [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
+  // A Wayland-only launch also has an abstract control socket. Without an
+  // X display, only search for the exact manager token, never a launch target.
+  if (!display && !match) return null;
+  const matches = display && [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
   for (const pid of readdirSync('/proc')) {
     if (!/^\d+$/.test(pid)) continue;
     try {
       if (statSync(`/proc/${pid}`).uid !== process.getuid!() || strip(readFileSync(`/proc/${pid}/comm`, 'utf8')) !== 'kitty') continue;
       const fields = nulFields(readFileSync(`/proc/${pid}/environ`));
-      if (!Array.from(fields).some(field => matches.some(value => value.equals(field)))) continue;
+      if (matches && !Array.from(fields).some(field => matches.some(value => value.equals(field)))) continue;
       const target = `unix:@mykitty-${pid}`; await probe(target); return target;
     } catch (error) { if ((error as Error).name === 'AbortError') throw error; /* Inaccessible or unavailable instance. */ }
   }
@@ -165,7 +167,7 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // Runs an action's expanded command in a Kitty tab; the task is handed over only when it asks. A program named without
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: boolean }): Promise<void> {
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: boolean; dataHome: string }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
@@ -173,7 +175,9 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
   const launch = live ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, live })
     : cli?.dispatch ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, launch_id: cli.launch_id, dispatch: true })
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
-  await launchInKitty(kitty, folder, title, custom_command([program, ...command.slice(1)], handoff), launch);
+  // Existing Kitty instances need not share the dispatcher's profile.
+  const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
+  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), launch);
 }
 
 async function launchInKitty(kitty: string, folder: string, title: string, run: string[], launch = '') {

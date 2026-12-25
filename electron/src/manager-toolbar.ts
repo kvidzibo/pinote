@@ -61,7 +61,9 @@ export function managerToolbar(
       : `Queue manager: ${labels[state]}${running ? ` · ${usage} slots in use` : ''}`;
     control.dataset.state = state;
     control.title = name; control.setAttribute('aria-label', name);
-    control.disabled = busy || state === 'starting' || state === 'unavailable' || (!running && !writable());
+    const connecting = status?.state === 'starting';
+    control.disabled = busy || state === 'unavailable' || (!running && !writable());
+    details.hidden = connecting; open.hidden = connecting;
     if (indicator.textContent !== text) indicator.textContent = text;
     if (label.textContent !== labels[state]) label.textContent = labels[state];
     if (slots.textContent !== usage) slots.textContent = usage;
@@ -70,7 +72,7 @@ export function managerToolbar(
     waiting.classList.toggle('has-replies', !!running && running.waiting > 0);
     panel.dataset.state = state;
     open.setAttribute('aria-disabled', String(busy)); stop.setAttribute('aria-disabled', String(busy || !writable()));
-    if (!running) close(true);
+    if (!running && !connecting) close(true);
     position();
   }
   function update(next?: ManagerStatus) {
@@ -98,13 +100,14 @@ export function managerToolbar(
     if (returned) void read();
     else if (!now) clearTimeout(timer);
   }
-  window.addEventListener('focus', sync);
+  window.addEventListener('focus', () => { sync(); if (!status || lastActive) void read(); });
   window.addEventListener('blur', () => { close(); sync(); });
   document.addEventListener('visibilitychange', sync);
 
   function allowed(action: Exclude<ManagerAction, 'status'>) {
     return enabled() && (action === 'focus' || writable()) && (action === 'start'
-      ? status?.state === 'stopped' || status?.state === 'disconnected' : status?.state === 'running');
+      ? status?.state === 'stopped' || status?.state === 'disconnected'
+      : status?.state === 'running' || action === 'stop' && status?.state === 'starting');
   }
   async function command(action: Exclude<ManagerAction, 'status'>) {
     if (busy || !allowed(action)) return;
@@ -132,8 +135,8 @@ export function managerToolbar(
   function activate() {
     if (busy || !status) return;
     if (status.state === 'stopped' || status.state === 'disconnected') return command('start');
-    if (status.state !== 'running' || close(true)) return;
-    panel.showPopover(); position(); open.focus();
+    if (close(true)) return;
+    panel.showPopover(); position(); (status.state === 'starting' ? stop : open).focus();
     void read();
   }
   draw();

@@ -235,7 +235,10 @@ export class Store {
   finishDispatch(launchId:string,outcome:'failed'|'launched'|'uncertain') {
     this.transaction(()=>{
       // A late launcher result cannot release a worker or overwrite a replacement.
-      if(outcome==='failed') this.run('DELETE FROM agent_dispatches WHERE launch_id=? AND pi_session_id IS NULL',launchId);
+      if(outcome==='failed') {
+        if(this.run('DELETE FROM agent_dispatches WHERE launch_id=? AND pi_session_id IS NULL',launchId).changes)
+          this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
+      }
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }

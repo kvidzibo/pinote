@@ -192,7 +192,11 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
 export async function dispatch(op: string, p: Record<string, any>, paths: Paths): Promise<any> {
   checkCancelled();
   if (op === 'handshake') return { version: VERSION, protocol: PROTOCOL, database: resolvePath(paths.database) };
-  if (op === 'manager') return manager(p.action, paths);
+  // Stop and the CLI's lease check + Kitty dispatch must serialize. Once
+  // Stop succeeds, only already launched workers may still attach.
+  if (op === 'manager') return p.action === 'stop'
+    ? withDisplayLock(paths, false, () => manager('stop', paths))
+    : manager(p.action, paths);
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();

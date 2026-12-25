@@ -50,7 +50,9 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS wakes (
         manager TEXT NOT NULL, task_id INTEGER NOT NULL, revision TEXT NOT NULL, outcome TEXT NOT NULL,
         event_id TEXT UNIQUE NOT NULL, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY(manager,task_id));`);
+        folder TEXT, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(manager,task_id));
+      CREATE TABLE IF NOT EXISTS last_messages (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, revision TEXT NOT NULL);`);
   }
 
   static open(database: string, create = false) {
@@ -140,7 +142,13 @@ export class LocalStore {
   }
 
   cancel(launch: string) {
-    this.db.prepare("DELETE FROM executions WHERE launch_id=? AND status='starting'").run(launch);
+    this.write(() => {
+      // Definite failure frees capacity for other work. Don't create a
+      // repeated retry loop for this same assignment and project folder.
+      this.db.prepare(`UPDATE wakes SET failed=1 WHERE outcome='assigned' AND (task_id,revision) IN
+        (SELECT task_id,revision FROM executions WHERE launch_id=? AND status='starting')`).run(launch);
+      this.db.prepare("DELETE FROM executions WHERE launch_id=? AND status='starting'").run(launch);
+    });
   }
 
   // Normal completion isn't a worker failure. Suppress the later disconnect
@@ -213,7 +221,7 @@ export class LocalStore {
   queueNotices(database: string, manager: string, token?: string): WakeNotice[] {
     if (!token && !this.db.prepare("SELECT 1 FROM executions WHERE manager_session=? AND status='idle'").get(manager)) return [];
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
-    let free = 0, epoch = 0, pending: Wake[];
+    let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
     try {
       notes.exec('BEGIN');
       if (Number(notes.prepare('PRAGMA user_version').get()!.user_version) !== 13) return [];
@@ -224,34 +232,35 @@ export class LocalStore {
       }
       pending = notes.prepare(`SELECT n.id AS task_id, d.launch_id,
         CASE WHEN d.launch_id IS NULL THEN 'assigned' ELSE 'reply' END AS outcome,
-        coalesce(d.reply_revision,n.updated_at) AS revision
-        FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id
+        coalesce(d.reply_revision,n.updated_at) AS revision,
+        CASE WHEN d.launch_id IS NULL THEN t.default_folder END AS folder
+        FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id LEFT JOIN tags t ON t.name=n.tag
         WHERE (? AND n.agent_status='assigned' AND d.launch_id IS NULL)
            OR (n.agent_status='working' AND d.manager_session=? AND d.reply_revision IS NOT NULL)
-        ORDER BY n.id`).all(free, manager) as Wake[];
+        ORDER BY n.id`).all(free, manager) as typeof pending;
     } finally { notes.close(); }
     return this.write(() => {
       const owner = this.manager();
       if (token ? owner?.token !== token || owner.session !== manager : owner?.session === manager) return [];
-      // The worker revision moves forward when a reply is queued. An edit
-      // after a human answer must not look like another answer.
-      const waiting = this.db.prepare(`SELECT 1 FROM executions WHERE launch_id=? AND manager_session=?
-        AND status='idle' AND revision<?`);
+      // A nested worker result can settle an unrelated turn at the new
+      // revision. Only a queued follow-up is evidence of delivery.
+      const waiting = this.db.prepare(`SELECT 1 FROM executions LEFT JOIN last_messages m USING(launch_id)
+        WHERE launch_id=? AND manager_session=? AND status='idle' AND (m.revision IS NULL OR m.revision<?)`);
       const previous = new Map(this.db.prepare('SELECT * FROM wakes WHERE manager=?').all(manager)
         .map(row => [row.task_id, row]));
       const result: WakeNotice[] = [];
-      for (const item of pending) {
+      for (const { folder, ...item } of pending) {
         if (item.launch_id && !waiting.get(item.launch_id, manager, item.revision)) continue;
         const prior = previous.get(item.task_id);
         previous.delete(item.task_id);
-        const capacity = item.outcome === 'assigned' && epoch !== owner?.capacity_epoch;
-        if (!capacity && prior?.revision === item.revision && prior.outcome === item.outcome) {
+        const capacity = item.outcome === 'assigned' && !prior?.failed && epoch !== owner?.capacity_epoch;
+        if (!capacity && prior?.revision === item.revision && prior.outcome === item.outcome && prior.folder === folder) {
           if (!prior.notified) result.push({ ...item, event_id: String(prior.event_id) });
           continue;
         }
         const event_id = randomUUID();
-        this.db.prepare('INSERT OR REPLACE INTO wakes(manager,task_id,revision,outcome,event_id) VALUES(?,?,?,?,?)')
-          .run(manager, item.task_id, item.revision, item.outcome, event_id);
+        this.db.prepare('INSERT OR REPLACE INTO wakes(manager,task_id,revision,outcome,event_id,folder) VALUES(?,?,?,?,?,?)')
+          .run(manager, item.task_id, item.revision, item.outcome, event_id, folder);
         result.push({ ...item, event_id });
       }
       for (const id of previous.keys()) this.db.prepare('DELETE FROM wakes WHERE manager=? AND task_id=?').run(manager, id);
@@ -321,6 +330,7 @@ export class LocalStore {
       if (!event?.seen || (target?.event !== undefined && event.event_id !== target.event)) return;
       this.db.prepare("UPDATE executions SET status='queued',revision=?,reply=?,reply_to=? WHERE launch_id=?")
         .run(revision, text, event.event_id, run.launch_id);
+      this.db.prepare('INSERT OR REPLACE INTO last_messages(launch_id,revision) VALUES(?,?)').run(run.launch_id, revision);
       return { launch_id: run.launch_id, reply_to: event.event_id, status: 'queued' };
     });
   }
