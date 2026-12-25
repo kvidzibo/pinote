@@ -179,10 +179,11 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   // Existing Kitty instances need not share the dispatcher's profile.
   const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
-  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), launch, cli?.firstTab);
+  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), { launch, firstTab: cli?.firstTab });
 }
 
-async function launchInKitty(kitty: string, folder: string, title: string, run: string[], launch = '', firstTab = false) {
+async function launchInKitty(kitty: string, folder: string, title: string, run: string[],
+  { launch = '', firstTab }: { launch?: string; firstTab?: boolean }) {
   const handoff = !!launch;
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
@@ -280,7 +281,7 @@ export async function start_manager_in_kitty(token: string, session: string | nu
   // Kitty tabs. --session-id also works if Pi quit before saving a first turn.
   const run = custom_command(['/usr/bin/env', managerBinding(token), `XDG_DATA_HOME=${dataHome}`, `PATH=${path}`, ...plan.env,
     pi, ...(session === null ? [] : ['--session-id', session]), ...plan.args], false);
-  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run);
+  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run, { firstTab: true });
 }
 
 export async function focus_manager_in_kitty(token: string): Promise<void> {

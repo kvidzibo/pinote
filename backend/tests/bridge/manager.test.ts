@@ -95,6 +95,7 @@ test('start reserves once, launches fixed Pi argv in an existing Kitty and focus
   const { token } = managerState(); assert.ok(token);
   const launch = calls().find(args => args[3] === 'launch')!;
   assert.ok(launch.includes('--type=tab'));
+  assert.ok(launch.includes('--location=first'));
   assert.ok(launch.includes('--cwd=/'));
   assert.ok(launch.includes(`:PATH=${process.env.PATH}:${dirname(process.execPath)}`));
   assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
@@ -162,6 +163,7 @@ test('a disconnected manager resumes its own worker waiting for input with a fre
     assert.equal(resumed.session, session);
     const launch = calls().filter(args => args[3] === 'launch').at(-1)!;
     assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${resumed.token}`));
+    assert.ok(launch.includes('--location=first'));
     assert.deepEqual(launch.slice(-3), [`:${join(bin, 'pi')}`, ':--session-id', `:${session}`]);
     assert.ok(local.connectManager(resumed.token, session));
     withStore(store => store.agentAction(id, 'reply', store.get(id).updated_at, 'Linux'));
