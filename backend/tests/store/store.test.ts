@@ -190,7 +190,7 @@ for(let version=0;version<=8;version++) test(`migration schema/data/sequence mat
  assert.deepEqual(snapshot(path),after);
  const s=new Store(path); try {
   const migrated=snapshot(path);
-  assert.equal(migrated.version,15);
+  assert.equal(migrated.version,16);
   for(const n of migrated.data.notes) {
    assert.equal(n.agent_accepted,0); delete n.agent_accepted;
    for(const key of ['agent_status','agent_report','agent_feedback','agent_origin','creator_session','related_task_id']) {

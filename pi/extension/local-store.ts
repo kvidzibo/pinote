@@ -181,7 +181,9 @@ export class LocalStore {
       // repeated retry loop for this same assignment and project folder.
       this.db.prepare(`UPDATE wakes SET failed=1 WHERE outcome='assigned' AND (task_id,revision) IN
         (SELECT task_id,revision FROM executions WHERE launch_id=? AND status='starting')`).run(launch);
-      this.db.prepare("DELETE FROM executions WHERE launch_id=? AND status='starting'").run(launch);
+      // Reaping may already have closed an unattached standalone launch.
+      this.db.prepare(`DELETE FROM executions WHERE launch_id=? AND (status='starting'
+        OR (manager_session='' AND worker_session IS NULL AND status='closed'))`).run(launch);
     });
   }
 
@@ -189,6 +191,24 @@ export class LocalStore {
   // notice, but retain the final result for the dispatching session.
   retire(launch: string) {
     this.db.prepare("UPDATE executions SET status='closed',reply=NULL WHERE launch_id=?").run(launch);
+  }
+
+  // Serialize publication with every way an idle worker can resume. A failed
+  // revision/merge check must leave the worker eligible for its next turn.
+  publishReview<T>(launch: string, publish: () => T) {
+    const owner = this.db.prepare('SELECT manager_session FROM executions WHERE launch_id=?').get(launch);
+    if (owner) this.reap(String(owner.manager_session));
+    return this.write(() => {
+      if (this.db.prepare("SELECT 1 FROM executions WHERE launch_id=? AND status NOT IN ('idle','closed')").get(launch)) return;
+      const review = publish();
+      this.retire(launch);
+      return review;
+    });
+  }
+
+  beginWatcher(key: Binding) {
+    return !!this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=? AND worker_session=? AND status='idle'")
+      .run(key.launch_id, key.worker_session).changes;
   }
 
   bind(key: Binding, task: number, revision: string) {
@@ -214,9 +234,10 @@ export class LocalStore {
         .run(cost, key.launch_id, key.worker_session);
       const closing = revision === undefined;
       const changed = this.db.prepare(`UPDATE executions SET status=?,revision=coalesce(?,revision),reply=NULL
-        WHERE launch_id=? AND worker_session=? AND ${closing ? "status<>'closed'" : "status='running'"}`)
-        .run(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
-      if (changed.changes) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
+        WHERE launch_id=? AND worker_session=? AND ${closing ? "status<>'closed'" : "status='running'"} RETURNING manager_session`)
+        .get(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
+      // An empty owner tracks standalone activity only. Never save its replies.
+      if (changed?.manager_session) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
         VALUES(?,?,?,?,?)`).run(randomUUID(), key.launch_id, outcome, text, Date.now());
     });
   }
@@ -229,7 +250,7 @@ export class LocalStore {
     for (const { launch_id } of this.db.prepare(`SELECT launch_id FROM executions
       WHERE manager_session=? AND status='starting' AND started<?`).all(manager, cutoff)) {
       this.write(() => {
-        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes)
+        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes && manager)
           this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'error','',?)`)
             .run(randomUUID(), launch_id, Date.now());
       });
@@ -263,7 +284,7 @@ export class LocalStore {
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
     try {
       notes.exec('BEGIN');
-      if (![13, 14, 15].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
+      if (![13, 14, 15, 16].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
       if (token) {
         const counts = notes.prepare(capacitySQL).get()!;
         epoch = Number(counts.capacity_epoch);

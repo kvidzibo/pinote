@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs';
 import { getAgentDir } from '../config-path.js';
 import { instanceURL, parseInstances } from '../forgejo-instances.js';
 import { checkPRBatch, prDiff, withInterval } from '../pr-batch.js';
-import { parsePullRequests } from '../pull-requests.js';
+import { watcherPullRequests } from '../pull-requests.js';
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const errorResult = () => ({ state: 'error', summary: 'Unable to check Forgejo PR status', recheckAfterSeconds: 120 });
@@ -41,8 +41,8 @@ export async function handleFieldEvent(event) {
     || (event.previousResult !== undefined && !object(event.previousResult))) throw new Error('Invalid event');
   if (!['PR', 'PRs'].includes(event.field) || event.event === 'removed') return {};
   const value = event.value?.trim() ?? '';
-  if (event.field === 'PRs') {
-    const parsed = parsePullRequests(value);
+  if (event.field === 'PRs' || value.includes('\n')) {
+    const parsed = watcherPullRequests(value);
     if (!parsed.length) return {};
     const trusted = await instances();
     const requests = parsed.filter((request) => matchRequest(request.url, trusted));
@@ -50,7 +50,8 @@ export async function handleFieldEvent(event) {
     return checkPRBatch(event, requests, (request, signal) => checkPR(matchRequest(request.url, trusted),
       event.previousResult?.items?.find((item) => item.url === request.url), signal), errorResult);
   }
-  const raw = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(value)?.[1] ?? value;
+  const entry = value.replace(/^-\s+/, '');
+  const raw = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(entry)?.[1] ?? entry;
   // Preserve legacy validation before loading configuration.
   try { instanceURL(raw); } catch { return {}; }
   const request = matchRequest(raw, await instances());

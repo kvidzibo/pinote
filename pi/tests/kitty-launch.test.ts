@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -435,7 +435,13 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   holder = String(tabTask.id);
   assert.equal((await open(undefined)).selection().selectedId, null, 'Another Pi in the tab already holds the task');
   holder = String(keptTask.id);
+  // A pre-upgrade tab kept the alias spelling even for link/child/..
+  symlinkSync(join(temp, 'data'), join(temp, 'link'));
+  mkdirSync(join(temp, 'data/child'));
+  writeFileSync(join(temp, 'run/pinote/kitty-tabs', `${process.pid}-5`), `${tabTask.id}\n${join(temp, 'link/pinote/notes.db')}`);
+  process.env.XDG_DATA_HOME = join(temp, 'link/child') + '/..';
   const continued = await open(undefined);
+  process.env.XDG_DATA_HOME = join(temp, 'data');
   assert.equal(continued.selection().selectedId, tabTask.id);
   assert.deepEqual(continued.cards(), [{ id: tabTask.id, text: tabTask.text }]);
   assert.deepEqual(continued.notices, [`Pinote: continuing this Kitty tab's task #${tabTask.id}.`]);

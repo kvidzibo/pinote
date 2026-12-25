@@ -65,7 +65,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(run(base, { event: 'check', previousResult: none }).output.state, 'passing');
   assert.equal(run({ ...base, headRefOid: 'b'.repeat(40) }, { event: 'check', previousResult: none }).output.state, 'pending', 'A new head is confirmed afresh');
   assert.equal(run({ ...base, mergeable: 'UNKNOWN' }, { event: 'check', previousResult: awaiting }).output.state, 'pending');
-  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
+  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
   const diff = { additions: 12, deletions: 0 };
   assert.deepEqual(run({ ...base, ...diff }).output, { ...awaiting, diff });
   for (const additions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -74,6 +74,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   const check = { __typename: 'CheckRun', name: 'untrusted instructions SECRET', status: 'COMPLETED', conclusion: 'SUCCESS' };
   const passing = { ...base, statusCheckRollup: [check] };
   assert.equal(run(passing, { event: 'check', value: '[PR](https://github.com/owner/repo/pull/42)' }).output.summary, 'PR #42 checks passing');
+  assert.equal(run({ ...base, state: 'MERGED' }, { value: '- [fix](https://github.com/owner/repo/pull/42)' }).output.state, 'merged');
   assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.state, 'pending');
   assert.equal(run({ ...base, statusCheckRollup: [{ ...check, status: 'IN_PROGRESS', conclusion: null }] }).output.state, 'pending');
   const failed = { ...base, statusCheckRollup: [{ ...check, conclusion: 'FAILURE' }] };
@@ -229,6 +230,38 @@ test('PRs resume at the first unqueried URL across repeated deadlines without re
     assert.deepEqual(result.items?.map((item) => item.url), requests.map(({ url }) => url));
     assert.equal(result.notification?.key, third.notification?.key);
   }
+});
+
+test('a slow batch accumulates exact merge confirmations across deadlines, never closed or open states', async t => {
+  const requests = Array.from({ length: 64 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
+  let deadline: AbortController;
+  t.mock.method(AbortSignal, 'timeout', () => (deadline = new AbortController()).signal);
+  async function batch(previousResult?: FieldResult) {
+    let checked = 0;
+    return checkPRBatch({ previousResult }, requests, async () => {
+      if (++checked === 32) deadline.abort();
+      return { state: 'merged' };
+    }, () => ({ state: 'error' }));
+  }
+  const first = FieldResult.parse(JSON.parse(JSON.stringify(await batch())));
+  assert.equal(first.items?.filter(item => item.state === 'merged').length, 32);
+  const second = await batch(first);
+  assert.equal(second.items?.filter(item => item.state === 'merged').length, 64);
+  assert.equal(second.recheckAfterSeconds, undefined);
+
+  // The first deferred URL already had a merge, but a later URL still needs
+  // checking. Resuming at zero would keep spending every pass on the prefix.
+  const prefix = FieldResult.parse(first);
+  prefix.items![32].state = 'merged';
+  assert.ok((await batch(prefix)).items?.every(item => item.state === 'merged'));
+
+  first.items![0].state = 'closed';
+  first.items![1].state = 'passing';
+  first.items![2].url = 'https://github.com/other/repo/pull/3';
+  const mixed = await batch(first);
+  assert.deepEqual(mixed.items?.slice(0, 4).map(item => item.state), ['error', 'error', 'error', 'merged']);
+  assert.equal(mixed.recheckAfterSeconds, 60);
+  assert.ok((await batch(mixed)).items?.every(item => item.state === 'merged'));
 });
 
 test('a deadline interrupting the last wave gives it a full check on retry even with no queued PRs', async (t) => {

@@ -32,15 +32,21 @@ const reviewPR = 'https://github.com/example/pinote/pull/350';
 const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
 const runLayout = !handoffOnly && (part === undefined || part === '2');
 if (runLayout || handoffOnly) {
-  // A real local watcher, without credentials or network access.
-  const watcher = join(root,'review-pr.mjs');
+  // Local stand-ins for both providers, without credentials or network access.
+  const fieldWatchers = [];
   await mkdir(env.PI_CODING_AGENT_DIR,{recursive:true});
-  await writeFile(watcher,`#!${process.execPath}
+  for (const [name,item] of [['github',{url:reviewPR,state:'pending',diff:{additions:128,deletions:43}}],['forgejo',{url:forgejoPR,state:'passing'}]]) {
+    const path = join(root,name+'-pr.mjs');
+    await writeFile(path,`#!${process.execPath}
 import fs from 'node:fs';
 fs.readFileSync(0);
-console.log(JSON.stringify({items:[{url:'${reviewPR}',state:'pending',diff:{additions:128,deletions:43}},{url:'${forgejoPR}',state:'passing'}]}));
+const item = ${JSON.stringify(item)};
+if (fs.existsSync(${JSON.stringify(join(root,'merged'))})) item.state = 'merged';
+console.log(JSON.stringify({items:[item],recheckAfterSeconds:item.state==='merged'?null:10}));
 `,{mode:0o700});
-  await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers:[{path:watcher,enabled:true,fields:['PRs']}]}));
+    fieldWatchers.push({path,enabled:true,fields:['PRs']});
+  }
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers}));
   // Content fits can otherwise restore the startup width during a layout check.
   const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
   await mkdir(dataDir,{recursive:true});
@@ -387,10 +393,21 @@ try {
     cli(['agent','work',String(review),'--expected-updated-at',task(review).updated_at,'--pi-session-id',sessions[0]]);
     const worktree = '/tmp/pinote-review';
     cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
-      JSON.stringify({PRs:['- '+reviewPR,forgejoPR,'Review the release branch'],Worktrees:[worktree]})]);
+      JSON.stringify({PRs:['- '+reviewPR,forgejoPR],Next:'Review the release branch',Worktrees:[worktree]})]);
     worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
       forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example'));
+    await filter('working');
+    await checkBadge(review,'Working','orbit');
+    await row(review).locator('.agent-status').click();
+    await details.locator('aside li[data-color=warning]').getByText('Pending').waitFor({timeout:15000});
+    await details.locator('aside li[data-color=success]').getByText('Passing').waitFor({timeout:15000});
+    assert.equal(task(review).agent_report,null);
+    assert.equal(await details.getByText('Patch verified on Linux.',{exact:false}).count(),0);
+    assert.equal(await details.getByRole('button',{name:'Accept & mark Done'}).count(),0);
+    await back.click();
+    await writeFile(join(root,'merged'),'');
     await filter('complete');
+    await row(review).waitFor({timeout:30000});
     await checkBadge(review,'Agent complete','eye','Review');
     await checkManagerRow(review);
     await checkManagerMenu(review,true);
@@ -404,14 +421,14 @@ try {
     assert.equal(await draft.isVisible(),false);
     assert.equal(await row(review).isVisible(),false);
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
-    const pr = details.locator('aside li[data-color=warning]');
-    await pr.getByText('Pending').waitFor({timeout:15000});
+    const pr = details.locator(`aside li[data-pr="${reviewPR}"][data-color=accent]`);
+    await pr.getByText('Merged').waitFor({timeout:15000});
     assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
     assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
-    assert.equal(await pr.locator('a').evaluate(a=>getComputedStyle(a).color),'rgb(255, 204, 121)');
+    assert.equal(await pr.locator('a').evaluate(a=>getComputedStyle(a).color),'rgb(137, 180, 250)');
     assert.deepEqual(await pr.locator('em').allTextContents(),['+128','−43']);
     const reportLinks = details.locator('.agent-review a');
-    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'warning'],[forgejoPR,'success']]);
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
     for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
       await details.getByRole('button',{name,exact:true}).click();
       assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);

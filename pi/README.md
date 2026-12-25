@@ -454,8 +454,8 @@ unavailable.
   recognition never authorizes network access.
 - Legacy `PR` values remain readable and are combined with `PRs`; task data is
   not rewritten.
-- Up to 64 distinct URLs; invalid lines are ignored. The group uses one field
-  slot and width, so narrow layouts can truncate later links.
+- The footer shows up to 64 distinct URLs; narrow layouts can truncate later
+  links. Watchers check the entire field. Invalid lines are hidden but block review.
 - Alerts are acknowledged per PR.
 
 ### Field watchers
@@ -470,7 +470,10 @@ and Pi shows their results and delivers their alerts.
   desktop's environment.
 - Both trigger the owning Pi worker to investigate and fix failed CI or merge
   conflicts. Unchanged failures are deduplicated, and busy workers wait until
-  idle. Polling stops once every PR is closed or merged; tasks are not completed.
+  idle. Polling normally stops once every PR is closed or merged. If an
+  [agent report](../docs/usage.md#interactive-manager) is waiting, closed PRs
+  are rechecked in case they reopen. Only confirmed merges release the report;
+  acceptance is manual.
 - Execution failures appear as one terminal-only notice with the log path; they
   never enter model context.
 

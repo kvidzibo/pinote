@@ -1,7 +1,7 @@
 // Plain JavaScript: bundled watchers import this file, and Node does not strip types under node_modules.
 import { parsePR } from './pr-url.js';
 /** @param {string | undefined} value @returns {{ url: string; number: string; label?: string }[]} */
-export function parsePullRequests(value) {
+export function parsePullRequests(value, limit = 64) {
     /** @type {{ url: string; number: string; label?: string }[]} */
     const results = [];
     const seen = new Set();
@@ -27,12 +27,32 @@ export function parsePullRequests(value) {
                 results.find((pr) => pr.url === canonical).label ??= link[1];
             continue;
         }
-        if (results.length >= 64)
+        if (results.length >= limit)
             continue;
         seen.add(canonical);
         results.push({ url: canonical, number: parsed.number, ...(link ? { label: link[1] } : {}) });
     }
     return results;
+}
+// The footer only shows 64 links. Watchers must cover the entire field (up to
+// 256 single-line list items, or 4096 characters for a Markdown field).
+/** @param {string | undefined} value */
+export function watcherPullRequests(value) {
+    return parsePullRequests(value, 256);
+}
+// Unlike display, review cannot skip unknown entries or truncate at the display limit.
+/** @param {Record<string, string | string[]>} fields @returns {string[] | null} null if any entry cannot be verified */
+export function reviewLinks(fields) {
+    const urls = new Set();
+    for (const line of [fields.PRs, fields.PR].flat().join('\n').split(/\r?\n/)) {
+        if (!line.trim())
+            continue;
+        const [pr] = parsePullRequests(line);
+        if (!pr)
+            return null;
+        urls.add(pr.url);
+    }
+    return [...urls];
 }
 /** @param {Record<string, string>} notes @returns {string | undefined} */
 export function pullRequestValues(notes) {

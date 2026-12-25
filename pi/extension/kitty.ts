@@ -179,7 +179,11 @@ export class KittyPane {
       if (!Number.isSafeInteger(tab?.id)) return;
       const file = join(records.dir, `${records.prefix}${tab!.id}`);
       const record = tabRecord(file);
-      if (!record || record.notes !== database() || !/^[1-9]\d{0,14}$/.test(record.task)) return;
+      if (!record || !record.notes || !isAbsolute(record.notes) || !/^[1-9]\d{0,14}$/.test(record.task)) return;
+      // Older tabs stored a joined path even when the CLI resolved an alias.
+      const current = database();
+      if (record.notes !== current && !realpathSync.native(record.notes, { encoding: 'buffer' })
+        .equals(realpathSync.native(current, { encoding: 'buffer' }))) return;
       const { task } = record;
       if (tab!.windows!.some((window) => window.id !== Number(target.window) && window.user_vars?.[TASK_VAR] === task)) return;
       return Number(task);

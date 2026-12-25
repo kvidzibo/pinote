@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { execFile, spawn } from 'node:child_process';
+import test, { type TestContext } from 'node:test';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -70,6 +71,177 @@ echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid
     const entries = (await lines(log)).map((line) => JSON.parse(line));
     assert.deepEqual(entries, [1, 2].map((item) => ({ at: new Date(entries[item - 1].at).toISOString(), taskId: task.id, field: 'PRs', event: 'added', item })));
   } finally { await host.close(); }
+});
+
+async function githubFixture(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-review-'));
+  // Node 24 can inherit the native environment when spawning. Mutate it rather
+  // than replacing process.env so the CLI, watcher and bridge share this fixture.
+  const env = { PATH: dir, GH_HOST: 'enterprise.example', PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, XDG_CONFIG_HOME: dir };
+  const previous = new Map([...Object.keys(env), 'PI_SESSION_ID', 'PINOTE_MANAGER_LEASE'].map(name => [name, process.env[name]]));
+  t.after(async () => {
+    for (const [name, value] of previous) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    await rm(dir, { recursive: true, force: true });
+  });
+  Object.assign(process.env, env);
+  delete process.env.PI_SESSION_ID;
+  delete process.env.PINOTE_MANAGER_LEASE;
+  const note = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  const bridge = fileURLToPath(new URL('../../backend/bin/pinote-electron-backend', import.meta.url));
+  const path = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
+  await symlink(process.execPath, join(dir, 'node'));
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path, enabled: true }] }));
+  await writeFile(join(dir, 'gh'), `#!/bin/sh
+[ "$1 $2" = 'pr view' ] || exit 2
+[ "$5" = github.com/org/repo ] && [ "$GH_HOST" = github.com ] || exit 2
+state=MERGED
+if [ "$3" = 353 ]; then read state < "$PI_CODING_AGENT_DIR/state" || exit 1; fi
+echo '{"state":"'"$state"'","mergeable":"MERGEABLE","statusCheckRollup":[],"headRefOid":"${'a'.repeat(40)}"}'
+`, { mode: 0o700 });
+  const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
+  return { cli, note, bridge, dir };
+}
+
+test('an unbound single PR cannot confirm the first github.com check after a failed retry', async t => {
+  const { cli, note, dir } = await githubFixture(t);
+  const initial = await cli('add', '--json', '--', 'Watch PR');
+  const task = await cli('agent', 'update', '1', '--expected-updated-at', initial.updated_at,
+    '--set-json', JSON.stringify({ PR: 'https://github.com/org/repo/pull/353' }));
+  const automation = await FieldAutomation.open({ noteCommand: note });
+  t.after(() => automation.close());
+  const db = new DatabaseSync(automation.path);
+  t.after(() => db.close());
+  await writeFile(join(dir, 'state'), 'OPEN\n');
+  await automation.tick();
+  await automation.tick();
+  assert.equal(automation.statuses(task)[0].result.state, 'pending');
+
+  // Simulate another scheduler writing a matching head after reconciliation.
+  db.exec("UPDATE fw_jobs SET job=json_set(job,'$.githubHost','enterprise.example','$.stale',json('true'),'$.due',0)");
+  assert.deepEqual(automation.statuses(task), []);
+  assert.deepEqual(automation.failures(), []);
+  await writeFile(join(dir, 'state'), 'unavailable\n');
+  await automation.tick();
+  assert.equal(automation.statuses(task)[0].result.state, 'error');
+  assert.deepEqual(automation.failures()[0].fields, ['PR']);
+  await writeFile(join(dir, 'state'), 'OPEN\n');
+  for (const expected of ['pending', 'passing']) {
+    db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+    await automation.tick();
+    assert.equal(automation.statuses(task)[0].result.state, expected);
+  }
+});
+
+test('desktop releases the saved report only after every linked GitHub PR merges', async t => {
+  const { cli, note, bridge, dir } = await githubFixture(t);
+  const read = () => cli('agent', 'get', '1');
+  let task = await cli('add', '--json', '--', 'Wait for merges');
+  const PRs = ['https://github.com/org/repo/pull/352', '[fix](https://github.com/Org/Repo/pull/353/)'];
+  for (const action of ['assign', 'work', 'update', 'complete']) {
+    const args = action === 'update' ? ['--set-json', JSON.stringify({ PRs })] : action === 'complete' ? ['--message', 'Verified'] : [];
+    task = await cli('agent', action, '1', '--expected-updated-at', task.updated_at, ...args);
+  }
+  assert.equal(task.waiting_for_prs, true);
+  assert.equal(task.agent_report, null);
+  const open = () => FieldAutomation.open({ noteCommand: note, publishReview: async params => {
+    const publish = (database: string) => {
+      const input = JSON.stringify({ protocol: 1, operation: 'pr_review', params: { ...params, database } });
+      return JSON.parse(execFileSync(bridge, { input, encoding: 'utf8', stdio: ['pipe','pipe','pipe'] }));
+    };
+    assert.equal(publish(params.database + '.other').ok, false);
+    const response = publish(params.database);
+    assert.equal(response.ok, true, JSON.stringify(response));
+  } });
+  let automation = await open();
+  t.after(() => automation.close());
+  const db = new DatabaseSync(automation.path);
+  t.after(() => db.close());
+  await automation.tick(); // Intake
+  // Simulate an older desktop's cached merges, potentially from GH_HOST.
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  await automation.tick();
+  assert.ok(automation.statuses(task)[0].result.items?.every(item => item.state === 'merged'));
+  await automation.close();
+  db.exec("UPDATE fw_jobs SET job=json_remove(job,'$.githubHost')");
+  automation = await open();
+  assert.deepEqual(automation.statuses(task), [], 'readers hide unbound merges before the scheduler runs');
+  for (const state of ['unavailable', 'OPEN', 'CLOSED']) {
+    await writeFile(join(dir, 'state'), state + '\n');
+    if (state !== 'unavailable') db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+    await automation.tick();
+    await automation.tick();
+    assert.deepEqual(automation.statuses(task)[0].result.items?.map(item => item.state),
+      ['merged', state === 'unavailable' ? 'error' : state === 'OPEN' ? 'pending' : 'closed']);
+    assert.deepEqual(await read(), task);
+    if (state === 'OPEN') {
+      // A matching head observed on another host cannot confirm a no-check pass.
+      await automation.close();
+      db.exec("UPDATE fw_jobs SET job=json_set(json_remove(job,'$.githubHost'),'$.result.items[0].state','pending','$.due',0)");
+      automation = await open();
+      await automation.tick();
+      assert.equal(automation.statuses(task)[0].result.items?.[1].state, 'pending');
+    }
+  }
+  // Closed is not terminal while the report depends on it. Simulate reopening
+  // and merging, then a desktop restart between the last check and publication.
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  const { due, checkedAt } = JSON.parse(String(db.prepare('SELECT job FROM fw_jobs').get()!.job));
+  assert.equal(due, Date.parse(checkedAt) + 60_000);
+  db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+  await automation.tick();
+  await automation.close();
+  automation = await open();
+  await automation.tick();
+  const review = await read();
+  assert.equal(review.agent_status, 'complete');
+  assert.equal(review.agent_report, 'Verified');
+  assert.equal(review.state, 'in_progress');
+  assert.equal(review.waiting_for_prs, undefined);
+});
+
+test('review checks the last of 256 links and a bulleted legacy link beyond the footer limit', async t => {
+  const { cli, note, bridge, dir } = await githubFixture(t);
+  const url = (n: number) => `https://github.com/org/repo/pull/${n}`;
+  const PRs = Array.from({ length: 256 }, (_, i) => url(i + 98));
+  const PR = `- [fix](${url(354)})`;
+  let task = await cli('add', '--json', '--', 'Large report');
+  for (const action of ['assign', 'work', 'update', 'complete']) {
+    const args = action === 'update' ? ['--set-json', JSON.stringify({ PRs, PR })] : action === 'complete' ? ['--message', 'Verified'] : [];
+    task = await cli('agent', action, '1', '--expected-updated-at', task.updated_at, ...args);
+  }
+  const open = () => FieldAutomation.open({ noteCommand: note, publishReview: async params => {
+    assert.equal(params.merged.length, 257);
+    const input = JSON.stringify({ protocol: 1, operation: 'pr_review', params });
+    assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
+  } });
+  await writeFile(join(dir, 'state'), 'CLOSED\n');
+  let automation = await open();
+  t.after(() => automation.close());
+  await automation.tick(); // intake
+  await automation.tick();
+  await automation.tick();
+  await automation.tick();
+  const statuses = automation.statuses(task);
+  assert.equal(statuses.find(s => s.field === 'PR')?.result.state, 'merged');
+  const items = statuses.find(s => s.field === 'PRs')?.result.items;
+  assert.equal(items?.length, 256);
+  assert.equal(items?.at(-1)?.state, 'closed');
+  assert.deepEqual(await cli('agent', 'get', '1'), task);
+
+  // A pre-upgrade desktop would have stopped with only the first 64 merges.
+  await automation.close();
+  const db = new DatabaseSync(automation.path);
+  try {
+    db.prepare(`UPDATE fw_jobs SET job=json_set(json_remove(job,'$.fullPRs'),'$.due',NULL,'$.result.items',json(?))
+      WHERE field='PRs'`).run(JSON.stringify(items.slice(0, 64)));
+  } finally { db.close(); }
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  automation = await open();
+  await automation.tick();
+  await automation.tick();
+  const review = await cli('agent', 'get', '1');
+  assert.equal(review.agent_report, 'Verified');
+  assert.equal(review.state, 'in_progress');
 });
 
 test('a Pi session reads results and alerts saved by a scheduler in another process', { timeout: 40_000 }, async () => {
