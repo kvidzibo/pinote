@@ -91,7 +91,7 @@ function boundedState(state: State): State {
 // Absolute executables that already reported a supported version, by file
 // identity: a replaced CLI is checked again, and a failed check is not remembered.
 // A name resolved through PATH is checked on every call.
-const supported = new Map<string, { agentCreate: boolean; addJson: boolean }>();
+const supported = new Set<string>();
 async function executable(command: string): Promise<string | null> {
   if (!isAbsolute(command)) return null;
   try {
@@ -107,14 +107,16 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
   const command = noteCommand(), identity = await executable(command);
   // The same wrapper can point to a rebuilt CLI. Check its creation commands
   // before writing rather than retrying a possibly successful creation.
-  let capabilities = identity === null || forCreation ? undefined : supported.get(identity);
-  if (!capabilities) {
+  let capabilities;
+  if (forCreation || identity === null || !supported.has(identity)) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
     if (!match || Number(match[1]) === 0 && Number(match[2]) < 25) throw new Error('Pinote requires note 0.25.0+');
-    const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
-    capabilities = { agentCreate: supports(47), addJson: supports(51) };
-    if (identity !== null) supported.set(identity, capabilities);
+    if (identity !== null) supported.add(identity);
+    if (forCreation) {
+      const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
+      capabilities = { agentCreate: supports(47), addJson: supports(51) };
+    }
   }
   return {
     ...capabilities,
