@@ -60,13 +60,14 @@ export class ReminderModel {
       const notes = view === 'active' ? store.notes() : view === 'archive' ? store.archived_notes() : store.scheduled_notes();
       // A sibling of notes: older protocol-1 clients validate task keys strictly.
       const runs = view === 'active' ? agentRuns(store, notes, this.paths.database) : undefined;
+      const workerCosts = view === 'scheduled' ? undefined : LocalStore.previewCosts(store.connection, this.paths.database, view === 'archive');
       const folders = store.tag_folders();
       const latest = new Map(store.query('SELECT tag, MAX(created_at) AS latest FROM notes WHERE tag IS NOT NULL GROUP BY tag').map(r => [r.tag, r.latest]));
       store.connection.exec('COMMIT');
       const tags = Object.keys(folders)
         .sort((a, b) => compare(latest.get(a) ?? '', latest.get(b) ?? '') || compare(caseFold(a), caseFold(b)) || compare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs };
+      return { notes, tags, agentRuns: runs, workerCosts };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

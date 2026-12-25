@@ -16,7 +16,7 @@ export type Task = {
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
-export type Snapshot = { notes: Task[]; tags: Tag[]; agentRuns?: Record<number, AgentRun>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type Snapshot = { notes: Task[]; tags: Tag[]; agentRuns?: Record<number, AgentRun>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -409,7 +409,7 @@ export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined
 /** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
 export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'options' | 'icon'>;
 export type ReviewPR = { url: string; state?: string; color: 'success' | 'warning' | 'error' | 'muted' | 'accent' | 'text'; diff?: { additions: number; deletions: number } };
-export type PreviewData = { task: Task; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
+export type PreviewData = { task: Task; workerCost?: number | null; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
 export type PreviewRequest = { token: number; data: PreviewData; point: MenuPoint };
 export type PreviewApi = {
   load(): Promise<PreviewData>; ready(height: number): Promise<void>;

@@ -100,6 +100,12 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     notes: [{ ...task, pi_sessions }], tags: [],
     config: { maxVisibleNotes: 10, markdownPreview: true },
   } });
+  for (const workerCost of [null, 0, 0.123, -1, Infinity, NaN, '$4', {}]) {
+    const valid = workerCost === null || workerCost === 0 || workerCost === 0.123;
+    const envelope = snapshot([]);
+    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, workerCosts: { 1: workerCost } } }), valid);
+    assert.equal(validPreviewData({ ...data, workerCost }), valid);
+  }
   const checkTask = (note: object, expected: boolean) => {
     const envelope = snapshot([]);
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes: [note] } }), expected);

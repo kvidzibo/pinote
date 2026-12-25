@@ -420,7 +420,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Reply to agent** notifies the owning manager to continue with the same
   worker. You can instead answer a pending question directly in that
   Manager's chat. The first recorded answer returns the task to Working.
-  With backend 0.67.0+ and pi-note 0.103.0+, **Agent complete** frees the
+  With backend 0.68.0+ and pi-note 0.104.0+, **Agent complete** frees the
   slot but keeps the original Manager and worker connected. Use **Request
   changes** or give a correction in that Manager's chat. The task waits in
   Assigned until a slot is available, then resumes in the same Pi session.
@@ -430,11 +430,14 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   report the Manager can resume verification when that turn settles, without
   receiving your private conversation. Exit frees the slot but leaves the
   task for verification, not automatic acceptance or redispatch.
-- With pi-note 0.91.0+ and backend 0.55.0+, Manager summaries are at most
-  30 words, including an estimated USD cost for the current worker session
-  or a notice that usage is unavailable. The estimate includes follow-ups,
-  not the Manager's own work or previous workers. Preview steps and detailed
-  verification appear separately.
+- The task preview shows **Estimated worker cost** in USD for the queue
+  worker, including after completion. It uses the latest settled session
+  total, including follow-ups, not the Manager's work or earlier workers.
+  The estimate is unavailable during a turn, when usage is missing, or
+  after a manual takeover of the active task. Private turns aren't tracked.
+  Don't add Pi Child usage to this total. With pi-note 0.103.0+ and backend
+  0.67.0+, Manager chat and reports omit cost and usage notices. Summaries
+  stay within 30 words; preview steps and verification appear separately.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means
   **Working**, amber **Reply** means **Needs input**, and green **Review**

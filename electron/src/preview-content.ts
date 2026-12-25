@@ -4,11 +4,12 @@ import { previewChipText } from './field-format';
 import { parsePR } from '../../pi/pr-url.js';
 import { parsePullRequests } from '../../pi/pull-requests.js';
 import MarkdownIt, { type Token } from 'markdown-it';
+import { workerCostLabel } from '../../backend/src/worker-cost.ts';
 import { parsePreview } from '../../backend/src/preview-markdown.ts';
 import { imageElement, imageSource } from './image-refs';
 const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
 type PreviewOptions = {
-  markdown: boolean; openLink: (url: string) => void; fields?: FieldDisplay[];
+  markdown: boolean; workerCost?: number | null; openLink: (url: string) => void; fields?: FieldDisplay[];
   review?: { sidebar: HTMLElement; copy: (label: string, value: string) => HTMLButtonElement };
 };
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -138,10 +139,17 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
   parent.replaceChildren();
   const sidebar = options.review?.sidebar ?? parent;
   if (!options.review) markdownDOM(task.text, parent, options);
-  if (task.agent_status || task.agent_origin || task.agent_report || task.agent_feedback) {
+  const { workerCost } = options;
+  if (task.agent_status || task.agent_origin || task.agent_report || task.agent_feedback || workerCost !== undefined) {
     const review = el('section', undefined, 'agent-review');
     if (task.agent_status && !options.review) review.append(el('h3', agentLabels[task.agent_status]));
-    if (task.agent_report) review.append(el('h3', task.agent_status === 'needs_input' ? 'Agent question' : 'Agent summary'), reportText(task.agent_report, options));
+    if (task.agent_report) {
+      // Older queue reports have a generated suffix. Don't repeat it alongside live data.
+      const report = workerCost === undefined ? task.agent_report : task.agent_report.replace(
+        /^([^\n]+) Estimated worker cost: (?:<?\$\d+\.\d+ USD|usage unavailable\.)(?=\n\nPreview:)/i, '$1');
+      review.append(el('h3', task.agent_status === 'needs_input' ? 'Agent question' : 'Agent summary'), reportText(report, options));
+    }
+    if (workerCost !== undefined) review.append(el('p', workerCostLabel(workerCost), 'worker-cost'));
     if (task.agent_feedback) review.append(el('h3', 'Your feedback'), el('p', task.agent_feedback));
     if (task.agent_origin) {
       const creator = el('p', task.creator_session ? 'Pi session: ' + task.creator_session : 'Session unknown');

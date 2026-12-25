@@ -202,13 +202,14 @@ report, only settlement and exit metadata can reach the owner, never private
 turn contents. Exit releases the slot without redispatching the task.
 [Verify the delivery](../docs/usage.md#interactive-manager) before reporting completion.
 
-With pi-note 0.91.0+ and backend 0.55.0+, new and resumed queue managers
-keep each task summary to 30 words including the estimated worker cost in
-USD. The local inbox stores one cumulative estimate per launch from Pi's
-recorded session usage. A follow-up replaces the estimate; a replacement
-worker starts fresh. Missing usage is reported as unavailable. Preview
-steps and verification details go below the summary.
-With pi-note 0.103.0+ and backend 0.67.0+, Agent complete releases the
+With pi-note 0.103.0+ and backend 0.67.0+, new and resumed queue managers
+keep each task summary to 30 words without cost or usage notices. Preview
+steps and verification details go below the summary. The local inbox stores
+one cumulative estimate per launch from Pi's recorded session usage for
+the Electron task preview and `pinote response ID --json`. A follow-up
+replaces the estimate; a replacement worker starts fresh.
+
+With pi-note 0.104.0+ and backend 0.68.0+, Agent complete releases the
 slot, not the Manager inbox. Request changes and explicit corrections in
 Manager chat wait for capacity, then reach the original session as a
 follow-up. If that worker exited, a replacement gets the feedback as
