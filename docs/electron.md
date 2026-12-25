@@ -388,7 +388,7 @@ add `manager_preset = "Manager"` under `[gui]` in [config.toml](#configuration).
 Install Pi Context in your Pi agent directory at `extensions/pi-context`,
 save a named copy with **Launch tools** set to `read,bash`, and keep the
 Pinote extension and your model provider enabled. Start and Resume resolve
-the preset again each time without changing the session ID or worker settings.
+the preset again each time without changing worker settings.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
@@ -397,7 +397,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.
-- If the manager disconnects, **Resume manager** reopens the same session.
+- After a stop or disconnect, **Resume manager** reopens the same session
+  only if it still owns a worker or a reserved launch. This includes workers
+  waiting for your reply. Otherwise **Start manager** opens a fresh session,
+  even if new assignments are queued.
   Check Kitty before retrying an uncertain launch. A missed heartbeat can
   take 15 seconds to detect; startup can take up to two minutes.
 - **Reply to agent** notifies the owning manager to continue with the same

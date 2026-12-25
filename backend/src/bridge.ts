@@ -161,17 +161,19 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
     }
   }
   const store = new Store(paths.database, { timeout: 0.1, readOnly: !create });
-  const counts = (() => { try { return store.managerCounts(); } finally { store.close(); } })();
-  const local = LocalStore.open(paths.database, create);
+  let local: LocalStore | undefined;
   try {
+    const counts = store.managerCounts();
+    local = LocalStore.open(paths.database, create);
+    const resume = (session: string | null) => session && store.hasManagerDispatch(session) ? session : null;
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');
-      const active = () => ['running', 'starting'].includes(local.managerState().state);
-      const busy = () => new BridgeError('busy', 'The queue manager is already running or starting.');
-      if (active()) throw busy();
-      let launch: ReturnType<LocalStore['startManager']>;
-      try { launch = local.startManager(); }
-      catch (error) { if (active()) throw busy(); throw error; }
+      // Serialize the ownership check and token change with the CLI's dispatch reservation.
+      const launch = await withDisplayLock(paths, false, () => {
+        const { state, session } = local!.managerState();
+        if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
+        return local!.startManager(resume(session));
+      });
       try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
       catch (error) {
         if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
@@ -185,8 +187,11 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
         await focus_manager_in_kitty(token);
       } else if (token) local!.stopManager(token);
     }
-    return { state: local?.managerState().state ?? 'stopped', ...counts };
-  } finally { local?.close(); }
+    const current = local?.managerState();
+    const state = current?.state === 'running' || current?.state === 'starting' ? current.state
+      : resume(current?.session ?? null) ? 'disconnected' : 'stopped';
+    return { state, ...counts };
+  } finally { local?.close(); store.close(); }
 }
 
 export async function dispatch(op: string, p: Record<string, any>, paths: Paths): Promise<any> {
