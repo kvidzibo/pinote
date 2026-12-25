@@ -429,7 +429,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - The task preview shows **Estimated worker cost** in USD for the queue
   worker, including after completion. It uses the latest settled session
   total, including follow-ups, not the Manager's work or earlier workers.
-  While a turn is running or usage is missing, the estimate is unavailable.
+  The estimate is unavailable during a turn, when usage is missing, or
+  after a manual takeover of the active task. Private turns aren't tracked.
   Don't add Pi Child usage to this total. With pi-note 0.100.0+ and backend
   0.64.0+, Manager chat and reports omit cost and usage notices. Summaries
   stay within 30 words; preview steps and verification appear separately.

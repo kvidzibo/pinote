@@ -66,10 +66,18 @@ export function workerReview(database: string, task: number, key: Binding) {
 }
 
 // A follow-up invalidates the previous total until the new turn settles.
-const costQuery = `SELECT CASE WHEN status IN ('idle','paused','closed','retired') THEN usd END AS usd
+const costQuery = `SELECT launch_id,pid,CASE WHEN status IN ('idle','paused','closed','retired') THEN usd END AS usd
   FROM worker_costs JOIN executions USING(launch_id) WHERE launch_id=?`;
-function estimate(usd: unknown) {
-  return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0 ? usd : null;
+function estimate(path: string, row: Record<string, unknown> | undefined) {
+  const usd = row?.usd;
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0) return null;
+  return row?.pid && existsSync(busyFile(path, String(row.launch_id))) ? null : usd;
+}
+
+// A contended writer cannot revoke an earlier settlement in SQLite yet.
+// This launch-specific fence contains only lifecycle metadata, never text.
+function busyFile(path: string, launch: string) {
+  return path + '.' + encodeURIComponent(launch) + '.busy';
 }
 
 export class LocalStore {
@@ -242,7 +250,7 @@ export class LocalStore {
   }
 
   workerCost(launch: string, manager: string) {
-    return estimate(this.db.prepare(costQuery + ' AND manager_session=?').get(launch, manager)?.usd);
+    return estimate(this.path, this.db.prepare(costQuery + ' AND manager_session=?').get(launch, manager));
   }
 
   // Called inside the desktop's notes snapshot. Only the dispatch or retained
@@ -262,7 +270,7 @@ export class LocalStore {
         const costs: Record<string, number | null> = {};
         for (const { note_id, launch_id, pi_session_id } of launches) {
           const row = lookup.get(launch_id, note_id, pi_session_id);
-          if (row) costs[String(note_id)] = estimate(row.usd);
+          if (row) costs[String(note_id)] = estimate(path, row);
         }
         if (Object.keys(costs).length) return costs;
       } finally { db.close(); }
@@ -441,11 +449,7 @@ export class LocalStore {
     if (recorded && outcome === 'exited') rmSync(this.busyFile(key.launch_id), { force: true });
   }
 
-  // A contended writer cannot revoke an earlier settlement in SQLite yet.
-  // This launch-specific fence contains only lifecycle metadata, never text.
-  private busyFile(launch: string) {
-    return this.path + '.' + encodeURIComponent(launch) + '.busy';
-  }
+  private busyFile(launch: string) { return busyFile(this.path, launch); }
 
   pendingActivity(launch: string) {
     const file = this.busyFile(launch);
@@ -520,7 +524,10 @@ export class LocalStore {
       AND pid=coalesce(?,pid) AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
       AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))`);
     // A whole turn can finish before the busy write gets the lock.
-    if (pendingId || phase === 'busy') change.run('detached', key.launch_id, key.worker_session, pid ?? null, 'closed');
+    if ((pendingId || phase === 'busy') && change.run('detached', key.launch_id, key.worker_session, pid ?? null, 'closed').changes) {
+      // We cannot include private turns. Don't revive a partial total on settlement.
+      this.db.prepare('UPDATE worker_costs SET usd=NULL WHERE launch_id=?').run(key.launch_id);
+    }
     if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, pid ?? null, 'detached').changes)
       this.record(key.launch_id, phase, '', pendingId);
   }
