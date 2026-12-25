@@ -240,14 +240,21 @@ export default function pinote(pi: ExtensionAPI): void {
             else if (command) autostart = { text: command, command: true };
             else if (settings && settings.autostart !== 'never' && (settings.autostartWithoutPrompt || settings.autostartPrompt.trim())) {
               const { autostart: mode, autostartSuffix: suffixes } = settings;
-              // The title is the first line, split as the backend splits it for the tab name. Read last: a failed read drops the view, and only the draft and the card depend on it.
+              // Read last: a failed read drops the view, and only the draft and the card depend on it.
               const task = mode === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
               const text = task?.text;
               const ends = (value: string) => {
                 const trimmed = value.trimEnd();
                 return suffixes.some(suffix => trimmed.endsWith(suffix));
               };
-              if (mode === 'always' || typeof text === 'string' && (mode !== 'text-ends-with' && ends(text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u, 1)[0]) || mode !== 'title-ends-with' && ends(text))) {
+              const lineBreak = /[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u; // Same as the backend's tab title.
+              const checkTitle = mode === 'title-ends-with' || mode === 'title-or-text-ends-with';
+              const checkText = mode === 'text-ends-with' || mode === 'title-or-text-ends-with';
+              if (mode === 'always' || typeof text === 'string' && (
+                checkTitle && ends(text.split(lineBreak, 1)[0]) ||
+                checkText && ends(text) ||
+                mode === 'any-line-ends-with' && text.split(lineBreak).some(ends)
+              )) {
                 autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
               }
             }

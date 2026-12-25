@@ -316,8 +316,8 @@ export const TASK_COMPLETION_ACTIONS = ['keep-open', 'close-pi', 'close-pane'] a
 export type TaskCompletionAction = typeof TASK_COMPLETION_ACTIONS[number];
 export const TASK_CONTEXT_UPDATES = ['append-only', 'latest-only'] as const;
 export type TaskContextUpdates = typeof TASK_CONTEXT_UPDATES[number];
-/** When a launch autostarts instead of inserting a draft: always, never, or by any configured ending (`autostartSuffix`) of the task's title, text or either. */
-export const AUTOSTART_MODES = ['always', 'title-ends-with', 'text-ends-with', 'title-or-text-ends-with', 'never'] as const;
+/** When a launch starts a turn instead of inserting a draft. */
+export const AUTOSTART_MODES = ['always', 'title-ends-with', 'text-ends-with', 'title-or-text-ends-with', 'any-line-ends-with', 'never'] as const;
 export type AutostartMode = typeof AUTOSTART_MODES[number];
 /** Kitty settings shared with Pi in pi-note.json. */
 export type KittyShared = {
