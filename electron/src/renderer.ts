@@ -307,6 +307,18 @@ function inLater(task: Task): boolean {
   const entry = state.later?.[task.id];
   return !task.agent_status && task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
+function checklistTagCounts() {
+  const counts = new Map<string, { count: number; progress: number }>();
+  for (const task of active?.notes ?? []) {
+    if (inLater(task)) continue;
+    const name = task.tag ?? '';
+    const totals = counts.get(name) ?? { count: 0, progress: 0 };
+    totals.count++;
+    if (isProgress(task)) totals.progress++;
+    counts.set(name, totals);
+  }
+  return counts;
+}
 function matchesAgent(task: Task): boolean {
   return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
 }
@@ -1868,8 +1880,21 @@ function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   if (expandedTask === task.id) row.append(agentDetails(task));
   return row;
 }
+// A sibling can start or stop without changing this task. Keep its row, focus and open actions.
+function updateTagProgress(row: HTMLElement, name: string, progress: number): void {
+  const badge = row.querySelector<HTMLElement>('.badge');
+  const title = progress ? `${name}: ${progress} in progress` : name;
+  if (!badge || badge.getAttribute('aria-label') === title) return;
+  badge.title = title;
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', title);
+  badge.querySelector('.tag-progress')?.remove();
+  if (progress) badge.append(el('span', String(progress), 'tag-progress'));
+}
+
 function renderTasks(): void {
   if (!active) return;
+  const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = actionSettings(), version = actionsVersion();
   if (expandedTask !== undefined && (!bulkBar.hidden || !active.notes.some(t => t.id === expandedTask && (t.agent_status || t.agent_origin) && visible(t)))) expandedTask = undefined;
   const rowKey = (task: Task) => JSON.stringify([task, expandedTask === task.id, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
@@ -1898,6 +1923,7 @@ function renderTasks(): void {
     let row = rowNodes.get(task.id);
     // Keep the exit node until its timer finishes, even if busy clears before refresh.
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
+    if (task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = placement.get(task.id)?.parent ?? (isProgress(task) ? pinned : ordinary);
     (parent === pinned ? progressRows : ordinaryRows).push(row);
   }
@@ -3309,10 +3335,11 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     names.push('');
     // Preserve unknown saved selections until the registry catches up or the user clears them.
     for (const selected of state.filters ?? []) if (!names.includes(selected)) names.push(selected);
+    const tagCounts = checklistTagCounts();
     for (const name of names) {
       if (lower && !(name || '# No tag').toLocaleLowerCase().includes(lower)) continue;
       const selected = mode === 'filter' ? state.filters === null || state.filters.includes(name) : mode === 'creation' ? (creationTag ?? '') === name : (task?.tag ?? '') === name;
-      const tasks = active?.notes.filter(t => !inLater(t) && (t.tag ?? '') === name) ?? [], count = tasks.length, progress = tasks.filter(isProgress).length;
+      const { count = 0, progress = 0 } = tagCounts.get(name) ?? {};
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
       const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name), mode === 'task' && readonly);
       b.className = `tag-choice${selected ? ' chosen' : ''}`; b.dataset.tag = name;

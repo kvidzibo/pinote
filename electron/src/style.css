@@ -165,6 +165,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
   :is(.action-setting, .composer-check) input[type="checkbox"]:focus-visible { outline-offset: 2px; }
 }
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
+.task-content > .badge:has(.tag-progress) { flex-shrink: 0; max-width: max(66px, 24%); }
 .task-content > .task-title { min-width: 64px; }
 .task-content:has(.task-field) > .task-title { flex-basis: 0; }
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }
@@ -193,6 +194,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .badge { display: inline-flex; align-items: center; gap: 3px; color: #b6bfce; font-size: 11px; white-space: nowrap; max-width: 24%; min-width: 0; flex-shrink: 1; }
 .badge img { width: 14px; height: 14px; flex-shrink: 0; }
 .badge span { overflow: hidden; text-overflow: ellipsis; }
+.badge .tag-progress { flex: none; min-width: 15px; margin-left: 1px; padding: 0 4px; border-radius: 5px; background: #55442b; color: #ffd18a; font-size: 10px; font-weight: bold; line-height: 14px; text-align: center; }
 #composer { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; gap: 3px; }
 #draft-host .cm-editor { width: 100%; min-height: 46px; max-height: min(144px, 35vh); overflow-y: auto; }
 #draft-host .cm-content { padding: 12px 0; }

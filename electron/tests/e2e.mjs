@@ -371,7 +371,9 @@ try {
   assert.ok(await page.locator('img[src]').evaluateAll(images=>images.every(i=>i.complete&&i.naturalWidth>0)),'Bundled icons must load');
   await page.screenshot({path:join(root,'checklist.png')});
   assert.equal(await page.getByRole('button',{name:'Add task (Enter)',exact:true}).count(),0);
-  assert.deepEqual(await page.locator('#ordinary .badge, #pinned .badge').allTextContents(),['Work']);
+  assert.equal(await page.locator('#ordinary .badge').count(),0);
+  assert.equal(await page.locator('#pinned .badge').getAttribute('aria-label'),'Work: 1 in progress');
+  assert.equal(await page.locator('#pinned .tag-progress').textContent(),'1');
   assert.equal(await page.locator('#toolbar .creation-tag').textContent(),'#');
   assert.equal(await page.locator('#toolbar .filter-active').textContent(),'# 3');
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
@@ -465,15 +467,36 @@ try {
     const tall = await layout();
     assertAllocation(tall);
     assert.equal(Math.round(tall.pinned.height),34,'One progress row must retain its content height with 100 ordinary tasks');
-    let resizedTask=call('snapshot',{view:'active'}).notes.find(n=>n.id===first);
+    const benchmark=call('snapshot',{view:'active'}).notes.find(n=>n.text==='Benchmark task 0').id;
+    const transition=(id,action)=>{
+      const task=call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
+      call('transition',{id,revision:task.updated_at,state:task.state,action});
+    };
     await page.mouse.move(-20,-20);
-    call('transition',{id:first,revision:resizedTask.updated_at,state:resizedTask.state,action:'start'});
+    transition(benchmark,'start');
     await page.waitForFunction(()=>document.querySelectorAll('#pinned .task-row').length===2);
     assert.equal(Math.round((await layout()).pinned.height),67,'Progress must grow when another task starts');
-    resizedTask=call('snapshot',{view:'active'}).notes.find(n=>n.id===first);
-    call('transition',{id:first,revision:resizedTask.updated_at,state:resizedTask.state,action:'reset'});
+    assert.deepEqual(await page.locator('#pinned .tag-progress').allTextContents(),['2','2']);
+    assert.equal(await page.locator('#ordinary .tag-progress').first().textContent(),'2');
+    transition(benchmark,'reset');
     await page.waitForFunction(()=>document.querySelectorAll('#pinned .task-row').length===1);
     assert.deepEqual((await layout()).pinned,tall.pinned,'Progress must shrink again after reset');
+
+    // Find hides the running task. Its transitions still update the matching row in place.
+    await page.keyboard.press('Control+f');
+    await page.getByRole('textbox',{name:'Find in tasks',exact:true}).fill('Benchmark task 0');
+    const peer=page.locator(`[data-id="${benchmark}"]`);
+    assert.equal(await peer.locator('.tag-progress').textContent(),'1');
+    await peer.locator('[data-row-element="actions"]').click();
+    transition(progress,'reset');
+    await peer.locator('.tag-progress').waitFor({state:'detached'});
+    assert.equal(await peer.locator('.badge').getAttribute('title'),'Work');
+    assert.ok(await peer.getByRole('toolbar').isVisible());
+    transition(progress,'start');
+    await peer.getByRole('img',{name:'Work: 1 in progress'}).waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.locator('#pinned .tag-progress').waitFor();
     await page.locator('#ordinary').hover();
     await page.mouse.wheel(0,700);
     await page.waitForFunction(()=>document.getElementById('ordinary').scrollTop>0);
@@ -496,6 +519,8 @@ try {
     assert.ok(narrow.toolbar.left>=0 && narrow.toolbar.right<=narrow.width,'Compact toolbar must fit horizontally');
     assert.ok(await page.locator('#toolbar button').evaluateAll(nodes=>nodes.every(node=>{const r=node.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})),'Every compact toolbar control must fit');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),280);
+    assert.ok(await page.locator('#pinned .badge span:first-of-type').evaluate(label=>label.textContent==='Work' && label.scrollWidth<=label.clientWidth),
+      'A short tag must fit beside its progress count in the compact layout');
     await page.screenshot({path:join(root,'task393-compact.png')});
 
     // Tab to a real Markdown link without activating it (and thus without network I/O).
