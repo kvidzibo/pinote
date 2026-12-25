@@ -290,7 +290,8 @@ export default function pinote(pi: ExtensionAPI): void {
     if (registering) register(ctx);
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
-    local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined);
+    local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
+      reason === 'reload' ? session : undefined);
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));

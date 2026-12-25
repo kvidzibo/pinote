@@ -21,7 +21,7 @@ type WakeNotice = Wake & { event_id: string };
 export type Outcome = 'response' | 'error' | 'interrupted' | 'settled' | 'exited';
 type Execution = {
   launch_id: string; task_id: number; manager_session: string; worker_session: string | null;
-  status: 'starting' | 'running' | 'idle' | 'queued' | 'closed' | 'detached'; revision: string;
+  status: 'starting' | 'running' | 'idle' | 'queued' | 'closed' | 'detached' | 'retired'; revision: string;
 };
 type Notice = { event_id: string; launch_id: string; task_id: number; outcome: Outcome };
 type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
@@ -193,7 +193,7 @@ export class LocalStore {
 
   workerCost(launch: string, manager: string) {
     const row = this.db.prepare(`SELECT usd FROM worker_costs JOIN executions USING(launch_id)
-      WHERE launch_id=? AND manager_session=? AND status IN ('idle','closed')`).get(launch, manager);
+      WHERE launch_id=? AND manager_session=? AND status IN ('idle','closed','retired')`).get(launch, manager);
     return typeof row?.usd === 'number' && Number.isFinite(row.usd) && row.usd >= 0 ? row.usd : null;
   }
 
@@ -216,10 +216,28 @@ export class LocalStore {
     });
   }
 
-  // Normal completion isn't a worker failure. Suppress the later disconnect
-  // notice, but retain the final result for the dispatching session.
+  // Connected completion suppresses the normal shutdown notice. After a
+  // disconnect, stop settlement signals but still account for the real exit.
   retire(launch: string) {
-    this.db.prepare("UPDATE executions SET status='closed',reply=NULL,pid=NULL WHERE launch_id=?").run(launch);
+    this.db.prepare(`UPDATE executions SET reply=NULL,
+      status=CASE WHEN status IN ('closed','detached','retired') AND pid IS NOT NULL THEN 'retired' ELSE 'closed' END,
+      pid=CASE WHEN status IN ('closed','detached','retired') THEN pid END WHERE launch_id=?`).run(launch);
+  }
+
+  // A verified report can release the last dispatch before a manual tab
+  // exits. Keep its Manager resumable until that final notification arrives.
+  awaitingExit(manager: string) {
+    return !!this.db.prepare(`SELECT 1 FROM executions e WHERE manager_session=? AND (status='retired'
+      OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=e.launch_id AND outcome='exited' AND seen=0 AND notified=0
+        AND EXISTS (SELECT 1 FROM responses i WHERE i.launch_id=e.launch_id AND i.outcome='interrupted'))) LIMIT 1`).get(manager);
+  }
+
+  // A reload in the original process may recover lifecycle signals only.
+  // Never bind a restored session to a worker inbox or launch request.
+  disconnected(worker: string) {
+    return this.db.prepare(`SELECT launch_id,worker_session,task_id FROM executions
+      WHERE worker_session=? AND pid=? AND status IN ('closed','detached','retired')
+      ORDER BY seq DESC LIMIT 1`).get(worker, process.pid) as Binding & { task_id: number } | undefined;
   }
 
   bind(key: Binding, task: number, revision: string) {
@@ -245,7 +263,7 @@ export class LocalStore {
         .run(cost, key.launch_id, key.worker_session);
       const closing = revision === undefined;
       // Disconnect revokes delivery but retains the original process identity.
-      // Exit and retirement clear it atomically, fencing a concurrent reaper.
+      // Exit clears it atomically, fencing a concurrent reaper.
       const exit = outcome === 'exited';
       const guard = exit ? `pid IS NOT NULL AND NOT EXISTS
           (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`
@@ -286,7 +304,7 @@ export class LocalStore {
       });
     }
     for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid FROM executions
-      WHERE manager_session=? AND pid IS NOT NULL AND (status IN ('running','idle','queued','detached')
+      WHERE manager_session=? AND pid IS NOT NULL AND (status IN ('running','idle','queued','detached','retired')
         OR (status='closed' AND (SELECT outcome FROM responses r WHERE r.launch_id=executions.launch_id
           ORDER BY seq DESC LIMIT 1) IN ('interrupted','error','settled')))`).all(manager)) {
       try { process.kill(Number(row.pid), 0); }
@@ -402,7 +420,8 @@ export class LocalStore {
       const run = this.db.prepare(`SELECT * FROM executions WHERE task_id=? AND manager_session=? ORDER BY seq DESC LIMIT 1`)
         .get(task, manager) as Execution | undefined;
       if (!run) return;
-      const { launch_id, worker_session, status } = run;
+      const { launch_id, worker_session } = run;
+      const status = run.status === 'retired' ? 'closed' : run.status;
       // Keep the actual report readable through disconnect, settlement and exit.
       // Unread events from an older launch remain individually identified.
       const events = this.db.prepare(`SELECT event_id,launch_id,worker_session,outcome,text,at FROM responses r
@@ -427,8 +446,9 @@ export class LocalStore {
     return event?.seen ? event.event_id as string : undefined;
   }
 
-  answer<T>(task: number, manager: string, launch: string, event: string, record: (worker: string) => T) {
+  answer<T>(task: number, manager: string, token: string | undefined, launch: string, event: string, record: (worker: string) => T) {
     return this.write(() => {
+      if (!this.allowsManager(manager, token)) return;
       const run = this.latest(task);
       if (!run || run.manager_session !== manager || run.launch_id !== launch || run.status !== 'idle' ||
           !run.worker_session || this.reviewed(launch) !== event) return;
@@ -436,8 +456,9 @@ export class LocalStore {
     });
   }
 
-  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; event?: string; replyRevision?: string | null; feedback?: string | null }) {
+  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; token?: string; event?: string; replyRevision?: string | null; feedback?: string | null }) {
     return this.write(() => {
+      if (!this.allowsManager(manager, target?.token)) return;
       const run = this.latest(task);
       if (!run || run.manager_session !== manager || run.status !== 'idle') return;
       if (target && run.launch_id !== target.launch) return;
@@ -445,9 +466,9 @@ export class LocalStore {
       // the last read event, against the freshly checked revision, may resume.
       const pending = this.pendingReply(run.launch_id, target?.replyRevision ?? null);
       if (!target?.event && (run.revision !== revision || pending)) return;
-      // A racing Electron answer wins by revision. Forward only the recorded
-      // answer, and don't send it again against a subsequent settled turn.
-      if (target?.replyRevision && target.feedback != null && pending !== (text === target.feedback)) return;
+      // While an answer is pending, forward only the winning feedback.
+      // Later turns are identified by their reviewed event, not by text.
+      if (pending && target?.feedback != null && text !== target.feedback) return;
       const event = this.reviewed(run.launch_id);
       if (!event || (target?.event !== undefined && event !== target.event)) return;
       this.db.prepare("UPDATE executions SET status='queued',revision=?,reply=?,reply_to=? WHERE launch_id=?")

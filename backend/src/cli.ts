@@ -306,7 +306,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
         if (!local || !manager || !launch) throw new NoteError('Reply from the dispatching Pi manager session.');
         // Hold the idle event across the same revision-guarded write as Electron.
         // Neither caller sends directly: the reply wake drives the normal queue.
-        const answered = local.answer(Number(args.id), manager, launch, args.reply_to!, worker =>
+        const answered = local.answer(Number(args.id), manager, checkedEnv('PINOTE_MANAGER_LEASE'), launch, args.reply_to!, worker =>
           store.agentAction(args.id!, 'reply', args.expected_updated_at!, message, { manager, launchId: launch, worker }));
         if (!answered) throw new NoteError('Check the current launch and read the latest idle worker response before replying.');
         note = answered;
@@ -465,7 +465,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
               const result = note.agent_status === 'working' && note.worker_launch_id &&
-                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, event: args.reply_to,
+                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
                   replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
               print(jsonStringify(result));

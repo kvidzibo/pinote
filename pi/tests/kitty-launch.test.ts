@@ -93,9 +93,6 @@ if (process.argv[5] === 'kitten') {
   await worker.handlers.get('input')!({ source: 'interactive', text: 'manual takeover' }, worker.ctx);
   assert.equal(response().status, 'closed');
   assert.deepEqual(worker.userMessages, []);
-  await worker.handlers.get('agent_start')!({}, worker.ctx);
-  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
-  assert.equal(response().events.at(-1).outcome, 'settled');
   let choices: string[] = [];
   worker.ctx.ui.select = async (_title: string, options: string[]) => { choices = options; return 'Cancel'; };
   await worker.handlers.get('session_before_switch')!({ reason: 'new' }, worker.ctx);
@@ -104,6 +101,10 @@ if (process.argv[5] === 'kitten') {
   await worker.discover('reload');
   assert.equal(turns(worker.entries), 1);
   assert.equal(worker.selection().selectedId, task.id);
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  assert.equal(response().detached_busy, true, 'reload restores activity tracking, not delivery');
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  assert.equal(response().events.at(-1).outcome, 'settled');
   const fork = await open(undefined, structuredClone(worker.entries), 'fork');
   assert.equal(fork.selection().selectedId, null, 'fork does not inherit worker ownership');
   const replay = await open(request);
@@ -111,6 +112,7 @@ if (process.argv[5] === 'kitten') {
   assert.equal(replay.selection().selectedId, null);
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
   assert.equal(title, '🤖 [Project] Review this', 'Takeover and disconnect leave the original title alone');
+  assert.equal(response().events.at(-1).outcome, 'exited', 'fork fixture quit the original Pi after settlement');
   cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed\nVerification: Checked final branch.');
   const next = cli('add', '--json', '--', 'Follow up manually');
   const manual = await open(undefined);

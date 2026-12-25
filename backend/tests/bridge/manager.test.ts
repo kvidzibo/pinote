@@ -148,6 +148,32 @@ test('a disconnected manager starts fresh with only queued assignments', async (
   } finally { local.close(); }
 });
 
+test('a disconnected worker exit remains deliverable after the last report and Manager restart', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  await manager('start');
+  const local = LocalStore.open(paths.database)!, session = randomUUID();
+  const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+  try {
+    assert.ok(local.connectManager(managerState().token!, session));
+    local.reserve(key.launch_id, 1, 'assigned', session);
+    assert.ok(local.bind(key, 1, 'assigned'));
+    local.finish(key, 'response', 'Report', 'working');
+    local.finish(key, 'interrupted');
+    local.detached(key, 'busy');
+    local.detached(key, 'settled');
+    local.response(1, session);
+    local.retire(key.launch_id);
+    assert.deepEqual(await manager('stop'), status('disconnected'));
+    local.finish(key, 'exited');
+    assert.deepEqual(await manager('start'), status('starting'));
+    assert.equal(managerState().session, session);
+    const [exit] = local.notifications(session);
+    assert.equal(exit.outcome, 'exited');
+    local.notified(session, exit.event_id);
+    assert.deepEqual(await manager('stop'), status('stopped'));
+  } finally { local.close(); }
+});
+
 test('a disconnected manager resumes its own worker waiting for input with a fresh token', async () => {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
   assert.deepEqual(await manager('start'), status('starting'));

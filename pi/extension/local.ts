@@ -49,7 +49,7 @@ export function localSessions(pi: ExtensionAPI) {
   let review: Review | undefined;
   // No inbox or message capture survives takeover. Keep just the original
   // binding to signal when a same-task manual turn stops changing the work.
-  let detached: Pick<Worker, 'key' | 'session' | 'ctx' | 'task' | 'store'> | undefined;
+  let detached: (Pick<Worker, 'key' | 'session' | 'ctx' | 'task' | 'store'> & { exitOnly?: boolean }) | undefined;
   let worker: Worker | undefined, listener: LocalStore | undefined;
   let timer: ReturnType<typeof setInterval> | undefined, listenerTimer: ReturnType<typeof setInterval> | undefined;
   let checking = false, managed = false;
@@ -62,24 +62,19 @@ export function localSessions(pi: ExtensionAPI) {
     try { w.store.finish(w.key, outcome, text, undefined, cost); }
     catch { w.ctx.ui.notify('Pinote could not record the worker disconnect.', 'warning'); }
     finally {
-      if (outcome === 'interrupted' && w.session.view?.state.selectedId === w.task &&
-          w.ctx.sessionManager.getSessionId() === w.key.worker_session) {
-        detached = { key: w.key, session: w.session, ctx: w.ctx, task: w.task, store: w.store };
-        if (w.running) activity('busy');
+      if (outcome === 'interrupted' || outcome === 'error') {
+        const exitOnly = w.session.view?.state.selectedId !== w.task || w.ctx.sessionManager.getSessionId() !== w.key.worker_session;
+        detached = { key: w.key, session: w.session, ctx: w.ctx, task: w.task, store: w.store, exitOnly };
+        if (w.running && outcome === 'interrupted') activity('busy');
       } else w.store.close();
     }
   }
 
-  function forget() {
-    detached?.store.close();
-    detached = undefined;
-  }
-
   function activity(phase: 'busy' | 'settled' | 'interrupted') {
-    if (!detached) return;
+    if (!detached || detached.exitOnly) return;
     const { ctx, session, task, key, store } = detached;
     if (ctx.sessionManager.getSessionId() !== key.worker_session || session.view?.state.selectedId !== task) {
-      forget();
+      detached.exitOnly = true;
       return;
     }
     try { store.detached(key, phase); }
@@ -87,7 +82,7 @@ export function localSessions(pi: ExtensionAPI) {
   }
 
   function check() {
-    if (detached && detached.session.view && detached.session.view.state.selectedId !== detached.task) forget();
+    if (detached && detached.session.view && detached.session.view.state.selectedId !== detached.task) detached.exitOnly = true;
     if (review) {
       const selected = review.session.view?.state.selectedId;
       if (typeof selected === 'number' && selected !== review.task) review = undefined;
@@ -269,10 +264,20 @@ export function localSessions(pi: ExtensionAPI) {
 
   // A dispatched session can itself dispatch, including after manual takeover.
   // Its own inbox belongs to the Pi session, not to the incoming worker link.
-  function listen(database: string, ctx: ExtensionContext, token?: string) {
+  function listen(database: string, ctx: ExtensionContext, token?: string, reload?: PinoteSession) {
     if (ctx.mode !== 'tui') return;
     const manager = ctx.sessionManager.getSessionId();
     if (!manager) return;
+    if (reload && !token && !worker && !detached && existsSync(database)) {
+      let store: LocalStore | undefined;
+      try {
+        store = LocalStore.open(database);
+        const key = store?.disconnected(manager);
+        if (store && key) detached = { key, session: reload, ctx, task: key.task_id, store,
+          exitOnly: reload.view?.state.selectedId !== key.task_id };
+      } catch { ctx.ui.notify('Pinote could not restore worker exit tracking.', 'warning'); }
+      finally { if (!detached) store?.close(); }
+    }
     if (token) {
       try {
         listener = LocalStore.open(database);
@@ -328,7 +333,10 @@ export function localSessions(pi: ExtensionAPI) {
       review = undefined;
       stopListening(reload);
       stop(outcome);
-      forget();
+      try {
+        if (outcome === 'exited' && detached) detached.store.finish(detached.key, 'exited');
+      } catch { /* The Manager reaps missed shutdowns by PID. */ }
+      finally { detached?.store.close(); detached = undefined; }
       managed = false;
     },
     begin(turnStarted = false) {

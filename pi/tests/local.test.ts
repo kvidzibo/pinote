@@ -720,6 +720,27 @@ test('manual conflict resolution after a report wakes only the resumed owner on 
   assert.deepEqual(w.sent, []);
 });
 
+test('reload restores only lifecycle events; graceful quit records exit before PID reaping', async t => {
+  const { dispatch, notes, database, store, manager, open } = reviews(t);
+  const w = await dispatch();
+  w.read();
+  w.emit('input', { source: 'interactive', text: 'mine now' });
+  w.local.stop('interrupted', true);
+  const reloaded = open(w.key.worker_session);
+  reloaded.local.listen(database, reloaded.ctx, undefined, w.session);
+  reloaded.emit('agent_start');
+  assert.equal(w.read().detached_busy, true);
+  await reloaded.emit('agent_settled', { aborted: false });
+  assert.equal(w.read().events.at(-1)?.outcome, 'settled');
+  assert.deepEqual(reloaded.sent, []);
+  assert.equal(notes.managerCounts().occupied, 1);
+  reloaded.local.stop('exited');
+  reloaded.local.stop('exited');
+  assert.deepEqual(store.notifications(manager).map(n => n.outcome), ['exited']);
+  assert.equal(notes.managerCounts().occupied, 0);
+  assert.equal(notes.get(w.id).agent_status, 'working');
+});
+
 test('dead disconnected Pi releases exactly its own slot, retaining delivery and reservation across Manager restart', async t => {
   const { database, store, manager, open, tick } = setup(t);
   const notes = new Store(database);

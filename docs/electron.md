@@ -410,8 +410,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.
 - After a stop or disconnect, **Resume manager** reopens the same session
-  only if it still owns a worker or a reserved launch. This includes workers
-  waiting for your reply. Otherwise **Start manager** opens a fresh session,
+  if it still owns a worker or a reserved launch, including workers waiting
+  for your reply or a disconnected worker's outstanding exit notification.
+  Otherwise **Start manager** opens a fresh session,
   even if new assignments are queued.
   Check Kitty before retrying an uncertain launch. A missed heartbeat can
   take 15 seconds to detect; startup can take up to two minutes.

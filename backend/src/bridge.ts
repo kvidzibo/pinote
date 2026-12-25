@@ -165,7 +165,7 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
   try {
     const counts = store.managerCounts();
     local = LocalStore.open(paths.database, create);
-    const resume = (session: string | null) => session && store.hasManagerDispatch(session) ? session : null;
+    const resume = (session: string | null) => session && (store.hasManagerDispatch(session) || local?.awaitingExit(session)) ? session : null;
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');
       // Serialize the ownership check and token change with the CLI's dispatch reservation.

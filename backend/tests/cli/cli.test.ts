@@ -178,6 +178,9 @@ test('Manager chat and Electron answer one reviewed question through the same du
   const resumed = local.startManager(manager);
   assert.ok(local.connectManager(resumed.token, manager));
   f.env.PINOTE_MANAGER_LEASE = resumed.token;
+  // A command which passed the outer check before the restart must recheck
+  // its token inside the write lock, even though the session is unchanged.
+  assert.equal(local.answer(1, manager, token, key.launch_id, question, () => assert.fail('stale lease')), undefined);
   assert.equal(rev(), pending);
   const answered = JSON.parse(f.ok(...answer()));
   assert.equal(answered.agent_status, 'working');
@@ -196,8 +199,12 @@ test('Manager chat and Electron answer one reviewed question through the same du
   assert.ok(local.take(key, question));
   assert.equal(local.take(key, question), false);
   local.finish(key, 'response', 'Which branch?', rev());
+  const confirmation = local.response(1, manager)!.events.at(-1)!;
+  assert.equal(f.cli(...send).status, 1, 'already delivered to the old event');
+  f.ok(...send.map(arg => arg === question ? confirmation.event_id : arg));
+  assert.ok(local.take(key, confirmation.event_id), 'same text is valid on a different reviewed turn');
+  local.finish(key, 'response', 'Another question?', rev());
   const next = local.response(1, manager)!.events.at(-1)!;
-  assert.equal(f.cli(...send.map(arg => arg === question ? next.event_id : arg)).status, 1, 'already delivered');
   store.agentAction(id, 'needs_input', rev(), next.text, { manager });
   assert.equal(f.cli(...answer(question, rev())).status, 1, 'superseded event');
   // Race the actual Electron bridge and CLI against the very same revision.
@@ -252,8 +259,13 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   assert.equal(done.agent_status, 'complete');
   assert.equal(done.state, 'in_progress');
   assert.equal(store.managerCounts().occupied, 0);
+  local.detached(key, 'busy');
+  local.detached(key, 'settled');
   local.finish(key, 'exited');
-  assert.deepEqual(local.notifications(manager), []);
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
+  assert.equal(store.managerCounts().occupied, 0);
+  assert.equal(store.get(id).agent_status, 'complete');
 });
 
 test('queue completion reserves five of 30 words for the estimate and preserves preview and evidence', t => {
