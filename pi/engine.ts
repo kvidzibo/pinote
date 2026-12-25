@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { homedir } from 'node:os';
+import { profileDatabase } from './notes-version.ts';
 import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -21,7 +21,7 @@ import { parsePR } from './pr-url.js';
 const CONTEXT = 'native-ui/context';
 const exec = promisify(execFile);
 const noteCommand = () => process.env.PINOTE_NOTE_COMMAND || 'note';
-export const database = () => { const dataHome = process.env.XDG_DATA_HOME; return join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db'); };
+export const database = profileDatabase;
 const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'external-link'].map((name) => [name, readFileSync(new URL(`./icons/${name}.txt`, import.meta.url), 'utf8').trim()]));
 /** The Pinote Icons font draws the desktop's field icons from U+100100, in the order listed. */
 const glyphIcons: string[] = JSON.parse(readFileSync(new URL('./fonts/icons.json', import.meta.url), 'utf8'));

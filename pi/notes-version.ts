@@ -1,19 +1,49 @@
-import { statSync } from 'node:fs';
+import { lstatSync, readlinkSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+
+// Shared with the backend. Resolve symlinks before '..', including on first use
+// when the final directories or notes.db itself may not exist yet.
+export function resolveAbsolutePath(absolute: string, decodeIdentity: (bytes: Uint8Array, source: string) => string): string {
+  let resolved = parse(absolute).root;
+  let parts = absolute.slice(resolved.length).split('/'); let links = 0;
+  while (parts.length) {
+    const part = parts.shift()!;
+    if (!part || part === '.') continue;
+    if (part === '..') { resolved = dirname(resolved); continue; }
+    const candidate = join(resolved, part);
+    try {
+      if (lstatSync(candidate).isSymbolicLink()) {
+        if (++links > 40) throw new Error('Too many symbolic links');
+        const target = decodeIdentity(readlinkSync(candidate, { encoding: 'buffer' }), 'Symbolic link target');
+        if (isAbsolute(target)) resolved = parse(target).root;
+        parts = [...target.split('/'), ...parts];
+      } else resolved = candidate;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
+      resolved = candidate;
+    }
+  }
+  return resolved;
+}
+
+export function profileDatabase() {
+  const dataHome = process.env.XDG_DATA_HOME;
+  return `${dataHome && isAbsolute(dataHome) ? dataHome : `${homedir()}/.local/share`}/pinote/notes.db`;
+}
 
 /** In-process change detector for notes.db, so idle polling starts no CLI process.
  * read() changes after any other connection commits or the file is replaced;
  * undefined means it cannot tell and the caller must read through the CLI.
  * close() while idle: an open connection can block journal-mode changes. */
 export function notesVersion() {
-  const dataHome = process.env.XDG_DATA_HOME;
-  // Not join(): like the CLI, a '..' after a symlink must be resolved by the filesystem.
-  const database = `${dataHome && isAbsolute(dataHome) ? dataHome : `${homedir()}/.local/share`}/pinote/notes.db`;
+  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const database = resolveAbsolutePath(profileDatabase(), bytes => utf8.decode(bytes));
   let db: DatabaseSync | undefined, inode: number | undefined, opened = 0;
   const close = () => { try { db?.close(); } catch { /* Already closed. */ } db = undefined; };
   return {
+    database,
     read(): string | undefined {
       try {
         const current = statSync(database).ino;

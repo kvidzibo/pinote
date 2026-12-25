@@ -70,6 +70,7 @@ globalThis.fetch = async (url, options) => {
   const passing = run({ pulls: [{ ...pr, additions: 1, deletions: 2 }, { ...pr, ...diff }] }, { event: 'check', value: `[PR](${value})` });
   assert.equal(passing.output.state, 'passing');
   assert.deepEqual(passing.output.diff, diff);
+  assert.equal(run({ pulls: [{ state: 'closed', merged: true }] }, { value: `- [PR](${value})` }).output.state, 'merged');
   for (const deletions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     const { output } = run({ pulls: [{ ...pr, ...diff }, { ...pr, additions: 1, deletions }] });
     assert.equal(output.state, 'passing');

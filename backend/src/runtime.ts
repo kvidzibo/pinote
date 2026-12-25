@@ -1,7 +1,8 @@
-import { appendFileSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, accessSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, accessSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { delimiter, dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
+import { resolveAbsolutePath } from '../../pi/notes-version.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -73,26 +74,7 @@ export function privateFile(path: string): void {
 // Match pathlib.resolve(strict=False), including symlinks preceding '..' and missing tails.
 export function resolvePath(path: string): string {
   const absolute = isAbsolute(path) ? path : `${realpathUtf8('.')}/${path}`;
-  let resolved = parse(absolute).root;
-  let parts = absolute.slice(resolved.length).split('/'); let links = 0;
-  while (parts.length) {
-    const part = parts.shift()!;
-    if (!part || part === '.') continue;
-    if (part === '..') { resolved = dirname(resolved); continue; }
-    const candidate = join(resolved, part);
-    try {
-      if (lstatSync(candidate).isSymbolicLink()) {
-        if (++links > 40) throw new Error('Too many symbolic links');
-        const target = decodeIdentity(readlinkSync(candidate, { encoding: 'buffer' }), 'Symbolic link target');
-        if (isAbsolute(target)) resolved = parse(target).root;
-        parts = [...target.split('/'), ...parts];
-      } else resolved = candidate;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
-      resolved = candidate;
-    }
-  }
-  return resolved;
+  return resolveAbsolutePath(absolute, decodeIdentity);
 }
 export function checkProfileIdentity(paths: Paths): void {
   // Don't create a second, unusable profile or touch logging/SQLite before

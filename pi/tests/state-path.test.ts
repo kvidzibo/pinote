@@ -1,12 +1,30 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { connectPeer } from '../extension/client.ts';
 import { FieldAutomation } from '../field-events.ts';
+
+test('a symlink before .. cannot share another profile’s watcher cursor or merge evidence', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'pinote-watch-profile-'));
+  const env = process.env;
+  process.env = { ...env, XDG_STATE_HOME: home, PI_CODING_AGENT_DIR: home };
+  t.after(async () => { process.env = env; await rm(home, { recursive: true, force: true }); });
+  await mkdir(join(home, 'profile/child'), { recursive: true });
+  await symlink(join(home, 'profile/child'), join(home, 'alias'));
+  const cache = async (path: string) => {
+    process.env.XDG_DATA_HOME = path;
+    const automation = await FieldAutomation.open();
+    await automation.close();
+    return automation.path;
+  };
+  const aliased = await cache(home + '/alias/..');
+  assert.equal(aliased, await cache(join(home, 'profile')));
+  assert.notEqual(aliased, await cache(home));
+});
 
 for (const relative of [true, false]) test(`watchers and proposal receipts share state across projects with ${relative ? 'relative' : 'absolute'} XDG_STATE_HOME`, async () => {
   const home = await mkdtemp(join(tmpdir(), 'pinote-state-'));

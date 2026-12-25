@@ -50,7 +50,8 @@ export async function handleFieldEvent(event) {
     return checkPRBatch(event, requests, (request, signal) => checkPR(matchRequest(request.url, trusted),
       event.previousResult?.items?.find((item) => item.url === request.url), signal), errorResult);
   }
-  const raw = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(value)?.[1] ?? value;
+  const entry = value.replace(/^-\s+/, '');
+  const raw = /^\[[^\]\r\n]*\]\(([^\s()]+)\)$/.exec(entry)?.[1] ?? entry;
   // Preserve legacy validation before loading configuration.
   try { instanceURL(raw); } catch { return {}; }
   const request = matchRequest(raw, await instances());

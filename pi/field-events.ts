@@ -2,8 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, lstatSync, openSync, closeSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { disabledFieldNames, parseFooterConfig, readConfigDocument } from './footer-config.ts';
@@ -177,7 +176,7 @@ export class FieldAutomation {
   // Watchers selected for the startup event when the scheduler started.
   private startup?: Set<string>;
   private ticking = false;
-  private notes = notesVersion();
+  private notes: ReturnType<typeof notesVersion>;
   private drained?: string;
   private drainDue = 0;
   // In memory only: task events run once, for changes made while this scheduler is running.
@@ -197,7 +196,8 @@ export class FieldAutomation {
   readonly path: string;
   /** Touched by the scheduler's host whenever saved results change; lease renewals do not count. */
   readonly changes: string;
-  private constructor(db: DatabaseSync, path: string, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure?: WatcherFailureLog) => void) {
+  private constructor(db: DatabaseSync, path: string, notes: ReturnType<typeof notesVersion>, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure?: WatcherFailureLog) => void) {
+    this.notes = notes;
     this.db = db; this.path = path; this.changes = join(dirname(path), 'changed'); this.configuration = configuration; this.noteCommand = noteCommand; this.changed = changed; this.log = log;
     db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
     try {
@@ -229,9 +229,8 @@ export class FieldAutomation {
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
   static async open(options: { publishReview?: PublishReview; watchers?: () => FieldWatcher[]; disabledFields?: () => Set<string>; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
-    const dataHome = process.env.XDG_DATA_HOME;
-    const database = join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db');
-    const namespace = createHash('sha256').update(database).digest('hex').slice(0, 16);
+    const notes = notesVersion();
+    const namespace = createHash('sha256').update(notes.database).digest('hex').slice(0, 16);
     const path = options.path ?? join(getStateDir(), 'field-events', namespace, 'state.db');
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const directory = lstatSync(dirname(path));
@@ -247,7 +246,7 @@ export class FieldAutomation {
       return { watchers: discoverFieldWatchers(value), disabled: disabledFieldNames(parseFooterConfig(value)) };
     };
     try {
-      const automation = new FieldAutomation(db, path, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {}));
+      const automation = new FieldAutomation(db, path, notes, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {}));
       automation.publishReview = options.publishReview;
       return automation;
     }
