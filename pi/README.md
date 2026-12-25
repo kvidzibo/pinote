@@ -208,8 +208,11 @@ USD. The local inbox stores one cumulative estimate per launch from Pi's
 recorded session usage. A follow-up replaces the estimate; a replacement
 worker starts fresh. Missing usage is reported as unavailable. Preview
 steps and verification details go below the summary.
-A replacement worker gets Request changes feedback as `requestChangesFeedback`
-in its initial task context.
+With pi-note 0.103.0+ and backend 0.67.0+, Agent complete releases the
+slot, not the Manager inbox. Request changes and explicit corrections in
+Manager chat wait for capacity, then reach the original session as a
+follow-up. If that worker exited, a replacement gets the feedback as
+`requestChangesFeedback` in its initial task context.
 
 For [live tasks](../docs/phone-link.md#live-tasks) the handoff has a one-use
 local session identifier instead of a draft. Only the matching new TUI session

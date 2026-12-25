@@ -285,7 +285,15 @@ Preview: open the demo and select Settings.'
   for review frees the slot without marking the task Done. Related tasks start unassigned.
 - Resume the **same Pi manager session**. `agent executions` shows the
   assigned queue and the current launch and worker for each delegated task.
-  A non-null `launch_id` is already reserved even if still listed as assigned.
+  Never dispatch a task with a non-null `launch_id`, even when assigned.
+  With backend 0.67.0+ and pi-note 0.103.0+, a managed worker in
+  `review` stays attached without a slot. For an explicit correction in
+  Manager chat, use the same `agent reply` command above with the **review**
+  revision, current launch and latest read event. Electron's **Request changes**
+  and chat both queue the feedback as Assigned. When a slot opens, forward
+  the exact `agent_feedback` with the guarded `message` command above.
+  This reserves capacity and returns the task to Working on that launch.
+  Acceptance closes the inbox; undo does not grant new delivery rights.
   `launching` can mean the CLI was interrupted. Neither `launched` nor
   `uncertain` proves that Pi attached. Check Kitty. Only after confirming
   there is no worker, cancel an unattached reservation with
@@ -296,7 +304,9 @@ Preview: open the demo and select Settings.'
   Read pending responses, including after a lost notification. Don't resend
   a queued or running message. A disconnect is not permission to relaunch.
   An `exited` event frees only that launch's slot, keeping the reservation
-  and task for reconciliation. It neither finishes nor requeues the task.
+  and task for reconciliation. It never finishes the task. For a queued
+  correction with a confirmed exit, `agent executions` removes the obsolete
+  reservation so a replacement can pick up the feedback.
   Standalone dispatches (no Manager session) show lifecycle metadata in
   `agent executions` without recording worker text or sending notifications.
   After takeover, wait for `last_outcome` of `settled` or `exited`, verify

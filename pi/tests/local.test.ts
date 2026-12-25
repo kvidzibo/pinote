@@ -41,7 +41,7 @@ function setup(t: TestContext) {
       sendMessage: (message: any, options: unknown) => branch.push({ type: 'custom_message', ...message, options }),
     } as unknown as ExtensionAPI);
     clients.push(local);
-    const state = { sessionId, leaf: 'same-branch', shutdowns: 0, disconnected: false, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
+    const state = { sessionId, leaf: 'same-branch', shutdowns: 0, disconnected: false, idle: true, draft: '', revision: 'working', status: 'working', retainedReview: false, task: 0 as number | null };
     const ctx = {
       shutdown: () => { state.shutdowns++; state.sessionId = ''; },
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
@@ -63,9 +63,12 @@ function setup(t: TestContext) {
     store.reserve(key.launch_id, task, 'assigned', standalone ? '' : manager, queueManager);
     const session = {
       signal: new AbortController().signal,
-      get view() { return state.disconnected ? undefined : { state: { selectedId: state.task, dispatchedId: task,
-        worker: { launch: key.launch_id, session: key.worker_session } } }; },
-      tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status, worker_launch_id: key.launch_id }),
+      get view() { return state.disconnected ? undefined : { reviewing: ['complete', 'assigned'].includes(state.status),
+        state: { selectedId: state.task, dispatchedId: task, worker: { launch: key.launch_id, session: key.worker_session } } }; },
+      tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status,
+        state: state.status === 'assigned' ? 'active' : 'in_progress',
+        worker_launch_id: state.status !== 'complete' || state.retainedReview ? key.launch_id : undefined,
+        review_launch_id: state.status === 'complete' ? key.launch_id : undefined }),
     } as unknown as PinoteSession;
     local.bind(database, session, ctx, task, 'assigned', key.launch_id, verify);
     if (verify) local.listen(database, ctx);
@@ -94,13 +97,15 @@ function reviews(t: TestContext) {
     w.branch.push({ type: 'message', message: { role: 'assistant', usage: { cost: { total: 0.125 } } } });
     w.assistant('Result');
     await w.settle();
-    const complete = () => {
-      notes.agentAction(id, 'complete', rev(), 'Report', { manager });
-      store.retire(launch_id);
-      w.state.task = null; // The ordinary selection and reply inbox are released.
+    const syncTask = (note = notes.get(id)) => {
+      w.state.status = note.agent_status ?? '';
+      if (w.state.task === Number(id) && !note.agent_status) w.state.task = null;
+      w.state.revision = note.updated_at;
+      w.state.retainedReview = note.worker_launch_id === launch_id;
       w.local.check();
     };
-    return { ...w, id, rev, complete, accept: () => notes.agentAction(id, 'accept', rev()) };
+    const complete = () => syncTask(store.settle(launch_id, true, () => notes.agentAction(id, 'complete', rev(), 'Report', { manager })));
+    return { ...w, id, rev, syncTask, complete, accept: () => syncTask(notes.agentAction(id, 'accept', rev())) };
   }
   return { ...setup_, notes, dispatch };
 }
@@ -143,10 +148,12 @@ test('only accepted worker shuts down once across manager restart; response, his
 });
 
 test('changes, replacement and manual Done after unassignment cannot close a prior launch', async t => {
-  const { dispatch, notes, tick } = reviews(t);
+  const { dispatch, notes, store, tick } = reviews(t);
   const prior = await dispatch(), manual = await dispatch();
   prior.complete();
-  notes.agentAction(prior.id, 'changes', prior.rev(), 'Redo');
+  prior.syncTask(notes.agentAction(prior.id, 'changes', prior.rev(), 'Redo'));
+  prior.local.stop('exited');
+  notes.executions(undefined, store);
   notes.agentAction(manual.id, 'unassign', manual.rev());
   notes.transition(manual.id, 'done');
   const replacement = await dispatch(undefined, prior.id);
@@ -935,6 +942,87 @@ test('Escape pauses nested work through reloads; only an explicit continuation u
   await tick(); await tick();
   assert.equal(tab.branch.filter(e => e.customType === 'pinote-response').length, 2);
   assert.equal(w.read().status, 'running');
+});
+
+test('a parked worker reloads through review and queued changes, then verifies final acceptance after the feedback turn', async t => {
+  const { database, dispatch, notes, store, manager, open, tick } = reviews(t);
+  const verified: string[] = [];
+  const w = await dispatch(async () => { verified.push('Kitty'); return true; });
+  const { launch_id: launch, worker_session: session } = w.key;
+  const first = w.read().events[0].event_id, task = Number(w.id);
+  const child = { launch_id: randomUUID(), worker_session: randomUUID() };
+  let tab: ReturnType<typeof open> = w;
+  function reload() {
+    tab.local.stop('interrupted', true);
+    tab = open(session, w.branch);
+    tab.local.restore(database, w.session, tab.ctx);
+    tab.local.check();
+    tab.local.listen(database, tab.ctx, undefined, w.session);
+  }
+
+  w.complete();
+  assert.equal(notes.get(w.id).worker_launch_id, launch);
+  assert.equal(w.read().status, 'review');
+  store.reserve(child.launch_id, task + 1, 'assigned', session);
+  assert.ok(store.bind(child, task + 1, 'assigned'));
+  store.finish(child, 'response', 'Child result', 'settled');
+  reload(); await tick();
+  assert.equal(tab.local.beginWatcher(task, true), false);
+  assert.deepEqual(tab.branch.filter(e => e.customType === 'pinote-response'), []);
+
+  const feedback = 'Check Linux again.\n\nKeep the exact preview steps.';
+  w.syncTask(notes.agentAction(w.id, 'changes', w.rev(), feedback));
+  assert.equal(notes.get(w.id).review_launch_id, undefined);
+  assert.equal(notes.get(w.id).worker_launch_id, launch);
+  await tick(); // The original review row is gone, before any feedback turn starts.
+  reload(); await tick();
+  assert.equal(tab.local.beginWatcher(task, true), false);
+  assert.deepEqual(tab.sent, []);
+  assert.deepEqual(verified, []);
+  assert.deepEqual(tab.branch.filter(e => e.customType === 'pinote-response'), []);
+  store.response(task + 1, session); // Review the child result; keep it out of the feedback turn.
+
+  const replyRevision = notes.replyRevision(launch);
+  assert.ok(store.queue(task, manager, w.rev(), feedback, { launch, event: first, replyRevision, feedback,
+    resume: worker => notes.agentAction(w.id, 'resume', w.rev(), undefined, { manager, launchId: launch, worker, inbox: store }).updated_at }));
+  await tick(); // Pi can still observe the older assigned view while the inbox is already queued.
+  assert.equal(w.read().status, 'queued');
+  assert.deepEqual(tab.sent, []);
+  w.syncTask();
+  await tick(); await tick();
+  assert.deepEqual(tab.sent, [[feedback, { deliverAs: 'followUp' }]]);
+  tab.emit('input', { text: feedback, source: 'extension' });
+  tab.emit('agent_start');
+  tab.emit('message_end', { message: { role: 'user' } });
+  await tab.emit('agent_settled', { aborted: true });
+  const paused = w.read();
+  assert.equal(paused.status, 'paused');
+  reload(); await tick();
+  assert.deepEqual(tab.sent, []);
+  assert.equal(tab.local.beginWatcher(task, true), false);
+  assert.equal(w.read().status, 'paused');
+  const continuation = 'Continue the correction';
+  assert.ok(store.queue(task, manager, w.rev(), continuation, { launch, event: paused.events.at(-1)!.event_id }));
+  await tick(); await tick();
+  assert.deepEqual(tab.sent, [[continuation, { deliverAs: 'followUp' }]]);
+  tab.emit('input', { text: continuation, source: 'extension' });
+  tab.emit('agent_start');
+  tab.emit('message_end', { message: { role: 'user' } });
+  tab.emit('message_end', { message: { role: 'assistant', content: [{ type: 'text', text: 'Revised result' }], stopReason: 'stop' } });
+  await tab.emit('agent_settled', {});
+  assert.equal(w.read().status, 'idle');
+  assert.equal(w.read().events.at(-1)?.text, 'Revised result');
+
+  w.complete();
+  reload(); await tick();
+  assert.equal(tab.state.shutdowns, 0);
+  w.accept();
+  await tick(); await tick();
+  assert.deepEqual(verified, ['Kitty']);
+  assert.equal(tab.state.shutdowns, 1);
+  tab.local.stop('exited');
+  assert.equal(w.read().status, 'closed');
+  assert.deepEqual(w.read().events.map(e => e.outcome), ['interrupted', 'response']);
 });
 
 test('unconfirmed replies pause once on timeout or reload, without replaying the claim', async t => {

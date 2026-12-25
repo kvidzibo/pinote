@@ -53,14 +53,15 @@ for (const managed of [true, false]) test(`merged PRs wait for a resumed ${manag
   await call('pr_review', params);
   assert.equal(store.get(id).agent_report, 'Saved report');
   const result = local.response(Number(id), manager ?? '')!;
-  assert.equal(result.status, 'closed');
+  assert.equal(result.status, managed ? 'review' : 'closed');
+  assert.equal(store.managerCounts().occupied, 0);
   assert.deepEqual(result.events.map(event => event.text), managed ? ['First response', 'Follow-up'] : []);
   assert.equal(local.beginWatcher(key), false);
 });
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.66.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.67.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
