@@ -118,12 +118,14 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   store.agentAction(id, 'reply', stale, 'Linux');
   const { agent_feedback, pi_session_id, updated_at } = inspect();
   assert.equal(pi_session_id, key.worker_session);
+  assert.equal(inspect().pending_human_reply, true);
   const answer = ['message', '1', agent_feedback, '--reply-to', question.event_id, '--expected-updated-at'];
   assert.equal(f.cli(...answer, stale).status, 1);
   assert.equal(f.cli('message', '1', agent_feedback).status, 1);
   command(...answer, updated_at);
   assert.equal(inspect().reply_to, question.event_id);
   assert.equal(inspect().worker_state, 'queued');
+  assert.equal(inspect().pending_human_reply, undefined);
   assert.equal(f.cli(...answer, updated_at).status, 1);
   assert.equal(local.queued(key)?.revision, updated_at);
   assert.equal(local.queued(key)?.reply, 'Linux');

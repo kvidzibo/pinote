@@ -214,13 +214,16 @@ export class Store {
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+(max_parallel<?),max_parallel=?',maxParallel,maxParallel);
       }
       const tasks=this.query(`SELECT n.id,n.updated_at,n.agent_status,n.agent_report,n.agent_feedback,
-        d.launch_id,d.manager_session,d.revision AS launch_revision,d.pi_session_id,
+        d.launch_id,d.manager_session,d.revision AS launch_revision,d.pi_session_id,d.reply_revision,
         CASE WHEN d.pi_session_id IS NULL THEN d.outcome ELSE 'attached' END AS launch_state
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id
         WHERE n.agent_status IS NOT NULL ORDER BY n.id`);
       const {occupied,max_parallel}=this.capacity();
       return {max_parallel,occupied,tasks};
     });
+  }
+  replyRevision(launch:string):string|null {
+    return this.row('SELECT reply_revision FROM agent_dispatches WHERE launch_id=?',launch)?.reply_revision ?? null;
   }
   reserveDispatch(id:Id,revision:string,launchId:string,manager:string|null=null) {
     this.transaction(()=>{

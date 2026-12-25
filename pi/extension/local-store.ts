@@ -231,13 +231,13 @@ export class LocalStore {
         free = Math.max(0, Number(counts.max_parallel) - Number(counts.occupied));
       }
       pending = notes.prepare(`SELECT n.id AS task_id, d.launch_id,
-        CASE WHEN d.launch_id IS NULL THEN 'assigned' ELSE 'reply' END AS outcome,
+        CASE WHEN n.agent_status='assigned' THEN 'assigned' ELSE 'reply' END AS outcome,
         coalesce(d.reply_revision,n.updated_at) AS revision,
         CASE WHEN d.launch_id IS NULL THEN t.default_folder END AS folder
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id LEFT JOIN tags t ON t.name=n.tag
-        WHERE (? AND n.agent_status='assigned' AND d.launch_id IS NULL)
+        WHERE (? AND n.agent_status='assigned')
            OR (n.agent_status='working' AND d.manager_session=? AND d.reply_revision IS NOT NULL)
-        ORDER BY n.id`).all(free, manager) as typeof pending;
+        ORDER BY n.id`).all(token ? 1 : 0, manager) as typeof pending;
     } finally { notes.close(); }
     return this.write(() => {
       const owner = this.manager();
@@ -250,9 +250,11 @@ export class LocalStore {
         .map(row => [row.task_id, row]));
       const result: WakeNotice[] = [];
       for (const { folder, ...item } of pending) {
-        if (item.launch_id && !waiting.get(item.launch_id, manager, item.revision)) continue;
+        // A busy worker or a full queue delays delivery, but must not
+        // discard an existing receipt (or a failed-launch suppression).
         const prior = previous.get(item.task_id);
         previous.delete(item.task_id);
+        if (item.outcome === 'assigned' ? !free || item.launch_id : !waiting.get(item.launch_id, manager, item.revision)) continue;
         const capacity = item.outcome === 'assigned' && !prior?.failed && epoch !== owner?.capacity_epoch;
         if (!capacity && prior?.revision === item.revision && prior.outcome === item.outcome && prior.folder === folder) {
           if (!prior.notified) result.push({ ...item, event_id: String(prior.event_id) });
@@ -318,14 +320,18 @@ export class LocalStore {
     });
   }
 
-  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; event?: string }) {
+  pendingReply(launch: string, replyRevision: string | null) {
+    return !!replyRevision && !this.db.prepare('SELECT 1 FROM last_messages WHERE launch_id=? AND revision>=?').get(launch, replyRevision);
+  }
+
+  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; event?: string; replyRevision?: string | null }) {
     return this.write(() => {
       const run = this.latest(task);
       if (!run || run.manager_session !== manager || run.status !== 'idle') return;
       if (target && run.launch_id !== target.launch) return;
       // A human answer changes the task revision. Only an explicit reply to
       // the last read event, against the freshly checked revision, may resume.
-      if (!target?.event && run.revision !== revision) return;
+      if (!target?.event && (run.revision !== revision || this.pendingReply(run.launch_id, target?.replyRevision ?? null))) return;
       const event = this.db.prepare('SELECT event_id,seen FROM responses WHERE launch_id=? ORDER BY rowid DESC LIMIT 1').get(run.launch_id);
       if (!event?.seen || (target?.event !== undefined && event.event_id !== target.event)) return;
       this.db.prepare("UPDATE executions SET status='queued',revision=?,reply=?,reply_to=? WHERE launch_id=?")

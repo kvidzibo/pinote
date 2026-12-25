@@ -237,7 +237,9 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
       for (const task of snapshot.tasks) {
         if (manager && task.manager_session === manager) {
           Object.assign(task, local?.inspect(task.launch_id, manager) ?? { worker_state: 'unavailable' });
+          if (task.agent_status === 'working' && local?.pendingReply(task.launch_id, task.reply_revision)) task.pending_human_reply = true;
         }
+        delete task.reply_revision;
       }
       print(jsonStringify(snapshot));
     } finally { local?.close(); }
@@ -388,7 +390,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
               const result = note.agent_status === 'working' && note.worker_launch_id &&
-                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, event: args.reply_to });
+                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, event: args.reply_to, replyRevision: store.replyRevision(note.worker_launch_id) });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
               print(jsonStringify(result));
             }

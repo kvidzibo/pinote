@@ -156,6 +156,11 @@ test('a failed launch releases capacity for other assignments; saving a folder u
   await tick(); await tick();
   assert.equal(owner.branch.length, 3);
   assert.match(owner.branch[2].content, /"task_id":2/);
+  notes.reserveDispatch(second, unchanged, 'only-slot', manager);
+  await tick(); // Full queue must not erase the failed attempt.
+  notes.agentAction(second, 'unassign', unchanged);
+  await tick(); await tick();
+  assert.equal(owner.branch.length, 3);
 });
 
 test('an unrelated nested turn settling at the answered revision does not consume the human reply', async t => {
@@ -191,6 +196,33 @@ test('an unrelated nested turn settling at the answered revision does not consum
   assert.equal(owner.branch.length, 1);
   assert.match(owner.branch[0].content, /"outcome":"reply"/);
   assert.match(owner.branch[0].content, /"outcome":"response"/);
+  assert.match(owner.branch[0].content, /latest reviewed event/);
+  const stale = w.read().events.at(-1)!.event_id;
+  // Another nested result arrives before the manager forwards the answer.
+  // Preserve the human wake receipt even if Pi restarts during that turn.
+  const second = { launch_id: randomUUID(), worker_session: randomUUID() };
+  store.reserve(second.launch_id, 3, 'assigned', worker_session);
+  assert.ok(store.bind(second, 3, 'assigned'));
+  store.finish(second, 'response', 'Another result', 'working');
+  owner.local.stop();
+  const resumed = open(manager, owner.branch);
+  resumed.local.listen(database, resumed.ctx);
+  await tick();
+  w.emit('agent_start');
+  await tick();
+  w.assistant('Second nested result');
+  await w.settle();
+  await tick(); await tick();
+  assert.equal(resumed.branch.length, 2);
+  assert.doesNotMatch(resumed.branch[1].content, /"outcome":"reply"/);
+  const latest = w.read().events.at(-1)!.event_id;
+  const target = { launch: launch_id, replyRevision: notes.replyRevision(launch_id) };
+  const send = (event?: string) => store.queue(Number(id), manager, rev(), 'Human answer', { ...target, event });
+  assert.equal(send(stale), undefined);
+  assert.equal(send(), undefined);
+  assert.ok(send(latest));
+  await tick(); await tick();
+  assert.deepEqual(w.sent, [['Human answer', { deliverAs: 'followUp' }]]);
 });
 
 test('an expired manager cannot heartbeat or take ownership back from a replacement', t => {

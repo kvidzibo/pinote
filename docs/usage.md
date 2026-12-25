@@ -230,8 +230,10 @@ Preview: open the demo and select Settings.'
   Read pending responses, including after a lost notification. Don't resend
   a queued or running message. If the worker exited, disconnected or never
   finished connecting, check the tab before requeuing in Electron.
-- After a human answer use **both** the latest reviewed task revision and
-  the event ID of the worker's question. A stale event or revision is rejected.
+- After a human answer, check `pending_human_reply` in the owner's execution
+  and use **both** the latest reviewed task revision and the latest reviewed
+  event ID for that launch. If a nested turn followed the question, review
+  that result first. A stale event or revision is rejected.
   The manager decides which questions matter, how to interpret results and
   when to report completion. Include a summary and preview steps in the
   report. No second review, merge or human acceptance is performed by Pinote.
