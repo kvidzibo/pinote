@@ -6,9 +6,42 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getKeybindings } from '@earendil-works/pi-tui';
-import { PinoteUI } from '../extension/ui.ts';
 import { KittyPane } from '../extension/kitty.ts';
+import { PinoteUI } from '../extension/ui.ts';
 import type { NativeView } from '../extension/protocol.ts';
+
+test('dispatch exit requires the original foreground Pi, launch wrapper and sole pane of the same tab', async t => {
+  const original = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+    Object.assign(process.env, original);
+  });
+  Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated' });
+  delete process.env.SSH_CONNECTION;
+  delete process.env.SSH_TTY;
+  const signal = new AbortController().signal;
+  const pane = { id: 42, pid: 19, cmdline: ['/bin/sh', '-c', 'wrapper', 'pinote-worker-launch'],
+    foreground_processes: [{ pid: process.pid }] };
+  const tab = { id: 9, title: '🤖 [Project] Review', windows: [pane] };
+  let listing: unknown = tab;
+  const kitty = new KittyPane(async (command, args) => {
+    assert.equal(command, 'kitty');
+    assert.deepEqual(args, ['@', '--to', 'unix:@isolated', 'ls']);
+    return { code: 0, killed: false, stderr: '', stdout: JSON.stringify([{ tabs: [{ id: 1, windows: [{ id: 1 }] }, listing] }]) };
+  });
+  assert.equal(await kitty.workerTab('other', signal), undefined, 'a marked title cannot authorize another launch');
+  const verify = await kitty.workerTab('launch', signal);
+  assert.ok(verify);
+  assert.ok(await verify());
+  for (listing of [
+    { ...tab, id: 10 }, { ...tab, windows: [] }, { ...tab, windows: [pane, { id: 101 }] },
+    ...[{ id: 43 }, { pid: 20 }, { cmdline: ['bash'] }, { foreground_processes: [{ pid: process.pid + 1 }] }]
+      .map(update => ({ ...tab, windows: [{ ...pane, ...update }] })),
+  ]) assert.equal(await verify(), false);
+  listing = tab;
+  process.env.KITTY_LISTEN_ON = 'unix:@another';
+  assert.equal(await verify(), false);
+});
 
 test('only acknowledged task acceptance renames the originating Kitty tab, best effort', async () => {
   initTheme('dark', false);

@@ -167,6 +167,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'kitten']);
   assert.ok(tools.calls().at(-1).includes('--tab-title=🤖 [Project] Review this'));
   assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
+  assert.ok(tools.calls().at(-1).includes(`pinote-worker-${lost.launch_id}`));
   assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
   assert.ok(!tools.calls().at(-1).includes('--location=first'), 'an ordinary Pi session is not the queue manager');
   assert.deepEqual(store(s => s.get(task.id)), assigned);
@@ -194,6 +195,7 @@ test('a worker dispatched by the connected queue manager opens in the first Kitt
     assert.deepEqual(calls.map(args => args[3]), ['ls', 'kitten']);
     assert.deepEqual(calls[1].slice(4, 7), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab', '--location=first']);
     assert.ok(calls[1].includes('--tab-title=🤖 [Project] worker'));
+    assert.equal(calls[1][calls[1].indexOf('/bin/sh') + 3], `pinote-worker-${JSON.parse(result.stdout).launch_id}`);
   } finally { local.close(); }
 });
 
@@ -320,6 +322,11 @@ test('only manager dispatches keep the active Kitty tab and pane focused', () =>
   const calls = tools.calls();
   assert.deepEqual(calls.map(args => args[3]), ['ls', 'launch', 'focus-window', 'ls', 'kitten']);
   assert.ok(!calls[1].includes('--keep-focus'));
+  for (const args of [calls[1], calls[4]]) {
+    const handoff = args.find((arg: string) => arg.startsWith('--env=PINOTE_LAUNCH_TASK='));
+    const { launch_id } = JSON.parse(handoff.slice('--env=PINOTE_LAUNCH_TASK='.length));
+    assert.equal(args[args.indexOf('/bin/sh') + 3], `pinote-worker-${launch_id}`);
+  }
   assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
   assert.deepEqual(calls[4].slice(4, 6), [resolve(import.meta.dirname, '../../src/worker_tab.py'), '--type=tab']);
   assert.ok(calls[4].includes('--tab-title=🤖 [Project] Review this task with a very l'));

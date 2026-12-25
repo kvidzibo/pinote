@@ -27,6 +27,24 @@ type Notice = { event_id: string; launch_id: string; task_id: number; outcome: O
 type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
 export type Binding = { launch_id: string; worker_session: string };
 
+// Read the authoritative review, not a manager's current lease or the most
+// recent execution for a task. Only Desktop acceptance sets agent_accepted.
+export function workerReview(database: string, task: number, key: Binding) {
+  const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+  try {
+    const row = notes.prepare(`SELECT n.agent_status, n.agent_accepted, n.state
+      FROM notes n LEFT JOIN agent_reviews r ON r.note_id=n.id
+      LEFT JOIN agent_dispatches d ON d.note_id=n.id
+      WHERE n.id=? AND (
+        (r.launch_id=? AND r.pi_session_id=?) OR
+        (n.agent_status IN ('working','needs_input') AND d.launch_id=? AND d.pi_session_id=?))`)
+      .get(task, key.launch_id, key.worker_session, key.launch_id, key.worker_session);
+    if (!row) return;
+    if (row.state === 'done' && row.agent_accepted === 1) return 'accepted';
+    return row.agent_status === 'complete' ? 'review' : 'active';
+  } finally { notes.close(); }
+}
+
 export class LocalStore {
   private db: DatabaseSync;
   private constructor(db: DatabaseSync) {
@@ -245,7 +263,7 @@ export class LocalStore {
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
     try {
       notes.exec('BEGIN');
-      if (Number(notes.prepare('PRAGMA user_version').get()!.user_version) !== 13) return [];
+      if (![13, 14].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
       if (token) {
         const counts = notes.prepare(capacitySQL).get()!;
         epoch = Number(counts.capacity_epoch);

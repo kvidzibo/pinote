@@ -157,8 +157,10 @@ export const launch_request = (note: Note, prompt: string, folder: string, launc
 // The program is a path, found before the launch: the shell runs that file, never a builtin or a name on the tab's PATH.
 // Each argument arrives behind a colon, removed here: Kitty replaces launch arguments such as `@selection`.
 // Without the handoff the command gets no task, not one Kitty or Pinote was started with.
-export const custom_command = (command: string[], handoff: boolean) => ['/bin/sh', '-c',
-  `n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; set -- "$@" "\${a#:}"; n=$((n-1)); done; ${handoff ? '' : 'unset PINOTE_LAUNCH_TASK; '}${HOLD_FAILED}`, 'sh', ...command.map(part => `:${part}`)];
+// For a dispatch, keep the one-shot launch ID in the wrapper's $0. The
+// worker can verify the tab's root command without inheritable environment.
+export const custom_command = (command: string[], handoff: boolean, launchId?: string) => ['/bin/sh', '-c',
+  `n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; set -- "$@" "\${a#:}"; n=$((n-1)); done; ${handoff ? '' : 'unset PINOTE_LAUNCH_TASK; '}${HOLD_FAILED}`, launchId ? `pinote-worker-${launchId}` : 'sh', ...command.map(part => `:${part}`)];
 const HOLD_FAILED = '"$@"; status=$?; [ "$status" -eq 0 ] && exit 0; printf \'\\n[exit status %s] Press Enter to close. \' "$status"; read -r _; exit "$status"';
 export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
   const summary = Array.from(first_line(note));
@@ -179,7 +181,8 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   // Existing Kitty instances need not share the dispatcher's profile.
   const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
-  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager' });
+  const run = custom_command([...profile, program, ...command.slice(1)], handoff, cli?.dispatch ? cli.launch_id : undefined);
+  await launchInKitty(kitty, folder, title, run, { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager' });
 }
 
 async function launchInKitty(kitty: string, folder: string, title: string, run: string[],

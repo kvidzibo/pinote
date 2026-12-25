@@ -107,6 +107,19 @@ export function migrateQueue(db: import('node:sqlite').DatabaseSync) {
   `);
 }
 
+// Review outlives the dispatch reservation. Never reconstruct a launch from
+// historical session IDs for tasks already in review before this migration.
+export function migrateReviews(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    CREATE TABLE agent_reviews (
+      note_id INTEGER PRIMARY KEY REFERENCES notes(id),
+      launch_id TEXT NOT NULL UNIQUE,
+      pi_session_id TEXT NOT NULL
+    );
+    PRAGMA user_version=14;
+  `);
+}
+
 export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {
   // SCHEMA already includes migration 2.
   const steps = [version === 0 ? SCHEMA : MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];

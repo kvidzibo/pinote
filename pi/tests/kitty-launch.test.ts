@@ -207,6 +207,19 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const rev = cli('agent', 'get', id).updated_at;
   const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\nPreview: Open demo.');
   assert.equal(report.agent_report, 'Fixed. Estimated worker cost: $0.12345 USD\n\nPreview: Open demo.');
+  const accepted = execFileSync(join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend'), [], {
+    input: JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: task.id, revision: report.updated_at, action: 'accept' } }),
+    encoding: 'utf8',
+  });
+  assert.equal(JSON.parse(accepted).ok, true);
+  const saved = cli('agent', 'get', id);
+  assert.equal(saved.state, 'done');
+  assert.equal(saved.agent_report, report.agent_report);
+  const closed = cli('response', id, '--json');
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.launch_id, launch.launch_id);
+  assert.equal(closed.estimated_worker_cost_usd, response.estimated_worker_cost_usd);
+  assert.equal(closed.worker_cost_label, response.worker_cost_label);
   const ordinary = await open(undefined);
   assert.ok(!(await prompt(ordinary)).promptGuidelines.includes(rule));
 });

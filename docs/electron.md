@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.51.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.56.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -396,11 +396,12 @@ the preset again each time without changing worker settings.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
-- With backend 0.56.0+ and pi-note 0.92.0+, Manager workers open as
+- With backend 0.57.0+ and pi-note 0.93.0+, Manager workers open as
   `🤖 [tag] task title` without taking keyboard focus from your current
-  Kitty pane or another app. The icon stays after
-  completion, disconnection or manual takeover. This uses Kitty's `kitten`
-  remote-control command with a helper bundled with Pinote.
+  Kitty pane or another app. The icon stays through **Agent complete**,
+  disconnection or manual takeover. It identifies the tab, not permission
+  to close it. Background launch uses Kitty's `kitten` remote-control
+  command with a helper bundled with Pinote.
   If Pinote can't reach an existing Kitty, it requests a minimized window
   instead. A window manager or compositor may ignore this request: for
   example, i3 can give the new window keyboard focus.
@@ -434,9 +435,13 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task
   to Assigned. **Accept & mark Done** completes the task and triggers normal
-  completion handlers, including any enabled worktree cleanup. **Undo** returns
-  the task to review, **not** files removed by a handler. Restoring from
-  Archive instead reopens the task as active and unassigned.
+  completion handlers, including any enabled worktree cleanup. The original
+  idle Pi worker exits normally and its dedicated Kitty tab closes, even if
+  the manager has restarted. This leaves the manager and session history
+  intact. A reused, shared or unverifiable tab is left alone; cleanup failure
+  never reverses acceptance. **Undo** returns the task to review, but does
+  not reopen an exited worker or restore files removed by a handler. Restoring
+  from Archive instead reopens the task as active and unassigned.
 - Unassign before using ordinary Start, completion, archival, duplication,
   handoff or Later. You can still use Preview. Origin is independent: a task
   created by an agent shows its creator session and related task number when
