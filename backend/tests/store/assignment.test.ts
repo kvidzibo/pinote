@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, NoteError } from '../../src/store.ts';
-import { migrateToEight, migrateAgentTasks } from '../../src/schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch } from '../../src/schema.ts';
 import { migrateHistory } from '../../src/history.ts';
 
 function fixture(t:TestContext) {
@@ -51,6 +51,21 @@ test('v11 manual work counts without inferring ownership from session history', 
   assert.throws(()=>s.reserveDispatch(id,s.get(id).updated_at,'another'),/limit/);
   s.agentAction(1n,'complete','old');
   s.reserveDispatch(id,s.get(id).updated_at,'another');
+});
+
+test('v12 dispatches retain ownership without replaying old feedback as a new reply', t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  migrateToEight(db,0); migrateHistory(db); migrateAgentTasks(db); migrateDispatch(db);
+  db.exec(`INSERT INTO notes(id,text,state,created_at,updated_at,agent_status,agent_feedback)
+    VALUES (1,'prior','in_progress','old','old','working','review');
+    INSERT INTO agent_dispatches VALUES(1,'launch','manager','prior','launched','worker')`);
+  db.close();
+  const s=new Store(path); t.after(()=>s.close());
+  const dispatch=()=>s.row('SELECT manager_session,pi_session_id,reply_revision FROM agent_dispatches')!;
+  assert.deepEqual({...dispatch()},{manager_session:'manager',pi_session_id:'worker',reply_revision:null});
+  const asked=s.agentAction(1n,'needs_input','old','Question?',{manager:'manager'});
+  const answered=s.agentAction(1n,'reply',asked.updated_at,'Answer.');
+  assert.equal(dispatch().reply_revision,answered.updated_at);
 });
 
 test('interrupted and late launches are fenced across restart and feedback',t=>{

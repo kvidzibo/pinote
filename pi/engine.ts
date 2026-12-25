@@ -42,13 +42,13 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128), dispatch: z.literal(true).optional(), launch_id: z.string().uuid().optional() }).strict().optional(),
   dispatchedId: TaskId.optional(),
-  worker: z.object({ launch: z.string().uuid(), session: z.string() }).optional(),
+  worker: z.object({ launch: z.string().uuid(), session: z.string(), reviewFeedbackHash: z.string().regex(/^[a-f0-9]{64}$/).optional() }).optional(),
   launchCommandHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   selectedId: z.number().int().positive().safe().nullable().optional(), screen: z.enum(['tasks', 'settings', 'field']).optional(),
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
 type State = z.infer<typeof Context>['state'];
-type Task = { id: number; text: string; state: string; agent_status?: string | null; worker_launch_id?: string; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
+type Task = { id: number; text: string; state: string; agent_status?: string | null; agent_feedback?: string | null; worker_launch_id?: string; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
 type Scalar = string | number | boolean | null;
 type Control = { id: string; label: string; revision?: string; kind: 'action' | 'text' | 'number' | 'toggle' | 'select'; value?: Scalar; icon?: string; description?: string; multiline?: boolean; confirm?: string; options?: { label: string; value: Scalar }[] };
 const Action = z.object({
@@ -474,20 +474,23 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   if (shortened) result.body = `More matches omitted to fit the display budget; narrow Filter tasks.\n${result.body}`.slice(0, 20_000);
   return result;
 }
-/** `textTruncated` is present only when `text` was cut from its end to fit the context message. */
-export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>; textTruncated?: string };
+/** Truncation notices appear only when the corresponding text was cut from its end. */
+export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>;
+  textTruncated?: string; requestChangesFeedback?: string; requestChangesFeedbackTruncated?: string };
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
 /** Only task and checks go in the message. Command image references also enable pinote_get_image. */
 export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; commandHasImage?: boolean };
 export const hasImage = (text: string) => /pinote:sha256-[0-9a-f]{64}/.test(text);
 const encodeContext = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
   (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
-const fitsContext = (value: object) => encodeContext({ service: 'pinote', ...value }).length <= 64_000;
+const contextLimit = 64_000;
+const contextLength = (value: object) => encodeContext({ service: 'pinote', ...value }).length;
+const fitsContext = (value: object) => contextLength(value) <= contextLimit;
 /** The hidden Pinote context message exactly as delivered: JSON with markup and bidi characters escaped.
  * The 64000-character budget applies to this string; a larger one throws. */
 export function agentMessage(context: { task: AgentTask | null; checks?: AgentChecks } | { error: string }): string {
   const content = encodeContext({ service: 'pinote', ...context });
-  if (content.length > 64_000) throw new Error('Pinote agent context exceeds 64000 characters');
+  if (content.length > contextLimit) throw new Error('Pinote agent context exceeds 64000 characters');
   return content;
 }
 /** Redact structured snapshots for a model request without rewriting saved session history. */
@@ -521,6 +524,18 @@ function needsAttention(result: FieldResult): boolean {
 function launchCommandHash(task: Task) {
   return createHash('sha256').update(String(task.id) + ':' + task.text.slice(task.text.lastIndexOf('\n') + 1)).digest('hex');
 }
+const reviewFeedbackHash = (text: string) => createHash('sha256').update(text).digest('hex');
+function truncateContextText(data: AgentTask, key: 'text' | 'requestChangesFeedback', updatedAt: string, fits: (candidate: AgentTask) => boolean): AgentTask {
+  const characters = [...(data[key] ?? '')];
+  const cut = (shown: number): AgentTask => ({ ...data, [key]: characters.slice(0, shown).join(''),
+    [`${key}Truncated`]: `${key} holds the first ${shown} of ${characters.length} characters, as saved at ${updatedAt}; \`note agent get ${data.id}\` prints the complete task.` });
+  let shown = 0;
+  for (let low = 1, high = characters.length - 1; low <= high;) {
+    const middle = (low + high) >> 1;
+    if (fits(cut(middle))) { shown = middle; low = middle + 1; } else high = middle - 1;
+  }
+  return cut(shown);
+}
 /** The selected task as the model sees it, with current field automation results; `task` is null when unselected. */
 async function agentContext(state: State, signal: AbortSignal, automation?: FieldAutomation): Promise<AgentContext> {
   const task = await selected(state, signal);
@@ -534,17 +549,19 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     ? task.text.slice(0, Math.max(0, task.text.lastIndexOf('\n'))) : task.text;
   let data: AgentTask = { id: task.id, text, tag: task.tag, state: task.state,
     fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !hidden.has(name))) };
-  if (!fitsContext({ task: data })) {
-    // Keep the longest beginning of the text that fits, and say so beside it.
-    const characters = [...text];
-    const cut = (shown: number): AgentTask => ({ ...data, text: characters.slice(0, shown).join(''),
-      textTruncated: `text holds the first ${shown} of ${characters.length} characters, as saved at ${task.updated_at}; \`note agent get ${task.id}\` prints the complete task.` });
-    let shown = 0;
-    for (let low = 1, high = characters.length - 1; low <= high;) {
-      const middle = (low + high) >> 1;
-      if (fitsContext({ task: cut(middle) })) { shown = middle; low = middle + 1; } else high = middle - 1;
+  const feedback = task.agent_feedback;
+  if (state.dispatchedId === task.id && state.worker?.reviewFeedbackHash && typeof feedback === 'string' && reviewFeedbackHash(feedback) === state.worker.reviewFeedbackHash) {
+    data.requestChangesFeedback = feedback;
+    if (!fitsContext({ task: data })) {
+      // Leave room for the original task even when escaped feedback could fill the message on its own.
+      const room = contextLimit - contextLength({ task: { ...data, text: '', requestChangesFeedback: '' } });
+      const textRoom = Math.min(encodeContext(text).length - 2, Math.max(0, Math.floor(room / 2)));
+      const fits = (candidate: AgentTask) => contextLength({ task: { ...candidate, text: '' } }) <= contextLimit - textRoom;
+      if (!fits(data)) data = truncateContextText(data, 'requestChangesFeedback', task.updated_at, fits);
     }
-    data = cut(shown);
+  }
+  if (!fitsContext({ task: data })) {
+    data = truncateContextText(data, 'text', task.updated_at, (candidate) => fitsContext({ task: candidate }));
     agentMessage({ task: data }); // Fields too large on their own fail closed.
   }
   const statuses = (automation?.statuses(task) ?? [])
@@ -654,7 +671,14 @@ return {
     await note(['agent', dispatch ? 'work' : 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs,
       ...(dispatch ? ['--launch-id', launchId!] : [])], signal);
     next.selectedId = id; next.proposal = null;
-    if (dispatch) { next.dispatchedId = id; next.worker = { launch: launchId!, session: caller.piSessionId! }; }
+    if (dispatch) {
+      next.dispatchedId = id;
+      // Feedback on the claimed assigned revision can only come from Request changes.
+      // Store a fingerprint, not feedback text in UI state. A later Reply to agent is not review feedback.
+      const feedback = target.agent_feedback;
+      next.worker = { launch: launchId!, session: caller.piSessionId!,
+        ...(typeof feedback === 'string' && feedback ? { reviewFeedbackHash: reviewFeedbackHash(feedback) } : {}) };
+    }
   } else if (action === 'add') {
     if (next.proposal) await consume(next.proposal.id);
     next.proposal = null;

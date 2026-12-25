@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.50.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.51.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -372,9 +372,25 @@ the same button in the task editor exports the text as edited, saved or not.
 
 Use **Assign to agent** in the task's Actions menu, or toggle the bot beside
 the composer to assign just the next task you add. Assignment queues work;
-it doesn't start Pi. Assigning an in-progress task asks before moving it
+it wakes a running manager but doesn’t start one. Assigning an in-progress task asks before moving it
 back to the active list. The [worker commands](usage.md#agent-created-and-delegated-tasks)
 report progress. They cannot sign off.
+
+**Start manager** (network icon beside the bot) opens a dedicated Pi session
+in Kitty. This authorizes processing the assigned queue, including future
+assignments. Use Pi with shell session variables enabled, pi-note 0.88.0+
+and the matching pinote CLI on PATH. Workers still need a tag with a saved
+project folder. Only one queue manager can be active per local profile.
+
+- A green dot means Pi is connected. The count includes reservations and
+  workers waiting for input. Click it to open the tab or stop the manager.
+  Stopping leaves workers running. Closing Electron does not stop Pi.
+- If the manager disconnects, **Resume manager** reopens the same session.
+  Check Kitty before retrying an uncertain launch. A missed heartbeat can
+  take 15 seconds to detect; startup can take up to two minutes.
+- **Reply to agent** notifies the owning manager to continue with the same
+  worker. **Request changes** goes to a replacement worker in its initial task
+  context. Neither action gives workers permission to accept their own work.
 
 - **Assigned** waits in the active list. **Working**, **Needs input** and
   **Agent complete** stay in progress. In the filter, **Agent status** applies

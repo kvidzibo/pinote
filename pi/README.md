@@ -168,6 +168,15 @@ notifies the dispatching session on settlement. Resume that manager session
 to recover pending events. Manual input in the worker tab ends the link;
 ordinary sessions have no new tools or worker instructions.
 
+Only **Start manager** or **Resume manager** in [Electron](../docs/electron.md#agent-tasks)
+opts a session into queue wake-ups. The manager wakes when idle with an empty
+editor for unreserved assignments with capacity, including newly freed slots.
+An Electron reply wakes the original dispatching session, not a different
+queue manager. The notification carries identifiers, not feedback text.
+Review the latest revision and response before continuing the same worker.
+A replacement worker gets Request changes feedback as `requestChangesFeedback`
+in its initial task context.
+
 For [live tasks](../docs/phone-link.md#live-tasks) the handoff has a one-use
 local session identifier instead of a draft. Only the matching new TUI session
 can claim it. The phone's explicit start submits the initial prompt even when

@@ -217,6 +217,43 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .move-handle { -webkit-app-region: drag; app-region: drag; cursor: move; }
 .recovery-text { width: 100%; height: 90px; }
 #assign-agent[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+/* Queue manager: a distinct toolbar button, with a light-dismiss status card. */
+.manager-control { position: relative; min-width: 68px; color: #c7e0ff; background: #293b56; border-color: #6286bc; }
+.manager-control:hover, .manager-control[aria-expanded="true"] { filter: brightness(1.16); background: #293b56; border-color: #6286bc; }
+.manager-control:is([data-state="running"], [data-state="idle"]) { color: #b0f3dc; background: #243d3d; border-color: #4c8878; }
+.manager-control[data-state="disconnected"] { color: #ffd399; background: #473827; border-color: #9e7640; }
+.manager-control[data-state="starting"], .manager-control[data-state="unavailable"] { color: #b5c9e7; background: #272e3a; border-color: #414d60; }
+.manager-control[data-state="starting"]:disabled { opacity: 1; }
+.manager-indicator { position: relative; font-variant-numeric: tabular-nums; }
+.manager-indicator:empty { width: 16px; height: 16px; }
+[data-state="stopped"] > .manager-indicator { background: url(icons/lucide-play.svg) center / contain; }
+[data-state="disconnected"] > .manager-indicator { background: url(icons/lucide-refresh-cw.svg) center / contain; }
+[data-state="starting"] > .manager-indicator { border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: action-running .8s linear infinite; }
+.manager-control:is([data-state="running"], [data-state="idle"]) > .manager-indicator::before { content: ''; position: absolute; left: -12px; bottom: 0; width: 7px; height: 7px; border: 1px solid #243d3d; border-radius: 50%; background: #73e6ba; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { [data-state="starting"] > .manager-indicator { animation: none; } }
+@media (max-width: 380px) { .manager-control { min-width: 44px; gap: 3px; padding-inline: 3px; } .manager-indicator::before { margin-left: 2px; } }
+@media (max-width: 310px) {
+  #toolbar > button, #toolbar .composer-field { min-width: 23px; padding-inline: 2px; }
+  #toolbar .composer-fields:not(:has(.composer-check)) { min-width: 23px; }
+  .manager-control > img { display: none; }
+  .manager-control .manager-indicator:not(:empty) { font-size: 10px; }
+  .manager-control .manager-indicator::before { display: none; }
+}
+#queue-manager-details { position: fixed; inset: auto; margin: 0; width: min(270px, calc(100vw - 12px)); max-height: calc(100vh - 12px); overflow: auto; padding: 12px 14px; color: inherit; background: #252d3b; border: 1px solid #66758b; border-radius: 6px; box-shadow: 0 5px 16px #10151cb3; }
+#queue-manager-details header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#queue-manager-details h2 { font-size: 14px; margin: 0; }
+.manager-state { color: #a0efda; white-space: nowrap; }
+.manager-state::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #73e6ba; }
+#queue-manager-details dl:not([hidden]) { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0; padding: 10px 0; border-block: 1px solid #465263; }
+#queue-manager-details dt { color: #c6d0df; }
+#queue-manager-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+#queue-manager-details .has-replies { color: #ffd399; }
+#queue-manager-details[data-state="starting"] footer { margin-top: 8px; }
+#queue-manager-details footer { display: flex; justify-content: flex-end; gap: 6px; }
+#queue-manager-details footer button { min-width: 34px; min-height: 32px; background: #33455f; border-color: #6286bc; }
+#queue-manager-details footer button:last-child { background: #44313a; border-color: #88525e; }
+#queue-manager-details footer button[aria-disabled="true"] { opacity: .4; cursor: default; }
+#queue-manager-details footer button:not([aria-disabled="true"]):hover { filter: brightness(1.25); }
 .panel .agent-filter { flex-direction: row; align-items: center; gap: 8px; }
 .agent-filter select { flex: 1; padding-block: 4px; }
 .filter-active { background: #35445b; border-color: #66758b; }
@@ -247,6 +284,10 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .composer-field span, .composer-check span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer-field.unset span:not(.tag-chevron) { color: #b6bfce; }
 .template-control span { white-space: nowrap; }
+@media (max-width: 440px) {
+  #toolbar > .template-control { flex-shrink: 1; }
+  .template-control span:not(.tag-chevron) { overflow: hidden; text-overflow: ellipsis; }
+}
 /* The preview has less room than the window, particularly beside the settings sidebar. */
 @container (max-width: 380px) { .toolbar-preview .template-control span, .toolbar-preview .composer-field span { display: none; } }
 @media (max-width: 380px) { .template-control span, .composer-field span { display: none; } }

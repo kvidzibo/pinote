@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { beforeEach, afterEach, test } from 'node:test';
+import { LocalStore } from '../../../pi/extension/local-store.ts';
+import { respond } from '../../src/bridge.ts';
+import { discoverPaths, withDisplayLock, type Paths } from '../../src/runtime.ts';
+import { Store } from '../../src/store.ts';
+import { restoreEnv } from '../environment.ts';
+
+let root: string, paths: Paths, saved: NodeJS.ProcessEnv, bin: string, log: string;
+const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+beforeEach(() => {
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' }); // Never look up real macOS tools.
+  saved = { ...process.env };
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-manager-')));
+  bin = join(root, 'bin'); log = join(root, 'kitty.log'); mkdirSync(bin);
+  Object.assign(process.env, { HOME: root, TMPDIR: root, PATH: bin, XDG_DATA_HOME: join(root, 'data'),
+    XDG_STATE_HOME: join(root, 'state'), PI_CODING_AGENT_DIR: join(root, 'agent'), TEST_KITTY_LOG: log });
+  for (const name of ['DISPLAY', 'WAYLAND_DISPLAY', 'KITTY_LISTEN_ON', 'TEST_KITTY_FAIL']) delete process.env[name];
+  paths = discoverPaths();
+});
+const calls = (): string[][] => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+afterEach(() => {
+  Object.defineProperty(process, 'platform', platform);
+  restoreEnv(saved);
+  rmSync(root, { recursive: true, force: true });
+});
+const request = (params: unknown) => ({ protocol: 1, operation: 'manager', params });
+const manager = (action: string) => respond(request({ action }), paths);
+function bridgeProcess(action: string) {
+  const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', resolve(import.meta.dirname, '../../src/bridge-entry.ts')],
+    { input: JSON.stringify(request({ action })), encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+const status = (state: string, occupied = 0, max_parallel = 3, waiting = 0) => ({ protocol: 1, ok: true, result: { state, occupied, max_parallel, waiting } });
+const withStore = <T>(action: (store: Store) => T): T => {
+  const store = new Store(paths.database); try { return action(store); } finally { store.close(); }
+};
+const managerState = () => {
+  const local = LocalStore.open(paths.database, false)!; try { return local.managerState(); } finally { local.close(); }
+};
+
+function fakeKitty() {
+  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}
+const fs = require('node:fs'), args = process.argv.slice(2);
+fs.appendFileSync(process.env.TEST_KITTY_LOG, JSON.stringify(args) + '\\n');
+if (args[3] && args[3] === process.env.TEST_KITTY_FAIL) {
+  process.stderr.write('Error: simulated failure\\n'); process.exit(1);
+}
+if (args[3] === 'launch') console.log('42');
+`, { mode: 0o700 });
+  writeFileSync(join(bin, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+}
+
+test('manager validates actions before touching a fresh profile; status does not create it', async () => {
+  for (const params of [{}, { action: 'close' }, { action: false }, { action: 'start', command: ['other'] },
+    { action: 'start', directory: '/tmp' }, { action: 'focus', token: randomUUID() }]) {
+    assert.equal((await respond(request(params), paths)).error.code, 'invalid');
+  }
+  assert.deepEqual(bridgeProcess('status'), status('stopped'));
+  assert.equal(existsSync(paths.data), false);
+  assert.equal(existsSync(paths.state), false);
+  assert.deepEqual(calls(), []);
+});
+
+test('status uses profile-wide slot and waiting counts without creating a local manager store', async () => {
+  withStore(store => {
+    store.executions(7);
+    for (const [text, state] of [['active work', 'working'], ['first reply', 'needs_input'], ['second reply', 'needs_input']]) {
+      const id = store.add(text, { assign: true });
+      store.agentAction(id, 'work', store.get(id).updated_at);
+      if (state === 'needs_input') store.agentAction(id, 'needs_input', store.get(id).updated_at, text);
+    }
+    const reserved = store.add('reservation', { assign: true });
+    store.reserveDispatch(reserved, store.get(reserved).updated_at, randomUUID());
+    store.add('plain assignment', { assign: true });
+  });
+  assert.deepEqual(await manager('status'), status('stopped', 4, 7, 2));
+  assert.equal(existsSync(paths.database + '.local.db'), false);
+  assert.deepEqual(calls(), []);
+});
+
+test('start reserves once, launches fixed Pi argv in an existing Kitty and focuses by token; stop never closes Kitty', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  const [started, duplicate] = await Promise.all([manager('start'), manager('start')]);
+  assert.deepEqual(started, status('starting'));
+  assert.equal(duplicate.error.code, 'busy');
+  const { token } = managerState(); assert.ok(token);
+  const launch = calls().find(args => args[3] === 'launch')!;
+  assert.ok(launch.includes('--type=tab'));
+  assert.ok(launch.includes('--cwd=/'));
+  assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
+  assert.ok(launch.includes(`:XDG_DATA_HOME=${dirname(paths.data)}`));
+  assert.equal(launch.some(arg => arg.startsWith('--env=PINOTE_LAUNCH_TASK')), false);
+  assert.equal(launch.at(-1), `:${join(bin, 'pi')}`);
+  assert.equal(calls().filter(args => args[3] === 'launch').length, 1);
+  assert.deepEqual(await manager('focus'), status('starting'));
+  assert.deepEqual(calls().at(-1), ['@', '--to', 'unix:@existing', 'focus-tab', `--match=cmdline:PINOTE_QUEUE_MANAGER=${token}`]);
+  const beforeStop = calls().length;
+  await withDisplayLock(paths, false, async () => {
+    assert.equal((await manager('stop')).error.code, 'busy', 'dispatch holds the same lock');
+    assert.equal(managerState().token, token);
+  });
+  assert.deepEqual(await manager('stop'), status('stopped'));
+  assert.deepEqual(await manager('status'), status('stopped'));
+  assert.equal((await manager('focus')).ok, false);
+  assert.equal(calls().length, beforeStop);
+});
+
+test('a disconnected manager resumes its prior Pi session with a fresh token', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  assert.deepEqual(await manager('start'), status('starting'));
+  const { token } = managerState(); assert.ok(token);
+  const session = randomUUID(), local = LocalStore.open(paths.database, false)!;
+  try {
+    assert.equal(local.connectManager(token, session), true);
+    assert.deepEqual(await manager('status'), status('running'));
+    assert.equal((await manager('start')).error.code, 'busy');
+    local.disconnectManager(token, false);
+    assert.deepEqual(await manager('status'), status('disconnected'));
+    assert.deepEqual(await manager('start'), status('starting'));
+    const resumed = local.managerState(); assert.ok(resumed.token); assert.notEqual(resumed.token, token);
+    assert.equal(resumed.session, session);
+    const launch = calls().filter(args => args[3] === 'launch').at(-1)!;
+    assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${resumed.token}`));
+    assert.deepEqual(launch.slice(-3), [`:${join(bin, 'pi')}`, ':--session-id', `:${session}`]);
+  } finally { local.close(); }
+});
+
+test('a new Kitty window passes the handoff only to its first command', () => {
+  fakeKitty();
+  assert.deepEqual(bridgeProcess('start'), status('starting'));
+  const { token } = managerState(); assert.ok(token);
+  const launch = calls().find(args => args[0] === '--session=none')!;
+  assert.ok(launch.includes('--directory=/'));
+  assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
+  assert.equal(launch.some(arg => arg.startsWith('--override=env=')), false);
+});
+
+test('start cancels a definite failure but retains the reservation after a remote launch failure', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  rmSync(join(bin, 'pi'));
+  assert.equal((await manager('start')).error.code, 'invalid');
+  assert.deepEqual(await manager('status'), status('stopped'));
+  assert.deepEqual(calls(), []);
+  fakeKitty(); process.env.TEST_KITTY_FAIL = 'launch';
+  assert.equal((await manager('start')).error.code, 'unknown');
+  assert.deepEqual(await manager('status'), status('starting'));
+  assert.equal((await manager('start')).error.code, 'busy');
+  assert.equal(calls().filter(args => args[3] === 'launch').length, 1);
+});

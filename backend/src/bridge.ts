@@ -1,4 +1,6 @@
 import { statSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { LocalStore } from '../../pi/extension/local-store.ts';
 import { Store, NoteError, type Note, type PhoneTransfer } from './store.ts';
 import { validate_tag, validate_text, validate_folder, validate_new_folder, validateAgentPatch, timestamp, type AgentNotes, type AgentValue } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
@@ -7,7 +9,7 @@ import { VERSION, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonSt
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
-import { start_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT } from './kitty.ts';
+import { start_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty } from './kitty.ts';
 // Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
 export const PROTOCOL = 1, MAX_REQUEST = 12 * 1024 * 1024, MAX_ID = 9007199254740991;
 export class BridgeError extends Error { readonly code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
@@ -15,7 +17,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], duplicate: ['id', 'revision'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], phone_transfer: ['batch', 'tasks'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], duplicate: ['id', 'revision'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
 const MAX_PHONE_TASKS = 20000;
 const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'text', 'tag', 'state']) && safe_id(v.id) && wellFormed(v.text) &&
   (v.tag === null || wellFormed(v.tag)) && ['open', 'in_progress', 'done'].includes(v.state);
@@ -103,6 +105,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if (Object.hasOwn(p, 'revision') && (!p.revision || Array.from(p.revision).length > 128 || /[\p{C}\p{Zl}\p{Zp}]|[^\S\x20]/u.test(p.revision) || /[\p{Zs}]/u.test(p.revision.replaceAll(' ', '')))) invalid();
   if (op === 'snapshot' && !['active', 'archive', 'scheduled'].includes(p.view)) invalid();
+  if (op === 'manager' && !['status', 'start', 'stop', 'focus'].includes(p.action)) invalid();
   if (op === 'transition' && (!Object.hasOwn(sources, p.action) || !sources[p.action].includes(p.state))) invalid();
   // Domain validation is also read-only: malformed input must not initialize
   // logging, the display lock, or SQLite, even on a fresh profile.
@@ -147,9 +150,53 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   return { ...note, agent_notes };
 }
 
+async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Paths) {
+  const create = action === 'start';
+  if (!create) {
+    try { statSync(paths.database); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (action === 'focus') throw new NoteError('The queue manager is not running.');
+      return { state: 'stopped', occupied: 0, max_parallel: 3, waiting: 0 };
+    }
+  }
+  const store = new Store(paths.database, { timeout: 0.1, readOnly: !create });
+  const counts = (() => { try { return store.managerCounts(); } finally { store.close(); } })();
+  const local = LocalStore.open(paths.database, create);
+  try {
+    if (action === 'start') {
+      if (!local) throw new Error('Missing local database after creation.');
+      const active = () => ['running', 'starting'].includes(local.managerState().state);
+      const busy = () => new BridgeError('busy', 'The queue manager is already running or starting.');
+      if (active()) throw busy();
+      let launch: ReturnType<LocalStore['startManager']>;
+      try { launch = local.startManager(); }
+      catch (error) { if (active()) throw busy(); throw error; }
+      try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
+      catch (error) {
+        if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
+        local.cancelManager(launch.token);
+        throw error;
+      }
+    } else if (action === 'stop' || action === 'focus') {
+      const token = local?.managerState().token;
+      if (action === 'focus') {
+        if (!token) throw new NoteError('The queue manager is not running.');
+        await focus_manager_in_kitty(token);
+      } else if (token) local!.stopManager(token);
+    }
+    return { state: local?.managerState().state ?? 'stopped', ...counts };
+  } finally { local?.close(); }
+}
+
 export async function dispatch(op: string, p: Record<string, any>, paths: Paths): Promise<any> {
   checkCancelled();
   if (op === 'handshake') return { version: VERSION, protocol: PROTOCOL, database: resolvePath(paths.database) };
+  // Stop and the CLI's lease check + Kitty dispatch must serialize. Once
+  // Stop succeeds, only already launched workers may still attach.
+  if (op === 'manager') return p.action === 'stop'
+    ? withDisplayLock(paths, false, () => manager('stop', paths))
+    : manager(p.action, paths);
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
@@ -270,18 +317,17 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
       input = Buffer.concat(chunks);
     }
     checkCancelled();
-    const request = decode(input); const [op] = validate(request); const paths = discoverPaths();
+    const request = decode(input); const [op, params] = validate(request); const paths = discoverPaths();
+    const reportOnly = op === 'stats' || op === 'manager' && params.action === 'status';
     if (op !== 'handshake') {
       checkProfileIdentity(paths);
       if (op === 'snapshot' || op === 'kitty') guiConfigPath();
-      // Only Kitty launches search PATH; check it before any save.
-      if (op === 'kitty') { checkedEnv('PATH'); kittyAddressEnv(); }
-      // stats only reports: it must not create the log it measures.
-      if (op !== 'stats') configureLogging(paths, { stderr: true });
+      if (op === 'kitty' || op === 'manager' && ['start', 'focus'].includes(params.action)) { checkedEnv('PATH'); kittyAddressEnv(); }
+      if (!reportOnly) configureLogging(paths, { stderr: true });
     }
     response = await respond(request, paths);
     checkCancelled();
-    if (!response.ok && op !== 'handshake' && op !== 'stats') log('warning', `Electron bridge request failed (${response.error.code}).`);
+    if (!response.ok && op !== 'handshake' && !reportOnly) log('warning', `Electron bridge request failed (${response.error.code}).`);
   } catch (error) {
     response = failure((error as Error).name === 'AbortError'
       ? new BridgeError('unknown', 'Backend interrupted. Check saved state before retrying.') : error);

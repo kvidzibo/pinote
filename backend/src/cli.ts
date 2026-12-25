@@ -222,6 +222,10 @@ function validateCommand(args: Arguments): void {
   if (args.message !== undefined) validate_text(args.message);
   if (args.agent_action === 'update') validateAgentPatch(parseAgentFields(args.set_json), args.remove);
 }
+function checkManager(local: LocalStore | undefined, manager: string | undefined) {
+  if (local && manager && !local.allowsManager(manager, checkedEnv('PINOTE_MANAGER_LEASE')))
+    throw new NoteError('This queue manager is no longer active. Resume it from Electron.');
+}
 export function execute_agent(args: Arguments, store: Store, database: string): void {
   const action = args.agent_action!;
   if (action === 'executions') {
@@ -233,7 +237,9 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
       for (const task of snapshot.tasks) {
         if (manager && task.manager_session === manager) {
           Object.assign(task, local?.inspect(task.launch_id, manager) ?? { worker_state: 'unavailable' });
+          if (task.agent_status === 'working' && local?.pendingReply(task.launch_id, task.reply_revision)) task.pending_human_reply = true;
         }
+        delete task.reply_revision;
       }
       print(jsonStringify(snapshot));
     } finally { local?.close(); }
@@ -260,6 +266,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
     const launch = settling ? store.get(args.id!).worker_launch_id : args.launch_id;
     const local = launch && (manager || action === 'work') ? LocalStore.open(database) : undefined;
     try {
+      if (action !== 'work') checkManager(local, manager);
       const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;
       if (local && launch && manager && settling) {
         local.reap(manager);
@@ -371,6 +378,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           if (!manager) throw new NoteError('Run this command from the dispatching Pi session (PI_SESSION_ID).');
           const local = LocalStore.open(paths.database);
           try {
+            checkManager(local, manager);
             local?.reap(manager);
             const task = Number(args.id);
             if (args.command === 'response') {
@@ -382,7 +390,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
               const result = note.agent_status === 'working' && note.worker_launch_id &&
-                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, event: args.reply_to });
+                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, event: args.reply_to, replyRevision: store.replyRevision(note.worker_launch_id) });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
               print(jsonStringify(result));
             }
@@ -399,8 +407,11 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           if (!note.tag || !folder) throw new NoteError('Start in Kitty requires a tag with a saved project folder.');
           const launch_id = randomUUID(), receipt = { task_id: note.id, launch_id };
           const manager = args.dispatch ? validatePiSession(checkedEnv('PI_SESSION_ID') || undefined) : null;
+          if (args.dispatch && !manager && checkedEnv('PINOTE_MANAGER_LEASE'))
+            throw new NoteError('Queue dispatch requires Pi shell session variables (PI_SESSION_ID).');
           const local = manager ? LocalStore.open(paths.database, true) : undefined;
           try {
+            if (manager) checkManager(local, manager);
             if (args.dispatch) store.reserveDispatch(note.id, note.updated_at, launch_id, manager);
             if (manager) local!.reserve(launch_id, Number(note.id), note.updated_at, manager);
           } catch (error) {
@@ -409,7 +420,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             throw error;
           }
           try {
-            await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch });
+            await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch, dataHome: dirname(paths.data) });
           } catch (error) {
             // As in the desktop bridge, only NoteError guarantees no launch was attempted.
             if (error instanceof NoteError) {
