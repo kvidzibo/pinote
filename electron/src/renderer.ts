@@ -1997,7 +1997,7 @@ function renderTasks(): void {
       if (row instanceof HTMLElement && row.dataset.id) placement.set(Number(row.dataset.id), { parent, index });
     });
   }
-  const ordinaryRows: HTMLElement[] = [], progressRows: HTMLElement[] = [];
+  const ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
   for (const task of active.notes) {
     if (!visible(task)) continue;
     wanted.add(task.id);
@@ -2007,8 +2007,11 @@ function renderTasks(): void {
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     if (task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = placement.get(task.id)?.parent ?? (isProgress(task) ? pinned : ordinary);
-    (parent === pinned ? progressRows : ordinaryRows).push(row);
+    if (parent === ordinary) ordinaryRows.push(row);
+    else if (task.agent_status) managedRows.push(row);
+    else manualRows.push(row);
   }
+  const progressRows = manualRows.concat(managedRows);
   for (const [id, row] of rowNodes) {
     if (!wanted.has(id) && !exiting.has(id)) { row.remove(); rowNodes.delete(id); rowKeys.delete(id); }
   }
