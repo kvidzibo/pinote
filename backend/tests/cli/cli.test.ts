@@ -136,6 +136,77 @@ test('agent update accepts a list and reports it as an array, as Markdown and in
   const invalid=f.cli('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":[]}');
   assert.equal(invalid.status,1); assert.match(invalid.stdout+invalid.stderr,/1–256 items/);
 });
+test('agent create records provenance without selecting or delegating; add keeps the legacy JSON', t => {
+  const f = fixture(t), folder = join(f.root, 'Docs');
+  const ordinary = JSON.parse(f.ok('agent', 'add', '--text', 'Parent'));
+  assert.deepEqual(ordinary, { id: 1, text: 'Parent', state: 'active', tag: null, updated_at: ordinary.updated_at,
+    agent_notes: {}, 'pi-sessions': [], markdown: 'Parent' });
+  const created = JSON.parse(f.ok('agent', 'create', '--text', 'Follow up', '--tag', 'Docs', '--folder', folder,
+    '--pi-session-id', 'session-1', '--related-task-id', '1'));
+  assert.ok(statSync(folder).isDirectory());
+  assert.deepEqual(created, { id: 2, text: 'Follow up', state: 'active', tag: 'Docs', updated_at: created.updated_at,
+    agent_notes: {}, 'pi-sessions': [], markdown: 'Follow up', agent_origin: 'agent', creator_session: 'session-1',
+    related_task_id: 1, agent_status: null, agent_report: null, agent_feedback: null });
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', '2')), created);
+  assert.equal(f.ok('agent', 'selected', '--cwd', f.root), 'null\n');
+  assert.deepEqual(JSON.parse(f.ok('list', '--json')).find((task: {id:number}) => task.id === 2),
+    { id: 2, text: 'Follow up', state: 'active', tag: 'Docs' });
+  assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
+  assert.ok(!existsSync(f.capture));
+});
+test('delegated work requires fresh revisions, exposes feedback and leaves acceptance to the user', t => {
+  const f = fixture(t);
+  const agent = (...args: string[]) => JSON.parse(f.ok('agent', ...args));
+  const task = agent('add', '--text', 'Test restore');
+  const store = new Store(f.database);
+  try {
+    const assigned = store.agentAction(1n, 'assign', task.updated_at);
+    assert.deepEqual(JSON.parse(f.ok('list', '--json')), [{ id: 1, text: task.text, state: assigned.state, tag: null, agent_status: 'assigned' }]);
+    const working = agent('work', '1', '--expected-updated-at', assigned.updated_at);
+    assert.equal(working.agent_status, 'working');
+    assert.equal(working.agent_origin, null);
+    assert.equal(f.cli('agent', 'done', '1', '--expected-updated-at', working.updated_at).status, 1);
+    assert.equal(f.cli('done', '1').status, 1);
+    assert.equal(f.cli('agent', 'complete', '1', '--expected-updated-at', assigned.updated_at).status, 1);
+    assert.deepEqual(agent('get', '1'), working);
+    const blocked = agent('needs-input', '1', '--expected-updated-at', working.updated_at, '--message', 'Which OS?');
+    assert.equal(blocked.agent_status, 'needs_input');
+    assert.equal(blocked.agent_report, 'Which OS?');
+    store.agentAction(1n, 'reply', blocked.updated_at, 'Linux');
+    const resumed = agent('get', '1');
+    assert.equal(resumed.agent_feedback, 'Linux');
+    assert.equal(resumed.agent_status, 'working');
+    const review = agent('complete', '1', '--expected-updated-at', resumed.updated_at, '--message', 'Verified');
+    assert.equal(review.agent_status, 'complete');
+    assert.equal(review.agent_report, 'Verified');
+    assert.equal(review.state, 'in_progress');
+    store.agentAction(1n, 'changes', review.updated_at, 'Also test macOS');
+    const changes = agent('get', '1');
+    assert.equal(changes.agent_feedback, 'Also test macOS');
+    const next = agent('work', '1', '--expected-updated-at', changes.updated_at);
+    assert.equal(next.agent_feedback, 'Also test macOS');
+    const finished = agent('complete', '1', '--expected-updated-at', next.updated_at);
+    assert.equal(finished.agent_status, 'complete');
+    assert.equal(finished.agent_report, null);
+    assert.ok(!existsSync(f.capture));
+  } finally { store.close(); }
+});
+test('invalid agent creation and worker options fail before opening the database', t => {
+  const f = fixture(t), revision = '--expected-updated-at=x';
+  for (const args of [
+    ['create'], ['create', '--text=x', '--cwd', f.root], ['create', '--text=x', '--folder', f.root],
+    ['create', '--text=x', '--related-task-id=0'], ['create', '--text=x', '--related-task-id=9007199254740992'],
+    ['add', '--text=x', '--pi-session-id=session-1'], ['accept', '1', revision], ['work', '1'],
+    ['work', '9007199254740992', revision], ['work', '1', revision, '--message=x'], ['needs-input', '1', revision],
+    ['complete', '1', '--expected-updated-at='], ['complete', '1', revision, '--cwd', f.root],
+  ]) assert.equal(f.cli('agent', ...args).status, 2, args.join(' '));
+  for (const args of [
+    ['create', '--text= '], ['create', '--text=x', '--pi-session-id=bad/id'],
+    ['needs-input', '1', revision, '--message= '], ['complete', '1', revision, '--message', 'x'.repeat(32769)],
+  ]) assert.equal(f.cli('agent', ...args).status, 1);
+  assert.ok(!existsSync(f.database));
+  assert.ok(!existsSync(join(f.root, 'data/pinote/display.lock')));
+});
 test('argument validation is exact for bigint IDs and bounded event cursors',()=>{
   assert.equal(positive_id('9223372036854775807'),9223372036854775807n);
   assert.equal(positive_id(' +١_٢ '),12n);
@@ -150,7 +221,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.46.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.47.0\n');
   assert.match(f.ok('--help'),/^usage: pinote .*durable history.*Shortcuts: pinote /s);
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);

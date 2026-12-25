@@ -135,6 +135,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const task = JSON.parse((currentResult.content as any[])[0].text);
     assert.equal(task.id, id);
     assert.equal(task.text, '# MCP task\n\nDetails');
+    assert.equal(task.agent_origin, undefined, 'Manual creation remains ordinary');
     assert.deepEqual(task['pi-sessions'], ['12345678-1234-4234-8234-123456789012'], 'Create-and-select records the Pi session, not conversation/context IDs');
     await editNotes({ PR: 'https://github.com/example/repo/pull/42', Review: 'https://github.com/example/repo/pull/42', '--Flag': 'remove me', Large: 'https://example.com/' + 'x'.repeat(3000) });
     await assert.rejects(act(view, 'done'), /changed/);
@@ -331,7 +332,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       }
       for (const args of [{ text: 'Old API' }, { description: 'Missing title' }, { task_id: 1 }, { title: 'T', description: 42 },
         { title: 'T', description: 'd'.repeat(3998) }, { title: 'x'.repeat(60), description: 'd'.repeat(3939) },
-        { title: 'T', description: 'bad\u0000description' }]) {
+        { title: 'T', description: 'bad\u0000description' }, { title: 'T', creatorSession: 'forged' }]) {
         const result = await client.callTool({ name: 'propose', arguments: args, _meta: meta() });
         assert.equal(result.isError, true);
         assert.equal(result.state, undefined, 'Invalid input cannot replace pending consent');
@@ -377,7 +378,9 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const clickable = (await act(await read(), 'screen:tasks')).view;
     assert.equal(clickable.footer?.find((item) => item.action === 'proposal:accept')?.secondaryAction, 'proposal:dismiss');
     assert.ok(clickable.footer?.every((item) => item.action !== 'proposal:dismiss'));
-    const replaced = await client.callTool({ name: 'propose', arguments: { title: 'Replacement task', description: 'Replacement details\n\n- Keep Markdown', tag: 'MCP' }, _meta: meta() });
+    const original = meta();
+    original['native-ui/context'].piSessionId = 'original-session';
+    const replaced = await client.callTool({ name: 'propose', arguments: { title: 'Replacement task', description: 'Replacement details\n\n- Keep Markdown', tag: 'MCP' }, _meta: original });
     const oldState = state;
     state = replaced.state!;
     view = await read();
@@ -393,6 +396,10 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(typeof acceptedId, 'number');
     const accepted = JSON.parse(((await client.callTool({ name: 'get_current', arguments: {}, _meta: meta() })).content as any[])[0].text);
     assert.equal(accepted.tag, 'MCP');
+    assert.equal(accepted.agent_origin, 'agent');
+    assert.equal(accepted.creator_session, 'original-session');
+    assert.equal(accepted.state, 'in_progress');
+    assert.ok(accepted['pi-sessions'].includes('12345678-1234-4234-8234-123456789012'), 'The accepting session starts the task');
     assert.equal(accepted.text, 'Replacement task\n\nReplacement details\n\n- Keep Markdown');
     assert.ok(view.footer?.some((item) => item.action === 'preview'));
     assert.ok(view.footer?.some((item) => item.action === 'done'));

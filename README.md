@@ -90,7 +90,7 @@ for desktop actions.
   before copying `notes.db` and the `electron/` directory beside it; see
   [backup details](docs/usage.md#data-privacy-and-backup).
 - Back up before upgrading, and update the CLI and Electron together. CLI
-  versions before 0.41.0 cannot read schema 9; see the
+  versions before 0.47.0 cannot read schema 11; see the
   [upgrade guide](docs/usage.md#upgrading-for-scheduled-reminders).
 
 ## Development

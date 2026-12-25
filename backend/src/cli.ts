@@ -12,6 +12,9 @@ import * as notify from './notify.ts';
 
 const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'import', 'export', 'schedule', 'reminders', 'backup', 'agent']);
 const MUTATIONS = new Set(['add', 'edit', 'done', 'start', 'rm', 'restore', 'import', 'schedule']);
+const WORKER_ACTIONS = new Set(['work', 'needs-input', 'complete']);
+const GUARDED_ACTIONS = new Set(['start', 'update', 'done', 'tag', ...WORKER_ACTIONS]);
+const AGENT_MUTATIONS = new Set(['select', 'add', 'create', ...GUARDED_ACTIONS]);
 class ArgumentError extends Error {}
 export function positive_id(value: string): bigint {
   // int() accepts signs, surrounding whitespace and digit separators.
@@ -30,6 +33,11 @@ export function positive_id(value: string): bigint {
   if (id < 1n || id > 9223372036854775807n) throw new ArgumentError('ID must be a positive SQLite integer');
   return id;
 }
+function safeTaskId(value: string): bigint {
+  const id = positive_id(value);
+  if (id > BigInt(Number.MAX_SAFE_INTEGER)) throw new ArgumentError('Task ID exceeds the safe integer range.');
+  return id;
+}
 export function event_cursor(value: string): bigint {
   if (!/^[0-9]{1,16}$/.test(value) || BigInt(value) > 9007199254740991n) throw new ArgumentError('Cursor must be a nonnegative safe integer');
   return BigInt(value);
@@ -45,7 +53,7 @@ export interface Arguments {
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
-  help?: boolean; version?: boolean; agent_text?: string; hash?: string;
+  help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; message?: string;
 }
 export function arguments_(input: string[]): Arguments {
   let argv = [...input];
@@ -69,7 +77,7 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'agent') {
     if (['-h', '--help'].includes(argv[0])) { args.help = true; return args; }
     args.agent_action = argv.shift();
-    if (!['get', 'selected', 'select', 'start', 'update', 'done', 'add', 'tag', 'tags', 'image'].includes(args.agent_action ?? '')) throw new ArgumentError('the following arguments are required: agent_action');
+    if (!args.agent_action || !AGENT_MUTATIONS.has(args.agent_action) && !['get', 'selected', 'tags', 'image'].includes(args.agent_action)) throw new ArgumentError('the following arguments are required: agent_action');
   }
   const positionals: string[] = [];
   const allowed = new Set<string>(args.command === 'agent' ? [] : ['--no-notify']);
@@ -81,11 +89,13 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'agent') {
     const action = args.agent_action!;
     if (['selected', 'select', 'add'].includes(action)) allowValue('--cwd');
-    if (['start', 'update', 'done', 'tag'].includes(action)) allowValue('--expected-updated-at');
-    if (action === 'start') allowValue('--pi-session-id');
+    if (GUARDED_ACTIONS.has(action)) allowValue('--expected-updated-at');
+    if (action === 'start' || action === 'create') allowValue('--pi-session-id');
+    if (action === 'create') allowValue('--related-task-id');
+    if (action === 'needs-input' || action === 'complete') allowValue('--message');
     if (action === 'update') allowValue('--set-json', '--remove');
-    if (action === 'add' || action === 'tag') allowValue('--tag', '--folder');
-    if (action === 'add') allowValue('--text');
+    if (['add', 'create', 'tag'].includes(action)) allowValue('--tag', '--folder');
+    if (action === 'add' || action === 'create') allowValue('--text');
     if (action === 'tag') allowed.add('--clear');
   }
   let literal = false;
@@ -111,6 +121,7 @@ export function arguments_(input: string[]): Arguments {
         case '--limit': args.limit = event_limit(value!); break;
         case '--remove': args.remove.push(value!); break;
         case '--text': args.agent_text = value; break;
+        case '--related-task-id': args.related_task_id = safeTaskId(value!); break;
         default: (args as unknown as Record<string, unknown>)[key.slice(2).replaceAll('-', '_')] = value;
       }
     } else positionals.push(token);
@@ -126,10 +137,12 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'import') count = 1;
   if (args.command === 'agent') {
     const action = args.agent_action!;
-    count = ['selected', 'add', 'tags'].includes(action) ? 0 : 1;
+    count = ['selected', 'add', 'create', 'tags'].includes(action) ? 0 : 1;
     if (['select', 'selected'].includes(action)) requireOption('cwd', '--cwd');
-    if (['start', 'update', 'done', 'tag'].includes(action)) requireOption('expected_updated_at', '--expected-updated-at');
-    if (action === 'add') requireOption('agent_text', '--text');
+    if (GUARDED_ACTIONS.has(action)) requireOption('expected_updated_at', '--expected-updated-at');
+    if (WORKER_ACTIONS.has(action) && !args.expected_updated_at!.trim()) throw new ArgumentError('--expected-updated-at requires a nonempty revision');
+    if (action === 'needs-input') requireOption('message', '--message');
+    if (action === 'add' || action === 'create') requireOption('agent_text', '--text');
     if (args.folder !== undefined) {
       if (args.tag === undefined) throw new ArgumentError('--folder requires --tag');
       if (!args.folder.trim()) throw new ArgumentError('--folder requires a nonempty path');
@@ -140,12 +153,19 @@ export function arguments_(input: string[]): Arguments {
   if (positionals.length < count && !optional) throw new ArgumentError(`the following arguments are required: ${args.command === 'import' ? 'path' : args.agent_action === 'image' ? 'hash' : positionals.length ? 'when' : 'id'}`);
   if (args.command === 'import') args.path = positionals[0];
   else if (args.agent_action === 'image') { if (!validImageHash(positionals[0])) throw new ArgumentError('hash must be 64 lowercase hexadecimal characters'); args.hash = positionals[0]; }
-  else if (positionals.length) { args.id = positive_id(positionals[0]); if (args.command === 'schedule') args.when = positionals[1]; }
+  else if (positionals.length) {
+    args.id = WORKER_ACTIONS.has(args.agent_action ?? '') ? safeTaskId(positionals[0]) : positive_id(positionals[0]);
+    if (args.command === 'schedule') args.when = positionals[1];
+  }
   return args;
 }
 export { arguments_ as arguments };
 export function agent_task(note: Note | null): unknown {
-  return note === null ? null : { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
+  if (note === null) return null;
+  const task = { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
+  const { agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id } = note;
+  if (!agent_status && !agent_origin && !agent_report && !agent_feedback) return task;
+  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id };
 }
 function explicitTag(value: string): string {
   const tag = validate_tag(value);
@@ -167,7 +187,8 @@ function validateCommand(args: Arguments): void {
     args.cwd = resolvePath(args.cwd);
   }
   if (args.tag !== undefined) explicitTag(args.tag);
-  if (args.agent_action === 'add') validate_text(args.agent_text!);
+  if (args.agent_text !== undefined) validate_text(args.agent_text);
+  if (args.message !== undefined) validate_text(args.message);
   if (args.agent_action === 'update') validateAgentPatch(parseAgentFields(args.set_json), args.remove);
 }
 export function execute_agent(args: Arguments, store: Store): void {
@@ -187,8 +208,14 @@ export function execute_agent(args: Arguments, store: Store): void {
   } else if (action === 'start' || action === 'done') {
     if (!store.transition(args.id!, action, { expected_states: new Set(['active', 'in_progress']), expected_updated_at: args.expected_updated_at!, allow_unchanged: action === 'start', pi_session_id: action === 'start' ? args.pi_session_id : undefined })) throw new NoteError('This task changed elsewhere. Read it again before acting.');
     note = store.get(args.id!);
-  } else if (action === 'add') note = store.add_note(args.agent_text!, { tag: args.tag === undefined ? null : explicitTag(args.tag), cwd: args.cwd });
-  else if (action === 'tag') {
+  } else if (action === 'work' || action === 'needs-input' || action === 'complete') {
+    note = store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, args.message);
+  } else if (action === 'add' || action === 'create') {
+    const tag = args.tag === undefined ? null : explicitTag(args.tag);
+    note = store.add_note(args.agent_text!, action === 'create'
+      ? { tag, origin: { session: args.pi_session_id, related: args.related_task_id } }
+      : { tag, cwd: args.cwd });
+  } else if (action === 'tag') {
     store.set_tag(args.id!, args.clear ? null : explicitTag(args.tag!), { expected_updated_at: args.expected_updated_at! });
     note = store.get(args.id!);
   } else note = store.get(args.id!);
@@ -224,7 +251,7 @@ function readTagBaseFolder(database: string): string | null {
   }
 }
 type PreparedImport = { source: string; entries: markdown.Entry[] };
-const needsDisplayLock = (args: Arguments) => MUTATIONS.has(args.command) || args.command === 'show' || args.command === 'agent' && ['select', 'start', 'update', 'done', 'add', 'tag'].includes(args.agent_action!);
+const needsDisplayLock = (args: Arguments) => MUTATIONS.has(args.command) || args.command === 'show' || args.command === 'agent' && AGENT_MUTATIONS.has(args.agent_action!);
 async function execute(args: Arguments, paths: Paths, imported: PreparedImport | undefined): Promise<number> {
   const scheduled = args.command === 'schedule' ? parse_reminder_time(args.when!) : undefined;
   // Formatting can fail (e.g. missing system date); do it before committing.
@@ -270,7 +297,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
         }
         case 'list': {
           const notes = store.notes({ all_states: args.all });
-          if (args.json) print(jsonStringify(notes.map(({ id, text, state, tag }) => ({ id, text, state, tag }))));
+          if (args.json) print(jsonStringify(notes.map(({ id, text, state, tag, agent_status }) => ({ id, text, state, tag, agent_status: agent_status ?? undefined }))));
           else {
             for (const note of notes) print(`${note.id}. ${args.all || note.state === 'in_progress' ? `[${note.state.replaceAll('_', ' ')}] ` : ''}${noteMarkdown(note).replaceAll('\n', '\n    ')}${note.remind_at ? ` (${local_reminder_time(note.remind_at)})` : ''}`);
             if (!notes.length) print(args.all ? 'No notes.' : 'No active notes.');
@@ -331,7 +358,7 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
+    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,create,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID]\n  work ID --expected-updated-at REVISION\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }

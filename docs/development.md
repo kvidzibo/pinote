@@ -18,7 +18,8 @@ npm --prefix backend run test:package
 
 Backend tests use temporary databases and
 [frozen reference fixtures](../backend/tests/fixtures/reference/README.md)
-for migrations (schemas 0–8) and bridge snapshots.
+for migrations (schemas 0–8) and bridge snapshots. Store tests also cover
+the v9 → v11 agent-task migration; v10 was an incompatible prototype.
 
 The Dunst test (`test:desktop`) needs `dunst`, `dunstify`, `dunstctl`,
 `dbus-send`, `dbus-daemon`, `xvfb-run`, and `xauth`. It starts a private D-Bus

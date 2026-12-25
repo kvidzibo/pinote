@@ -2,14 +2,22 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
-import { migrateToEight } from './schema.ts';
+import { migrateToEight, migrateAgentTasks } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
-export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[] }
+type AgentStatus = 'assigned'|'working'|'needs_input'|'complete'|null;
+type Origin = {session?:string|null; related?:Id|null};
+type Review = {status:AgentStatus; report?:string|null; feedback?:string|null; accepted?:boolean};
+const delegated = 'Unassign this task before using ordinary task actions.';
+const reviewing = 'Return this task for changes or unassign it before editing.';
+export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[];
+  agent_status:AgentStatus; agent_report:string|null; agent_feedback:string|null;
+  agent_origin:'agent'|null; creator_session:string|null; related_task_id:Id|null;
+}
 export interface ImportSummary { notes:number; tags:number }
 export interface PhoneTransfer {
   images?:Record<string,string|null>;
@@ -22,7 +30,7 @@ type TransitionOptions={expected_states?:Set<string>|null;expected_updated_at?:s
 const live=(state:string)=>state==='active'||state==='in_progress';
 const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
-function noteFromRow(row:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
+function noteFromRow({agent_accepted,...row}:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
 
 export class Store {
   public connection:DatabaseSync;
@@ -38,14 +46,15 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==9n) {
+      if(this.row('PRAGMA user_version')!.user_version!==11n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===9) return;
-          if(version<0||version>8) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===11) return;
+          if(version<0||version>9) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
-          migrateHistory(this.connection);
+          if(version<9) migrateHistory(this.connection);
+          migrateAgentTasks(this.connection);
         });
       }
       this.append=eventWriter(this.connection);
@@ -69,28 +78,34 @@ export class Store {
     }
     catch(e) { this.connection.exec('ROLLBACK'); throw e; }
   }
-  private insert(text:string,state:string,action:string,when:string,tag:string|null,agent_notes='{}'):Id {
-    const id=this.run('INSERT INTO notes(text,state,created_at,updated_at,tag,agent_notes) VALUES (?,?,?,?,?,?)',text,state,when,when,tag,agent_notes).lastInsertRowid as bigint;
+  private insert(text:string,state:string,action:string,when:string,tag:string|null,agent_notes='{}',options:{assign?:boolean;origin?:Origin}={}):Id {
+    const {assign,origin}=options;
+    const id=this.run(`INSERT INTO notes(text,state,created_at,updated_at,tag,agent_notes,agent_status,agent_origin,creator_session,related_task_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`,text,state,when,when,tag,agent_notes,assign?'assigned':null,origin?'agent':null,validatePiSession(origin?.session),origin?.related??null).lastInsertRowid as bigint;
     this.append({note_id:id,action,previous_state:null,state,occurred_at:when,text,tag,agent_notes,previous_agent_notes:'{}'});
     return id;
   }
-  add(text:string, options:{tag?:string|null}={}):Id {
+  add(text:string, options:{tag?:string|null;assign?:boolean}={}):Id {
     text=validate_text(text); const tag=validate_tag(options.tag??null);
-    return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag)));
+    return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',options));
   }
   duplicate(id:Id,revision:string):Id {
     return this.transaction(()=>{
       const source=this.get(id);
       if(!live(source.state)||source.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its actions before duplicating it.');
+      // A copy would inherit cleanup fields such as Worktrees without its sign-off gate.
+      if(source.agent_status) throw new NoteError(delegated);
       // The text already references the stored images by hash.
       return this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(source.agent_notes));
     });
   }
-  add_note(text:string,options:{tag?:string|null;cwd?:string|null}={}):Note {
+  add_note(text:string,options:{tag?:string|null;cwd?:string|null;origin?:Origin}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
     if(cwd!==null&&!isAbsolute(cwd)) throw new NoteError('--cwd must be an absolute project directory.');
     return this.transaction(()=>{
-      const id=this.insert(text,'active','add',timestamp(),this.registerTag(tag));
+      const related=options.origin?.related;
+      if(related!=null && (related<1n || related>9007199254740991n || !this.row('SELECT 1 FROM notes WHERE id=?',related))) throw new NoteError('Invalid related task ID.');
+      const id=this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',{origin:options.origin});
       if(cwd!==null) { this.changeState(id,'start','active','in_progress'); this.saveSelection(id,cwd); }
       return this.get(id);
     });
@@ -149,6 +164,7 @@ export class Store {
   private update(id:Id,action:string,value:string|null,options:Revision,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
     return this.transaction(()=>{
       const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==options.expected_updated_at) throw new NoteError(stale);
+      if(action==='edit'&&r.agent_status==='complete') throw new NoteError(reviewing);
       const text=action==='edit'?value:r.text; let tag=action==='tag'?value:r.tag;
       if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
       if(text===r.text&&tag===r.tag) return [false,r.updated_at];
@@ -161,14 +177,62 @@ export class Store {
       return [true,when];
     });
   }
-  private changeState(id:Id,action:string,previous:string,target:string,remind_at:string|null=null):string {
+  private changeState(id:Id,action:string|null,previous:string,target:string,remind_at:string|null=null,review?:Review):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
+    if(r.agent_status&&!review) throw new NoteError(delegated);
     this.flushPending(id);
-    this.run('UPDATE notes SET state=?,updated_at=?,remind_at=? WHERE id=?',target,when,remind_at,id);
-    this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
+    this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_status=?,agent_report=?,agent_feedback=?,agent_accepted=? WHERE id=?`,
+      target,when,remind_at,review?.status??null,review?.report??null,review?.feedback??null,Number(!!review?.accepted),id);
+    // Only real task transitions go to watchers. Status-only changes invalidate
+    // the revision, not the user's handoff fields or their unread marker.
+    if(action) this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
       remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
-    if(!live(target)) this.run('DELETE FROM agent_selections WHERE note_id=?',id);
+    if(!live(target)||review?.status==='assigned') this.run('DELETE FROM agent_selections WHERE note_id=?',id);
     return when;
+  }
+  agentAction(id:Id,action:string,revision:string,message?:string):Note {
+    return this.transaction(()=>{
+      const r=this.row('SELECT * FROM notes WHERE id=?',id);
+      if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
+      const status:AgentStatus=r.agent_status;
+      const change=(event:string|null,state:NoteState,review:Review)=>this.changeState(id,event,r.state,state,null,review);
+      const feedback=r.agent_feedback, report=r.agent_report;
+      const invalid=()=>new NoteError('This action is not available for the current agent status.');
+      if(message!==undefined&&!['needs_input','complete','reply','changes'].includes(action)) throw invalid();
+      const text=message===undefined?null:validate_text(message);
+      switch(action) {
+        case 'assign':
+          if(status||!live(r.state)) throw invalid();
+          change(r.state==='active'?null:'reset','active',{status:'assigned'}); break;
+        case 'unassign':
+          if(!status) throw invalid();
+          change(null,r.state,{status:null}); break;
+        case 'work':
+          if(status!=='assigned') throw invalid();
+          change('start','in_progress',{status:'working',feedback}); break;
+        case 'needs_input':
+        case 'complete':
+          if(status!=='working'||action==='needs_input'&&!text) throw invalid();
+          change(null,'in_progress',{status:action,report:text,feedback}); break;
+        case 'reply':
+          if(status!=='needs_input'||!text) throw invalid();
+          change(null,'in_progress',{status:'working',feedback:text}); break;
+        case 'changes':
+          if(status!=='complete'||!text) throw invalid();
+          change('reset','active',{status:'assigned',feedback:text}); break;
+        case 'requeue':
+          if(!status||status==='assigned') throw invalid();
+          change('reset','active',{status:'assigned'}); break;
+        case 'accept':
+          if(status!=='complete') throw invalid();
+          change('done','done',{status:null,accepted:true,report,feedback}); break;
+        case 'undo_accept':
+          if(!r.agent_accepted) throw invalid();
+          change('restore','in_progress',{status:'complete',report,feedback}); break;
+        default: throw invalid();
+      }
+      return this.get(id);
+    });
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/.test(due)) throw new NoteError('Reminder time must include a timezone.');
@@ -200,10 +264,11 @@ export class Store {
     const target=({start:'in_progress',reset:'active',done:'done',rm:'removed',restore:'active'} as Record<string,string>)[action];
     if(!target) throw new NoteError(`Unknown action ${action}.`);
     return this.transaction(()=>{
-      const r=this.row('SELECT state,updated_at,pi_sessions FROM notes WHERE id=?',note_id);
+      const r=this.row('SELECT state,updated_at,pi_sessions,agent_status FROM notes WHERE id=?',note_id);
       if(options.expected_states!=null&&(!r||!options.expected_states.has(r.state))) return null;
       if(!r) throw new NoteError(`No note with ID ${note_id}.`);
       if(options.expected_updated_at!=null&&r.updated_at!==options.expected_updated_at) return null;
+      if(r.agent_status) throw new NoteError(delegated);
       if(r.state===target&&!options.allow_unchanged) return null;
       if((['start','reset'].includes(action)&&['done','removed','scheduled'].includes(r.state))||(action==='done'&&['removed','scheduled'].includes(r.state))) throw new NoteError(`Note ${note_id} is ${r.state}; restore it first.`);
       const revision=r.state===target?r.updated_at:this.changeState(note_id,action,r.state,target);
@@ -229,12 +294,13 @@ export class Store {
   private saveSelection(id:Id,cwd:string):void { this.run('INSERT INTO agent_selections(cwd,note_id) VALUES (?,?) ON CONFLICT(cwd) DO UPDATE SET note_id=excluded.note_id',resolvePath(cwd),id); }
   selected(cwd:string):Note|null { const r=this.row("SELECT notes.* FROM agent_selections JOIN notes ON notes.id=note_id WHERE cwd=? AND state IN ('active','in_progress')",resolvePath(cwd)); return r?noteFromRow(r):null; }
   select(note_id:Id,cwd:string):Note {
-    return this.transaction(()=>{ const note=this.get(note_id); if(!live(note.state)) throw new NoteError(`Note ${note_id} is ${note.state}; restore it first.`); if(note.state==='active') this.changeState(note_id,'start',note.state,'in_progress'); this.saveSelection(note_id,cwd); return this.get(note_id); });
+    return this.transaction(()=>{ const note=this.get(note_id); if(!live(note.state)) throw new NoteError(`Note ${note_id} is ${note.state}; restore it first.`); if(note.agent_status) throw new NoteError(delegated); if(note.state==='active') this.changeState(note_id,'start',note.state,'in_progress'); this.saveSelection(note_id,cwd); return this.get(note_id); });
   }
   update_agent(note_id:Id,fields:AgentNotes,remove:string[],options:Revision):Note {
     const {patch,deleted}=validateAgentPatch(fields,remove);
     return this.transaction(()=>{
       const note=this.get(note_id); if(!live(note.state)||note.updated_at!==options.expected_updated_at) throw new NoteError('This task changed elsewhere. Read it again before updating.');
+      if(note.agent_status==='complete') throw new NoteError(reviewing);
       const updated=Object.fromEntries([...Object.entries(note.agent_notes).filter(([k])=>!deleted.has(k)),...patch]);
       const encoded=agentJSON(updated), previous=agentJSON(note.agent_notes);
       if(Object.keys(updated).length>64||Buffer.byteLength(encoded,'utf8')>32768) throw new NoteError('Agent notes cannot exceed 64 fields or 32 KiB of JSON.');

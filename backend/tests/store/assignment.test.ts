@@ -1,0 +1,131 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store, NoteError } from '../../src/store.ts';
+import { migrateToEight } from '../../src/schema.ts';
+import { migrateHistory } from '../../src/history.ts';
+
+function fixture(t:TestContext) {
+  const dir=mkdtempSync(join(tmpdir(),'pinote-assignment-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  return join(dir,'notes.db');
+}
+
+test('v9 notes, pending edits, fields, sessions and event cursors survive the upgrade',t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  migrateToEight(db,0); migrateHistory(db);
+  db.exec(`INSERT INTO notes(id,text,state,created_at,updated_at,pi_sessions,agent_notes)
+    VALUES (8,'updated','in_progress','old','old','["selected"]','{"Worktrees":"keep"}');
+    INSERT INTO pending_edits VALUES(8,0,'before','{"Worktrees":"keep"}');
+    DELETE FROM sqlite_sequence WHERE name='events';
+    INSERT INTO sqlite_sequence VALUES ('events',55);`);
+  db.close();
+  assert.throws(()=>new Store(path,{readOnly:true}),/current version/);
+  const s=new Store(path); t.after(()=>s.close());
+  const note=s.get(8n);
+  assert.equal(note.agent_status,null); assert.equal(note.agent_origin,null);
+  assert.deepEqual(note.pi_sessions,['selected']); assert.equal(note.agent_notes.Worktrees,'keep');
+  s.recoverEdits();
+  assert.equal(s.history()[0].id,56n);
+  assert.equal(s.history()[0].previous_text,'before');
+  assert.equal(s.add('next'),9n);
+  assert.throws(()=>s.connection.exec("UPDATE notes SET agent_status='complete' WHERE id=9"),/CHECK/);
+  const reader=new Store(path,{readOnly:true}); t.after(()=>reader.close());
+  assert.deepEqual(reader.get(8n),note);
+});
+
+test('an incompatible prototype database is refused before any migration',t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  db.exec('PRAGMA user_version=10');
+  assert.throws(()=>new Store(path),/Unsupported database version 10/);
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version,10);
+  db.close();
+});
+
+test('a stale ordinary Undo cannot restore a later acceptance',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('task'), old=s.transition_with_revision(id,'done')!;
+  s.transition(id,'restore');
+  for(const action of ['assign','work','complete','accept']) s.agentAction(id,action,s.get(id).updated_at);
+  assert.equal(s.transition(id,'restore',{expected_states:new Set(['done']),expected_updated_at:old}),false);
+  assert.equal(s.get(id).state,'done');
+});
+
+test('assignment, questions, review and guarded acceptance preserve handoff and origin',t=>{
+  const path=fixture(t), s=new Store(path); t.after(()=>s.close());
+  const related=s.add('parent');
+  const {id}=s.add_note('follow up',{origin:{session:'creator',related}});
+  assert.equal(s.get(id).agent_status,null);
+  s.select(id,'/project');
+  const rev=()=>s.get(id).updated_at;
+  s.update_agent(id,{Worktrees:'/tmp/example'},[],{expected_updated_at:rev()});
+  const cursor=s.task_events().cursor;
+  const run=(action:string,message?:string)=>s.agentAction(id,action,rev(),message);
+  const assigned=run('assign');
+  assert.equal(assigned.state,'active'); assert.equal(s.selected('/project'),null);
+  assert.throws(()=>s.select(id,'/project'),NoteError);
+  assert.throws(()=>s.duplicate(id,rev()),NoteError);
+  assert.throws(()=>run('complete'),NoteError);
+  run('work');
+  assert.throws(()=>s.agentAction(id,'complete',assigned.updated_at),/changed/);
+  assert.throws(()=>run('needs_input'),NoteError);
+  assert.equal(run('needs_input','Question?').agent_report,'Question?');
+  assert.equal(run('reply','Yes').agent_feedback,'Yes');
+  run('complete','Draft');
+  assert.throws(()=>run('changes',' '),NoteError);
+  assert.equal(run('changes','Fix tests').state,'active');
+  const reader=new Store(path,{readOnly:true}); t.after(()=>reader.close());
+  assert.equal(reader.get(id).agent_feedback,'Fix tests');
+  assert.equal(reader.get(id).agent_report,null);
+  run('work');
+  const complete=run('complete','Passed');
+  for(const op of ['reset','start','restore','done','rm']) assert.throws(()=>s.transition(id,op,{allow_unchanged:true,pi_session_id:op==='start'?'other':null}),NoteError);
+  assert.throws(()=>s.schedule(id,'2099-03-01T12:00:00.000000+00:00'),NoteError);
+  assert.throws(()=>s.edit(id,'edited',{expected_updated_at:rev()}),NoteError);
+  assert.throws(()=>s.update_agent(id,{Worktrees:'other'},[],{expected_updated_at:rev()}),NoteError);
+  assert.deepEqual(reader.get(id),complete);
+  assert.equal(complete.state,'in_progress'); assert.equal(complete.agent_event_id,assigned.agent_event_id);
+  assert.equal(s.archived_notes().length,0);
+  assert.deepEqual(s.field_events(cursor).events,[]);
+  assert.deepEqual(s.completion_events(cursor).events,[]);
+  assert.deepEqual(s.task_events(cursor).events.map(e=>e.event),['started','started']);
+  const first=run('accept');
+  assert.equal(first.state,'done'); assert.equal(first.agent_status,null);
+  assert.throws(()=>s.agentAction(id,'accept',complete.updated_at),/changed/);
+  assert.throws(()=>run('accept'),NoteError);
+  assert.equal(s.completion_events(cursor).events.length,1);
+  assert.deepEqual(s.task_events(cursor).events.filter(e=>e.event==='completed').map(e=>e.fields),[{Worktrees:'/tmp/example'}]);
+  assert.deepEqual(s.field_events(cursor).events.map(e=>e.event),['removed']);
+  assert.equal(run('undo_accept').agent_report,'Passed');
+  assert.equal(s.get(id).agent_status,'complete');
+  run('accept');
+  assert.equal(s.completion_events(cursor).events.length,2);
+  assert.throws(()=>s.agentAction(id,'undo_accept',first.updated_at),/changed/);
+  s.transition(id,'restore');
+  const reopened=reader.get(id);
+  assert.equal(reopened.state,'active'); assert.equal(reopened.agent_status,null);
+  assert.equal(reopened.agent_report,null); assert.equal(reopened.agent_feedback,null);
+  assert.equal(reopened.creator_session,'creator'); assert.equal(reopened.related_task_id,related);
+  s.transition(id,'done');
+  assert.throws(()=>run('undo_accept'),NoteError);
+});
+
+test('requeue, unassignment, pending edits and mixed tag archive rollback',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const ordinary=s.add('one',{tag:'tag'}), id=s.add('two',{tag:'tag',assign:true});
+  const run=(action:string)=>s.agentAction(id,action,s.get(id).updated_at);
+  assert.throws(()=>s.delete_tag('tag',true),NoteError);
+  assert.equal(s.get(ordinary).state,'active'); assert.deepEqual(s.tags(),['tag']);
+  s.edit(id,'updated',{expected_updated_at:s.get(id).updated_at,autosave:true});
+  run('work'); run('complete');
+  assert.deepEqual(s.history(id).map(e=>e.action),['add','edit','start']);
+  assert.equal(run('requeue').agent_status,'assigned');
+  assert.equal(run('unassign').state,'active');
+  run('assign'); run('work');
+  assert.equal(run('unassign').state,'in_progress');
+  assert.equal(s.get(id).agent_status,null);
+  assert.equal(s.transition(id,'done'),true);
+});

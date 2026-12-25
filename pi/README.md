@@ -244,6 +244,12 @@ The agent sees one of two tool sets, swapped when the selection changes:
   **`pinote_list_tags`** lists saved tags on demand. A tagged proposal must
   match a saved tag at the time of the proposal, without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
+  With note 0.47.0+, accepted suggestions are marked as agent-created.
+  The creator is the Pi session that proposed the task (if known), even
+  when a fork accepts and starts it. Older CLIs create ordinary tasks.
+  Tasks added manually are always ordinary tasks. Assigning a task to an
+  agent in Electron makes it unavailable for ordinary Pi selection and
+  completion, including if it was already selected. It does not stop Pi.
 - **Task selected:** **`pinote_get_image`** while the task text or launch
   command arguments reference a pasted image, and one tool per enabled
   [field](#field-types) with **Agent instructions**:

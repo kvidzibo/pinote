@@ -34,9 +34,10 @@ const InputTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.tes
   .transform((value) => value.trim().normalize('NFC')).refine((value) => value !== '' && [...value].length <= 64, 'tag must be 1–64 characters').optional();
 const ProposalInput = z.object({ title: z.string(), description: z.string().optional(), tag: InputTag }).strict()
   .transform(({ title, description, ...rest }) => ({ ...rest, text: proposalText(title, description) }));
-const Proposal = NewProposal.extend({ id: z.string().uuid() });
+const PiSessionId = z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional();
+const Proposal = NewProposal.extend({ id: z.string().uuid(), creatorSession: PiSessionId });
 // Unknown keys, such as a former future-task suggestion, are dropped.
-const Context = z.object({ conversationId: z.string().min(1).max(256), piSessionId: z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional(), contextId: z.string().min(1).max(256).optional(), fieldReceipts: z.array(z.string().uuid()).max(4096).optional(), state: z.object({
+const Context = z.object({ conversationId: z.string().min(1).max(256), piSessionId: PiSessionId, contextId: z.string().min(1).max(256).optional(), fieldReceipts: z.array(z.string().uuid()).max(4096).optional(), state: z.object({
   // A saved suggestion of an existing task, which agents can no longer make, is ignored.
   proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128) }).strict().optional(),
@@ -45,7 +46,7 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
 type State = z.infer<typeof Context>['state'];
-type Task = { id: number; text: string; state: string; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
+type Task = { id: number; text: string; state: string; agent_status?: string | null; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
 type Scalar = string | number | boolean | null;
 type Control = { id: string; label: string; revision?: string; kind: 'action' | 'text' | 'number' | 'toggle' | 'select'; value?: Scalar; icon?: string; description?: string; multiline?: boolean; confirm?: string; options?: { label: string; value: Scalar }[] };
 const Action = z.object({
@@ -83,7 +84,7 @@ function boundedState(state: State): State {
 // Absolute executables that already reported a supported version, by file
 // identity: a replaced CLI is checked again, and a failed check is not remembered.
 // A name resolved through PATH is checked on every call.
-const supported = new Set<string>();
+const supported = new Map<string, { agentCreate: boolean }>();
 async function executable(command: string): Promise<string | null> {
   if (!isAbsolute(command)) return null;
   try {
@@ -91,23 +92,36 @@ async function executable(command: string): Promise<string | null> {
     return [await fs.realpath(command), stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
   } catch { return null; } // Running it reports the actual error.
 }
-async function note(args: string[], signal: AbortSignal): Promise<string> {
+async function prepareNote(signal: AbortSignal) {
   signal.throwIfAborted();
   // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
   const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 };
   const command = noteCommand(), identity = await executable(command);
-  if (identity === null || !supported.has(identity)) {
+  let capabilities = identity === null ? undefined : supported.get(identity);
+  if (!capabilities) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
     if (!match || Number(match[1]) === 0 && Number(match[2]) < 25) throw new Error('Pinote requires note 0.25.0+');
-    if (identity !== null) supported.add(identity);
+    capabilities = { agentCreate: Number(match[1]) > 0 || Number(match[2]) >= 47 };
+    if (identity !== null) supported.set(identity, capabilities);
   }
-  return (await exec(command, ['--no-notify', ...args], options)).stdout;
+  return {
+    ...capabilities,
+    run: async (args: string[]) => (await exec(command, ['--no-notify', ...args], options)).stdout,
+  };
+}
+async function note(args: string[], signal: AbortSignal): Promise<string> {
+  return (await prepareNote(signal)).run(args);
+}
+// The picker and Kitty pickup both run ordinary Start. A selection is also
+// released if the task is delegated from Electron during the conversation.
+export function selectable(task: { state?: unknown; agent_status?: unknown }): boolean {
+  return !task.agent_status && (task.state === 'active' || task.state === 'in_progress');
 }
 async function selected(state: State, signal: AbortSignal): Promise<Task | null> {
   if (!state.selectedId) return null;
   const task: Task | null = JSON.parse(await note(['agent', 'get', String(state.selectedId)], signal));
-  return task && ['active', 'in_progress'].includes(task.state) ? task : null;
+  return task && selectable(task) ? task : null;
 }
 function fields(config: ReturnType<typeof readFooterDocument>['config'], notes?: Record<string, FieldValue>) {
   return footerCatalog(config, fieldTexts(notes));
@@ -123,7 +137,7 @@ function settings() {
 async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
   const launchTask: Task | null = state.launch ? JSON.parse(await note(['agent', 'get', String(state.launch.task_id)], signal)) : null;
   const tasks: Task[] = state.launch
-    ? launchTask && ['active', 'in_progress'].includes(launchTask.state) ? [launchTask] : []
+    ? launchTask && selectable(launchTask) ? [launchTask] : []
     : JSON.parse(await note(['list', '--json'], signal));
   const task = await selected(state, signal);
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
@@ -293,9 +307,9 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     controls.push({ id: 'add', label: 'New task', icon: icons.add, kind: 'text', multiline: true, value: '', confirm: 'Create and select this task?' });
     controls.push({ id: 'search', label: 'Filter tasks', kind: 'text', value: state.search ?? '' });
     const terms = (state.search ?? '').toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const matches = tasks.filter((t) => state.launch
+    const matches = tasks.filter((t) => selectable(t) && (state.launch
       ? t.id === state.launch.task_id && t.updated_at === state.launch.updated_at
-      : terms.every((term) => `${t.text} ${t.tag ?? ''} #${t.id}`.toLowerCase().includes(term)));
+      : terms.every((term) => `${t.text} ${t.tag ?? ''} #${t.id}`.toLowerCase().includes(term))));
     // IDs are assigned by SQLite AUTOINCREMENT at creation and retained on edits/restores.
     matches.sort((a, b) => b.id - a.id);
     for (const candidate of matches.slice(0, 200)) action(`select:${candidate.id}`, taskTitle(candidate.text), { description: `#${candidate.id} · ${candidate.tag || 'No tag'} · ${humanStatus(candidate.state)}${candidate.id === task?.id ? ' · CURRENT' : ''} · Select and start this task for this conversation` });
@@ -550,10 +564,13 @@ return {
   if (action === 'proposal:accept' || action === 'proposal:dismiss') {
     const proposal = before.state.proposal;
     if (!proposal || before.task) throw new Error('Suggestion no longer available');
+    const cli = action === 'proposal:accept' ? await prepareNote(signal) : null;
     await consume(proposal.id); // Fail closed before any task mutation; never replay uncertain creation.
     next.proposal = null;
-    if (action === 'proposal:accept') {
-      const task: Task = JSON.parse(await note(['agent', 'add', `--text=${proposal.text}`, ...(proposal.tag ? [`--tag=${proposal.tag}`] : [])], signal));
+    if (cli) {
+      // A fork may start a task proposed in a different session.
+      const creator = cli.agentCreate && proposal.creatorSession ? ['--pi-session-id', proposal.creatorSession] : [];
+      const task: Task = JSON.parse(await cli.run(['agent', cli.agentCreate ? 'create' : 'add', `--text=${proposal.text}`, ...(proposal.tag ? [`--tag=${proposal.tag}`] : []), ...creator]));
       await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
     }
   } else if (action.startsWith('screen:')) next.screen = action.slice(7) as State['screen'];
@@ -571,7 +588,7 @@ return {
     const candidate = before.tasks.find((task) => task.id === id);
     if (!candidate) staleAction();
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
-    if (target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
+    if (!selectable(target) || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
     if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
     if (next.proposal) await consume(next.proposal.id);
     await note(['agent', 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs], signal); next.selectedId = id; next.proposal = null;
@@ -659,12 +676,12 @@ return {
   }),
   /** Agent tools and their internal reads. Throws on invalid input or a rejected write; only a rejected field revision is retried. */
   tool: (name: string, input: unknown, meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
-    const state = context(meta).state;
+    const caller = context(meta), state = caller.state;
     let result: unknown, outgoing: State | undefined;
     if (name === 'propose') {
       if (await selected(state, signal)) throw new Error('A task is already selected');
       const args = ProposalInput.parse(input);
-      outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID() } });
+      outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID(), creatorSession: caller.piSessionId } });
       if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);
       changed();
       result = { status: 'Proposal pending the user\'s decision: the user can accept or decline it in the UI. No task is created or selected until accepted. Continue working without asking again.' };
@@ -715,7 +732,6 @@ return {
           throw error;
         }
         result = Object.hasOwn(updated.agent_notes, args.field) ? updated.agent_notes[args.field] : null;
-        const caller = context(meta);
         options.fieldAutomation?.claim(task.id, caller.contextId ?? caller.conversationId, true);
         changed();
         break;

@@ -7,6 +7,9 @@ export type View = 'active' | 'archive' | 'scheduled';
 export type Task = {
   id: number; text: string; state: string; created_at: string; updated_at: string;
   tag: string | null; remind_at: string | null; reminder_due_at: string | null; reminder_event_at?: string | null;
+  agent_status: 'assigned' | 'working' | 'needs_input' | 'complete' | null;
+  agent_report: string | null; agent_feedback: string | null;
+  agent_origin: 'agent' | null; creator_session: string | null; related_task_id: number | null;
   archived_at: string | null; agent_notes: Record<string, FieldValue>; agent_event_id: number; pi_sessions: string[];
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
@@ -22,7 +25,8 @@ type ActionParams = Target & {
 export type Operations = {
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
-  add: { params: { text: string; tag: string | null }; result: Mutation };
+  add: { params: { text: string; tag: string | null; assign?: boolean }; result: Mutation };
+  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
@@ -58,7 +62,7 @@ export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
-export const TASK_ACTION_IDS = ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview'] as const;
+export const TASK_ACTION_IDS = ['kitty','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -131,7 +135,7 @@ export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -168,6 +172,7 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
     // Insert missing built-ins after Copy without moving actions already placed.
     const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
+    if (!order.includes('delegate')) order.splice(order.indexOf('start') + 1, 0, 'delegate');
     // New fields join the last visible field, initially just after the title. Keep disabled
     // fields in their saved slots, including when the definitions are temporarily unreadable.
     const keep = new Set(fields);
@@ -200,7 +205,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */

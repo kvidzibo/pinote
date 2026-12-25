@@ -29,7 +29,7 @@ env.PINOTE_NOTE_COMMAND=resolve('../backend/bin/note');
 env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 const runLayout = !handoffOnly && (part === undefined || part === '2');
-if (runLayout) {
+if (runLayout || handoffOnly) {
   // Content fits can otherwise restore the startup width during a layout check.
   const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
   await mkdir(dataDir,{recursive:true});
@@ -49,12 +49,12 @@ call('create_tag',{name:'Empty filter',folder:null});
 const first = call('add',{ text:'Ship optional Electron frontend\n\nKeep **CLI** available. [Safe preview link](https://example.org/task393)\n\n<script>window.compromised=true</script>\n\n![no network](https://example.org/track.svg)',tag:null }).id;
 const sessions = ['a1234567-89ab-4cde-8fab-0123456789ab', 'session_' + '0123456789abcdef'.repeat(15)];
 const handoffFields = { Summary: 'Saved **summary**', Next: 'Run the focused checks', Risks: '<script>window.compromised=true</script>' };
+const cli = args => {
+  const result = spawnSync(env.PINOTE_NOTE_COMMAND, ['--no-notify', ...args], { env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
 if (handoffOnly) {
-  const note = resolve('../backend/bin/note');
-  const cli = args => {
-    const result = spawnSync(note, ['--no-notify', ...args], { env, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-  };
   for (const session of sessions) {
     const task = call('snapshot', { view: 'active' }).notes.find(n => n.id === first);
     cli(['agent', 'start', String(first), '--expected-updated-at', task.updated_at, '--pi-session-id', session]);
@@ -190,6 +190,128 @@ try {
     await closed;
     assert.equal(page.isClosed(), false, 'Escape closes only the preview');
   };
+  const checkAgentQueue = async () => {
+    await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(420,360));
+    await page.waitForFunction(() => innerWidth === 420 && innerHeight === 360);
+    const draft = page.locator('#draft[aria-readonly="false"]');
+    const row = id => page.locator(`.task-row[data-id="${id}"]`);
+    const task = id => call('snapshot',{view:'active'}).notes.find(n => n.id === id);
+    const worker = (id, action, message) => cli(['agent',action,String(id),'--expected-updated-at',task(id).updated_at,...(message ? ['--message',message] : [])]);
+    const create = async text => {
+      await draft.fill(text);
+      await draft.press('Enter');
+      const created = page.locator('.task-row').filter({has:page.getByText(text,{exact:true})});
+      return Number(await created.getAttribute('data-id'));
+    };
+    const filter = async value => {
+      await page.locator('#toolbar button').filter({has:page.locator('img[src*="view-filter-symbolic"]')}).click();
+      await page.locator('#agent-filter').selectOption(value);
+      await page.keyboard.press('Escape');
+      await page.locator('#agent-filter').waitFor({state:'hidden'});
+    };
+
+    // Assignment applies to one submission; creation by an agent is independent of assignment.
+    await draft.waitFor();
+    await page.locator('#assign-agent').click();
+    const review = await create('Review the patch');
+    const follow = await create('Check the build');
+    assert.equal(task(review).agent_status,'assigned');
+    assert.equal(task(review).agent_origin,null);
+    assert.equal(task(follow).agent_status,null);
+    await row(follow).locator('.task-title').click();
+    assert.equal(await row(follow).locator('.agent-details').isVisible(),false);
+    const {id: suggested} = cli(['agent','create','--text=Suggested follow-up','--pi-session-id',sessions[0],'--related-task-id',String(review)]);
+    await row(suggested).waitFor();
+    const origin = task(suggested);
+    assert.deepEqual([origin.agent_origin,origin.creator_session,origin.related_task_id,origin.agent_status],['agent',sessions[0],review,null]);
+    await row(suggested).locator('.task-title').press('Enter');
+    const created = row(suggested).locator('.agent-details');
+    await created.getByText('Pi session: '+sessions[0]).waitFor();
+    await created.getByText('Related task: #'+review,{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await created.count(),0);
+    await filter('unassigned');
+    await row(suggested).waitFor();
+    assert.equal(await row(review).count(),0);
+    await selectTaskAction(page,suggested,'Assign to agent');
+    await row(suggested).waitFor({state:'detached'});
+    await filter('assigned');
+    await row(review).waitFor();
+    await selectTaskAction(page,suggested,'Unassign');
+    await row(suggested).waitFor({state:'detached'});
+    const unassigned = task(suggested);
+    assert.deepEqual([unassigned.agent_status,unassigned.creator_session],[null,sessions[0]]);
+    await filter('all');
+    await selectTaskAction(page,follow,'Assign to agent');
+    await row(follow).locator('.agent-status').waitFor();
+
+    // Status filtering must include matching pinned work but exclude unrelated in-progress rows.
+    // Row positions are deliberately frozen until the pointer leaves the window.
+    await page.mouse.move(-20,-20);
+    worker(follow,'work');
+    await page.locator(`#pinned .task-row[data-id="${follow}"]`).waitFor();
+    await filter('agent');
+    await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
+    assert.deepEqual(await page.locator('#pinned .task-row').evaluateAll(rows => rows.map(r => Number(r.dataset.id))),[follow]);
+    await filter('working');
+    assert.equal(await row(review).count(),0);
+    await row(follow).waitFor();
+    worker(follow,'needs-input','Which build target?');
+    await row(follow).waitFor({state:'detached'});
+    await filter('needs_input');
+    await row(follow).locator('.task-title').click();
+    await row(follow).locator('.agent-details').filter({hasText:'Which build target?'}).waitFor();
+
+    await row(follow).getByRole('button',{name:'Reply to agent'}).click();
+    const reply = page.getByRole('dialog',{name:'Reply to agent'});
+    await reply.locator('textarea').fill('Linux');
+    await reply.getByText('Send reply').click();
+    await reply.waitFor({state:'detached'});
+    assert.equal(task(follow).agent_feedback,'Linux');
+    assert.equal(task(follow).agent_status,'working');
+
+    worker(review,'work');
+    worker(review,'complete','Patch verified on Linux');
+    await filter('complete');
+    const details = row(review).locator('.agent-details');
+    const expand = async () => {
+      await row(review).locator('.agent-status').waitFor();
+      if (!await details.isVisible()) await row(review).locator('.agent-status').click();
+      await details.filter({hasText:'Patch verified on Linux'}).waitFor();
+    };
+    await expand();
+    const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
+    const shown = await accept.boundingBox(), editor = await draft.boundingBox();
+    assert.ok(shown.y > 0 && shown.y + shown.height <= editor.y && editor.y + editor.height <= 360,'Review actions and composer both fit');
+    await page.screenshot({path:join(root,'agent-complete.png')});
+    assert.equal(await row(follow).count(),0);
+    await accept.click();
+    const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});
+    await undo.waitFor();
+    assert.equal(call('snapshot',{view:'archive'}).notes.find(n => n.id === review).state,'done');
+    await undo.click();
+    await expand();
+    assert.equal(task(review).agent_status,'complete');
+    await details.getByRole('button',{name:'Request changes',exact:true}).click();
+    const dialog = page.getByRole('dialog');
+    assert.equal(await dialog.getByRole('button',{name:'Return to queue',exact:true}).isDisabled(),true);
+    await dialog.locator('textarea').fill('Also verify macOS');
+    await dialog.getByRole('button',{name:'Return to queue',exact:true}).click();
+    await row(review).waitFor({state:'detached'});
+    await filter('assigned');
+    await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
+    assert.equal(task(review).agent_feedback,'Also verify macOS');
+    await filter('all');
+    // The unsharded run continues with other workflows on this same database.
+    if (!handoffOnly && !part) {
+      for (const id of [suggested,follow,review]) {
+        const note = task(id);
+        const revision = note.agent_status ? call('agent_action',{id,revision:note.updated_at,action:'unassign'}).revision : note.updated_at;
+        call('transition',{id,revision,state:note.state,action:'rm'});
+      }
+      for (const id of [suggested,follow,review]) await row(id).waitFor({state:'detached'});
+    }
+  };
   await page.locator('.task-row').first().waitFor();
   if (handoffOnly) {
     const saved = call('snapshot', { view: 'active' }).notes.find(n => n.id === first);
@@ -216,6 +338,9 @@ try {
     await preview.screenshot({ path: screenshot });
     console.log(`Handoff preview screenshot: ${screenshot}`);
     await dismissPreview(preview);
+    await checkAgentQueue();
+    assert.deepEqual(outgoing, []);
+    assert.deepEqual(pageErrors, []);
   } else {
   await installNativeMenuProbe();
   const taskReadyMs=performance.now()-started;
@@ -478,7 +603,7 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Duplicate task','Export to Markdown…','Start','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview','Close task actions']);
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Start in Kitty…','Copy note','Duplicate task','Export to Markdown…','Start','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview','Close task actions']);
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.title===n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon, tooltip and accessible name');
     assert.equal(await title.isVisible(),true,'The task stays readable above its actions');
     const actingBox=await row.boundingBox(), barBox=await bar.boundingBox(), titleBox=await title.boundingBox();
@@ -607,8 +732,8 @@ try {
     const save = async () => { await settings.getByRole('button',{name:'Save task actions',exact:true}).click(); await settingsSaved(page,'Actions'); await closeSettings(page); };
     const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
-    // Legacy orders have no Duplicate or Export: migration adds them after Copy.
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','copy','duplicate','export',...original.slice(2)];
+    // Migration adds Duplicate and Export after Copy, and assignment after Start.
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','copy','duplicate','export','start','delegate',...original.slice(3)];
     const defaultRow = primary => [primary,'task-tag','task-text','preview','actions'];
     const defaults = {
       active:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
@@ -697,17 +822,17 @@ try {
     assert.deepEqual(await rowOrder(),['task-text','task-tag','start','preview','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     await remove('Preview'); await remove('Actions');
-    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview']) await add(label);
+    for(const label of ['Copy note','Duplicate task','Export to Markdown…','Start in Kitty…','Assign to agent','Complete','Remove to archive','Edit text…','Later or reminder…','Change tag…','Preview']) await add(label);
     await add('Actions');
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
-    const customMenu=['copy','kitty','duplicate','export','start','done','archive','tag','edit','schedule','preview'];
+    const customMenu=['copy','kitty','duplicate','export','start','delegate','done','archive','tag','edit','schedule','preview'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();
     const customRow=await rowOrder();
-    assert.deepEqual(customRow,['task-text','task-tag','start','copy','duplicate','export','kitty','done','archive','edit','schedule','tag','preview','actions']);
+    assert.deepEqual(customRow,['task-text','task-tag','start','copy','duplicate','export','kitty','delegate','done','archive','edit','schedule','tag','preview','actions']);
     // The preview shows every element, wrapping instead of hiding what does not fit, and its buttons run nothing.
     assert.equal(await settings.locator('.layout-preview [data-row-element]:visible').count(),customRow.length);
     await settings.locator('.layout-preview [data-row-element="start"]').click();
@@ -762,7 +887,7 @@ try {
     assert.ok(hidden.length>0);
     await checkRowDecoration(row);
     await action('actions').click();
-    const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Preview'};
+    const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',delegate:'Assign to agent',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Preview'};
     for(const id of hidden) assert.equal(await bar.getByRole('button',{name:labels[id],exact:true}).count(),1,`Overflow ${id} must remain reachable`);
     await page.screenshot({path:join(root,'task-actions-row-narrow.png')});
     await page.keyboard.press('Escape');
@@ -1224,6 +1349,7 @@ try {
     assert.deepEqual(await names(),before,'Restoring the default brings the toolbar back');
     assert.equal(await page.locator('#toolbar .compact').count(),0);
   }
+  await checkAgentQueue();
   if (part === '2') {
     // Part 1 checks these invariants later, in its own processes.
     assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);

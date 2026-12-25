@@ -42,7 +42,7 @@ pinote reminders           # List scheduled reminders, earliest first
 pinote history             # All timestamped events, oldest first (UTC)
 pinote history 3           # Activity for one note
 pinote list --all          # Include done, removed, and scheduled notes
-pinote list --json         # JSON array of {id, text, state, tag} objects
+pinote list --json         # id, text, state, tag; also agent_status for delegated tasks
 pinote start 2             # Mark a task in progress
 pinote show                # Show/reopen the persistent desktop notification
 pinote --no-notify "later" # Save without refreshing the desktop
@@ -103,7 +103,7 @@ completion; a stale revision fails without changing anything.
 - **`tag`** only changes active or in-progress tasks; `--clear` removes the tag.
   Tags reuse a case-insensitive match's saved spelling: `--tag pi` saves `Pi` if
   that tag exists. `tags` lists saved names.
-- With **`add`** or **`tag`**, use `--tag NAME --folder PATH` to set a new tag’s
+- With **`add`**, **`create`** or **`tag`**, use `--tag NAME --folder PATH` to set a new tag’s
   folder to that exact directory. Pinote creates it if needed; its parent
   must exist. Relative paths start from the shell’s working directory, not
   `--cwd`. Without `--folder`, Pinote uses Electron’s **Tags → Defaults → Base
@@ -121,6 +121,43 @@ completion; a stale revision fails without changing anything.
   check it against the field's options.
 - **`image`** (CLI 0.30.0+) reads an image pasted in Electron by the
   64-character hash in its `![image](pinote:sha256-HASH)` reference.
+
+#### Agent-created and delegated tasks
+
+`pinote agent add` creates an ordinary task. Use `create` to record that an agent
+created the task, optionally identifying the Pi session and a related task:
+
+```sh
+pinote agent create --text "Check the restore instructions" --tag Docs \
+  --pi-session-id session-1 --related-task-id 2
+```
+
+The new task is active and unassigned. `create` does not accept `--cwd`.
+Its `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
+immutable. Creation does not delegate work; a person assigns a task in Electron.
+
+For an assigned task, use `agent get` to read the current `agent_status`,
+`agent_report`, `agent_feedback` and `updated_at`. Pass the latest revision to
+each command. For example, if task 3 is assigned:
+
+```sh
+pinote agent get 3
+pinote agent work 3 --expected-updated-at 'ASSIGNED_REVISION'
+# If blocked, ask for input and wait for a reply in Electron:
+pinote agent needs-input 3 --expected-updated-at 'WORKING_REVISION' --message "Which OS?"
+pinote agent get 3                    # a reply returns the task to working
+pinote agent complete 3 --expected-updated-at 'REVISION_AFTER_REPLY' --message "Verified on Linux."
+```
+
+`work` moves `assigned` to `working`. From `working`, use `needs-input` with a
+required report (`needs_input`) or `complete` with an optional report (`complete`).
+Messages follow the same rules as note text. Completion requests human review;
+neither `pinote done` nor `pinote agent done` can accept delegated work. `list --json`
+includes only the extra `agent_status` when delegated. `agent get` includes all
+six metadata fields for agent-created or delegated tasks, with `null` for missing
+values. Ordinary tasks keep their existing JSON format.
+
+#### Agent fields
 
 Fields are kept as history snapshots and shown under `## Agent` in terminal
 listings and in Electron's preview, Archive and Later. Editing
@@ -287,12 +324,14 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 9 requires CLI 0.41.0+ and Electron 0.64.0+. Older clients cannot open the upgraded database.
+- Schema 11 requires CLI 0.47.0+ and Electron 0.86.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schema 1–8 to **9** atomically, keeping note
+- The first database open upgrades schema 1–9 to **11** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
-  schema 1 or 2 start untagged.
+  schema 1 or 2 start untagged. Existing tasks are unassigned; no creator
+  is inferred from handoff fields or prior sessions. An incompatible, unreleased
+  prototype used schema 10; this build refuses it rather than guessing.
 - History keeps the original event IDs and values. Events reference shared text
   and field versions. The migration does not discard old autosaves. Freed database
   pages are reused by SQLite; the file need not shrink immediately.
@@ -301,7 +340,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 9. Before upgrading the database, run
+`note` cannot open schema 11. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `pinote` and `note`
 both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits
