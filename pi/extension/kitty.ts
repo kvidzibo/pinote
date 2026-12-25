@@ -12,7 +12,7 @@ const TASK_VAR = 'pinote_task';
 const PR_VAR = 'pinote_pr';
 export type PRStatus = 'failing' | 'pending' | 'passing' | 'merged' | 'unknown' | 'closed';
 type Exec = ExtensionAPI['exec'];
-type Window = { id?: unknown; is_active?: unknown; user_vars?: Record<string, unknown>; foreground_processes?: { pid?: unknown }[] };
+type Window = { id?: unknown; pid?: unknown; cmdline?: string[]; is_active?: unknown; user_vars?: Record<string, unknown>; foreground_processes?: { pid?: unknown }[] };
 type Tab = { id?: unknown; is_active?: unknown; windows?: Window[] };
 type OsWindow = { tabs?: Tab[] };
 
@@ -87,6 +87,31 @@ export class KittyPane {
       const self = tab.windows?.find((window) => window.id === id);
       if (self) return !own || self.foreground_processes?.some((process_) => process_.pid === process.pid) ? tab : undefined;
     }
+  }
+  /** Bind a fresh dispatch to its dedicated tab. Check the whole listing:
+   * filtering by window would hide siblings. The wrapper exits on Pi success,
+   * so there is no later close command that could race a reused terminal. */
+  async workerTab(launch: string, signal: AbortSignal) {
+    const target = pane();
+    if (!target) return;
+    const identify = async () => {
+      const current = pane();
+      if (signal.aborted || current?.socket !== target.socket || current.window !== target.window) return;
+      const tab = await this.tab(target, signal, true);
+      if (tab?.windows?.length !== 1 || !Number.isSafeInteger(tab.id) || Number(tab.id) <= 0) return;
+      const { pid, cmdline } = tab.windows[0];
+      if (!Number.isSafeInteger(pid) || Number(pid) <= 0 || cmdline?.[0] !== '/bin/sh' || cmdline[1] !== '-c' ||
+          cmdline[3] !== `pinote-worker-${launch}`) return;
+      return { tab: tab.id, pid };
+    };
+    try {
+      const original = await identify();
+      if (!original) return;
+      return async () => {
+        const now = await identify();
+        return !!now && now.tab === original.tab && now.pid === original.pid;
+      };
+    } catch { return; }
   }
   /** Record that this pane's tab belongs to a task, so a later Pi in the tab can continue it. Best effort. */
   async claim(taskId: number, signal?: AbortSignal): Promise<void> {

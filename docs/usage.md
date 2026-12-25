@@ -198,7 +198,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.51.0+, pi-note 0.88.0+ and Electron 0.92.0+ together.
+Use pinote 0.56.0+, pi-note 0.92.0+ and Electron 0.99.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets
@@ -492,14 +492,15 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 13 requires CLI 0.51.0+ and Electron 0.92.0+. Older clients cannot open the upgraded database.
+- Schema 14 requires CLI 0.56.0+ and Electron 0.99.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schemas 1–9, 11 and 12 to **13** atomically, keeping note
+- The first database open upgrades schemas 1–9 and 11–13 to **14** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged. Schema 11 keeps existing assignments and
   counts ongoing tasks toward the limit. Schema 12 keeps dispatches and does
   not replay old feedback as a new reply. Earlier tasks are unassigned.
+  Tasks already in review before schema 14 have no automatic worker cleanup.
   No execution ownership is inferred from handoff fields or prior sessions. An incompatible, unreleased
   prototype used schema 10; this build refuses it rather than guessing.
 - History keeps the original event IDs and values. Events reference shared text
@@ -510,7 +511,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 13. Before upgrading the database, run
+`note` cannot open schema 14. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `pinote` and `note`
 both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits

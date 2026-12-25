@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.51.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.56.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -426,9 +426,13 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task
   to Assigned. **Accept & mark Done** completes the task and triggers normal
-  completion handlers, including any enabled worktree cleanup. **Undo** returns
-  the task to review, **not** files removed by a handler. Restoring from
-  Archive instead reopens the task as active and unassigned.
+  completion handlers, including any enabled worktree cleanup. The original
+  idle Pi worker exits normally and its dedicated Kitty tab closes, even if
+  the manager has restarted. This leaves the manager and session history
+  intact. A reused, shared or unverifiable tab is left alone; cleanup failure
+  never reverses acceptance. **Undo** returns the task to review, but does
+  not reopen an exited worker or restore files removed by a handler. Restoring
+  from Archive instead reopens the task as active and unassigned.
 - Unassign before using ordinary Start, completion, archival, duplication,
   handoff or Later. You can still use Preview. Origin is independent: a task
   created by an agent shows its creator session and related task number when

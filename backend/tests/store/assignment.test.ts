@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, NoteError } from '../../src/store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch } from '../../src/schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue } from '../../src/schema.ts';
 import { migrateHistory } from '../../src/history.ts';
 
 function fixture(t:TestContext) {
@@ -66,6 +66,19 @@ test('v12 dispatches retain ownership without replaying old feedback as a new re
   const asked=s.agentAction(1n,'needs_input','old','Question?',{manager:'manager'});
   const answered=s.agentAction(1n,'reply',asked.updated_at,'Answer.');
   assert.equal(dispatch().reply_revision,answered.updated_at);
+});
+
+test('v13 reviews never acquire shutdown authority from prior Pi sessions', t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  migrateToEight(db,0); migrateHistory(db); migrateAgentTasks(db); migrateDispatch(db); migrateQueue(db);
+  db.exec(`INSERT INTO notes(id,text,state,created_at,updated_at,pi_sessions,agent_status)
+    VALUES (1,'prior','in_progress','old','old','["worker"]','complete')`);
+  db.close();
+  const s=new Store(path); t.after(()=>s.close());
+  const accepted=s.agentAction(1n,'accept','old');
+  assert.equal(accepted.state,'done');
+  assert.deepEqual(accepted.pi_sessions,['worker']);
+  assert.deepEqual(s.query('SELECT * FROM agent_reviews'),[]);
 });
 
 test('interrupted and late launches are fenced across restart and feedback',t=>{

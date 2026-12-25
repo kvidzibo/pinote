@@ -165,6 +165,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.notEqual(lost.launch_id, receipt.launch_id);
   assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'launch']);
   assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
+  assert.ok(tools.calls().at(-1).includes(`pinote-worker-${lost.launch_id}`));
   assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
   assert.ok(!tools.calls().at(-1).includes('--location=first'), 'an ordinary Pi session is not the queue manager');
   assert.deepEqual(store(s => s.get(task.id)), assigned);

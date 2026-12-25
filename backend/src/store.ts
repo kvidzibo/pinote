@@ -3,7 +3,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
 import { capacitySQL } from '../../pi/extension/local-store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue } from './schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
@@ -55,17 +55,18 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==13n) {
+      if(this.row('PRAGMA user_version')!.user_version!==14n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===13) return;
-          if(version<0||version===10||version>13) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===14) return;
+          if(version<0||version===10||version>14) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
           if(version<9) migrateHistory(this.connection);
           if(version<11) migrateAgentTasks(this.connection);
           if(version<12) migrateDispatch(this.connection);
-          migrateQueue(this.connection);
+          if(version<13) migrateQueue(this.connection);
+          migrateReviews(this.connection);
         });
       }
       this.append=eventWriter(this.connection);
@@ -210,6 +211,10 @@ export class Store {
     this.flushPending(id);
     this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_status=?,agent_report=?,agent_feedback=?,agent_accepted=? WHERE id=?`,
       target,when,remind_at,review?.status??null,review?.report??null,review?.feedback??null,Number(!!review?.accepted),id);
+    // Keep the binding through acceptance and its undo, but never through
+    // changes, unassignment, or an ordinary restore from the archive.
+    if((r.agent_status==='complete'||r.agent_accepted)&&!review?.accepted&&review?.status!=='complete')
+      this.run('DELETE FROM agent_reviews WHERE note_id=?',id);
     // Only real task transitions go to watchers. Status-only changes invalidate
     // the revision, not the user's handoff fields or their unread marker.
     if(action) this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
@@ -337,6 +342,8 @@ export class Store {
           change('restore','in_progress',{status:'complete',report,feedback}); break;
         default: throw invalid();
       }
+      if(action==='complete'&&dispatch?.pi_session_id)
+        this.run('INSERT INTO agent_reviews(note_id,launch_id,pi_session_id) VALUES (?,?,?)',id,dispatch.launch_id,dispatch.pi_session_id);
       if(['unassign','requeue','complete'].includes(action)) this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
       // A slot can be filled and freed while the manager is busy or offline.
       if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete'].includes(action))
