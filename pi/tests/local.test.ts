@@ -39,7 +39,11 @@ function setup(t: TestContext) {
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
       sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch, getEntries: () => branch },
     } as unknown as ExtensionContext;
-    const emit = (name: string, data: unknown = {}) => handlers.get(name)!(data, ctx);
+    const emit = (name: string, data: unknown = {}, beforeFlush?: () => void) => {
+      const result = handlers.get(name)!(data, ctx);
+      if (name !== 'agent_settled') return result;
+      return Promise.resolve(result).then(() => { beforeFlush?.(); local.afterWatchers(); });
+    };
     return { local, state, ctx, emit, sent, branch };
   }
   function worker(task: number, { startupBusy = false, queueManager = false, verify }: {
@@ -718,6 +722,37 @@ test('manual conflict resolution after a report wakes only the resumed owner on 
   assert.equal(w.read().events.at(-1)?.outcome, 'interrupted');
   assert.equal(w.state.shutdowns, 0);
   assert.deepEqual(w.sent, []);
+});
+
+test('detached settlement waits for reconnect and deferred watcher turns; manual shell work invalidates it', async t => {
+  const { dispatch } = reviews(t);
+  const w = await dispatch();
+  w.emit('input', { source: 'interactive', text: 'mine now' });
+  w.emit('agent_start');
+  w.state.disconnected = true;
+  await w.settle();
+  assert.equal(w.read().detached_busy, true);
+  w.state.disconnected = false;
+  w.local.check();
+  assert.equal(w.read().events.at(-1)?.outcome, 'settled');
+  w.emit('user_bash');
+  assert.equal(w.read().detached_busy, true);
+  w.emit('agent_start');
+  await w.emit('agent_settled', { aborted: false }, () => {
+    assert.equal(w.read().detached_busy, true);
+    w.local.busy(); // The watcher reserves a follow-up before Pi starts it.
+  });
+  assert.equal(w.read().detached_busy, true);
+  w.emit('agent_start');
+  await w.settle();
+  assert.equal(w.read().detached_busy, undefined);
+  w.emit('agent_start');
+  w.state.disconnected = true;
+  await w.settle();
+  w.state.task = 77;
+  w.state.disconnected = false;
+  w.local.check();
+  assert.equal(w.read().detached_busy, true, 'another task cannot settle the disconnected work');
 });
 
 test('reload restores only lifecycle events; graceful quit records exit before PID reaping', async t => {
