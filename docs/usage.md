@@ -597,8 +597,8 @@ Back up `notes.db` first, then update every installation that opens the database
   prototype used schema 10; this build refuses it rather than guessing.
 - New `done` events in `events` and `event_history` record `completion_kind`:
   `normal` for ordinary completion, `accepted` for human acceptance of an agent
-  report, or `forced` for ending delegated work early. Earlier events and other
-  actions have `NULL`. Restoring a task does not rewrite its completion history.
+  report, or `forced` for completing a managed task without acceptance. Earlier
+  events and other actions have `NULL`. Restoring a task does not rewrite its completion history.
 - History keeps the original event IDs and values. Events reference shared text
   and field versions. The migration does not discard old autosaves. Freed database
   pages are reused by SQLite; the file need not shrink immediately.

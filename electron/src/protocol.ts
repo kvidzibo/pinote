@@ -160,9 +160,12 @@ export const findCustomAction = (id: string, actions?: readonly CustomAction[]) 
   actions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
 export function unavailableForAgent(status: NonNullable<Task['agent_status']>, id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
   const custom = findCustomAction(id, actions);
-  if (id === 'done') return status !== 'working' && status !== 'needs_input';
   return id === 'start' && status === 'assigned' || ['duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && status === 'complete'
     || !!(custom?.start || custom?.handoff);
+}
+// Force complete is always in the menu, never a configurable row action.
+export function unavailableInAssignedLayout(id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
+  return id === 'done' || unavailableForAgent('assigned', id, actions);
 }
 /** Gives the other states the row and menu of `from`, in normalized `settings`. Each state keeps the actions only it has,
  * and its own primary button where `from` shows its own: Start there is Complete on an in-progress task, and the two
@@ -171,7 +174,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
   const source = settings[from], shared = (id: string) => (source.order as string[]).includes(id);
   // Queued tasks have no primary button. Copy only what the tab can show, keeping other actions in their target slots.
   function copyAssigned<T extends TaskRowElementId>(items: T[], target: T[]): T[] {
-    const keep = (id: T) => id === 'unmark' || unavailableForAgent('assigned', id, custom);
+    const keep = (id: T) => id === 'unmark' || unavailableInAssignedLayout(id, custom);
     const result = items.filter(id => !keep(id));
     target.forEach((id, index) => { if (keep(id)) result.splice(index, 0, id); });
     return result;
