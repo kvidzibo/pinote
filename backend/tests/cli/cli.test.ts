@@ -150,9 +150,12 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.45.3\n');
-  assert.match(f.ok('--help'),/durable history/);
-  for(const args of [['done','0'],['show','unexpected'],['done'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
+  assert.equal(f.ok('--version'),'pinote 0.46.0\n');
+  assert.match(f.ok('--help'),/^usage: pinote .*durable history.*Shortcuts: pinote /s);
+  const missingId=f.cli('done');
+  assert.equal(missingId.status,2);
+  assert.match(missingId.stderr,/^usage: pinote .*\npinote: error:/m);
+  for(const args of [['done','0'],['show','unexpected'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','add','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
   const malformed=join(f.root,'malformed.md'); writeFileSync(malformed,'- [ ] \n');
   assert.equal(f.cli('--no-notify','import',malformed).status,1);
