@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -70,6 +71,70 @@ echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid
     const entries = (await lines(log)).map((line) => JSON.parse(line));
     assert.deepEqual(entries, [1, 2].map((item) => ({ at: new Date(entries[item - 1].at).toISOString(), taskId: task.id, field: 'PRs', event: 'added', item })));
   } finally { await host.close(); }
+});
+
+test('desktop releases the saved report only after every linked GitHub PR merges', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-review-'));
+  const env = process.env;
+  process.env = { ...env, PATH: dir, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, XDG_CONFIG_HOME: dir };
+  delete process.env.PI_SESSION_ID;
+  delete process.env.PINOTE_MANAGER_LEASE;
+  t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
+  const note = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  const bridge = fileURLToPath(new URL('../../backend/bin/pinote-electron-backend', import.meta.url));
+  const path = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
+  await symlink(process.execPath, join(dir, 'node'));
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path, enabled: true }] }));
+  await writeFile(join(dir, 'gh'), `#!/bin/sh
+[ "$1 $2" = 'pr view' ] || exit 2
+state=MERGED
+if [ "$3" = 353 ]; then read state < "$PI_CODING_AGENT_DIR/state" || exit 1; fi
+echo '{"state":"'"$state"'","mergeable":"MERGEABLE","statusCheckRollup":[],"headRefOid":"${'a'.repeat(40)}"}'
+`, { mode: 0o700 });
+  const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
+  const read = () => cli('agent', 'get', '1');
+  let task = await cli('add', '--json', '--', 'Wait for merges');
+  const PRs = ['https://github.com/org/repo/pull/352', '[fix](https://github.com/Org/Repo/pull/353/)'];
+  for (const action of ['assign', 'work', 'update', 'complete']) {
+    const args = action === 'update' ? ['--set-json', JSON.stringify({ PRs })] : action === 'complete' ? ['--message', 'Verified'] : [];
+    task = await cli('agent', action, '1', '--expected-updated-at', task.updated_at, ...args);
+  }
+  assert.equal(task.waiting_for_prs, true);
+  assert.equal(task.agent_report, null);
+  const open = () => FieldAutomation.open({ noteCommand: note, publishReview: async params => {
+    const input = JSON.stringify({ protocol: 1, operation: 'pr_review', params });
+    const response = JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' }));
+    assert.equal(response.ok, true, JSON.stringify(response));
+  } });
+  let automation = await open();
+  t.after(() => automation.close());
+  const db = new DatabaseSync(automation.path);
+  t.after(() => db.close());
+  await automation.tick(); // Intake
+  for (const state of ['unavailable', 'OPEN', 'CLOSED']) {
+    await writeFile(join(dir, 'state'), state + '\n');
+    db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+    await automation.tick();
+    await automation.tick();
+    assert.deepEqual(automation.statuses(task)[0].result.items?.map(item => item.state),
+      ['merged', state === 'unavailable' ? 'error' : state === 'OPEN' ? 'pending' : 'closed']);
+    assert.deepEqual(await read(), task);
+  }
+  // Closed is not terminal while the report depends on it. Simulate reopening
+  // and merging, then a desktop restart between the last check and publication.
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  const { due, checkedAt } = JSON.parse(String(db.prepare('SELECT job FROM fw_jobs').get()!.job));
+  assert.equal(due, Date.parse(checkedAt) + 60_000);
+  db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+  await automation.tick();
+  await automation.close();
+  automation = await open();
+  await automation.tick();
+  const review = await read();
+  assert.equal(review.agent_status, 'complete');
+  assert.equal(review.agent_report, 'Verified');
+  assert.equal(review.state, 'in_progress');
+  assert.equal(review.waiting_for_prs, undefined);
 });
 
 test('a Pi session reads results and alerts saved by a scheduler in another process', { timeout: 40_000 }, async () => {

@@ -45,6 +45,7 @@ export function validManagerParams(value: unknown): value is Operations['manager
 const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable, assign: v => v === undefined || typeof v === 'boolean' },
+  pr_review: { id, revision, merged: v => Array.isArray(v) && v.length <= 128 && v.every(url => str(url, 2048)) },
   agent_action: { id, revision,
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },
@@ -243,7 +244,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (typeof result.changed !== 'boolean' || (result.id !== undefined && !id(result.id)) || (result.tag !== undefined && !str(result.tag,256))) return false;
   if (Object.hasOwn(result, 'revision') && !revision(result.revision)) return false;
   if (result.agentEvent !== undefined && !(typeof result.agentEvent === 'number' && Number.isSafeInteger(result.agentEvent) && result.agentEvent >= 0)) return false;
-  if (operation === 'agent_action') return exact(result, ['changed','id','revision']) && result.changed === true && id(result.id);
+  if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision']) && result.changed === true && id(result.id);
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
   if (operation === 'add' || operation === 'duplicate') return result.changed && id(result.id);

@@ -1,7 +1,7 @@
 // Plain JavaScript: bundled watchers import this file, and Node does not strip types under node_modules.
 import { parsePR } from './pr-url.js';
 /** @param {string | undefined} value @returns {{ url: string; number: string; label?: string }[]} */
-export function parsePullRequests(value) {
+export function parsePullRequests(value, limit = 64) {
     /** @type {{ url: string; number: string; label?: string }[]} */
     const results = [];
     const seen = new Set();
@@ -27,12 +27,18 @@ export function parsePullRequests(value) {
                 results.find((pr) => pr.url === canonical).label ??= link[1];
             continue;
         }
-        if (results.length >= 64)
+        if (results.length >= limit)
             continue;
         seen.add(canonical);
         results.push({ url: canonical, number: parsed.number, ...(link ? { label: link[1] } : {}) });
     }
     return results;
+}
+// Review must never silently ignore links beyond the display/watchers' batch limit.
+/** @param {Record<string, string | string[]>} fields */
+export function reviewLinks(fields) {
+    const text = [fields.PRs, fields.PR].flat().filter(Boolean).join('\n');
+    return parsePullRequests(text, Infinity).map(({ url }) => url);
 }
 /** @param {Record<string, string>} notes @returns {string | undefined} */
 export function pullRequestValues(notes) {

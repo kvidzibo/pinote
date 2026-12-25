@@ -24,6 +24,15 @@ export function notesVersion() {
         return `${opened}:${db.prepare('PRAGMA data_version').get()!.data_version}`;
       } catch { close(); return undefined; }
     },
+    // Read only the fields needed to check the gate, never the private report.
+    // Wait for any editor draft to be checkpointed before freezing it for review.
+    pendingReviews() {
+      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return [];
+      return db.prepare(`SELECT n.id,n.updated_at,n.agent_notes FROM pending_reviews p
+        JOIN notes n ON n.id=p.note_id WHERE n.agent_status='working'
+        AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
+        { id: number; updated_at: string; agent_notes: string }[];
+    },
     close,
   };
 }

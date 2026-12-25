@@ -205,7 +205,7 @@ export function agent_task(note: Note | null): unknown {
   const task = { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
   const { agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id } = note;
   if (!agent_status && !agent_origin && !agent_report && !agent_feedback) return task;
-  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id, review_launch_id: note.review_launch_id };
+  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id, review_launch_id: note.review_launch_id, waiting_for_prs: note.waiting_for_prs };
 }
 function explicitTag(value: string): string {
   const tag = validate_tag(value);
@@ -310,7 +310,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
       note = store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, message,
         { piSessionId: args.pi_session_id, launchId: args.launch_id, manager, boundManager });
       if (launch && action === 'release') local?.cancel(launch);
-      if (launch && action === 'complete') local?.retire(launch);
+      if (launch && action === 'complete' && !note.waiting_for_prs) local?.retire(launch);
     } finally { local?.close(); }
   } else if (action === 'create') {
     if (args.follow_up_to !== undefined) {
@@ -445,7 +445,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               const note = store.get(args.id!);
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
-              const result = note.agent_status === 'working' && note.worker_launch_id &&
+              const result = note.agent_status === 'working' && !note.waiting_for_prs && note.worker_launch_id &&
                 local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, event: args.reply_to, replyRevision: store.replyRevision(note.worker_launch_id) });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
               print(jsonStringify(result));

@@ -8,7 +8,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { disabledFieldNames, parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
-import { parsePullRequests } from './pull-requests.js';
+import { parsePullRequests, reviewLinks } from './pull-requests.js';
+import { recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
 import { getStateDir } from './config-path.js';
 import { fieldText, type FieldValue } from './field-values.ts';
@@ -43,7 +44,8 @@ export type FieldStatus = { watcherId: string; field: string; value: string; res
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
 // Watchers see a list in its text form, as the CLI's field events report it.
 type Task = { id: number; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
-const noteText = (task: Task, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
+export type PublishReview = (params: { id: number; revision: string; merged: string[] }) => Promise<void>;
+const noteText = (task: Pick<Task, 'agent_notes'>, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
 type Row = { job: string };
 type PRNoticeRow = { url: string; notification_key: string; id: string; message: string };
 // By name, not install location: the desktop's bundled copy and a package checkout are the same watcher.
@@ -163,6 +165,8 @@ export class FieldAutomation {
   private taskTurn = new Set<string>();
   private taskEventsFailed = false;
   private noteCommand: string;
+  private publishReview?: PublishReview;
+  private reviewsDirty = false;
   private changed: () => void;
   private log: (failure?: WatcherFailureLog) => void;
   readonly path: string;
@@ -199,7 +203,7 @@ export class FieldAutomation {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
-  static async open(options: { watchers?: () => FieldWatcher[]; disabledFields?: () => Set<string>; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
+  static async open(options: { publishReview?: PublishReview; watchers?: () => FieldWatcher[]; disabledFields?: () => Set<string>; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
     const dataHome = process.env.XDG_DATA_HOME;
     const database = join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db');
     const namespace = createHash('sha256').update(database).digest('hex').slice(0, 16);
@@ -217,7 +221,11 @@ export class FieldAutomation {
       const { value } = readConfigDocument();
       return { watchers: discoverFieldWatchers(value), disabled: disabledFieldNames(parseFooterConfig(value)) };
     };
-    try { return new FieldAutomation(db, path, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {})); }
+    try {
+      const automation = new FieldAutomation(db, path, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {}));
+      automation.publishReview = options.publishReview;
+      return automation;
+    }
     catch (error) { db.close(); throw error; }
   }
   private async note(args: string[]): Promise<unknown> {
@@ -287,6 +295,7 @@ export class FieldAutomation {
     return { ...event, fields: Object.fromEntries(Object.entries(event.fields).filter(([name]) => !this.disabled.has(name))) };
   }
   private save(job: Job): void {
+    if (job.event.field === 'PRs' || job.event.field === 'PR') this.reviewsDirty = true;
     this.db.prepare('INSERT INTO fw_jobs(watcher_id,task_id,field,job) VALUES (?,?,?,?) ON CONFLICT(watcher_id,task_id,field) DO UPDATE SET job=excluded.job')
       .run(job.watcherId, job.event.taskId, job.event.field, JSON.stringify(job));
   }
@@ -335,13 +344,41 @@ export class FieldAutomation {
       ? 'INSERT INTO owners(task_id,context_id) VALUES (?,?) ON CONFLICT(task_id) DO UPDATE SET context_id=excluded.context_id'
       : 'INSERT OR IGNORE INTO owners(task_id,context_id) VALUES (?,?)').run(taskId, contextId);
   }
-  statuses(task: Task): FieldStatus[] {
+  statuses(task: Pick<Task, 'id' | 'agent_notes'>): FieldStatus[] {
     this.reconcile();
     return this.enabled.flatMap((watcher) => (this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=?').all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
       const job = JSON.parse(raw) as Job;
       if (this.disabled.has(job.event.field) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
       return [{ watcherId: watcher.id, field: job.event.field, value: job.event.value, result: job.result, checkedAt: job.checkedAt, stale: job.stale ?? false }];
     }));
+  }
+  // Check the durable snapshot on startup too: every PR may have merged before
+  // the manager submitted the report, with no further watcher runs scheduled.
+  private async releaseReviews(valid: () => boolean): Promise<void> {
+    if (!this.publishReview) return;
+    this.reviewsDirty = false;
+    for (const row of this.notes.pendingReviews()) {
+      if (!valid()) return;
+      const task = { id: row.id, agent_notes: JSON.parse(row.agent_notes) };
+      const links = reviewLinks(task.agent_notes);
+      // PR and PRs may refer to the same URL. A newer observation supersedes an older one.
+      const states = new Map<string, string | undefined>();
+      for (const status of this.statuses(task).sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? ''))) {
+        const watcher = this.enabled.find(w => w.id === status.watcherId);
+        if (!watcher || !builtinPR(watcher) || status.stale) continue;
+        const items = prResults(watcher, status.field, status.value, status.result) ?? [];
+        for (const item of items) states.set(item.url, item.state);
+        // Closed PRs can reopen. Only keep checking terminal batches when a
+        // report actually depends on them; never treat closed as merged.
+        if (items.some(item => item.state === 'closed')) {
+          const due = status.checkedAt ? Date.parse(status.checkedAt) + recheckSeconds(watcher) * 1000 : Date.now();
+          this.db.prepare(`UPDATE fw_jobs SET job=json_set(job,'$.due',?)
+            WHERE watcher_id=? AND task_id=? AND field=? AND json_extract(job,'$.due') IS NULL`)
+            .run(due, watcher.id, task.id, status.field);
+        }
+      }
+      if (links.every(url => states.get(url) === 'merged')) await this.publishReview({ id: row.id, revision: row.updated_at, merged: links });
+    }
   }
   /** Scheduler-wide health, separate from task results and worker alerts. */
   failures() {
@@ -453,7 +490,7 @@ export class FieldAutomation {
       // Read event history only after notes.db or the watcher set (see reconcile) changed.
       const subscribed = new Map(this.enabled.filter((watcher) => watcher.taskEvents.length).map((watcher) => [subscription(watcher), watcher]));
       let more = false;
-      if (!this.enabled.length) { this.notes.close(); return; }
+      if (!this.enabled.length && !this.publishReview) { this.notes.close(); return; }
       const version = this.notes.read();
       const room = (key: string) => 64 - this.taskQueue.filter((item) => item.subscription === key).length;
       let intake = version === undefined || version !== this.drained || Date.now() >= this.drainDue || [...this.taskBacklog].some((key) => room(key) > 0);
@@ -531,6 +568,7 @@ export class FieldAutomation {
       else if (intake && !more) { this.drained = version; this.drainDue = Date.now() + RECHECK_MS; }
       // Superseded pending changes are coalesced before any field check runs; startup and task events need not wait.
       this.dispatch(!drained);
+      if (!drained && (intake || this.reviewsDirty)) await this.releaseReviews(valid);
     } finally {
       // Invocations in flight keep the lease; the last one to finish releases it.
       if (!this.running.size) this.release();

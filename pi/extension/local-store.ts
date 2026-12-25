@@ -263,7 +263,7 @@ export class LocalStore {
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
     try {
       notes.exec('BEGIN');
-      if (![13, 14, 15].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
+      if (![13, 14, 15, 16].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
       if (token) {
         const counts = notes.prepare(capacitySQL).get()!;
         epoch = Number(counts.capacity_epoch);

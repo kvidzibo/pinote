@@ -233,7 +233,9 @@ must be executable (`chmod u+x`).
   [footer colours](README.md#multiple-prs). Legacy `PR` accepts one.
 - Checks repeat at the **Check interval (seconds)** parameter (`interval`,
   default 60, limited to 10–86,400) until every entry is closed or merged.
-  Merging never completes the task.
+  Exception for both PR watchers: when an agent report is waiting for merges,
+  closed PRs are rechecked in case they reopen. Only `merged` for every linked
+  PR releases the report for human review. Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
   entries retry without repeating alerts. If the deadline cuts later checks
   short or leaves them queued, the next batch starts with the first affected PR.
@@ -284,7 +286,8 @@ be enabled.
 Status rules:
 
 - Checks use the head commit's latest commit statuses, including Forgejo Actions
-  jobs. Failures alert the owning worker; merged and closed PRs stop polling.
+  jobs. Failures alert the owning worker; merged and closed PRs stop polling
+  unless a report is waiting on a closed PR.
 - A mergeable PR without statuses is passing where Actions are disabled. Where
   enabled, it is pending while a run is queued or running or the runs API is
   unavailable, and passing after two consecutive checks find no run.

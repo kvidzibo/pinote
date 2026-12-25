@@ -202,7 +202,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.58.0+ with protocol 1.');
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.59.0+ with protocol 1.');
   const database = identity.database;
   const hash = createHash('sha256').update(database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');
@@ -255,7 +255,14 @@ async function boot() {
   watchers = (async () => {
     try {
       const { startFieldWatchers } = await watcherHost();
-      const started = await startFieldWatchers({ log: (event: string) => log(`Pinote field watchers: ${event}`) }) as { close(): Promise<void> };
+      const started = await startFieldWatchers({
+        log: (event: string) => log(`Pinote field watchers: ${event}`),
+        publishReview: async (params: Operations['pr_review']['params']) => {
+          if (readonly || state.warning || closing || exiting) return;
+          const result = await backend.call('pr_review', params);
+          if (!result.ok) log('Could not release a pending review; will recheck.');
+        },
+      }) as { close(): Promise<void> };
       log('Pinote field watchers started');
       return { close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
     } catch { log('Pinote field watchers did not start; check the watcher state directory. The desktop remains usable.'); }
@@ -472,7 +479,7 @@ async function boot() {
     return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, sessions: note.pi_sessions };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
-      if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
+      if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
       if ((readonly || state.warning) && mutating(op)) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before saving tasks.'} };
       // The backend may create only the new tag's own folder inside the saved base folder.
       if (op === 'create_tag' && (params as { folderIfNew?: string | null }).folderIfNew != null) {

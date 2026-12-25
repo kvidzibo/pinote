@@ -1,6 +1,6 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { FieldAutomation } from './field-events.ts';
+import { FieldAutomation, type PublishReview } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
 import { defaultFieldInstructions, disabledFieldNames, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
 import { fieldType } from './field-values.ts';
@@ -12,9 +12,10 @@ export const settingsPath = () => join(getAgentDir(), 'pi-note.json');
 /** Run the field-watcher scheduler for as long as the hosting process (the desktop) lives.
  * Pi sessions only read the results it saves. Failure details go to watchers.log beside the
  * watcher state, where Pi points to them; no task text, values or tokens are logged. */
-export async function startFieldWatchers(options: { log?: (event: string) => void } = {}): Promise<{ logPath: string; close(): Promise<void> }> {
+export async function startFieldWatchers(options: { log?: (event: string) => void; publishReview?: PublishReview } = {}): Promise<{ logPath: string; close(): Promise<void> }> {
   let logPath = '', changes = '';
   const automation = await FieldAutomation.open({
+    publishReview: options.publishReview,
     // Pi sessions watch this file, not the database: lease renewals must not refresh them.
     changed: () => { if (changes) try { writeFileSync(changes, `${Date.now()}\n`, { mode: 0o600 }); } catch { options.log?.('watcher change marker write failed'); } },
     log: (failure) => {
