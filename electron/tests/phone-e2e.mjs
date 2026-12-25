@@ -52,7 +52,7 @@ const launch = async () => {
 const openPhone = async page => {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Phone',exact:true}).click();
   const pane = page.locator('#settings-pane-phone');
-  const toggle = pane.getByRole('checkbox',{name:'Allow a paired phone to connect',exact:true});
+  const toggle = pane.getByRole('checkbox',{name:'Allow a paired phone to connect',exact:true,description:/pairing code can send and receive selected tasks/});
   // Enabled once the saved status has arrived.
   await toggle.and(page.locator(':enabled')).waitFor();
   return { pane, toggle };
@@ -106,7 +106,7 @@ try {
   assert.ok(!capped.prompts.includes('review'));
 
   // Pairing alone cannot run Pi. The separate Live tasks switch grants access immediately.
-  const live = pane.getByRole('checkbox', {name:'Allow live tasks'});
+  const live = pane.getByRole('checkbox', {name:'Allow live tasks',description:/pairing code can run Pi with your permissions/});
   const action = {op:'live',run:'2955e788-a81b-4a7e-9889-ed40b79beab2',after:0};
   assert.match((await phone(pairing,action)).error, /Enable Live tasks/);
   assert.equal(await live.isChecked(), false);
