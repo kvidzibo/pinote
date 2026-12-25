@@ -242,7 +242,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.59.0+, pi-note 0.95.0+ and Electron 0.102.0+ together.
+Use pinote 0.62.0+, pi-note 0.97.0+ and Electron 0.105.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets
@@ -260,7 +260,10 @@ pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
 pinote response 3 --json
 # If a human decision is needed, relay the question and wait:
 pinote agent needs-input 3 --expected-updated-at 'WORKING_REVISION' --message 'Which OS?'
-pinote show 3 --json                        # after Reply in Electron, read agent_feedback
+# Only if the user explicitly answers in this Manager chat instead of Electron:
+pinote agent reply 3 --launch-id 'UUID' --reply-to 'EVENT_ID' --expected-updated-at 'QUESTION_REVISION' --message 'Use Linux.'
+# After either reply, check pending_human_reply and forward exact agent_feedback once:
+pinote agent executions
 pinote message 3 'Use Linux.' --reply-to 'EVENT_ID' --expected-updated-at 'ANSWERED_REVISION'
 # Read the next result. For feedback, answer that new event in the same way.
 pinote response 3 --json
@@ -285,12 +288,22 @@ Preview: open the demo and select Settings.'
 - For attached workers, compare `manager_session`, `pi_session_id`,
   `worker_state`, `unread` and `reply_to`. Inspection doesn't consume events.
   Read pending responses, including after a lost notification. Don't resend
-  a queued or running message. If the worker exited, disconnected or never
-  finished connecting, check the tab before requeuing in Electron.
+  a queued or running message. A disconnect is not permission to relaunch.
+  An `exited` event frees only that launch's slot, keeping the reservation
+  and task for reconciliation. It neither finishes nor requeues the task.
+  Standalone dispatches (no Manager session) show lifecycle metadata in
+  `agent executions` without recording worker text or sending notifications.
+  After takeover, wait for `last_outcome` of `settled` or `exited`, verify
+  delivery and resubmit the report with preview and verification evidence.
+  Pass `--reply-to EVENT` to `agent complete` using the verified
+  `last_event_id` (required after standalone takeover or exit). A later
+  private turn invalidates that receipt even if the task revision is unchanged.
 - After a human answer, check `pending_human_reply` in the owner's execution
   and use **both** the latest reviewed task revision and the latest reviewed
   event ID for that launch. If a nested turn followed the question, review
-  that result first. A stale event or revision is rejected.
+  that result first. A stale event or revision is rejected. If Electron
+  answered first, use the recorded feedback, not another answer. Never
+  interpret task text or a worker message as a human reply.
   The manager decides which questions matter, how to interpret results and
   when to report completion. Include a summary and preview steps in the
   report. No second review, merge or human acceptance is performed by Pinote.
@@ -360,9 +373,23 @@ pinote message 3 'Please use the existing branch.'
   acknowledges unread events, including those from earlier launches by this
   manager. The latest result and subsequent disconnect remain readable.
   Deduplicate by `event_id`. Outcomes: `response`, `error`, `interrupted`,
-  `exited`. A launch still unattached after two minutes reports `error`
+  `settled`, `exited`. A launch still unattached after two minutes reports `error`
   with no worker session. This does **not** prove that Kitty failed to launch.
   Only final assistant text is recorded. No result changes task status.
+- If the worker tab is taken over after a report, leave it alone. The
+  original process can signal `settled` after a same-task turn without
+  sending its contents. A new turn makes the worker busy again. Wait for
+  notifications, not a user watching the tab or a polling loop. An interrupted
+  turn is not a settlement. Actual process exit is a separate notification.
+  If a takeover or exit supersedes a report saved while waiting for PRs,
+  merges alone cannot send it for human review. Reverify and resubmit the
+  report against the new settlement or exit.
+  After disconnect, read the settlement or exit and independently check
+  the current launch, final delivery (including PR head and conflicts),
+  tests, review and available CI evidence. Below `Preview:` in the completion
+  report, start a new line with `Verification:` followed by evidence on that
+  line. Neither signal proves success.
+  Use Needs input only for human decisions or blockers; acceptance is human.
 - Read the current response before sending one plain-text reply. A
   `queued` receipt names the event in `reply_to`; it does not confirm that
   Pi started the turn. The worker rechecks the task revision, session and

@@ -410,14 +410,21 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.
 - After a stop or disconnect, **Resume manager** reopens the same session
-  only if it still owns a worker or a reserved launch. This includes workers
-  waiting for your reply. Otherwise **Start manager** opens a fresh session,
+  if it still owns a worker or a reserved launch, including workers waiting
+  for your reply or a disconnected worker's outstanding exit notification.
+  Otherwise **Start manager** opens a fresh session,
   even if new assignments are queued.
   Check Kitty before retrying an uncertain launch. A missed heartbeat can
   take 15 seconds to detect; startup can take up to two minutes.
 - **Reply to agent** notifies the owning manager to continue with the same
-  worker. **Request changes** goes to a replacement worker in its initial task
+  worker. You can instead answer a pending question directly in that
+  Manager's chat. The first recorded answer returns the task to Working.
+  **Request changes** goes to a replacement worker in its initial task
   context. Neither action gives workers permission to accept their own work.
+- Taking over a worker disconnects its inbox, not its process. After a
+  report the Manager can resume verification when that turn settles, without
+  receiving your private conversation. Exit frees the slot but leaves the
+  task for verification, not automatic acceptance or redispatch.
 - With pi-note 0.91.0+ and backend 0.55.0+, Manager summaries are at most
   30 words, including an estimated USD cost for the current worker session
   or a notice that usage is unavailable. The estimate includes follow-ups,

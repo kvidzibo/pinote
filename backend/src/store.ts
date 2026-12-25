@@ -48,9 +48,11 @@ export class FollowUpConflict extends NoteError {
 export class Store {
   public connection:DatabaseSync;
   private append:ReturnType<typeof eventWriter>;
+  private readonly database:string;
   private readonly folderForNewTag?: (tag:string)=>string|null;
   /** readOnly neither creates nor migrates the database: it must already be at the current schema. */
   constructor(path:string, options:{timeout?:number;readOnly?:boolean;folderForNewTag?:(tag:string)=>string|null}={}) {
+    this.database=path;
     this.folderForNewTag=options.folderForNewTag;
     if(!options.readOnly) { privateDirectory(dirname(path)); privateFile(path); }
     this.connection=new DatabaseSync(path,{readOnly:options.readOnly===true});
@@ -82,7 +84,7 @@ export class Store {
   query(sql:string,...params:SQLInputValue[]):Row[] { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.all(...params); }
   row(sql:string,...params:SQLInputValue[]):Row|undefined { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.get(...params); }
   private run(sql:string,...params:SQLInputValue[]) { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.run(...params); }
-  private transaction<T>(action:()=>T):T {
+  private transaction<T>(action:()=>T, fence?:{inbox:LocalStore;launch:string}):T {
     checkCancelled();
     // Acquire reader exclusion before work, so COMMIT cannot wait on another
     // reader and then succeed after cancellation. Journal mode stays unchanged.
@@ -90,9 +92,16 @@ export class Store {
     try {
       checkCancelled();
       const result=action();
-      // The main thread records signals even during synchronous SQLite/import work.
-      checkCancelled();
-      this.connection.exec('COMMIT'); return result;
+      const commit=()=>{
+        if(fence?.inbox.pendingActivity(fence.launch))
+          throw new NoteError('Worker activity changed. Wait for the next notification.');
+        // The main thread records signals even during synchronous SQLite/import work.
+        checkCancelled();
+        this.connection.exec('COMMIT');
+      };
+      if(fence) fence.inbox.withActivityLock(commit);
+      else commit();
+      return result;
     }
     catch(e) { this.connection.exec('ROLLBACK'); throw e; }
   }
@@ -248,11 +257,18 @@ export class Store {
   private capacity() {
     // Count reservations before Pi attaches, and include work started manually
     // or before migration. Waiting for a human still owns the worker.
-    return this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
+    const counts=this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
+    counts.occupied-=BigInt(LocalStore.releasedSlots(this.connection,this.database));
+    return counts;
   }
   managerCounts() {
-    const {occupied,max_parallel,waiting}=this.capacity();
-    return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
+    // Status is also read outside the display lock. Count reservations and
+    // identify the exact dispatches eligible for exit credit in one snapshot.
+    this.connection.exec('BEGIN');
+    try {
+      const {occupied,max_parallel,waiting}=this.capacity();
+      return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
+    } finally { this.connection.exec('ROLLBACK'); }
   }
   hasManagerDispatch(session:string) {
     // A reserved launch needs its owner too, even before the worker attaches.
@@ -305,7 +321,7 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;merged?:string[];desktop?:boolean}={}):Note {
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;merged?:string[];worker?:string;inbox?:LocalStore;desktop?:boolean}={}):Note {
     const {launchId,manager,merged}=owner;
     const session=validatePiSession(owner.piSessionId);
     if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
@@ -372,6 +388,8 @@ export class Store {
         }
         case 'reply':
           if(status!=='needs_input'||!text) throw invalid();
+          if(manager!==undefined&&(!dispatch||dispatch.manager_session!==manager||dispatch.launch_id!==launchId||
+              dispatch.pi_session_id!==owner.worker)) throw invalid();
           this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',
             change(null,'in_progress',{status:'working',feedback:text}),id);
           break;
@@ -405,7 +423,7 @@ export class Store {
       if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
       return this.get(id);
-    });
+    },owner.inbox && launchId ? {inbox:owner.inbox,launch:launchId} : undefined);
     // Only retire the captured inbox after the task and dispatch have committed.
     if(retireLaunch) {
       try {

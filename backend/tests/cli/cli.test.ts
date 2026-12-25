@@ -157,6 +157,337 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   assert.deepEqual(local.notifications(manager), []);
 });
 
+test('Manager chat and Electron answer one reviewed question through the same durable reply wake', async t => {
+  const f = fixture(t), manager = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const id = store.add('OS?', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager, true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'response', 'Which OS?', rev());
+  const question = local.notifications(manager)[0].event_id;
+  store.agentAction(id, 'needs_input', rev(), 'OS?', { manager });
+  const pending = rev();
+  const answer = (event = question, revision = pending, launch = key.launch_id) => [
+    'agent', 'reply', '1', '--message', 'Linux', '--launch-id', launch, '--reply-to', event, '--expected-updated-at', revision];
+  assert.equal(f.cli(...answer()).status, 1, 'unread');
+  local.response(1, manager);
+  assert.equal(f.cli(...answer('wrong')).status, 1);
+  assert.equal(f.cli(...answer(question, 'old')).status, 1);
+  assert.equal(f.cli(...answer(question, pending, 'other')).status, 1);
+  f.env.PI_SESSION_ID = 'someone-else';
+  assert.equal(f.cli(...answer()).status, 1);
+  f.env.PI_SESSION_ID = manager;
+  local.stopManager(token);
+  assert.equal(f.cli(...answer()).status, 1);
+  const resumed = local.startManager(manager);
+  assert.ok(local.connectManager(resumed.token, manager));
+  f.env.PINOTE_MANAGER_LEASE = resumed.token;
+  // A command which passed the outer check before the restart must recheck
+  // its token inside the write lock, even though the session is unchanged.
+  assert.equal(local.answer(1, manager, token, key.launch_id, question, () => assert.fail('stale lease')), undefined);
+  assert.equal(rev(), pending);
+  const answered = JSON.parse(f.ok(...answer()));
+  assert.equal(answered.agent_status, 'working');
+  assert.equal(answered.agent_feedback, 'Linux');
+  assert.equal(store.replyRevision(key.launch_id), rev());
+  assert.throws(() => store.agentAction(id, 'reply', pending, 'Mac'), /changed/);
+  assert.equal(f.cli(...answer()).status, 1);
+  assert.equal(local.queued(key), undefined);
+  const notices = local.queueNotices(f.database, manager, resumed.token);
+  assert.deepEqual(notices.map(e => [e.outcome, e.revision]), [['reply', rev()]]);
+  const send = ['message', '1', 'Linux', '--reply-to', question, '--expected-updated-at', rev()];
+  assert.equal(local.queue(1, manager, rev(), 'Linux', { token, launch: key.launch_id, event: question,
+    replyRevision: rev(), feedback: 'Linux' }), undefined, 'superseded token cannot forward the pending answer');
+  assert.equal(local.queued(key), undefined);
+  assert.equal(f.cli(...send.map(arg => arg === 'Linux' ? 'different' : arg)).status, 1);
+  f.ok(...send);
+  assert.equal(f.cli(...send).status, 1);
+  assert.equal(local.queued(key)?.reply, 'Linux');
+  assert.ok(local.take(key, question));
+  assert.equal(local.take(key, question), false);
+  local.finish(key, 'response', 'Which branch?', rev());
+  const confirmation = local.response(1, manager)!.events.at(-1)!;
+  assert.equal(f.cli(...send).status, 1, 'already delivered to the old event');
+  f.ok(...send.map(arg => arg === question ? confirmation.event_id : arg));
+  assert.ok(local.take(key, confirmation.event_id), 'same text is valid on a different reviewed turn');
+  local.finish(key, 'response', 'Another question?', rev());
+  const next = local.response(1, manager)!.events.at(-1)!;
+  store.agentAction(id, 'needs_input', rev(), next.text, { manager });
+  assert.equal(f.cli(...answer(question, rev())).status, 1, 'superseded event');
+  // Race the actual Electron bridge and CLI against the very same revision.
+  const revision = rev();
+  const electron = spawn(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/bridge-entry.ts')], { env: f.env });
+  const output = new Promise<string>((done, reject) => {
+    let data = '';
+    electron.stdout.on('data', chunk => data += chunk);
+    electron.on('error', reject).on('close', () => done(data));
+  });
+  electron.stdin.end(JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: 1, action: 'reply', revision, message: 'Mac' } }));
+  const chat = f.cli(...answer(next.event_id, revision));
+  const desktop = JSON.parse(await output);
+  assert.notEqual(desktop.ok, chat.status === 0);
+  assert.equal(store.get(id).agent_feedback, desktop.ok ? 'Mac' : 'Linux');
+  assert.equal(store.replyRevision(key.launch_id), rev());
+  assert.equal(local.queueNotices(f.database, manager, resumed.token).length, 1);
+});
+
+test('disconnected completion waits for a reviewed settlement and verification, never accepts', t => {
+  const f = fixture(t), manager = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager, true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'response', 'PR opened', rev());
+  local.finish(key, 'interrupted');
+  const read = () => JSON.parse(f.ok('response', '1', '--json')).events.at(-1).outcome;
+  const command = ['agent', 'complete', '1', '--expected-updated-at', rev(), '--message'];
+  const summary = 'Resolved conflicts.\n\nPreview: Open demo.';
+  const report = summary + '\nVerification: Updated head, tests and review passed. CI unavailable.';
+  assert.equal(read(), 'interrupted');
+  assert.equal(f.cli(...command, report).status, 1);
+  local.detached(key, 'busy');
+  assert.equal(f.cli(...command, report).status, 1);
+  local.detached(key, 'settled');
+  assert.equal(f.cli(...command, report).status, 1, 'unread');
+  assert.equal(read(), 'settled');
+  assert.equal(f.cli(...command, summary).status, 1);
+  for (const invalid of ['Verification: ' + summary, summary + '\nVerification:  \nPreview: demo',
+    'Fixed.\nVerification: passed\nPreview: demo'])
+    assert.match(f.cli(...command, invalid).stdout, /include Verification:/);
+  const worker = LocalStore.open(f.database)!;
+  t.after(() => worker.close());
+  assert.throws(() => local.settle(key.launch_id, true, () => {
+    assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'closed');
+    // A new turn starts after inspection, while Manager owns the inbox lock.
+    assert.equal(worker.detached(key, 'busy'), false);
+    return store.agentAction(id, 'complete', rev(), report, { manager, launchId: key.launch_id, inbox: local });
+  }), /Worker activity changed/);
+  assert.equal(store.get(id).agent_status, 'working');
+  assert.equal(store.managerCounts().occupied, 1);
+  local.detached(key, 'busy');
+  assert.equal(f.cli(...command, report).status, 1, 'verification overtaken by another manual turn');
+  local.detached(key, 'settled');
+  assert.equal(read(), 'settled');
+  const done = JSON.parse(f.ok(...command, report));
+  assert.equal(done.agent_status, 'complete');
+  assert.equal(done.state, 'in_progress');
+  assert.equal(store.managerCounts().occupied, 0);
+  local.detached(key, 'busy');
+  local.detached(key, 'settled');
+  local.finish(key, 'exited');
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
+  assert.equal(store.managerCounts().occupied, 0);
+  assert.equal(store.get(id).agent_status, 'complete');
+});
+
+for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'standalone'} PR report requires fresh verification after takeover`, t => {
+  const f = fixture(t), manager = managed ? 'owner' : undefined;
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  f.env.PI_SESSION_ID = manager;
+  const id = store.add('PR delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager ?? '');
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  const merged = ['https://github.com/org/repo/pull/353'];
+  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
+  local.finish(key, 'response', 'PR opened', rev());
+  const command = (message: string, event?: string) => ['agent', 'complete', '1', '--expected-updated-at', rev(),
+    '--message', message, ...event ? ['--reply-to', event] : []];
+  const save = (message: string, event?: string) => JSON.parse(f.ok(...command(message, event)));
+  const publish = () => local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
+    { merged, launchId: key.launch_id, inbox: local }));
+  assert.equal(save('Original').waiting_for_prs, true);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
+  local.finish(key, 'interrupted');
+  assert.equal(publish(), undefined);
+  const verified = 'Resolved conflicts.\nPreview: demo\nVerification: tested and reviewed, CI green.';
+  for (let i = 0; i < 2; i++) {
+    local.detached(key, 'busy');
+    assert.equal(publish(), undefined);
+    const submit = () => f.cli('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', verified);
+    assert.notEqual(submit().status, 0);
+    local.detached(key, 'interrupted');
+    assert.notEqual(submit().status, 0);
+    local.detached(key, 'busy');
+    local.detached(key, 'settled');
+    const inspect = () => JSON.parse(f.ok('agent', 'executions')).tasks[0].last_event_id;
+    const old = inspect();
+    assert.ok(old);
+    local.detached(key, 'busy');
+    local.detached(key, 'settled');
+    if (manager) local.response(Number(id), manager);
+    else assert.notEqual(submit().status, 0, 'standalone verification needs the event ID');
+    assert.match(f.cli(...command(verified, old)).stdout, /--reply-to EVENT/);
+    assert.equal(publish(), undefined, 'reading the settlement is not verification');
+    assert.equal(save(verified, inspect()).waiting_for_prs, true);
+  }
+  assert.equal(publish()?.agent_report, verified);
+  assert.equal(store.get(id).agent_status, 'complete');
+  assert.equal(store.get(id).state, 'in_progress');
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager ?? '').map(e => e.outcome), managed ? ['exited'] : []);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.last_outcome, 'exited');
+});
+
+for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} releases just the exited slot across restart`, t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  store.executions(1);
+  const id = store.add('Standalone', { assign: true }), other = store.add('Other', { assign: true });
+  const key = { launch_id: 'first', worker_session: 'worker' };
+  const rev = store.get(id).updated_at;
+  store.reserveDispatch(id, rev, key.launch_id);
+  local.reserve(key.launch_id, Number(id), rev, '');
+  assert.ok(local.bind(key, Number(id), rev));
+  store.agentAction(id, 'work', rev, undefined, { launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'interrupted', 'private');
+  const snapshot = () => JSON.parse(f.ok('agent', 'executions'));
+  assert.equal(snapshot().occupied, 1);
+  if (quit) local.finish(key, 'exited');
+  else {
+    const db = new DatabaseSync(f.database + '.local.db');
+    db.exec("UPDATE executions SET pid=2147483647 WHERE launch_id='first'");
+    db.close();
+  }
+  const state = snapshot();
+  assert.equal(state.occupied, 0);
+  assert.equal(state.tasks[0].last_outcome, 'exited');
+  assert.equal(state.tasks[0].agent_status, 'working');
+  assert.equal(state.tasks[0].launch_id, key.launch_id);
+  assert.equal(store.managerCounts().occupied, 0);
+  store.reserveDispatch(other, store.get(other).updated_at, 'second');
+  local.finish(key, 'exited');
+  assert.equal(snapshot().occupied, 1);
+  assert.deepEqual(local.notifications(''), []);
+});
+
+for (const manager of ['owner', null]) test(`exit between binding and pickup releases only the ${manager ?? 'standalone'} launch slot`, t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  store.executions(1);
+  const id = store.add('Pickup', { assign: true }), next = store.add('Next', { assign: true });
+  const key = { launch_id: 'reserved', worker_session: 'worker' };
+  const revision = store.get(id).updated_at;
+  store.reserveDispatch(id, revision, key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), revision, manager ?? '');
+  assert.equal(store.managerCounts().occupied, 1);
+  assert.ok(local.bind(key, Number(id), revision));
+  assert.equal(store.managerCounts().occupied, 1);
+  const inbox = new DatabaseSync(f.database + '.local.db');
+  inbox.exec('UPDATE executions SET pid=2147483647');
+  inbox.close();
+  const state = JSON.parse(f.ok('agent', 'executions'));
+  assert.equal(state.occupied, 0);
+  assert.equal(state.tasks[0].launch_id, key.launch_id);
+  assert.equal(state.tasks[0].agent_status, 'assigned');
+  assert.equal(state.tasks[0].pi_session_id, null);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.last_outcome, 'exited');
+  assert.throws(() => store.reserveDispatch(id, revision, 'duplicate', manager), /already reserved/);
+  store.reserveDispatch(next, store.get(next).updated_at, 'next', manager);
+  assert.notEqual(f.cli('agent', 'work', '1', '--launch-id', key.launch_id, '--pi-session-id', key.worker_session,
+    '--expected-updated-at', revision).status, 0);
+  assert.equal(store.managerCounts().occupied, 1);
+  assert.deepEqual(local.notifications(manager ?? '').map(e => e.outcome), manager ? ['exited'] : []);
+});
+
+test('a stale activity marker after exit COMMIT blocks neither verified reporting nor PR publication', t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const manager = f.env.PI_SESSION_ID = 'manager';
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'bound', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, boundManager: manager, piSessionId: key.worker_session });
+  const merged = ['https://github.com/org/repo/pull/123'];
+  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
+  local.finish(key, 'response', 'PR opened', rev());
+  local.finish(key, 'interrupted');
+  local.defer(key, 'settled');
+  const file = f.database + '.local.db.bound.busy', marker = readFileSync(file);
+  local.finish(key, 'exited');
+  writeFileSync(file, marker);
+  const response = JSON.parse(f.ok('response', '1', '--json'));
+  assert.deepEqual(response.events.map((e: any) => e.outcome), ['response', 'interrupted', 'settled', 'exited']);
+  assert.equal(response.detached_busy, undefined);
+  const report = 'Resolved.\nPreview: demo\nVerification: verified final PR, tests and review; no CI.';
+  writeFileSync(file, marker);
+  const note = JSON.parse(f.ok('agent', 'complete', '1', '--expected-updated-at', rev(),
+    '--reply-to', response.events.at(-1).event_id, '--message', report));
+  assert.equal(note.waiting_for_prs, true);
+  writeFileSync(file, marker);
+  assert.equal(local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
+    { merged, launchId: key.launch_id, inbox: local }))?.agent_report, report);
+  assert.equal(existsSync(file), false);
+  assert.equal(store.get(id).state, 'in_progress');
+});
+
+test('Manager counts use the same reservation snapshot when an exited dispatch is reconciled', t => {
+  const f = fixture(t), manager = 'owner', launchId = 'launch';
+  const writer = new Store(f.database);
+  writer.connection.exec('PRAGMA journal_mode=WAL');
+  const status = new Store(f.database, { readOnly: true }), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); status.close(); writer.close(); });
+  const id = writer.add('Delivery', { assign: true }), rev = () => writer.get(id).updated_at;
+  const key = { launch_id: launchId, worker_session: 'worker' };
+  writer.reserveDispatch(id, rev(), launchId, manager);
+  local.reserve(launchId, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  writer.agentAction(id, 'work', rev(), undefined, { launchId, boundManager: manager, piSessionId: key.worker_session });
+  local.finish(key, 'exited');
+  assert.equal(status.managerCounts().occupied, 0);
+  const credit = LocalStore.releasedSlots;
+  t.mock.method(LocalStore, 'releasedSlots', (notes: DatabaseSync, path: string) => {
+    writer.agentAction(id, 'complete', rev(), 'Verified', { manager });
+    return credit(notes, path);
+  }, { times: 1 });
+  assert.equal(status.managerCounts().occupied, 0);
+  assert.equal(writer.get(id).agent_status, 'complete');
+  assert.equal(status.managerCounts().occupied, 0);
+});
+
+test('new manual work is serialized through the notes COMMIT', t => {
+  const f = fixture(t), manager = 'owner', launchId = 'launch';
+  const store = new Store(f.database), inbox = LocalStore.open(f.database, true)!;
+  t.after(() => { inbox.close(); store.close(); });
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  store.reserveDispatch(id, rev(), launchId, manager);
+  store.agentAction(id, 'work', rev(), undefined, { launchId, boundManager: manager, piSessionId: 'worker' });
+  const probe = new DatabaseSync(f.database + '.local.db.activity.lock');
+  t.after(() => probe.close());
+  let checked = false;
+  const exec = store.connection.exec.bind(store.connection);
+  t.mock.method(store.connection, 'exec', (sql: string) => {
+    if (sql === 'COMMIT') {
+      assert.throws(() => probe.exec('BEGIN EXCLUSIVE'), /locked/);
+      checked = true;
+    }
+    exec(sql);
+  });
+  store.agentAction(id, 'complete', rev(), 'Report', { manager, launchId, inbox });
+  assert.ok(checked);
+  probe.exec('BEGIN EXCLUSIVE; ROLLBACK');
+});
+
 test('queue completion reserves five of 30 words for the estimate and preserves preview and evidence', t => {
   const f = fixture(t);
   const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
@@ -509,7 +840,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.61.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.62.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

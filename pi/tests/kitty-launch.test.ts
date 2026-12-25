@@ -103,6 +103,20 @@ if (process.argv[5] === 'kitten') {
   await worker.discover('reload');
   assert.equal(turns(worker.entries), 1);
   assert.equal(worker.selection().selectedId, task.id);
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  assert.equal(response().detached_busy, true, 'reload restores activity tracking, not delivery');
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  const beforeTree = response().events.at(-1);
+  assert.equal(beforeTree.outcome, 'settled');
+  await worker.handlers.get('session_tree')!({}, worker.ctx);
+  assert.equal(worker.selection().selectedId, task.id);
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  assert.equal(response().detached_busy, true, 'same-task tree navigation retains lifecycle signals');
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  const afterTree = response().events.at(-1);
+  assert.equal(afterTree.outcome, 'settled');
+  assert.notEqual(afterTree.event_id, beforeTree.event_id);
+  assert.deepEqual(worker.userMessages, []);
   const fork = await open(undefined, structuredClone(worker.entries), 'fork');
   assert.equal(fork.selection().selectedId, null, 'fork does not inherit worker ownership');
   const replay = await open(request);
@@ -110,7 +124,8 @@ if (process.argv[5] === 'kitten') {
   assert.equal(replay.selection().selectedId, null);
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
   assert.equal(title, '🤖 [Project] Review this', 'Takeover and disconnect leave the original title alone');
-  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed');
+  assert.equal(response().events.at(-1).outcome, 'exited', 'fork fixture quit the original Pi after settlement');
+  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed\nPreview: Inspect the branch.\nVerification: Checked final branch.');
   const next = cli('add', '--json', '--', 'Follow up manually');
   const manual = await open(undefined);
   assert.equal(title, '🤖 [Project] Review this', 'Completion leaves the tab marked');
@@ -165,6 +180,28 @@ if (process.argv[5] === 'kitten') {
   assert.equal(title, 'Different selection');
 });
 
+test('individual dispatch owners get chat answer and verification guidance without queue cost rules', async t => {
+  const { cli, open, temp } = kittySession(t);
+  cli('agent', 'create', '--text=Demo');
+  const owner = await open(undefined);
+  const manager = owner.ctx.sessionManager.getSessionId();
+  const prompt = async (client: typeof owner) => {
+    const options: any = { customPrompt: 'Preset' };
+    await client.handlers.get('before_agent_start')!({ systemPromptOptions: options }, client.ctx);
+    return options.sections.pinote_manager;
+  };
+  assert.equal(await prompt(owner), undefined);
+  const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;
+  t.after(() => inbox.close());
+  inbox.reserve('launch', 1, 'assigned', manager);
+  const rule = await prompt(owner);
+  assert.match(rule, /explicit human answer.*pinote agent reply.*--launch-id.*--reply-to.*--expected-updated-at/);
+  assert.match(rule, /manual takeover.*settled.*exited.*tests, review and available CI.*acceptance to the human/);
+  assert.doesNotMatch(rule, /worker_cost_label/);
+  const resumed = await open(undefined, owner.entries, 'startup', '', 'tui', manager);
+  assert.equal(await prompt(resumed), rule);
+});
+
 test('new and resumed queue Managers get summary rules and the settled worker estimate', async t => {
   const { cli, open, temp } = kittySession(t);
   writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });
@@ -193,6 +230,8 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   assert.match(rule, /30 words.*estimated worker cost in USD.*worker_cost_label.*usage unavailable/);
   assert.match(rule, /Preview:.*Verification:/);
   assert.match(rule, /pinote --version.*0\.60\.0\+.*--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
+  assert.match(rule, /explicit human answer.*pinote agent reply.*--launch-id.*--reply-to.*--expected-updated-at/);
+  assert.match(rule, /manual takeover.*settled.*exited.*tests, review and available CI.*acceptance to the human/);
   const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
     { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
   delete process.env.PI_SESSION_ID;
@@ -217,8 +256,10 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   assert.equal(response.worker_cost_label, 'Estimated worker cost: $0.12345 USD');
   assert.equal(cli('response', id, '--json').worker_cost_label, response.worker_cost_label);
   const rev = cli('agent', 'get', id).updated_at;
-  const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\nPreview: Open demo.');
-  assert.equal(report.agent_report, 'Fixed. Estimated worker cost: $0.12345 USD\n\nPreview: Open demo.');
+  assert.equal(response.events.at(-1).outcome, 'exited', 'opening the resumed Manager quit the test worker');
+  const details = 'Preview: Open demo.\nVerification: Checked delivery, tests and review; no CI.';
+  const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\n' + details);
+  assert.equal(report.agent_report, 'Fixed. Estimated worker cost: $0.12345 USD\n\n' + details);
   const accepted = execFileSync(join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend'), [], {
     input: JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: task.id, revision: report.updated_at, action: 'accept' } }),
     encoding: 'utf8',

@@ -164,9 +164,10 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
   const store = new Store(paths.database, { timeout: 0.1, readOnly: !create });
   let local: LocalStore | undefined;
   try {
-    const counts = store.managerCounts();
     local = LocalStore.open(paths.database, create);
-    const resume = (session: string | null) => session && store.hasManagerDispatch(session) ? session : null;
+    local?.reap('');
+    const counts = store.managerCounts();
+    const resume = (session: string | null) => session && (store.hasManagerDispatch(session) || local?.awaitingExit(session)) ? session : null;
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');
       // Serialize the ownership check and token change with the CLI's dispatch reservation.
@@ -254,9 +255,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
       if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
       if (op === 'pr_review') {
-        const publish = () => store.agentAction(id!, 'publish_review', p.revision, undefined, { merged: p.merged });
         const launch = store.get(id!).worker_launch_id;
         const local = launch ? LocalStore.open(p.database) : undefined;
+        const publish = () => store.agentAction(id!, 'publish_review', p.revision, undefined,
+          { merged: p.merged, launchId: launch, inbox: local });
         try {
           const note = local && launch ? local.publishReview(launch, publish) : publish();
           if (!note) throw new BridgeError('busy', 'The worker is still active.');
