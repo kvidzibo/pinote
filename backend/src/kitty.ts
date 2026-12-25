@@ -269,7 +269,10 @@ export async function start_manager_in_kitty(token: string, session: string | nu
   const kitty = locate('kitty'), pi = locate('pi');
   if (!kitty || !pi) throw new NoteError('Starting the queue manager requires Kitty and Pi on PATH or in their usual install locations.');
   const bundled = join(import.meta.dirname, 'bin');
-  const path = [findExecutable(join(bundled, 'pinote')) && bundled, dirname(pi), dirname(process.execPath), checkedEnv('PATH')]
+  // Only the bundled CLI takes precedence. A Dock launch may also need
+  // fallback directories for Pi or Node; don't override the user's tools.
+  const path = [findExecutable(join(bundled, 'pinote')) && bundled, checkedEnv('PATH'),
+    !findExecutable('pi') && dirname(pi), !findExecutable('node') && dirname(process.execPath)]
     .filter(Boolean).join(delimiter);
   const plan = await managerPlan(GuiConfig.load().manager_preset, path);
   // Scope the handoff to this one command, not the environment of later

@@ -88,6 +88,7 @@ test('status uses profile-wide slot and waiting counts without creating a local 
 
 test('start reserves once, launches fixed Pi argv in an existing Kitty and focuses by token; stop never closes Kitty', async () => {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  process.env.PATH = `${join(root, 'preferred')}:${bin}`;
   const [started, duplicate] = await Promise.all([manager('start'), manager('start')]);
   assert.deepEqual(started, status('starting'));
   assert.equal(duplicate.error.code, 'busy');
@@ -95,6 +96,7 @@ test('start reserves once, launches fixed Pi argv in an existing Kitty and focus
   const launch = calls().find(args => args[3] === 'launch')!;
   assert.ok(launch.includes('--type=tab'));
   assert.ok(launch.includes('--cwd=/'));
+  assert.ok(launch.includes(`:PATH=${process.env.PATH}:${dirname(process.execPath)}`));
   assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
   assert.ok(launch.includes(`:XDG_DATA_HOME=${dirname(paths.data)}`));
   assert.equal(launch.some(arg => arg.startsWith('--env=PINOTE_LAUNCH_TASK')), false);
