@@ -434,7 +434,7 @@ test('managed footer double-click confirms early completion but accepts a review
     assert.equal(icon().style?.color, 'accent');
     const narrow = footer.render(11)[0];
     assert.equal(visibleWidth(narrow), 11);
-    assert.match(narrow, /^📌 ⚙  Ma/);
+    assert.match(narrow, /^📌 🖧  Ma/);
     if (kind === 'forced') {
       await doubleClick();
       assert.equal(prompts, 1);
@@ -606,7 +606,7 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   const icons: string[] = JSON.parse(readFileSync(new URL('../fonts/icons.json', import.meta.url), 'utf8'));
   const pinned = String.fromCodePoint(0x100100 + icons.indexOf('pinned-note'));
   assert.deepEqual(footer.render(80), [`${pinned}  Task`]);
-  current.footer.splice(1, 0, { managed: 'Working', text: '⚙  ', style: { color: 'accent' } });
+  current.footer.splice(1, 0, { managed: 'Working', text: '🖧  ', style: { color: 'accent' } });
   const network = String.fromCodePoint(0x100100 + icons.indexOf('network'));
   assert.deepEqual(footer.render(80), [`${pinned}  ${network}  Task`]);
   footer.handleMouse({ type: 'move', x: 3, y: 0 } as any);

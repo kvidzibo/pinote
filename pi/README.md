@@ -60,8 +60,9 @@ Regular mode shows status only. In fullscreen the footer is clickable:
   Other terminals and older fonts show **📌** instead.
 - **Task title:** single-click previews the task and any agent report.
   Double-click completes an ordinary task immediately (requires idle Pi).
-- **Managed task** (pi-note 0.94.0+, backend 0.58.0+): a network icon (⚙
-  without the custom font) appears before the title. Hover for the status.
+- **Managed task** (pi-note 0.94.0+, backend 0.58.0+): a network icon
+  appears before the title. Without the custom font, Kitty draws 🖧 across
+  two cells. Hover for the status.
   While **Working** (accent) or **Needs input** (warning), double-click the
   title and choose **Force complete** to mark Done without waiting for a report.
   This frees the slot and runs enabled completion handlers, including worktree
