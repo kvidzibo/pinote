@@ -309,7 +309,9 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
   const merged = ['https://github.com/org/repo/pull/353'];
   store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
   local.finish(key, 'response', 'PR opened', rev());
-  const save = (message: string) => JSON.parse(f.ok('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', message));
+  const command = (message: string, event?: string) => ['agent', 'complete', '1', '--expected-updated-at', rev(),
+    '--message', message, ...event ? ['--reply-to', event] : []];
+  const save = (message: string, event?: string) => JSON.parse(f.ok(...command(message, event)));
   const publish = () => local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
     { merged, launchId: key.launch_id, inbox: local }));
   assert.equal(save('Original').waiting_for_prs, true);
@@ -326,15 +328,23 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
     assert.notEqual(submit().status, 0);
     local.detached(key, 'busy');
     local.detached(key, 'settled');
+    const inspect = () => JSON.parse(f.ok('agent', 'executions')).tasks[0].last_event_id;
+    const old = inspect();
+    assert.ok(old);
+    local.detached(key, 'busy');
+    local.detached(key, 'settled');
     if (manager) local.response(Number(id), manager);
+    else assert.notEqual(submit().status, 0, 'standalone verification needs the event ID');
+    assert.match(f.cli(...command(verified, old)).stdout, /--reply-to EVENT/);
     assert.equal(publish(), undefined, 'reading the settlement is not verification');
-    assert.equal(save(verified).waiting_for_prs, true);
+    assert.equal(save(verified, inspect()).waiting_for_prs, true);
   }
   assert.equal(publish()?.agent_report, verified);
   assert.equal(store.get(id).agent_status, 'complete');
   assert.equal(store.get(id).state, 'in_progress');
   local.finish(key, 'exited');
   assert.deepEqual(local.notifications(manager ?? '').map(e => e.outcome), managed ? ['exited'] : []);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.last_outcome, 'exited');
 });
 
 for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} releases just the exited slot across restart`, t => {

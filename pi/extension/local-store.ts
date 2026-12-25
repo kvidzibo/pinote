@@ -260,7 +260,7 @@ export class LocalStore {
   // disconnect, stop settlement signals but still account for the real exit.
   retire(launch: string) {
     // Older workers left a PID behind even when they recorded their exit.
-    const awaiting = `manager_session<>'' AND status IN ('closed','detached','retired') AND pid IS NOT NULL AND NOT EXISTS
+    const awaiting = `status IN ('closed','detached','retired') AND pid IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`;
     this.db.prepare(`UPDATE executions SET reply=NULL,
       status=CASE WHEN ${awaiting} THEN 'retired' ELSE 'closed' END,
@@ -327,10 +327,10 @@ export class LocalStore {
 
   // Standalone launches have no inbox. Keep only lifecycle receipts, already
   // acknowledged, for the same review and capacity checks as managed launches.
-  private record(launch: string, outcome: Outcome, text = '') {
+  private record(launch: string, outcome: Outcome, text = '', event: string = randomUUID()) {
     this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at,seen,notified)
       SELECT ?,launch_id,?,CASE WHEN manager_session='' THEN '' ELSE ? END,?,manager_session='',manager_session=''
-      FROM executions WHERE launch_id=?`).run(randomUUID(), outcome, text, Date.now(), launch);
+      FROM executions WHERE launch_id=?`).run(event, outcome, text, Date.now(), launch);
   }
 
   // One result per running turn. Closing a session is a separate event even
@@ -346,7 +346,12 @@ export class LocalStore {
       // Disconnect revokes delivery but retains the original process identity.
       // Exit clears it atomically, fencing a concurrent reaper.
       const exit = outcome === 'exited';
-      if (exit && this.pendingActivity(key.launch_id)) this.recoverDisconnect(key);
+      if (exit) {
+        // Shutdown or a reaper can win the race with the activity retry.
+        // Commit the confirmed phase and exit in order in this transaction.
+        const pending = this.marker(key);
+        if (pending) this.applyActivity(key, pending.reconnect ? 'busy' : pending.phase, pending.id);
+      }
       const guard = exit ? `pid IS NOT NULL AND NOT EXISTS
           (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`
         : closing ? "status IN ('running','idle','queued')" : "status='running'";
@@ -392,18 +397,21 @@ export class LocalStore {
     }
   }
 
-  defer(key: Binding, phase: Activity) {
-    const file = this.busyFile(key.launch_id), tmp = file + '.' + randomUUID();
-    writeFileSync(tmp, phase, { mode: 0o600, flag: 'wx' });
+  defer(key: Binding, phase: Activity, reconnect = false) {
+    const id = randomUUID(), file = this.busyFile(key.launch_id), tmp = file + '.' + id;
+    writeFileSync(tmp, [phase, id, reconnect ? 'reconnect' : ''].join(':'), { mode: 0o600, flag: 'wx' });
     try { renameSync(tmp, file); }
     catch (error) { rmSync(tmp, { force: true }); throw error; }
   }
 
-  deferred(key: Binding): Activity | undefined {
+  private marker(key: Binding) {
     if (!this.pendingActivity(key.launch_id)) return;
-    const phase = readFileSync(this.busyFile(key.launch_id), 'utf8');
-    return phase === 'settled' || phase === 'interrupted' ? phase : 'busy';
+    const [value, id, flag] = readFileSync(this.busyFile(key.launch_id), 'utf8').split(':');
+    const phase: Activity = value === 'settled' || value === 'interrupted' ? value : 'busy';
+    return { phase, id: id || randomUUID(), reconnect: flag === 'reconnect' };
   }
+
+  deferred(key: Binding) { return this.marker(key)?.phase; }
 
   // A lock refusal can precede even the first interruption. Record that
   // transition once, before any subsequent settlement or confirmed exit.
@@ -416,26 +424,32 @@ export class LocalStore {
 
   // Activity after takeover is metadata only. Never reopen the inbox, read
   // manual turns or confuse a quiet session with a successful delivery.
+  private applyActivity(key: Binding, phase: Activity, pendingId?: string, pid?: number) {
+    if (pendingId) {
+      // A process can die between COMMIT and unlink. The marker's own
+      // event ID prevents the reaper from replaying that settlement twice.
+      if (this.db.prepare('SELECT 1 FROM responses WHERE event_id=?').get(pendingId)) return;
+      this.recoverDisconnect(key, pid);
+    }
+    const change = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
+      AND pid=coalesce(?,pid) AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
+      AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))`);
+    // A whole turn can finish before the busy write gets the lock.
+    if (pendingId || phase === 'busy') change.run('detached', key.launch_id, key.worker_session, pid ?? null, 'closed');
+    if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, pid ?? null, 'detached').changes)
+      this.record(key.launch_id, phase, '', pendingId);
+  }
+
   detached(key: Binding, phase: Activity) {
-    const file = this.busyFile(key.launch_id);
-    const pending = existsSync(file);
+    const pending = this.marker(key);
     try {
-      this.write(() => {
-        if (pending) this.recoverDisconnect(key, process.pid);
-        const change = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
-          AND pid=? AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
-          AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))`);
-        // A whole turn can finish before the busy write gets the lock.
-        if (pending || phase === 'busy') change.run('detached', key.launch_id, key.worker_session, process.pid, 'closed');
-        if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, process.pid, 'detached').changes)
-          this.record(key.launch_id, phase);
-      }, true);
+      this.write(() => this.applyActivity(key, phase, pending?.id, process.pid), true);
     } catch (error) {
       if ((error as { errcode?: number }).errcode !== 5) throw error;
       this.defer(key, phase);
       return false;
     }
-    if (pending) rmSync(file, { force: true });
+    if (pending) rmSync(this.busyFile(key.launch_id), { force: true });
     return true;
   }
 
@@ -452,9 +466,11 @@ export class LocalStore {
             .run(randomUUID(), launch_id, Date.now());
       });
     }
+    // Capacity is profile-wide even when an individual dispatcher is away.
+    // Recording exit does not give the observer access to the owner's inbox.
     for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid,identity FROM executions
-      LEFT JOIN worker_processes USING(launch_id) WHERE manager_session IN (?,'') AND pid IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`).all(manager)) {
+      LEFT JOIN worker_processes USING(launch_id) WHERE pid IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`).all()) {
       const pid = Number(row.pid);
       const identity = row.identity && processIdentity(pid);
       if (!identity || identity === row.identity) {
@@ -468,6 +484,7 @@ export class LocalStore {
   // A manager may inspect a run without reading or acknowledging its response.
   inspect(launch: string, manager: string) {
     const row = this.db.prepare(`SELECT status AS worker_state, reply_to,
+      (SELECT event_id FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1) AS last_event_id,
       (SELECT outcome FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1) AS last_outcome,
       (SELECT count(*) FROM responses r WHERE r.launch_id=e.launch_id AND seen=0) AS unread
       FROM executions e WHERE launch_id=? AND manager_session=?`).get(launch, manager);

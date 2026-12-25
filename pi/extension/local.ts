@@ -23,7 +23,7 @@ const queueSummary = 'For every user-facing task summary (chat and completion), 
   'Keep required Preview: steps and any detailed Verification: evidence in separate sections below the summary. ' +
   'When the user picks a design, check pinote --version. On 0.60.0+ attach just the chosen PNG or SVG before dispatch: pinote agent create --text TEXT --related-task-id SOURCE --preview FILE or pinote agent attach ID --expected-updated-at REV --preview FILE. Use the returned revision. On older versions report that attaching requires an upgrade.';
 const ownerRule = 'Only for an explicit human answer here to your pending Needs input question: check pinote agent executions and pinote response ID --json, then pinote agent reply ID --launch-id UUID --reply-to EVENT --expected-updated-at REV --message ANSWER for the current idle launch and latest reviewed event. This records the answer like Electron. For pending_human_reply forward exact agent_feedback once via pinote message ID TEXT --reply-to EVENT --expected-updated-at NEW_REV. On conflict reread, never overwrite or ask twice. ' +
-  'A closed link is not completion. Respect manual takeover: never send, interrupt, redispatch or ask the user to monitor. Wait for settled (verification can resume) or exited notifications, not polling. Neither proves success. Check current launch and latest response, verify final delivery (including PR head and conflicts), tests, review and available CI evidence before reporting completion. If new private work or exit supersedes a saved PR report, reverify and resubmit it. After disconnect add a line below Preview: starting with Verification: followed by evidence and gaps on that line; reserve Needs input for real human decisions or blockers. Leave acceptance to the human.';
+  'A closed link is not completion. Respect manual takeover: never send, interrupt, redispatch or ask the user to monitor. Wait for settled (verification can resume) or exited notifications, not polling. Neither proves success. Check current launch and latest response, verify final delivery (including PR head and conflicts), tests, review and available CI evidence before reporting completion. If new private work or exit supersedes a saved PR report, reverify and resubmit it. After disconnect pass --reply-to EVENT for the verified settlement or exit and add a line below Preview: starting with Verification: followed by evidence and gaps on that line; reserve Needs input for real human decisions or blockers. Leave acceptance to the human.';
 const idle = (ctx: ExtensionContext) => ctx.isIdle() && !ctx.hasPendingMessages?.() && !ctx.ui.getEditorText?.();
 
 // Match Pi's session stats, including compacted history and nested usage.
@@ -483,7 +483,7 @@ export function localSessions(pi: ExtensionAPI) {
       stop(outcome);
       try {
         if (outcome === 'exited' && detached) detached.store.finish(detached.key, 'exited');
-        else if (detached?.afterReconnect) detached.store.defer(detached.key, detached.afterReconnect);
+        else if (detached?.afterReconnect) detached.store.defer(detached.key, detached.afterReconnect, true);
       } catch { /* The Manager reaps missed shutdowns by PID. */ }
       finally {
         clearTimeout(detached?.retry);

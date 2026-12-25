@@ -295,6 +295,9 @@ Preview: open the demo and select Settings.'
   `agent executions` without recording worker text or sending notifications.
   After takeover, wait for `last_outcome` of `settled` or `exited`, verify
   delivery and resubmit the report with preview and verification evidence.
+  Pass `--reply-to EVENT` to `agent complete` using the verified
+  `last_event_id` (required after standalone takeover or exit). A later
+  private turn invalidates that receipt even if the task revision is unchanged.
 - After a human answer, check `pending_human_reply` in the owner's execution
   and use **both** the latest reviewed task revision and the latest reviewed
   event ID for that launch. If a nested turn followed the question, review

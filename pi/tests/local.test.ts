@@ -985,6 +985,32 @@ test('a contended inbox fences old settlements and retries only the latest priva
   assert.deepEqual(store.notifications(manager).map(n => n.outcome), ['settled']);
 });
 
+for (const quit of [true, false]) test(`deferred settlement survives ${quit ? 'quit' : 'another dispatcher reaping'} before retry`, async t => {
+  const { database, dispatch, store, notes, manager } = reviews(t);
+  const w = await dispatch();
+  w.read();
+  w.emit('input', { source: 'interactive', text: 'private' });
+  w.emit('agent_start');
+  const db = new DatabaseSync(database + '.local.db');
+  t.after(() => db.close());
+  db.exec('BEGIN IMMEDIATE');
+  await w.settle();
+  db.exec('ROLLBACK');
+  assert.equal(store.deferred(w.key), 'settled');
+  assert.equal(notes.managerCounts().occupied, 1);
+  if (quit) w.local.stop('exited');
+  else db.exec('UPDATE executions SET pid=2147483647');
+  const other = LocalStore.open(database)!;
+  t.after(() => other.close());
+  other.reap('another');
+  other.reap('');
+  assert.deepEqual(other.notifications('another'), []);
+  assert.equal(notes.managerCounts().occupied, 0);
+  assert.equal(store.pendingActivity(w.key.launch_id), false);
+  assert.deepEqual(store.notifications(manager).map(e => e.outcome), ['interrupted', 'settled', 'exited']);
+  assert.equal(notes.get(w.id).agent_status, 'working');
+});
+
 test('activity survives simultaneous inbox and report gate contention', async t => {
   const { database, dispatch, tick, store, manager } = reviews(t);
   const w = await dispatch();
