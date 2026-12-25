@@ -1413,7 +1413,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     }
     else if (id === 'actions') node = menuButton();
     else {
-      if (unavailable(task, id)) continue;
+      if (!sample && unavailable(task, id)) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
         : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
@@ -2056,6 +2056,7 @@ function actionsVersion(): number {
 /** The custom action placed as `id`; for `kitty`, Start in Kitty as saved or as shipped. */
 const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
 const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
+  resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
   delegate: { icon: bot, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
@@ -2079,6 +2080,7 @@ function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconS
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
+  if (id === 'resume') return !task.pi_sessions.length;
   if (!task.agent_status) return false;
   const custom = customAction(id);
   return id === 'start' && !isProgress(task) || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && task.agent_status === 'complete'
@@ -2616,6 +2618,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
       } finally { busyTasks.delete(task.id); renderTasks(); }
       break;
     }
+    case 'resume': await resumeSession(task); break;
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
     case 'preview': await preview(task, point, source); break;
@@ -2628,6 +2631,22 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'schedule': schedule(task); break;
     default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom); }
   }
+}
+async function resumeSession(task: Task): Promise<void> {
+  if (actionBlocked(task, 'resume') || !task.pi_sessions.length) return;
+  const run = (session: string) => launch(task, false, 'Resume in Kitty', async current => {
+    await submit(true, () => api.runAction({ session }, target(current)) as Promise<Result<Mutation>>);
+  });
+  if (task.pi_sessions.length === 1) return run(task.pi_sessions[0]);
+  const picker = layer('Resume in Kitty', 'resume', task.id);
+  const list = el('div', undefined, 'session-picker scroll');
+  picker.panel.append(el('p', 'Most recently linked first. Close times are unknown.', 'settings-hint'), list);
+  for (const session of [...task.pi_sessions].reverse()) {
+    const choose = button({ src: customIconUrl('play') }, `Resume Pi session ${session}`, () => { picker.close(); return run(session); });
+    choose.append(el('span', session));
+    list.append(choose);
+  }
+  list.querySelector('button')?.focus();
 }
 /** Saves the task as a Markdown file the user picks; `text` and `tag` replace the saved ones for an edit in progress. */
 async function exportNote(task: Task, text = task.text, tag = task.tag): Promise<void> {

@@ -464,6 +464,42 @@ try {
   await setComposer(true);
   assert.equal(await page.locator('#toolbar .composer-fields + .template-control.compact').count(),1);
   assert.ok(await toggle.isVisible(),'The checkbox keeps its icon-only style after re-enabling it');
+  // Resume uses the selected session, not the edited Start command or a new task handoff.
+  const one = 'a1234567-89ab-4cde-8fab-0123456789ab', two = 'b1234567-89ab-4cde-8fab-0123456789ab';
+  const resumeTask = (...sessions) => {
+    let item = note('agent','add','--text=Resume me','--tag=work');
+    for (const session of sessions) item = note('agent','start',String(item.id),'--expected-updated-at',item.updated_at,'--pi-session-id',session);
+    call('transition',{id:item.id,revision:item.updated_at,state:item.state,action:'reset'});
+    return note('agent','get',String(item.id));
+  };
+  const single = resumeTask(one), multiple = resumeTask(one,two);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  const picker = page.getByRole('dialog',{name:'Resume in Kitty',exact:true});
+  for (const item of [single, multiple]) {
+    await writeFile(kittyLog,'');
+    await selectTaskAction(page,item.id,'Resume in Kitty…');
+    if (item === multiple) {
+      const first = picker.getByRole('button',{name:`Resume Pi session ${one}`,exact:true});
+      await first.waitFor();
+      assert.ok(await picker.getByText(two,{exact:true}).isVisible());
+      await page.keyboard.press('Escape'); await picker.waitFor({state:'detached'});
+      assert.equal(await readFile(kittyLog,'utf8'),'');
+      await selectTaskAction(page,item.id,'Resume in Kitty…');
+      await first.click();
+    }
+    await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Resume in Kitty asked for a tab');
+    const launches = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
+    assert.equal(launches.length,1);
+    assert.deepEqual(launches[0].slice(-3),[`:${join(bin,'pi')}`,':--session',':'+one]);
+    assert.ok(launches[0].includes('--cwd='+project));
+    assert.ok(!launches[0].some(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')));
+    assert.deepEqual(note('agent','get',String(item.id)),item);
+  }
+  const invalid = await page.evaluate(async ({id,updated_at,session})=>{
+    await window.pinote.actionFolder(id);
+    return window.pinote.runAction({session},{id,revision:updated_at});
+  },{...single,session:two});
+  assert.equal(invalid.error.code,'invalid','A renderer cannot choose an unrelated session');
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {

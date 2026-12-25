@@ -453,7 +453,7 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; settled: number }>();
+  let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
   const actionFieldMask = async (command: string[], prompt?: string) => {
     // Ordinary launches don't need the fields settings and should still work when those settings are invalid.
@@ -468,7 +468,7 @@ async function boot() {
     const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
-    return { tag: note.tag, folder, directory: tag?.available === false ? null : folder };
+    return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, sessions: note.pi_sessions };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };
@@ -708,13 +708,21 @@ async function boot() {
       actionFolders.set(id, { ...project, directory, settled: Date.now() }); return true;
     },
     'run-action': async (_event, id: unknown, target: unknown) => {
-      const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
-      if (!action || closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
+      if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
       // A folder is settled for the run that follows it, not for one much later.
       const task = (target as { id: number }).id, settled = actionFolders.get(task);
       actionFolders.delete(task);
-      if (!settled || Date.now() - settled.settled > 60000 || !actionForTag(action, settled.tag)) throw new Error('Invalid action');
+      if (!settled || Date.now() - settled.settled > 60000) throw new Error('Invalid action');
       const { tag, folder, directory } = settled;
+      // Resume only a session from the trusted task snapshot. Pi treats *.jsonl as a file path.
+      const resume = id && typeof id === 'object' && 'session' in id ? id.session : undefined;
+      if (typeof resume === 'string') {
+        if (!settled.sessions.includes(resume) || resume.endsWith('.jsonl')) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid Pi session for this task.'} };
+        return callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: false,
+          ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
+      }
+      const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
+      if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
       const prompt = action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle;
       const mask = await actionFieldMask(action.command, action.handoff ? prompt : undefined);
       if (closing) throw new Error('Invalid action');

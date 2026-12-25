@@ -732,8 +732,8 @@ try {
     const save = async () => { await settings.getByRole('button',{name:'Save task actions',exact:true}).click(); await settingsSaved(page,'Actions'); await closeSettings(page); };
     const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
-    // Migration adds Duplicate and Export after Copy, and assignment after Start.
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','copy','duplicate','export','start','delegate',...original.slice(3)];
+    // Migration inserts Resume, Duplicate, Export and assignment next to related actions.
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['kitty','resume','copy','duplicate','export','start','delegate',...original.slice(3)];
     const defaultRow = primary => [primary,'task-tag','task-text','preview','actions'];
     const defaults = {
       active:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
@@ -827,7 +827,7 @@ try {
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
-    const customMenu=['copy','kitty','duplicate','export','start','delegate','done','archive','tag','edit','schedule','preview'];
+    const customMenu=['copy','kitty','resume','duplicate','export','start','delegate','done','archive','tag','edit','schedule','preview'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();

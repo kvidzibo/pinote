@@ -267,6 +267,8 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .panel p { margin: 3px 0; line-height: 1.5; overflow-wrap: anywhere; }
 .panel label { display: flex; flex-direction: column; gap: 5px; }
 .panel input { width: 100%; }
+.session-picker button { width: 100%; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; padding: 7px; }
+.session-picker img { flex: none; }
 .panel .setting-toggle { flex-direction: row; align-items: center; }
 .setting-toggle input { width: 16px; height: 16px; margin: 0; accent-color: #89b4fa; }
 .controls { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }

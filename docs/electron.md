@@ -603,6 +603,17 @@ including a value still saved as text. **Escape**, **Close** or losing focus dis
 opens the editor. Raw HTML and remote images are not loaded, and links open
 externally only on explicit activation.
 
+### Resume in Kitty
+
+**Resume in Kitty…** appears next to **Start in Kitty…** when the task has
+recorded Pi sessions. One session opens directly. With several, pick a session
+by ID, most recently linked first. The action runs `pi --session <id>` without
+changing task progress, sending a start prompt or applying the custom Start command.
+
+Use the original project folder. Pinote uses the tag's saved folder or asks you
+to choose one. If Pi finds the session in a different project, it may offer to
+fork instead. Decline to avoid creating a separate conversation.
+
 ### Start in Kitty
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
