@@ -148,6 +148,12 @@ test('manual Done preserves history and handoff and cannot be undone as an accep
   assert.equal(s.executions().occupied,0n);
   assert.throws(()=>run('undo_accept'),NoteError);
   assert.throws(()=>s.markManagedDone(id,rev(),true),NoteError);
+  for(const action of ['restore','start','done','restore']) {
+    assert.ok(s.transition(id,action));
+    const restored=s.get(id);
+    assert.deepEqual([restored.agent_status,restored.agent_report,restored.agent_feedback],[null,'Which OS?','Check again']);
+    assert.equal(s.executions().occupied,0n);
+  }
   assert.ok(s.transition(parent,'done'));
 });
 

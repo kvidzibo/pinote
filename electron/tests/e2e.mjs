@@ -361,6 +361,13 @@ try {
       assert.deepEqual([done.state,done.agent_status,done.agent_report,done.agent_feedback],['done',null,before.agent_report,before.agent_feedback]);
       assert.equal(cli(['agent','executions']).occupied,executions.occupied-1);
     }
+    await row(waiting).getByRole('button',{name:`Undo: restore task ${waiting}`}).click();
+    await page.locator(`.task-row.progress[data-id="${waiting}"]:not(.undoable)`).waitFor();
+    assert.equal(task(waiting).agent_status,null);
+    assert.equal(task(waiting).agent_report,'Which project?');
+    await selectTaskAction(page,waiting,'Complete');
+    await row(waiting).getByRole('button',{name:`Undo: restore task ${waiting}`}).waitFor();
+    assert.equal(archived(waiting).agent_report,'Which project?');
     // Agent origin alone must still use ordinary completion.
     await selectTaskAction(page,suggested,'Complete');
     await row(suggested).getByRole('button',{name:`Undo: restore task ${suggested}`}).waitFor();

@@ -207,6 +207,9 @@ export class Store {
   private changeState(id:Id,action:string|null,previous:string,target:string,remind_at:string|null=null,review?:Review):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
     if(r.agent_status&&!review) throw new NoteError(delegated);
+    // Ordinary restore (and Undo's subsequent start) must retain the handoff
+    // from manual Done. Restoring an accepted review still clears it.
+    if(!review&&!r.agent_accepted) review={status:null,report:r.agent_report,feedback:r.agent_feedback};
     this.flushPending(id);
     this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_status=?,agent_report=?,agent_feedback=?,agent_accepted=? WHERE id=?`,
       target,when,remind_at,review?.status??null,review?.report??null,review?.feedback??null,Number(!!review?.accepted),id);

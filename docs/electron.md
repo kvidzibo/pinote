@@ -423,8 +423,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the worker from the task. It does **not** stop Pi or prevent file changes.
   Normal completion handlers run, including any enabled worktree cleanup.
   The archived task keeps its report, feedback, fields and session references.
-  Undo reopens it unassigned, without reconnecting the worker. If you use an
-  external backend, **Mark Done** requires Pinote 0.55.0+.
+  Undo and Restore reopen it unassigned, keeping that information without
+  reconnecting the worker. With an external backend, **Mark Done** requires
+  Pinote 0.55.0+.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task
   to Assigned. **Accept & mark Done** completes the task and triggers normal
