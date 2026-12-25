@@ -9,6 +9,7 @@ import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
+import { localSessions } from './extension/local.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext, selectable } from './engine.ts';
@@ -42,7 +43,7 @@ export default function pinote(pi: ExtensionAPI): void {
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
-  const live = liveSession(pi);
+  const live = liveSession(pi), local = localSessions(pi);
   let phone: { token: string; revision: string } | undefined;
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
@@ -94,7 +95,7 @@ export default function pinote(pi: ExtensionAPI): void {
   }).catch(() => {});
   /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
-    live.check();
+    live.check(); local.check();
     const view = session?.view;
     if (!ready || !view) return;
     const id = typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
@@ -131,7 +132,7 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   pi.registerCommand('pinote', { description: 'Open Pinote tasks and settings', handler: open });
   const start = async (ctx: ExtensionContext, reason?: string, previous?: string, registering = false) => {
-    live.stop(); phone = undefined; turnStarted = false;
+    live.stop(); local.stop(); phone = undefined; turnStarted = false;
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
@@ -232,7 +233,10 @@ export default function pinote(pi: ExtensionAPI): void {
             if (launchId) pi.appendEntry('pinote-launch', { launch_id: launchId, task_id: launch.task_id, pi_session_id: piSessionId });
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
-            if (launch.dispatch) autostart = 'context';
+            if (launch.dispatch) {
+              local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!);
+              autostart = 'context';
+            }
             else if (command) autostart = { text: command, command: true };
             else if (settings && settings.autostart !== 'never' && (settings.autostartWithoutPrompt || settings.autostartPrompt.trim())) {
               const { autostart: mode, autostartSuffix: suffixes } = settings;
@@ -271,6 +275,7 @@ export default function pinote(pi: ExtensionAPI): void {
     if (registering) register(ctx);
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
+    local.listen(database(), ctx);
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
@@ -295,7 +300,7 @@ export default function pinote(pi: ExtensionAPI): void {
       } else if (run === 'context') {
         // A user or watcher may have started (even finished) a turn during
         // startup. Never queue a promptless follow-up after an assistant reply.
-        if (turnStarted || !ctx.isIdle()) return;
+        if (!local.begin(turnStarted || !ctx.isIdle())) return;
         // The snapshot is already in history. Start a run without duplicating it;
         // before_agent_start still refreshes the task before the first request.
         pi.sendMessage({ customType: AUTOSTART, content: '', display: false }, { triggerTurn: true, deliverAs: 'followUp' });
@@ -304,7 +309,7 @@ export default function pinote(pi: ExtensionAPI): void {
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event) => {
-    live.stop(); phone = undefined;
+    live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted'); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
       if (transfers.size >= 32) transfers.delete(transfers.keys().next().value!);

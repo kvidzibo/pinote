@@ -1,0 +1,181 @@
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { existsSync } from 'node:fs';
+import { LocalStore, type Binding, type Outcome } from './local-store.ts';
+import type { PinoteSession } from './session.ts';
+
+const NOTICE = 'pinote-response';
+const idle = (ctx: ExtensionContext) => ctx.isIdle() && !ctx.hasPendingMessages?.() && !ctx.ui.getEditorText?.();
+
+export function localSessions(pi: ExtensionAPI) {
+  type Worker = {
+    store: LocalStore; key: Binding; session: PinoteSession; task: number; ctx: ExtensionContext;
+    startup?: number; pending?: number; running?: boolean; released?: boolean; expected?: string; final?: { text: string; reason: string };
+  };
+  let worker: Worker | undefined, listener: LocalStore | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined, listenerTimer: ReturnType<typeof setInterval> | undefined;
+  let checking = false, managed = false;
+
+  function stop(outcome: Outcome = 'interrupted', text?: string) {
+    clearInterval(timer);
+    const w = worker; worker = undefined;
+    if (!w) return;
+    try { w.store.finish(w.key, outcome, text); }
+    catch { w.ctx.ui.notify('Pinote could not record the worker disconnect.', 'warning'); }
+    finally { w.store.close(); }
+  }
+
+  function check() {
+    if (!worker) return;
+    const selected = worker.session.view?.state.selectedId;
+    if (worker.ctx.sessionManager.getSessionId() !== worker.key.worker_session) { stop(); return; }
+    // Agent completion clears selection before the final assistant message.
+    // Only allow the already running turn to settle, never a new selection.
+    if (worker.running && selected === null) { worker.released = true; return; }
+    if (worker.released || selected !== worker.task) stop();
+  }
+
+  async function current(w: Worker) {
+    const task = await w.session.tool('get_task', { task_id: w.task }) as { id: number; agent_status: string; updated_at: string } | null;
+    check();
+    if (worker !== w) return;
+    if (task?.id !== w.task) { stop(); return; }
+    return task;
+  }
+
+  async function tick(w: Worker) {
+    if (checking || worker !== w) return;
+    checking = true;
+    try {
+      check();
+      if (worker !== w || w.running) return;
+      const waiting = w.startup ?? w.pending;
+      if (waiting) {
+        if (Date.now() - waiting > 30000 && w.ctx.isIdle()) stop('error');
+        return;
+      }
+      const message = w.store.queued(w.key);
+      if (!message) return;
+      // The task, editor or session may change while reading the CLI. Recheck
+      // immediately before claiming, never enqueue into a busy Pi session.
+      const task = await current(w);
+      if (worker !== w) return;
+      if (task?.agent_status !== 'working' || task.updated_at !== message.revision || !idle(w.ctx) || !w.store.take(w.key, message.reply_to)) { stop(); return; }
+      w.pending = Date.now();
+      w.expected = message.reply;
+      pi.sendUserMessage(message.reply, { deliverAs: 'followUp' });
+    } catch { if (worker === w) stop('error'); }
+    finally { checking = false; }
+  }
+
+  // A human taking over the tab revokes this execution, including replies
+  // already queued by the manager. Never capture subsequent private turns.
+  pi.on('input', event => {
+    if (worker && (event.source !== 'extension' || event.text !== worker.expected)) stop();
+  });
+  pi.on('user_bash', () => { if (worker) stop(); });
+  pi.on('agent_start', () => {
+    if (!worker) return;
+    if (!worker.pending && !worker.running) { stop(); return; }
+    worker.pending = undefined;
+    worker.running = true;
+    worker.final = undefined;
+  });
+  pi.on('message_end', ({ message }) => {
+    if (!worker) return;
+    if (message.role === 'user') {
+      if (worker.expected === undefined) stop();
+      else worker.expected = undefined;
+    }
+    if (message.role === 'assistant' && worker?.running) {
+      // Only the final attempt counts. Never persist a tool preamble,
+      // thinking, arguments, results or provider diagnostics.
+      worker.final = message.content.some(p => p.type === 'toolCall') ? undefined : {
+        text: message.content.flatMap(p => p.type === 'text' ? [p.text] : []).join('\n'), reason: message.stopReason,
+      };
+    }
+  });
+  pi.on('agent_settled', async event => {
+    const w = worker;
+    if (!w?.running) return;
+    const { reason, text } = w.final ?? {};
+    if (event.aborted || reason === 'aborted') { stop('interrupted', text); return; }
+    const outcome = reason === 'stop' ? 'response' : 'error';
+    try {
+      const task = await current(w);
+      if (worker !== w || !task) return;
+      if (task.agent_status === 'complete') { stop(outcome, text); return; }
+      if (w.released || !['working', 'needs_input'].includes(task.agent_status)) { stop(); return; }
+      w.running = false;
+      w.store.finish(w.key, outcome, text, task.updated_at);
+      w.final = undefined;
+    } catch { if (worker === w) stop('error'); }
+  });
+
+  function bind(database: string, session: PinoteSession, ctx: ExtensionContext, task: number, revision: string, launch: string) {
+    const store = LocalStore.open(database);
+    if (!store) return; // Standalone CLI dispatch without a Pi manager.
+    const key = { launch_id: launch, worker_session: ctx.sessionManager.getSessionId() };
+    try {
+      const bound = store.bind(key, task, revision);
+      if (bound === undefined) return; // No manager for this dispatch.
+      if (!bound) throw new Error('Local dispatch expired or already attached');
+      managed = true;
+      const w = worker = { store, key, session, ctx, task, startup: Date.now() };
+      timer = setInterval(() => void tick(w), 500).unref();
+    } finally { if (worker?.store !== store) store.close(); }
+  }
+
+  function stopListening() {
+    clearInterval(listenerTimer);
+    listener?.close(); listener = undefined;
+  }
+
+  // A dispatched session can itself dispatch, including after manual takeover.
+  // Its own inbox belongs to the Pi session, not to the incoming worker link.
+  function listen(database: string, ctx: ExtensionContext) {
+    if (ctx.mode !== 'tui') return;
+    const manager = ctx.sessionManager.getSessionId();
+    if (!manager) return;
+    listenerTimer = setInterval(() => {
+      if (ctx.sessionManager.getSessionId() !== manager) { stopListening(); return; }
+      try {
+        if (worker?.startup || worker?.pending || worker?.running || checking) return;
+        if (!listener && existsSync(database)) listener = LocalStore.open(database);
+        if (!listener || !idle(ctx)) return;
+        listener.reap(manager);
+        const events = listener.notifications(manager);
+        if (!events.length) return;
+        // Confirm delivery from Pi's durable custom messages, including
+        // after a restart between dispatch and acknowledgement.
+        const delivered = new Set(ctx.sessionManager.getBranch().flatMap(entry =>
+          entry.type === 'custom_message' && entry.customType === NOTICE ? (entry.details as string[]) : []));
+        for (const { event_id } of events) if (delivered.has(event_id)) listener.notified(manager, event_id);
+        const fresh = listener.claimNotices(manager, events.filter(e => !delivered.has(e.event_id)), worker?.key);
+        if (!fresh.length) return;
+        if (worker) worker.pending = Date.now();
+        pi.sendMessage({ customType: NOTICE, display: true, details: fresh.map(e => e.event_id),
+          content: 'Local Pi worker events (pinote response ID --json): ' + JSON.stringify(fresh),
+        }, { triggerTurn: true, deliverAs: 'followUp' });
+      } catch {
+        if (worker?.pending) stop('error');
+        stopListening();
+        ctx.ui.notify('Pinote worker notifications unavailable. Check responses with the CLI.', 'warning');
+      }
+    }, 1000).unref();
+  }
+
+  return { bind, listen, check,
+    stop(outcome?: 'interrupted' | 'exited') {
+      stopListening();
+      stop(outcome);
+      managed = false;
+    },
+    begin(turnStarted = false) {
+      if (!worker) return !managed && !turnStarted;
+      if (turnStarted || !idle(worker.ctx)) { stop(); return false; }
+      worker.startup = undefined;
+      worker.pending = Date.now();
+      return true;
+    },
+  };
+}

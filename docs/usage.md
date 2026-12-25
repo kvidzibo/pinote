@@ -211,6 +211,42 @@ pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
   window may already exist. Check Kitty and the task before taking further
   action. Never retry automatically, including after a lost CLI response.
 
+#### Local Pi responses
+
+With pinote 0.49.0+ and pi-note 0.83.0+, run the dispatch above from an
+interactive Pi session's shell tool. Pi supplies `PI_SESSION_ID`; that session
+is the manager. Standalone dispatch without it has no manager inbox. Use the
+same session and Pinote profile for follow-ups (`note` remains an alias):
+
+```sh
+pinote response 3 --json
+pinote message 3 'Please use the existing branch.'
+```
+
+- The dispatch's `launch_id` identifies the execution. Only the fresh worker
+  accepting that launch can attach. A historical Pi session, an ordinary
+  Kitty start or a phone link cannot receive these messages.
+- When idle, the manager receives a Pi notification turn with task, launch
+  and event IDs and outcomes, not the worker's text. Resume the same manager
+  session to pick up missed events. Read `response` for `manager_session`,
+  `worker_session`, `launch_id`, `task_id`, `status` and `events`. Reading
+  acknowledges unread events, including those from earlier launches by this
+  manager. The latest result and subsequent disconnect remain readable.
+  Deduplicate by `event_id`. Outcomes: `response`, `error`, `interrupted`,
+  `exited`. A launch still unattached after two minutes reports `error`
+  with no worker session. This does **not** prove that Kitty failed to launch.
+  Only final assistant text is recorded. No result changes task status.
+- Read the current response before sending one plain-text reply. A
+  `queued` receipt names the event in `reply_to`; it does not confirm that
+  Pi started the turn. The worker rechecks the task revision, session and
+  editor before handing the message to Pi. No terminal keystrokes or command
+  expansion. Manual takeover, switching tasks or sessions, and worker reload
+  disconnect the link. Check Kitty after an uncertain send; never retry blindly.
+
+The private local inbox (`notes.db.local.db` beside the resolved notes
+database) is separate from task exports, session history and phone pairing.
+Session IDs route within the local user account, not across security boundaries.
+
 #### Agent fields
 
 Fields are kept as history snapshots and shown under `## Agent` in terminal

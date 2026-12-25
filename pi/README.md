@@ -163,6 +163,11 @@ regardless of the interactive draft, command or autostart settings. Reloading
 or resuming never repeats that turn. Pi omits completion actions for delegated
 tasks; acceptance stays in Electron.
 
+When dispatched from Pi's shell tool, the [local response inbox](../docs/usage.md#local-pi-responses)
+notifies the dispatching session on settlement. Resume that manager session
+to recover pending events. Manual input in the worker tab ends the link;
+ordinary sessions have no new tools or worker instructions.
+
 For [live tasks](../docs/phone-link.md#live-tasks) the handoff has a one-use
 local session identifier instead of a draft. Only the matching new TUI session
 can claim it. The phone's explicit start submits the initial prompt even when
