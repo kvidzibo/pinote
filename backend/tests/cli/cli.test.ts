@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -693,6 +693,29 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
   assert.ok(!existsSync(f.capture));
 });
+test('follow-up request IDs bind one creation, not the current contents of the child', t => {
+  const f = fixture(t);
+  f.ok('agent', 'create', '--text=Parent', '--tag=Docs');
+  const store = new Store(f.database);
+  t.after(() => store.close());
+  const create = ['agent', 'create', '--follow-up-to=1', '--text=Check', '--tag=Docs', '--pi-session-id=worker'];
+  const request = [...create, '--request-id', randomUUID()];
+  const child = JSON.parse(f.ok(...request));
+  assert.deepEqual(JSON.parse(f.ok(...request)), child);
+  for (const changed of ['--text=Other', '--follow-up-to=2', '--tag=Other', '--pi-session-id=other', '--launch-id=other']) {
+    const failure = f.cli(...request, changed);
+    assert.equal(failure.status, 1);
+    assert.match(failure.stdout, /different follow-up/);
+  }
+  assert.equal(store.history().length, 2);
+  assert.notEqual(JSON.parse(f.ok(...create, '--request-id', randomUUID())).id, child.id);
+  assert.notEqual(JSON.parse(f.ok(...create)).id, child.id);
+  store.rename_tag('Docs', 'Renamed');
+  const before = store.history().length;
+  const recovered = JSON.parse(f.ok(...request));
+  assert.deepEqual([recovered.id, recovered.tag], [child.id, 'Renamed']);
+  assert.equal(store.history().length, before);
+});
 test('follow-ups guard parent eligibility and exact saved tags at insertion, unlike ordinary related tasks', t => {
   const f = fixture(t);
   const parent = JSON.parse(f.ok('agent', 'create', '--text=Parent', '--tag=Docs'));
@@ -843,6 +866,7 @@ test('invalid agent creation and worker options fail before opening the database
     ['assign', '1'], ['unassign', '1'], ['assign', '1', '--expected-updated-at= '], ['unassign', '1', revision, '--message=x'],
     ['create'], ['create', '--text=x', '--folder', f.root],
     ['create', '--text=x', '--launch-id=launch'], ['create', '--text=x', '--follow-up-to=0'],
+    ['create', '--text=x', '--request-id', randomUUID()], ['create', '--text=x', '--follow-up-to=1', '--request-id=bad'],
     ['create', '--text=x', '--follow-up-to=1', '--related-task-id=2'],
     ['create', '--text=x', '--follow-up-to=1', '--cwd', f.root],
     ['create', '--text=x', '--follow-up-to=1', '--tag=Docs', '--folder', f.root],
@@ -872,7 +896,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.63.1\n');
+  assert.equal(f.ok('--version'),'pinote 0.64.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);
@@ -1190,7 +1214,10 @@ test('agent previews survive pruning and source removal; retries preserve the ta
   const created = agent('create', '--text', text, '--related-task-id=1', '--preview', file, '--alt=Option 1');
   assert.equal(created.text, saved.text);
   assert.equal(created.related_task_id, source.id);
-  const followUp = agent('create', '--text', text, '--follow-up-to=1', '--preview', file);
+  const request = ['create', '--text', text, '--follow-up-to=1', '--preview', file, '--request-id', randomUUID()];
+  const followUp = agent(...request);
+  assert.deepEqual(agent(...request), followUp);
+  assert.match(f.cli('agent', ...request, '--alt=Changed').stdout, /different follow-up/);
   assert.equal(followUp.related_task_id, source.id);
   assert.ok(followUp.text.endsWith(`![Preview](pinote:sha256-${hash} "pinote:preview")`));
   unlinkSync(file);

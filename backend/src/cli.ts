@@ -60,7 +60,7 @@ export interface Arguments {
   launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
   preview?: string; alt?: string; attachment?: Preview;
-  help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; message?: string;
+  help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; request_id?: string; message?: string;
 }
 export function arguments_(input: string[]): Arguments {
   let argv = [...input];
@@ -103,7 +103,7 @@ export function arguments_(input: string[]): Arguments {
     if (['selected', 'select', 'create'].includes(action)) allowValue('--cwd');
     if (GUARDED_ACTIONS.has(action)) allowValue('--expected-updated-at');
     if (['start', 'work', 'create'].includes(action)) allowValue('--pi-session-id');
-    if (action === 'create') allowValue('--text', '--related-task-id', '--follow-up-to', '--launch-id');
+    if (action === 'create') allowValue('--text', '--related-task-id', '--follow-up-to', '--launch-id', '--request-id');
     if (action === 'create' || action === 'attach') allowValue('--preview', '--alt');
     if (action === 'work' || action === 'release' || action === 'reply') allowValue('--launch-id');
     if (action === 'reply' || action === 'complete') allowValue('--reply-to');
@@ -186,7 +186,9 @@ export function arguments_(input: string[]): Arguments {
     if (action === 'needs-input' || action === 'reply') requireOption('message', '--message');
     if (action === 'create') {
       requireOption('agent_text', '--text');
-      if (args.launch_id !== undefined) requireOption('follow_up_to', '--follow-up-to');
+      if (args.launch_id !== undefined || args.request_id !== undefined) requireOption('follow_up_to', '--follow-up-to');
+      if (args.request_id !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(args.request_id))
+        throw new ArgumentError('--request-id requires a lowercase UUID');
       if (args.follow_up_to !== undefined && (args.related_task_id !== undefined || args.cwd !== undefined || args.folder !== undefined))
         throw new ArgumentError('--follow-up-to cannot be combined with --related-task-id, --cwd or --folder');
     }
@@ -358,7 +360,9 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
     } finally { local?.close(); }
   } else if (action === 'create') {
     if (args.follow_up_to !== undefined) {
-      note = store.addFollowUp(args.follow_up_to, args.agent_text!, args.tag ?? null, args.pi_session_id, args.launch_id, args.attachment);
+      note = store.addFollowUp(args.follow_up_to, args.agent_text!, args.tag ?? null, {
+        creator: args.pi_session_id, launch: args.launch_id, preview: args.attachment, requestId: args.request_id,
+      });
     } else note = store.add_note(args.agent_text!, {
       tag: args.tag === undefined ? null : explicitTag(args.tag), cwd: args.cwd,
       origin: { session: args.pi_session_id, related: args.related_task_id }, preview: args.attachment,
@@ -614,7 +618,7 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,attach,assign,unassign,executions,release,work,needs-input,reply,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT [--preview FILE [--alt LABEL]] [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD]\n    --cwd also starts and selects the task for that project\n  create --text TEXT --follow-up-to ID [--preview FILE [--alt LABEL]] [--tag SAVED_TAG] [--pi-session-id SESSION] [--launch-id UUID]\n    creator session defaults to PI_SESSION_ID when available\n  attach ID --expected-updated-at REVISION --preview FILE [--alt LABEL]\n    --preview stores a PNG inline (render .svg via rsvg-convert); identical attachments are skipped\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  reply ID --expected-updated-at REVISION --launch-id UUID --reply-to EVENT --message TEXT  record an explicit human answer in the owning Manager chat\n  complete ID --expected-updated-at REVISION [--message TEXT] [--reply-to EVENT]  use last_event_id after standalone takeover\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
+    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,attach,assign,unassign,executions,release,work,needs-input,reply,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT [--preview FILE [--alt LABEL]] [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD]\n    --cwd also starts and selects the task for that project\n  create --text TEXT --follow-up-to ID [--request-id UUID] [--preview FILE [--alt LABEL]] [--tag SAVED_TAG] [--pi-session-id SESSION] [--launch-id UUID]\n    creator session defaults to PI_SESSION_ID when available\n  attach ID --expected-updated-at REVISION --preview FILE [--alt LABEL]\n    --preview stores a PNG inline (render .svg via rsvg-convert); identical attachments are skipped\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  reply ID --expected-updated-at REVISION --launch-id UUID --reply-to EVENT --message TEXT  record an explicit human answer in the owning Manager chat\n  complete ID --expected-updated-at REVISION [--message TEXT] [--reply-to EVENT]  use last_event_id after standalone takeover\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }

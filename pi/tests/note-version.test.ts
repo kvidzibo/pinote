@@ -81,8 +81,8 @@ if (args[0] === '--version') {
   }
   const followUp = () => client.callTool({ name: 'create_follow_up', arguments: { task_id: 1, task: { title: 'Follow-up' } },
     _meta: { 'native-ui/context': { conversationId: 'selected', state: { selectedId: 1 } } } });
-  process.env.TEST_VERSION = '0.53.0';
-  assert.match((await followUp()).content[0].text, /No task created.*0\.54\.0/);
+  process.env.TEST_VERSION = '0.63.1';
+  assert.match((await followUp()).content[0].text, /No task created.*0\.64\.0/);
   process.env.TEST_VERSION = 'broken';
   assert.match((await followUp()).content[0].text, /No task created.*CLI version/);
   await assert.rejects(readFile(log), { code: 'ENOENT' }, 'Never fall back to an unchecked creation');
