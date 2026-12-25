@@ -71,8 +71,12 @@ export async function readPreview(path: string, alt = 'Preview'): Promise<Previe
     }
   }
   if (imageInfo(bytes).mime !== 'image/png') throw new NoteError('Expected a PNG or a self-contained .svg preview.');
-  // Check the pixel data after enforcing the store's byte and dimension limits.
-  try { PNG.sync.read(bytes); }
-  catch { throw new NoteError('Could not decode the PNG preview.'); }
+  // pngjs's sync inflater can return uninitialized pixels for a missing IDAT.
+  // Its streaming parser explicitly rejects a PNG without an image data stream.
+  try {
+    await new Promise<void>((resolve, reject) => {
+      new PNG().on('error', reject).on('parsed', () => resolve()).parse(bytes);
+    });
+  } catch { throw new NoteError('Could not decode the PNG preview.'); }
   return { bytes, attach: (text, hash) => attach(text, hash, alt) };
 }

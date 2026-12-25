@@ -882,6 +882,9 @@ test('invalid previews and text overflow leave no partial writes', t => {
   const f = fixture(t), file = join(f.root, 'image.png');
   const create = ['agent', 'create', '--text=Task', '--preview', file];
   assert.equal(f.cli(...create).status, 1);
+  // Make the old sync inflater's false success deterministic: zeroed rows
+  // happen to look like valid scanlines even though this PNG has no IDAT.
+  Object.assign(f.env, { NODE_OPTIONS: '--zero-fill-buffers' });
   const noPixels = Buffer.concat([previewPng.subarray(0, 33), previewPng.subarray(-12)]);
   for (const data of ['not a PNG', previewPng.subarray(0, 24), noPixels, Buffer.alloc(4 * 1024 * 1024 + 1)]) {
     writeFileSync(file, data);
