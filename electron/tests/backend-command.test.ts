@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { backendCommand, backendEnvironment, supportsDelegation } from '../src/backend-command.ts';
 
 test('backend overrides must support delegated tasks', () => {
-  for (const version of [undefined, '0.41.0', '0.44.0', '0.45.0', '0.46.0', '0.46.99', '0.47', '0.47.0', '0.49.99', '0.50.0', '0.50.99', '0.51.0', '0.54.99', '0.55.0', '0.55.99', '0.56.0', '0.57.99', '0.58.99']) assert.equal(supportsDelegation(version),false);
-  for (const version of ['0.59.0', '0.59.1', '0.100.0', '1.0.0']) assert.equal(supportsDelegation(version),true);
+  for (const version of [undefined, '0.41.0', '0.44.0', '0.45.0', '0.46.0', '0.46.99', '0.47', '0.47.0', '0.49.99', '0.50.0', '0.50.99', '0.51.0', '0.54.99', '0.55.0', '0.55.99', '0.56.0', '0.57.99', '0.58.99', '0.59.0', '0.60.99']) assert.equal(supportsDelegation(version),false);
+  for (const version of ['0.61.0', '0.61.1', '0.100.0', '1.0.0']) assert.equal(supportsDelegation(version),true);
 });
 
 test('bundled backend uses supported trusted Node without injection or another fallback', () => {

@@ -112,7 +112,7 @@ const busyTasks = new Set<number>();
 let pointerInside = false;
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
-  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', more: 'more',
+  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
@@ -1905,7 +1905,7 @@ async function reviewAction(task: Task, action: ReviewAction, message?: string):
     review?.close();
     if (action === 'accept') offerUndo(task, 'done', result.revision);
     await refreshAfterWrite();
-    if (action !== 'accept') showSaved(task.id);
+    if (action !== 'accept' && action !== 'force_done') showSaved(task.id);
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); if (review?.panel.isConnected) review.update?.(); }
 }
@@ -2177,17 +2177,16 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   row.classList.add('acting'); row.append(bar); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
   row.scrollIntoView({ block: 'nearest' });
 }
-type TaskAction = TaskActionId | 'reset';
+type TaskAction = TaskActionId | 'reset' | 'force_done';
 // Background actions still running, as "<placement id>:<task id>": their buttons wait for the command to end.
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
 const actionSettings = (settings = state.taskActions) => normalizeTaskActions(settings, state.customActions, [...rowFields.keys()]);
 function checklistActions() {
   const settings = actionSettings();
-  // Start is not configurable on the manager tab. Its inherited placement must neither
-  // put Reset to Assigned in the row nor hide it from the menu once work starts.
-  settings.assigned.row = settings.assigned.row.filter(id => id !== 'start');
-  settings.assigned.hidden = settings.assigned.hidden.filter(id => id !== 'start');
+  // Reset to Assigned and Force complete are menu-only, regardless of inherited placements.
+  settings.assigned.row = settings.assigned.row.filter(id => id !== 'start' && id !== 'done');
+  settings.assigned.hidden = settings.assigned.hidden.filter(id => id !== 'start' && id !== 'done');
   return settings;
 }
 // Row keys carry a number for the action settings in use, not the settings: commands can be long.
@@ -2220,6 +2219,7 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
+  if (id === 'done' && task.agent_status) return { id: 'force_done', icon: 'force_done', label: 'Force complete' };
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
   if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
@@ -2794,6 +2794,12 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'resume': await resumeSession(task); break;
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
+    case 'force_done': {
+      const title = Array.from(compactTitle(task.text)).slice(0, 100).join('');
+      confirmAction(`Mark task #${task.id} Done now?`, `“${title}” — This frees the worker slot and runs enabled cleanup. Pi stays open. A running worker can still change files.`,
+        async () => { await reviewAction(task, 'force_done'); }, 'Force complete');
+      break;
+    }
     case 'preview': await preview(task, point, source); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
     case 'reset': if (task.agent_status) requeue(task); else await transition(task, action); break;

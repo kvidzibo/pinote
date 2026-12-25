@@ -81,7 +81,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'add' && Object.hasOwn(p, 'assign')) allowed = [...allowed, 'assign'];
   if (op === 'agent_action') {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
-    else if (!['assign', 'unassign', 'requeue', 'accept', 'undo_accept'].includes(p.action)) invalid();
+    else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command') {
@@ -264,7 +264,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         } finally { local?.close(); }
       }
       if (op === 'agent_action') {
-        const note = store.agentAction(id!, p.action, p.revision, p.message);
+        const note = store.agentAction(id!, p.action, p.revision, p.message, { desktop: true });
         return { changed: true, ...target, revision: note.updated_at };
       }
       if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision) };
