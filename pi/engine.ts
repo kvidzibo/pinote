@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { getAgentDir, getStateDir } from './config-path.js';
 import { z } from 'zod';
-import { parsePullRequests, pullRequestValues } from './pull-requests.js';
+import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pull-requests.js';
 import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
@@ -252,8 +252,9 @@ const PR_STATUS_ORDER = ['failing', 'pending', 'passing', 'merged', 'unknown', '
 /** The selected task's most urgent PR state. A PR without a current one (unchecked, stale or failed check) is unknown. */
 export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeof PR_STATUS_ORDER)[number] | undefined {
   if (!data.task) return undefined;
-  // Each field is checked separately, so its own 64-link limit applies.
-  const urls = new Set(['PRs', 'PR'].flatMap((name) => parsePullRequests(fieldTexts(data.task!.agent_notes)[name]).map((pr) => pr.url)));
+  // The tab summarizes all checked URLs, even those that don't fit in the footer.
+  const notes = fieldTexts(data.task.agent_notes);
+  const urls = new Set(['PRs', 'PR'].flatMap((name) => watcherPullRequests(notes[name]).map((pr) => pr.url)));
   const states = new Set([...urls].map((url) => {
     // Only a PR state (including closed) supersedes an older one; other watchers' summaries do not.
     const { status, result } = prObservation(data.fieldStatuses, url, (item) => item.state === 'closed' || Object.hasOwn(PR_STATUSES, item.state ?? ''));

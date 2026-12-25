@@ -199,6 +199,51 @@ test('desktop releases the saved report only after every linked GitHub PR merges
   assert.equal(review.waiting_for_prs, undefined);
 });
 
+test('review checks the last of 256 links and a bulleted legacy link beyond the footer limit', async t => {
+  const { cli, note, bridge, dir } = await githubFixture(t);
+  const url = (n: number) => `https://github.com/org/repo/pull/${n}`;
+  const PRs = Array.from({ length: 256 }, (_, i) => url(i + 98));
+  const PR = `- [fix](${url(354)})`;
+  let task = await cli('add', '--json', '--', 'Large report');
+  for (const action of ['assign', 'work', 'update', 'complete']) {
+    const args = action === 'update' ? ['--set-json', JSON.stringify({ PRs, PR })] : action === 'complete' ? ['--message', 'Verified'] : [];
+    task = await cli('agent', action, '1', '--expected-updated-at', task.updated_at, ...args);
+  }
+  const open = () => FieldAutomation.open({ noteCommand: note, publishReview: async params => {
+    assert.equal(params.merged.length, 257);
+    const input = JSON.stringify({ protocol: 1, operation: 'pr_review', params });
+    assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
+  } });
+  await writeFile(join(dir, 'state'), 'CLOSED\n');
+  let automation = await open();
+  t.after(() => automation.close());
+  await automation.tick(); // intake
+  await automation.tick();
+  await automation.tick();
+  await automation.tick();
+  const statuses = automation.statuses(task);
+  assert.equal(statuses.find(s => s.field === 'PR')?.result.state, 'merged');
+  const items = statuses.find(s => s.field === 'PRs')?.result.items;
+  assert.equal(items?.length, 256);
+  assert.equal(items?.at(-1)?.state, 'closed');
+  assert.deepEqual(await cli('agent', 'get', '1'), task);
+
+  // A pre-upgrade desktop would have stopped with only the first 64 merges.
+  await automation.close();
+  const db = new DatabaseSync(automation.path);
+  try {
+    db.prepare(`UPDATE fw_jobs SET job=json_set(json_remove(job,'$.fullPRs'),'$.due',NULL,'$.result.items',json(?))
+      WHERE field='PRs'`).run(JSON.stringify(items.slice(0, 64)));
+  } finally { db.close(); }
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  automation = await open();
+  await automation.tick();
+  await automation.tick();
+  const review = await cli('agent', 'get', '1');
+  assert.equal(review.agent_report, 'Verified');
+  assert.equal(review.state, 'in_progress');
+});
+
 test('a Pi session reads results and alerts saved by a scheduler in another process', { timeout: 40_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-watcher-host-'));
   const names = ['PINOTE_NOTE_COMMAND', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];

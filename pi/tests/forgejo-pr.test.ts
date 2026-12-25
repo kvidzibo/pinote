@@ -255,6 +255,8 @@ globalThis.fetch = async (url, options) => {
     `${base}/owner/repo/pulls/9007199254740992`,
   ];
   const batchValue = [...batchURLs.map((url) => `- [PR](${url})`), ...foreign].join('\n');
+  const afterFooter = [...Array.from({ length: 64 }, (_, i) => `https://github.com/org/repo/pull/${i + 1}`), batchURLs[3]];
+  assert.equal(run({ routes }, { field: 'PRs', value: afterFooter.join('\n') }).output.items?.[0].state, 'merged');
   const batch = run({ routes }, { field: 'PRs', value: batchValue });
   assert.deepEqual(batch.output.items?.map((item) => item.url), batchURLs);
   assert.deepEqual(batch.output.items?.map((item) => item.state), ['passing', 'failed', 'pending', 'merged', 'closed', 'error', 'pending']);

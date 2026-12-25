@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { disabledFieldNames, parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
-import { parsePullRequests, reviewLinks } from './pull-requests.js';
+import { watcherPullRequests, reviewLinks } from './pull-requests.js';
 import { recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
 import { getStateDir } from './config-path.js';
@@ -30,12 +30,12 @@ const SingleFieldResult = z.object({
   notification: z.object({ key: z.string().min(1).max(256), message: z.string().min(1).max(1000) }).strict().optional(),
   recheckAfterSeconds: z.number().int().min(10).max(86400).nullable().optional(),
 }).strict();
-export const FieldResult = SingleFieldResult.extend({
-  items: z.array(SingleFieldResult.extend({ url: z.string().url().max(2048) }).strict()).max(64).optional(),
-}).strict();
+const resultItems = z.array(SingleFieldResult.extend({ url: z.string().url().max(2048) }).strict());
+export const FieldResult = SingleFieldResult.extend({ items: resultItems.max(64).optional() }).strict();
+const PRFieldResult = FieldResult.extend({ items: resultItems.max(256).optional() });
 export type FieldResult = z.infer<typeof FieldResult>;
 type FieldEvent = z.infer<typeof Event>;
-type Job = { watcherId: string; githubHost?: string; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
+type Job = { watcherId: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
 /** `field` is `task:<event>` for a task event and `app:startup` (without a task) for the startup event; neither is retried. */
 export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; lastSuccess: string | null; retryAt: string | null };
 class FieldHandlerFailure extends Error {}
@@ -49,11 +49,11 @@ type PRResult = FieldResult | NonNullable<FieldResult['items']>[number];
 /** The newest usable watcher observation of one PR, else the newest recorded one. */
 export function prObservation(fieldStatuses: readonly FieldStatus[], url: string, usable = (result: PRResult) => result.state !== 'error'): { status?: FieldStatus; result?: PRResult } {
   const candidates = ['PRs', 'PR'].flatMap((name) => fieldStatuses.filter((item) => item.field === name))
-    .filter((item) => parsePullRequests(item.value).some((entry) => entry.url === url))
+    .filter((item) => watcherPullRequests(item.value).some((entry) => entry.url === url))
     .sort((a, b) => (b.checkedAt ?? '').localeCompare(a.checkedAt ?? ''));
   const observation = (status: FieldStatus) => status.result.items
     ? status.result.items.find((item) => item.url === url)
-    : parsePullRequests(status.value).length === 1 ? status.result : undefined;
+    : watcherPullRequests(status.value).length === 1 ? status.result : undefined;
   const status = candidates.find((item) => !item.stale && observation(item) && usable(observation(item)!)) ?? candidates[0];
   return { status, result: status && observation(status) };
 }
@@ -75,12 +75,12 @@ const builtinPR = (watcher: FieldWatcher) => ['GitHub PR', 'Forgejo PR'].include
 const unboundGitHub = (watcher: FieldWatcher, job: Job) => watcher.name === 'GitHub PR'
   && job.githubHost !== 'github.com' && (job.event.field === 'PR' || job.event.field === 'PRs');
 function prResults(watcher: FieldWatcher, field: string, value: string, result: FieldResult): FieldResult['items'] {
-  if (field === 'PRs' && result.items) {
-    const urls = new Set(parsePullRequests(value).map((item) => item.url));
+  if ((field === 'PRs' || field === 'PR' && builtinPR(watcher)) && result.items) {
+    const urls = new Set(watcherPullRequests(value).map((item) => item.url));
     return result.items.filter((item) => urls.has(item.url));
   }
   if (field === 'PR' && builtinPR(watcher) && !result.items) {
-    const urls = parsePullRequests(value);
+    const urls = watcherPullRequests(value);
     if (urls.length === 1) return [{ url: urls[0].url, ...result }];
   }
 }
@@ -106,8 +106,9 @@ const wantsTask = (watcher: FieldWatcher, event: TaskEvent) => watcher.taskEvent
   && (!watcher.fields.length || watcher.fields.some((name) => Object.hasOwn(event.fields, name)));
 
 /** One bounded invocation, no shell. Kill the process group on cancellation/overflow. */
-export function runFieldHandler(handler: string, input: unknown, signal: AbortSignal, timeoutMs = 30_000, env = process.env): Promise<FieldResult> {
+export function runFieldHandler(handler: string, input: unknown, signal: AbortSignal, timeoutMs = 30_000, env = process.env, prWatcher = false): Promise<FieldResult> {
   signal.throwIfAborted();
+  const limitKiB = prWatcher ? 512 : 64;
   return new Promise((resolve, reject) => {
     const child = spawn(handler, [], { cwd: dirname(handler), env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     let output = '', bytes = 0, failure: string | undefined;
@@ -130,8 +131,14 @@ export function runFieldHandler(handler: string, input: unknown, signal: AbortSi
     signal.addEventListener('abort', abort, { once: true });
     const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', abort); };
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => { bytes += Buffer.byteLength(chunk); if (bytes > 64 * 1024) kill('Watcher output exceeded 64 KiB'); else output += chunk; });
-    child.stderr.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > 64 * 1024) kill('Watcher output exceeded 64 KiB'); });
+    const exceedsLimit = (size: number) => {
+      bytes += size;
+      if (bytes <= limitKiB * 1024) return false;
+      kill(`Watcher output exceeded ${limitKiB} KiB`);
+      return true;
+    };
+    child.stdout.on('data', (chunk: string) => { if (!exceedsLimit(Buffer.byteLength(chunk))) output += chunk; });
+    child.stderr.on('data', (chunk: Buffer) => exceedsLimit(chunk.length));
     child.stdin.on('error', () => kill('Watcher input could not be delivered'));
     child.on('error', (error: NodeJS.ErrnoException) => {
       cleanup();
@@ -147,7 +154,7 @@ export function runFieldHandler(handler: string, input: unknown, signal: AbortSi
       clearTimeout(escalation);
       if (failure || code !== 0 || signal.aborted) return reject(new FieldHandlerFailure(failure ??
         (code === 127 ? 'Watcher exited with code 127; check interpreter and PATH' : 'Watcher exited unsuccessfully')));
-      try { resolve(FieldResult.parse(JSON.parse(output))); } catch { reject(new FieldHandlerFailure('Invalid watcher JSON or result schema')); }
+      try { resolve((prWatcher ? PRFieldResult : FieldResult).parse(JSON.parse(output))); } catch { reject(new FieldHandlerFailure('Invalid watcher JSON or result schema')); }
     });
     child.stdin.end(JSON.stringify(input));
   });
@@ -215,7 +222,7 @@ export class FieldAutomation {
         const builtins = new Map(configuration().watchers.filter(builtinPR).map((watcher) => [watcher.id, watcher]));
         for (const row of db.prepare("SELECT job FROM fw_jobs WHERE field='PR'").all() as Row[]) {
           const job = JSON.parse(row.job) as Job, notification = job.result?.notification;
-          const urls = parsePullRequests(job.event.value ?? undefined);
+          const urls = watcherPullRequests(job.event.value ?? undefined);
           const receipt = db.prepare("SELECT id FROM fw_notices WHERE watcher_id=? AND task_id=? AND field='PR'")
             .get(job.watcherId, job.event.taskId) as { id: string } | undefined;
           const watcher = builtins.get(job.watcherId);
@@ -319,11 +326,18 @@ export class FieldAutomation {
         this.db.prepare('INSERT OR IGNORE INTO fw_watchers(id,path,config) VALUES (?,?,?)').run(watcher.id, watcher.path, settings(watcher));
         // Older gh lookups could follow GH_HOST. Start fresh, including
         // terminal results and multi-observation checks for an open PR.
-        if (watcher.name !== 'GitHub PR') continue;
+        if (!builtinPR(watcher)) continue;
         for (const row of this.db.prepare(`SELECT job FROM fw_jobs WHERE watcher_id=? AND field IN ('PR','PRs')
-          AND json_extract(job,'$.githubHost') IS NOT 'github.com'`).all(watcher.id) as Row[]) {
-          const { event, result } = JSON.parse(row.job) as Job;
-          if (result) this.save({ watcherId: watcher.id, event, attempts: 0, due: Date.now() });
+          AND (json_extract(job,'$.fullPRs') IS NULL OR (? AND json_extract(job,'$.githubHost') IS NOT 'github.com'))`)
+          .all(watcher.id, Number(watcher.name === 'GitHub PR')) as Row[]) {
+          const job = JSON.parse(row.job) as Job;
+          if (!job.result) continue;
+          const { event } = job;
+          if (unboundGitHub(watcher, job)) this.save({ watcherId: watcher.id, event, attempts: 0, due: Date.now() });
+          // Older terminal results can omit the tail of a list or ignore a legacy link.
+          else if (job.due === null && (event.field === 'PR'
+            ? !job.result.state || event.value?.includes('\n')
+            : watcherPullRequests(event.value ?? undefined).length > 64)) this.save({ ...job, due: Date.now() });
         }
       }
       this.db.exec('COMMIT');
@@ -364,7 +378,7 @@ export class FieldAutomation {
   }
   private prunePRNotices(watcherId: string, taskId: number): void {
     const rows = this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcherId, taskId) as Row[];
-    const urls = rows.flatMap(({ job }) => parsePullRequests((JSON.parse(job) as Job).event.value ?? undefined).map((item) => item.url));
+    const urls = rows.flatMap(({ job }) => watcherPullRequests((JSON.parse(job) as Job).event.value ?? undefined).map((item) => item.url));
     this.db.prepare('DELETE FROM fw_pr_notices WHERE watcher_id=? AND task_id=? AND url NOT IN (SELECT value FROM json_each(?))')
       .run(watcherId, taskId, JSON.stringify(urls));
   }
@@ -751,7 +765,7 @@ export class FieldAutomation {
           .run(job.watcherId, event.taskId, event.field, randomUUID(), notification.message);
       }
       this.save({ watcherId: job.watcherId, event, result, due: result.recheckAfterSeconds ? Date.now() + result.recheckAfterSeconds * 1000 : null,
-        githubHost: job.githubHost,
+        githubHost: job.githubHost, fullPRs: builtinPR(watcher) || undefined,
         attempts: 0, checkedAt: new Date().toISOString(), stale: false });
       return true;
     });
@@ -770,7 +784,7 @@ export class FieldAutomation {
     let outcome: { result: FieldResult } | { error: unknown };
     // Also pin the host for saved paths to older copies of the GitHub watcher.
     const env = watcher.name === 'GitHub PR' ? { ...process.env, GH_HOST: 'github.com', PINOTE_WATCHER_STATE_DIR: resolve(dirname(this.path)) } : process.env;
-    try { outcome = { result: await runFieldHandler(watcher.path, { ...input, params: watcher.params }, signal, watcher.timeoutSeconds * 1000, env) }; }
+    try { outcome = { result: await runFieldHandler(watcher.path, { ...input, params: watcher.params }, signal, watcher.timeoutSeconds * 1000, env, builtinPR(watcher)) }; }
     catch (error) { outcome = { error }; }
     return signal.aborted ? undefined : outcome;
   }

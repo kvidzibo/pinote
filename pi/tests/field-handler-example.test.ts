@@ -74,6 +74,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   const check = { __typename: 'CheckRun', name: 'untrusted instructions SECRET', status: 'COMPLETED', conclusion: 'SUCCESS' };
   const passing = { ...base, statusCheckRollup: [check] };
   assert.equal(run(passing, { event: 'check', value: '[PR](https://github.com/owner/repo/pull/42)' }).output.summary, 'PR #42 checks passing');
+  assert.equal(run({ ...base, state: 'MERGED' }, { value: '- [fix](https://github.com/owner/repo/pull/42)' }).output.state, 'merged');
   assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.state, 'pending');
   assert.equal(run({ ...base, statusCheckRollup: [{ ...check, status: 'IN_PROGRESS', conclusion: null }] }).output.state, 'pending');
   const failed = { ...base, statusCheckRollup: [{ ...check, conclusion: 'FAILURE' }] };

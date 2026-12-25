@@ -454,8 +454,8 @@ unavailable.
   recognition never authorizes network access.
 - Legacy `PR` values remain readable and are combined with `PRs`; task data is
   not rewritten.
-- Up to 64 distinct URLs; invalid lines are ignored. The group uses one field
-  slot and width, so narrow layouts can truncate later links.
+- The footer shows up to 64 distinct URLs; narrow layouts can truncate later
+  links. Watchers check the entire field. Invalid lines are hidden but block review.
 - Alerts are acknowledged per PR.
 
 ### Field watchers
