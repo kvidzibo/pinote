@@ -3,9 +3,9 @@ import { fieldItems, fieldText, isListType, optionLabel } from '../../pi/field-v
 import { previewChipText } from './field-format';
 import { parsePR } from '../../pi/pr-url.js';
 import { parsePullRequests } from '../../pi/pull-requests.js';
-import MarkdownIt from 'markdown-it';
+import MarkdownIt, { type Token } from 'markdown-it';
+import { parsePreview } from '../../backend/src/preview-markdown.ts';
 import { imageElement, imageSource } from './image-refs';
-type Token = { type: string; tag: string; nesting: number; content: string; children?: Token[]; attrs?: [string, string][] };
 const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
 type PreviewOptions = {
   markdown: boolean; openLink: (url: string) => void; fields?: FieldDisplay[];
@@ -52,14 +52,14 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
       if (token.type === 'softbreak' || token.type === 'hardbreak') { top().append(el('br')); continue; }
       if (token.type === 'image') {
         // Only images stored by Pinote load; other sources (such as the web) stay text.
-        const src = token.attrs?.find(a => a[0] === 'src')?.[1] ?? '', source = images && text.includes(src) ? imageSource(src) : null;
+        const src = String(token.attrGet('src') ?? ''), source = images && text.includes(src) ? imageSource(src) : null;
         top().append(source ? imageElement(source, token.content || 'image', 'note-image') : document.createTextNode(token.content || '(image)')); continue;
       }
       if (token.type === 'code_inline') { top().append(el('code', token.content)); continue; }
       if (token.type === 'fence' || token.type === 'code_block') { const pre = el('pre'); pre.append(el('code', token.content)); top().append(pre); continue; }
       if (token.type === 'hr') { top().append(el('hr')); continue; }
       if (token.type === 'link_open') {
-        const url = token.attrs?.find(a => a[0] === 'href')?.[1] ?? '';
+        const url = String(token.attrGet('href') ?? '');
         const a = previewLink(url, options);
         top().append(a); stack.push(a); continue;
       }
@@ -70,16 +70,13 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
       } else if (token.content) top().append(document.createTextNode(token.content));
     }
   }
-  const parsed = markdown.parse(text, {}) as Token[];
-  // A normal literal first line is a heading in the preview, without changing saved text.
-  const first = text.split('\n')[0] ?? '';
-  if (firstLineHeading && parsed[0]?.type === 'paragraph_open' && !/^\s*(?:[#>*+-]|\d+[.)])\s/.test(first) && !/^\s*!\[/.test(first)) {
-    const split = text.indexOf('\n'), heading = el('h1');
-    parent.append(heading); stack.push(heading);
-    const line = markdown.parse(first, {}) as Token[];
-    tokens(line.find(t => t.type === 'inline')?.children ?? []); stack.pop();
-    if (split >= 0) tokens(markdown.parse(text.slice(split + 1), {}) as Token[]);
-  } else tokens(parsed);
+  const { heading, body } = parsePreview(markdown, text, firstLineHeading);
+  if (heading) {
+    const title = el('h1');
+    parent.append(title); stack.push(title);
+    tokens(heading); stack.pop();
+  }
+  tokens(body);
 }
 // Reports are literal text, not Markdown. Make only recognised PR URLs interactive.
 function reportText(text: string, options: PreviewOptions): HTMLElement {

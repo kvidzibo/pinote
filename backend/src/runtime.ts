@@ -6,7 +6,7 @@ import { resolveAbsolutePath } from '../../pi/notes-version.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const VERSION = '0.59.0';
+export const VERSION = '0.60.0';
 export type Paths = { data: string; state: string; database: string; log: string };
 export class InputEncodingError extends Error {}
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -91,6 +91,7 @@ export function jsonStringify(value: unknown): string {
 }
 export class BusyError extends Error {}
 const cancellation = new AbortController();
+export const cancellationSignal = cancellation.signal;
 const sharedCancellation = !isMainThread && workerData?.pinoteCancellation instanceof SharedArrayBuffer
   ? new Int32Array(workerData.pinoteCancellation) : undefined;
 const abort = (code: number) => { cancellation.abort(); process.exitCode = code; };

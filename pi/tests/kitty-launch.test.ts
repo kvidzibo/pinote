@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,6 +9,7 @@ import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';
 import { LocalStore } from '../extension/local-store.ts';
 import { registerTaskEntries } from '../extension/ui.ts';
+import { taskImages } from '../extension/task-images.ts';
 import { kittySession } from './kitty-session.ts';
 
 test('CLI dispatch claims one assigned revision and starts exactly one ordinary context-only turn', async (t) => {
@@ -167,7 +169,14 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const { cli, open, temp } = kittySession(t);
   writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });
   writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
-  const task = cli('agent', 'create', '--text=Demo', '--tag=Project', '--folder', join(temp, 'project'));
+  const file = join(temp, 'option 1.png');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==';
+  writeFileSync(file, Buffer.from(png, 'base64'));
+  const hash = createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex');
+  const table = `| Design ![selected][choice] | Notes |\n| --- | --- |\n\n[choice]: pinote:sha256-${hash} "Option 1"`;
+  const task = cli('agent', 'create', '--text', table, '--tag=Project', '--folder', join(temp, 'project'), '--preview', file);
+  assert.equal(task.text, table, 'The visible table image already references the selected PNG');
+  unlinkSync(file);
   const id = String(task.id);
   const assigned = cli('agent', 'assign', id, '--expected-updated-at', task.updated_at);
   const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;
@@ -183,12 +192,15 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const rule = (await prompt(owner)).promptGuidelines.at(-1);
   assert.match(rule, /30 words.*estimated worker cost in USD.*worker_cost_label.*usage unavailable/);
   assert.match(rule, /Preview:.*Verification:/);
+  assert.match(rule, /pinote --version.*0\.60\.0\+.*--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
   const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
     { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
   delete process.env.PI_SESSION_ID;
   // Opening the worker here disconnects the Manager before the result arrives.
   const worker = await open({ dispatch: true, task_id: task.id, updated_at: assigned.updated_at, launch_id: launch.launch_id });
   assert.ok(!(await prompt(worker)).promptGuidelines.includes(rule));
+  assert.ok(worker.activeTools().includes('pinote_get_image'));
+  assert.deepEqual(worker.cards()[0].images[hash], { mime: 'image/png', data: png });
   worker.ctx.sessionManager.getEntries = () => worker.entries;
   const message = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done. Cost $99' }], usage: { cost: { total: 0.12345 } } };
   await worker.handlers.get('agent_start')!({}, worker.ctx);
@@ -491,6 +503,22 @@ test('the startup card shows stored task images inline, or a placeholder', () =>
     const shown = () => [rows().filter(isImageLine).length, rows().join('\n').match(/\[image\]/g)?.length ?? 0];
     assert.deepEqual(shown(), [1, 1], 'A stored image is inline; a missing one keeps its placeholder');
     assert.ok(rows().findIndex(isImageLine) < rows().findIndex((row) => row.includes('after [image]')), 'Text order is kept');
+    const example = `![example](pinote:sha256-${hash})`;
+    const literal = `Title\n\n\`${example}\`\n\n~~~md\n${example}\n~~~`;
+    const renderImages = (text: string) => render!({ data: { ...data, text } }, {}, theme).render(80).filter(isImageLine).length;
+    const title = `[details](https://example.com "${example}") and `;
+    assert.deepEqual(taskImages(title + example), [{ start: title.length, end: title.length + example.length, hash }]);
+    const ref = '![selected][choice]';
+    assert.deepEqual(taskImages(`${ref}\n\n[choice]: pinote:sha256-${hash}`), [{ start: 0, end: ref.length, hash }]);
+    const heading = `Implement ${ref}\n\n[choice]: pinote:sha256-${hash}\n\n`;
+    assert.deepEqual(taskImages(heading + example), [{ start: heading.length, end: heading.length + example.length, hash }]);
+    assert.equal(renderImages(heading + example), 1, 'A plain title cannot resolve a definition from the body');
+    const table = `| Design ${ref} | Notes |\n| --- | --- |\n\n[choice]: pinote:sha256-${hash}`;
+    assert.equal(renderImages(table), 1, 'A table header resolves its reference against the body');
+    assert.equal(renderImages(`Title\n\n<pre>\nReady?\n\n${example}`), 1, 'HTML examples do not swallow the preview');
+    assert.equal(renderImages(literal), 0, 'Code samples are never images');
+    assert.equal(renderImages(`${literal}\n\n${example}`), 1, 'Only the attached copy is visible');
+    assert.equal(renderImages(`Title\n\n![selected](pinote:sha256-${hash} "Option 1")`), 1, 'A titled attachment renders');
     terminal = { showImages: false };
     assert.deepEqual(shown(), [0, 2], 'The card on screen follows Pi\'s Show images setting');
     terminal = {};

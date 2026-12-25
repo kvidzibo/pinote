@@ -8,6 +8,7 @@ import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migra
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
+import type { Preview } from './preview.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
@@ -106,7 +107,7 @@ export class Store {
     text=validate_text(text); const tag=validate_tag(options.tag??null);
     return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',options));
   }
-  addFollowUp(parent:Id,text:string,tag:string|null,creator?:string,launch?:string):Note {
+  addFollowUp(parent:Id,text:string,tag:string|null,creator?:string,launch?:string,preview?:Preview):Note {
     text=validate_text(text);
     const session=validatePiSession(creator);
     return this.transaction(()=>{
@@ -119,7 +120,7 @@ export class Store {
         throw new FollowUpConflict('parent_changed');
       // Use the exact saved spelling. Never register a tag (or create a folder) here.
       if(tag!==null&&!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new FollowUpConflict('tag_changed');
-      return this.get(this.insert(text,'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}}));
+      return this.get(this.insert(this.withPreview(text,preview),'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}}));
     });
   }
   duplicate(id:Id,revision:string):Id {
@@ -132,13 +133,13 @@ export class Store {
       return this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(source.agent_notes));
     });
   }
-  add_note(text:string,options:{tag?:string|null;cwd?:string|null;origin?:Origin}={}):Note {
+  add_note(text:string,options:{tag?:string|null;cwd?:string|null;origin?:Origin;preview?:Preview}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
     if(cwd!==null&&!isAbsolute(cwd)) throw new NoteError('--cwd must be an absolute project directory.');
     return this.transaction(()=>{
       const related=options.origin?.related;
       if(related!=null && (related<1n || related>9007199254740991n || !this.row('SELECT 1 FROM notes WHERE id=?',related))) throw new NoteError('Invalid related task ID.');
-      const id=this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',{origin:options.origin});
+      const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),this.registerTag(tag),'{}',{origin:options.origin});
       if(cwd!==null) { this.changeState(id,'start','active','in_progress'); this.saveSelection(id,cwd); }
       return this.get(id);
     });
@@ -191,24 +192,35 @@ export class Store {
     }
   }
   edit(note_id:Id,text:string,options:Revision):boolean { return this.edit_with_revision(note_id,text,options)[0]; }
-  edit_with_revision(note_id:Id,text:string,options:Revision):[boolean,string] { return this.update(note_id,'edit',validate_text(text),options); }
+  edit_with_revision(note_id:Id,text:string,options:Revision):[boolean,string] {
+    const value=validate_text(text);
+    return this.transaction(()=>this.updateLocked(note_id,'edit',value,options));
+  }
   set_tag(note_id:Id,tag:string|null,options:Revision&{folder?:string|null}):boolean { return this.set_tag_with_revision(note_id,tag,options)[0]; }
-  set_tag_with_revision(note_id:Id,tag:string|null,options:Revision&{folder?:string|null;folderIfNew?:string|null}):[boolean,string] { return this.update(note_id,'tag',validate_tag(tag),options,validate_folder(options.folder??null),validate_new_folder(options.folderIfNew??null)); }
-  private update(id:Id,action:string,value:string|null,options:Revision,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
+  set_tag_with_revision(note_id:Id,tag:string|null,options:Revision&{folder?:string|null;folderIfNew?:string|null}):[boolean,string] {
+    const value=validate_tag(tag), folder=validate_folder(options.folder??null), folderIfNew=validate_new_folder(options.folderIfNew??null);
+    return this.transaction(()=>this.updateLocked(note_id,'tag',value,options,folder,folderIfNew));
+  }
+  attachPreview(id:Id,preview:Preview,revision:string):Note {
     return this.transaction(()=>{
-      const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==options.expected_updated_at) throw new NoteError(stale);
-      if(action==='edit'&&r.agent_status==='complete') throw new NoteError(reviewing);
-      const text=action==='edit'?value:r.text; let tag=action==='tag'?value:r.tag;
-      if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
-      if(text===r.text&&tag===r.tag) return [false,r.updated_at];
-      const defer=action==='edit'&&options.autosave;
-      if(defer) this.markPending(id); else this.flushPending(id);
-      const when=timestamp(r.updated_at);
-      this.run('UPDATE notes SET text=?,tag=?,updated_at=? WHERE id=?',text,tag,when,id);
-      if(!defer) this.append({note_id:id,action,previous_state:r.state,state:r.state,occurred_at:when,text,previous_text:r.text,
-        tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
-      return [true,when];
+      this.updateLocked(id,'edit',preview,{expected_updated_at:revision});
+      return this.get(id);
     });
+  }
+  private updateLocked(id:Id,action:'edit'|'tag',value:string|null|Preview,options:Revision,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
+    const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==options.expected_updated_at) throw new NoteError(stale);
+    if(action==='edit'&&r.agent_status==='complete') throw new NoteError(reviewing);
+    if(value!==null&&typeof value==='object') value=this.withPreview(r.text,value);
+    const text=action==='edit'?value:r.text; let tag=action==='tag'?value:r.tag;
+    if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
+    if(text===r.text&&tag===r.tag) return [false,r.updated_at];
+    const defer=action==='edit'&&options.autosave;
+    if(defer) this.markPending(id); else this.flushPending(id);
+    const when=timestamp(r.updated_at);
+    this.run('UPDATE notes SET text=?,tag=?,updated_at=? WHERE id=?',text,tag,when,id);
+    if(!defer) this.append({note_id:id,action,previous_state:r.state,state:r.state,occurred_at:when,text,previous_text:r.text,
+      tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
+    return [true,when];
   }
   private changeState(id:Id,action:string|null,previous:string,target:string,remind_at:string|null=null,review?:Review):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
@@ -571,6 +583,12 @@ export class Store {
     for(const r of this.query('SELECT state,COUNT(*) AS count FROM notes GROUP BY state')) if(Object.hasOwn(tasks,r.state)) tasks[r.state as NoteState]=Number(r.count);
     const images=this.hasImages()?this.row('SELECT COUNT(*) AS count,COALESCE(SUM(LENGTH(bytes)),0) AS bytes FROM images')!:{count:0n,bytes:0n};
     return {tasks,images:{count:Number(images.count),bytes:Number(images.bytes)},events:Number(this.row('SELECT COUNT(*) AS count FROM events')!.count)};
+  }
+  // Called inside the task write: pruning must never see an unreferenced preview.
+  private withPreview(text:string,preview?:Preview):string {
+    if(!preview) return text;
+    const {hash}=this.insertImage(preview.bytes);
+    return preview.attach(text,hash);
   }
   /** Stores image bytes once by their SHA-256 hash. */
   add_image(bytes:Uint8Array):ImageInfo&{hash:string;changed:boolean} {

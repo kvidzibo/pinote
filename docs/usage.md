@@ -88,7 +88,7 @@ pinote agent update 2 --expected-updated-at 'REVISION_FROM_GET' \
 pinote agent update 2 --expected-updated-at 'LATEST_REVISION' --remove Next
 pinote agent done 2 --expected-updated-at 'LATEST_REVISION'
 pinote agent tags
-pinote agent image HASH               # pasted image as {mime, data (base64)}, or null
+pinote agent image HASH               # stored image as {mime, data (base64)}, or null
 pinote agent create --text "check backups" --tag pinote
 pinote agent create --text "review changes" --tag Website --folder "$HOME/projects/site"
 pinote agent create --text "follow up" --tag pinote --cwd "$PWD"
@@ -131,8 +131,40 @@ completion; a stale revision fails without changing anything.
   `field-events` and `task-events` report a list as text, one entry per line.
   A [choice field](../pi/README.md#field-types) is a string; the CLI does not
   check it against the field's options.
-- **`image`** (CLI 0.30.0+) reads an image pasted in Electron by the
-  64-character hash in its `![image](pinote:sha256-HASH)` reference.
+- **`image`** (CLI 0.30.0+) reads a stored image by the 64-character hash in
+  its `![alt](pinote:sha256-HASH)` reference.
+
+#### Attach the selected design
+
+With CLI 0.60.0+, attach the chosen option before dispatch, not the comparison
+sheet or a temporary path. For a **new** implementation task, keep the source
+link with `--related-task-id`:
+
+```sh
+pinote agent create --text "Implement Option 1" --related-task-id 1424 \
+  --preview "Option 1.svg" --alt "Option 1"
+```
+
+For an **existing** task, review its current text and use its `updated_at`:
+
+```sh
+pinote agent get 1427
+pinote agent attach 1427 --expected-updated-at 'REVISION_FROM_GET' \
+  --preview "Option 1.png" --alt "Option 1"
+```
+
+`attach` appends the image without replacing the description or related task.
+It closes an unfinished code fence if needed to keep the image visible.
+The Markdown image title marks the addition so pi-note 0.96.0+ can still
+match Kitty commands and autostart against the original description.
+It follows normal edit restrictions. A stale revision fails; reread before
+retrying. Attaching identical PNG bytes again leaves the revision and history
+unchanged. Use the returned revision for the next operation.
+
+Use a PNG (up to 4096 pixels per side) or a self-contained `.svg`. SVG needs
+`rsvg-convert` on PATH and is rendered to fit 2048 × 2048. Both input and PNG
+must fit 4 MiB. After success the source file is no longer needed: Electron
+and the worker's `pinote_get_image` use the PNG stored in Pinote.
 
 #### Agent-created and delegated tasks
 

@@ -7,6 +7,7 @@ import { footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocum
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
+import { launchDescription } from './extension/task-images.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { localSessions } from './extension/local.ts';
@@ -230,7 +231,7 @@ export default function pinote(pi: ExtensionAPI): void {
           if (settings?.commandOnStart) {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
             if (task.updated_at !== launch.updated_at) throw new Error('Launch task changed');
-            command = launchCommand(pi, task.text, settings.commandPrefix);
+            command = launchCommand(pi, launchDescription(task.text), settings.commandPrefix);
           }
         }
         // Bind before agent work: a timed-out inbox must leave the task
@@ -251,7 +252,7 @@ export default function pinote(pi: ExtensionAPI): void {
               const { autostart: mode, autostartSuffix: suffixes } = settings;
               // Read last: a failed read drops the view, and only the draft and the card depend on it.
               const task = mode === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
-              const text = task?.text;
+              const text = typeof task?.text === 'string' ? launchDescription(task.text) : undefined;
               const ends = (value: string) => {
                 const trimmed = value.trimEnd();
                 return suffixes.some(suffix => trimmed.endsWith(suffix));
