@@ -60,7 +60,7 @@ for (const managed of [true, false]) test(`merged PRs wait for a resumed ${manag
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.64.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.65.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -203,6 +203,26 @@ test('assigned tasks cannot bypass delegation through handoff or ordinary Start'
   assert.ok((await call('action_command', { ...run, ...target(id) })).launch);
 });
 
+for (const status of ['assigned','complete']) test(`desktop can force complete a ${status} task without accepting a report`, async t => {
+  const store = new Store(paths.database);
+  t.after(() => store.close());
+  const id = store.add('Managed', { assign: true });
+  const owner = { launchId: 'launch', piSessionId: 'worker' };
+  const revision = () => store.get(id).updated_at;
+  store.reserveDispatch(id, revision(), owner.launchId);
+  if (status === 'complete') {
+    store.agentAction(id, 'work', revision(), undefined, owner);
+    store.agentAction(id, 'complete', revision(), 'Finished.');
+  }
+  assert.throws(() => store.agentAction(id, 'force_done', revision(), undefined, owner), /not available/);
+  await call('agent_action', { ...target(id), action: 'force_done' });
+  const note = store.get(id);
+  assert.deepEqual([note.state, note.agent_status, note.agent_report], ['done', null, status === 'complete' ? 'Finished.' : null]);
+  assert.equal(store.managerCounts().occupied, 0);
+  assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
+  assert.equal((await respond(request('agent_action', { ...target(id), action: 'undo_accept' }), paths)).error.code, 'invalid');
+});
+
 for (const status of ['working','needs_input']) test(`desktop force complete releases a ${status} worker only at the confirmed revision`, async t => {
   const store = new Store(paths.database);
   const local = LocalStore.open(paths.database, true)!;
@@ -210,7 +230,6 @@ for (const status of ['working','needs_input']) test(`desktop force complete rel
   const id = store.add('Managed', { assign: true });
   const revision = () => store.get(id).updated_at;
   const force = (rev = revision()) => respond(request('agent_action', { id: Number(id), revision: rev, action: 'force_done' }), paths);
-  assert.equal((await force()).error.code, 'invalid');
   const key = { launch_id: 'launch', worker_session: 'worker' };
   store.reserveDispatch(id, revision(), key.launch_id, 'manager');
   local.reserve(key.launch_id, Number(id), revision(), 'manager');
@@ -270,7 +289,6 @@ test('human actions return committed revisions including accept and undo, and ex
     assert.equal((await snapshot()).agent_status, 'assigned');
     store.agentAction(id, 'work', store.get(id).updated_at);
     store.agentAction(id, 'complete', store.get(id).updated_at, 'Finished.');
-    assert.equal((await respond(request('agent_action', { ...target(id), action: 'force_done' }), paths)).error.code, 'invalid');
     await human('accept');
     const accepted = await snapshot('archive');
     assert.equal(accepted.state, 'done');
