@@ -60,7 +60,7 @@ for (const managed of [true, false]) test(`merged PRs wait for a resumed ${manag
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.61.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.62.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -166,7 +166,7 @@ test('all routes, canonical tags, revision acknowledgements, schedules and metad
 });
 test('delegation rejects malformed messages, worker actions and assignment overrides before opening a profile', async () => {
   const task = { id: 1, revision: 'rev' };
-  for (const action of ['assign','unassign','requeue','accept','undo_accept']) {
+  for (const action of ['assign','unassign','requeue','force_done','accept','undo_accept']) {
     assert.doesNotThrow(() => validate(request('agent_action', { ...task, action })));
     assert.throws(() => validate(request('agent_action', { ...task, action, message: 'unexpected' })));
   }
@@ -203,6 +203,41 @@ test('assigned tasks cannot bypass delegation through handoff or ordinary Start'
   assert.ok((await call('action_command', { ...run, ...target(id) })).launch);
 });
 
+for (const status of ['working','needs_input']) test(`desktop force complete releases a ${status} worker only at the confirmed revision`, async t => {
+  const store = new Store(paths.database);
+  const local = LocalStore.open(paths.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const id = store.add('Managed', { assign: true });
+  const revision = () => store.get(id).updated_at;
+  const force = (rev = revision()) => respond(request('agent_action', { id: Number(id), revision: rev, action: 'force_done' }), paths);
+  assert.equal((await force()).error.code, 'invalid');
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, revision(), key.launch_id, 'manager');
+  local.reserve(key.launch_id, Number(id), revision(), 'manager');
+  assert.ok(local.bind(key, Number(id), revision()));
+  store.agentAction(id, 'work', revision(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: 'manager' });
+  const stale = revision();
+  if (status === 'needs_input') store.agentAction(id, 'needs_input', stale, 'Which one?', { manager: 'manager' });
+  else {
+    store.update_agent(id, { PRs: ['https://github.com/org/repo/pull/1'] }, [], { expected_updated_at: stale });
+    store.agentAction(id, 'complete', revision(), 'Pending report', { manager: 'manager' });
+    assert.ok(store.get(id).waiting_for_prs);
+  }
+  assert.equal((await force(stale)).error.code, 'conflict');
+  assert.equal(store.managerCounts().occupied, 1);
+  assert.notEqual(local.response(Number(id), 'manager')!.status, 'closed');
+  const result = await force();
+  assert.deepEqual(result.result, { changed: true, id, revision: revision() });
+  const note = store.get(id);
+  assert.deepEqual([note.state, note.agent_status, note.agent_report], ['done', null, status === 'needs_input' ? 'Which one?' : null]);
+  assert.equal(note.worker_launch_id, undefined);
+  assert.equal(note.waiting_for_prs, undefined);
+  assert.equal(store.managerCounts().occupied, 0);
+  assert.equal(local.response(Number(id), 'manager')!.status, 'closed');
+  assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
+  assert.equal((await force()).error.code, 'invalid');
+});
+
 test('snapshots carry agent creation metadata independently of assignment', async () => {
   const store = new Store(paths.database);
   try {
@@ -235,6 +270,7 @@ test('human actions return committed revisions including accept and undo, and ex
     assert.equal((await snapshot()).agent_status, 'assigned');
     store.agentAction(id, 'work', store.get(id).updated_at);
     store.agentAction(id, 'complete', store.get(id).updated_at, 'Finished.');
+    assert.equal((await respond(request('agent_action', { ...target(id), action: 'force_done' }), paths)).error.code, 'invalid');
     await human('accept');
     const accepted = await snapshot('archive');
     assert.equal(accepted.state, 'done');

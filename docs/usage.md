@@ -242,7 +242,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.61.0+, pi-note 0.97.0+ and Electron 0.104.0+ together.
+Use pinote 0.62.0+, pi-note 0.97.0+ and Electron 0.105.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets
