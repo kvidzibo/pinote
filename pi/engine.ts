@@ -42,7 +42,7 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128), dispatch: z.literal(true).optional(), launch_id: z.string().uuid().optional() }).strict().optional(),
   dispatchedId: TaskId.optional(),
-  workerLaunchId: z.string().uuid().optional(),
+  worker: z.object({ launch: z.string().uuid(), session: z.string() }).optional(),
   launchCommandHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   selectedId: z.number().int().positive().safe().nullable().optional(), screen: z.enum(['tasks', 'settings', 'field']).optional(),
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
@@ -62,7 +62,12 @@ function sharedSerial<T>(run: () => Promise<T>): Promise<T> {
   queue = result.then(() => {}, () => {});
   return result;
 }
-function context(meta: Record<string, unknown> | undefined) { return Context.parse(meta?.[CONTEXT]); }
+function context(meta: Record<string, unknown> | undefined) {
+  const caller = Context.parse(meta?.[CONTEXT]);
+  // A fork or /new can inherit the branch but not the worker's ownership.
+  if (caller.state.worker?.session !== caller.piSessionId) delete caller.state.worker;
+  return caller;
+}
 // Consent receipts are not selection storage. Tombstones prevent old branch state
 // or a reconnect from creating the same proposed task twice, even after a crash.
 // The directory name predates the in-process engine; existing tombstones stay valid.
@@ -126,7 +131,7 @@ async function selected(state: State, signal: AbortSignal): Promise<Task | null>
   if (!state.selectedId) return null;
   const task: Task | null = JSON.parse(await note(['agent', 'get', String(state.selectedId)], signal));
   if (state.dispatchedId === state.selectedId) {
-    if (!state.workerLaunchId || task?.worker_launch_id !== state.workerLaunchId) return null;
+    if (!state.worker || task?.worker_launch_id !== state.worker.launch) return null;
     return task.agent_status === 'working' || task.agent_status === 'needs_input' ? task : null;
   }
   return task && selectable(task) ? task : null;
@@ -151,7 +156,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null, proposal };
-  if (state.dispatchedId !== task?.id) { delete state.dispatchedId; delete state.workerLaunchId; }
+  if (state.dispatchedId !== task?.id) { delete state.dispatchedId; delete state.worker; }
   if (state.launchCommandHash && (!task || state.launchCommandHash !== launchCommandHash(task))) delete state.launchCommandHash;
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;
@@ -603,11 +608,11 @@ return {
     if (next.proposal) await consume(next.proposal.id);
     const dispatch = state.launch?.dispatch;
     const launchId = state.launch?.launch_id;
-    if (dispatch && !launchId) staleAction();
+    if (dispatch && (!launchId || !caller.piSessionId)) staleAction();
     await note(['agent', dispatch ? 'work' : 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs,
       ...(dispatch ? ['--launch-id', launchId!] : [])], signal);
     next.selectedId = id; next.proposal = null;
-    if (dispatch) { next.dispatchedId = id; next.workerLaunchId = launchId; }
+    if (dispatch) { next.dispatchedId = id; next.worker = { launch: launchId!, session: caller.piSessionId! }; }
   } else if (action === 'add') {
     if (next.proposal) await consume(next.proposal.id);
     next.proposal = null;

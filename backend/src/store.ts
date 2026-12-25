@@ -211,21 +211,21 @@ export class Store {
         this.run('UPDATE agent_limits SET max_parallel=?',maxParallel);
       }
       const tasks=this.query(`SELECT n.id,n.updated_at,n.agent_status,n.agent_report,n.agent_feedback,
-        d.launch_id,d.revision AS launch_revision,d.pi_session_id,
+        d.launch_id,d.manager_session,d.revision AS launch_revision,d.pi_session_id,
         CASE WHEN d.pi_session_id IS NULL THEN d.outcome ELSE 'attached' END AS launch_state
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id
         WHERE n.agent_status IS NOT NULL ORDER BY n.id`);
       return {...this.capacity(),tasks};
     });
   }
-  reserveDispatch(id:Id,revision:string,launchId:string) {
+  reserveDispatch(id:Id,revision:string,launchId:string,manager:string|null=null) {
     this.transaction(()=>{
       const note=this.get(id);
       if(note.updated_at!==revision||note.agent_status!=='assigned') throw new NoteError('Dispatch requires the current assigned revision.');
       if(this.row('SELECT 1 FROM agent_dispatches WHERE note_id=?',id))
         throw new NoteError('Dispatch already reserved. Check pinote agent executions and Kitty before retrying.');
       this.requireCapacity();
-      this.run("INSERT INTO agent_dispatches(note_id,launch_id,revision,outcome) VALUES (?,?,?,'launching')",id,launchId,revision);
+      this.run("INSERT INTO agent_dispatches(note_id,launch_id,revision,manager_session,outcome) VALUES (?,?,?,?,'launching')",id,launchId,revision,manager);
     });
   }
   finishDispatch(launchId:string,outcome:'failed'|'launched'|'uncertain') {
@@ -235,13 +235,17 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,piSessionId?:string,launchId?:string):Note {
-    const session=validatePiSession(piSessionId);
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string}={}):Note {
+    const {launchId,manager}=owner;
+    const session=validatePiSession(owner.piSessionId);
     if(session!==null&&action!=='work') throw new NoteError('Pi sessions can only be recorded when starting work.');
     return this.transaction(()=>{
       const r=this.row('SELECT * FROM notes WHERE id=?',id);
       if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
       const status:AgentStatus=r.agent_status;
+      const dispatch=this.row('SELECT * FROM agent_dispatches WHERE note_id=?',id);
+      if(dispatch?.manager_session&&['needs_input','complete','release'].includes(action)&&dispatch.manager_session!==manager)
+        throw new NoteError('Resume the dispatching Pi manager session to manage this execution.');
       const change=(event:string|null,state:NoteState,review:Review)=>this.changeState(id,event,r.state,state,null,review);
       const feedback=r.agent_feedback, report=r.agent_report;
       const invalid=()=>new NoteError('This action is not available for the current agent status.');
@@ -261,9 +265,8 @@ export class Store {
           change(null,'active',{status:'assigned',feedback}); break;
         case 'work': {
           if(status!=='assigned') throw invalid();
-          const dispatch=this.row('SELECT * FROM agent_dispatches WHERE note_id=?',id);
           if(dispatch||launchId!==undefined) {
-            if(!session||!dispatch||dispatch.launch_id!==launchId||dispatch.revision!==revision||dispatch.pi_session_id)
+            if(!session||!dispatch||dispatch.launch_id!==launchId||dispatch.revision!==revision||dispatch.pi_session_id||session===dispatch.manager_session)
               throw new NoteError('This launch does not own the current dispatch.');
             if(this.row('SELECT 1 FROM agent_dispatches WHERE pi_session_id=?',session)) throw new NoteError('Pi session already owns a task.');
             this.run('UPDATE agent_dispatches SET pi_session_id=? WHERE note_id=?',session,id);

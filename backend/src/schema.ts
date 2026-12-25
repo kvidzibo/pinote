@@ -88,6 +88,7 @@ export function migrateDispatch(db: import('node:sqlite').DatabaseSync) {
     CREATE TABLE agent_dispatches (
       note_id INTEGER PRIMARY KEY REFERENCES notes(id),
       launch_id TEXT NOT NULL UNIQUE,
+      manager_session TEXT,
       revision TEXT NOT NULL,
       outcome TEXT NOT NULL CHECK (outcome IN ('launching','launched','uncertain')),
       pi_session_id TEXT UNIQUE

@@ -63,7 +63,7 @@ test('interrupted and late launches are fenced across restart and feedback',t=>{
   first.close();
   const s=new Store(path); t.after(()=>s.close());
   const rev=(id:bigint)=>s.get(id).updated_at;
-  const work=(id:bigint,key?:string,session?:string)=>s.agentAction(id,'work',rev(id),undefined,session,key);
+  const work=(id:bigint,key?:string,session?:string)=>s.agentAction(id,'work',rev(id),undefined,{piSessionId:session,launchId:key});
   assert.deepEqual(s.executions().tasks.map(t=>t.launch_state),['launching','uncertain','launched',null]);
   assert.throws(()=>s.reserveDispatch(a,rev(a),'other'),/already/);
   assert.throws(()=>s.reserveDispatch(d,rev(d),'other'),/limit/);
@@ -75,7 +75,7 @@ test('interrupted and late launches are fenced across restart and feedback',t=>{
   assert.throws(()=>work(b,'2','worker'),/already/);
   s.finishDispatch('1','failed');
   assert.equal(s.executions().tasks[0].pi_session_id,'worker');
-  assert.throws(()=>s.agentAction(a,'release',rev(a),undefined,undefined,'1'),/awaiting/);
+  assert.throws(()=>s.agentAction(a,'release',rev(a),undefined,{launchId:'1'}),/awaiting/);
   s.agentAction(a,'needs_input',rev(a),'Which OS?');
   assert.equal(s.executions().occupied,3n);
   const answered=s.agentAction(a,'reply',rev(a),'Linux');
@@ -86,7 +86,7 @@ test('interrupted and late launches are fenced across restart and feedback',t=>{
   assert.equal(s.get(a).state,'in_progress');
   s.reserveDispatch(d,rev(d),'4');
   assert.equal(s.agentAction(a,'accept',rev(a)).state,'done');
-  s.agentAction(b,'release',rev(b),undefined,undefined,'2');
+  s.agentAction(b,'release',rev(b),undefined,{launchId:'2'});
   s.reserveDispatch(b,rev(b),'new');
   s.finishDispatch('2','failed');
   assert.throws(()=>work(b,'2','late'),/own/);
