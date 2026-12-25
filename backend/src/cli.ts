@@ -292,7 +292,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
     const settling = action === 'complete' || action === 'needs-input';
     const launch = settling ? store.get(args.id!).worker_launch_id : args.launch_id;
     const queueReport = action === 'complete' && !!checkedEnv('PINOTE_MANAGER_LEASE');
-    const local = queueReport || (launch && (manager || action === 'work')) ? LocalStore.open(database) : undefined;
+    const local = queueReport || launch ? LocalStore.open(database) : undefined;
     try {
       if (action !== 'work') checkManager(local, manager);
       const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;

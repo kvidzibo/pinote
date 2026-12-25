@@ -602,8 +602,17 @@ test('standalone dispatch protects watcher turns without creating a manager repl
   assert.deepEqual(store.response(1, '')!.events, []);
   assert.equal(w.local.beginWatcher(1, true), false);
   w.local.stop();
-  assert.equal(w.local.beginWatcher(1, true), false);
+  assert.equal(w.local.beginWatcher(1, true), 'notify');
   assert.equal(w.local.beginWatcher(2, false), true);
+});
+
+test('standalone launches from older CLIs start without activity reservations', t => {
+  const { open, database, store } = setup(t);
+  const client = open('legacy-worker');
+  client.local.bind(database, {} as PinoteSession, client.ctx, 1, 'assigned', 'legacy-launch');
+  assert.equal(client.local.begin(), true);
+  assert.equal(client.local.beginWatcher(1, true), 'notify');
+  assert.equal(store.inspect('legacy-launch', ''), undefined);
 });
 
 test('a worker can receive its own dispatch notices, including after manual takeover', async t => {

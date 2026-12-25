@@ -210,6 +210,13 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
     current.fieldNotifications[0].id = '12345678-1234-4234-8234-123456789016';
     await session.refresh(); assert.equal(sent.length, 2);
     assert.match(notices.at(-1)!, /CI failed/, 'Alerts without a worker request remain notification-only');
+    current = { ...view({ selectedId: 7, dispatchedId: 7 }), fieldNotifications: [
+      { ...notice, id: '12345678-1234-4234-8234-123456789018', message: 'CI failed after takeover' },
+    ] };
+    await session.refresh();
+    assert.equal(sent.length, 2, 'Detached workers never start an untracked turn');
+    assert.match(notices.at(-1)!, /CI failed after takeover/);
+    assert.equal(session.hasPendingFieldNotifications, false);
   } finally {
     await handlers.get('session_shutdown')!({ reason: 'quit' });
   }

@@ -207,9 +207,11 @@ export function localSessions(pi: ExtensionAPI) {
     const key = { launch_id: launch, worker_session: ctx.sessionManager.getSessionId() };
     if (verify) review = { task, key, session, verify };
     const store = LocalStore.open(database);
-    if (!store) throw new Error('Local dispatch is unavailable');
+    if (!store) return; // Standalone dispatch from a pre-0.59 CLI.
     try {
-      if (!store.bind(key, task, revision)) throw new Error('Local dispatch expired or already attached');
+      const bound = store.bind(key, task, revision);
+      if (bound === undefined) return; // No reservation on older standalone launches.
+      if (!bound) throw new Error('Local dispatch expired or already attached');
       managed = true;
       const w = worker = { store, key, session, ctx, task, trackCost: store.tracksCost(launch), startup: Date.now() };
       timer = setInterval(() => void tick(w), 500).unref();
@@ -294,7 +296,9 @@ export function localSessions(pi: ExtensionAPI) {
       managed = false;
     },
     beginWatcher(task: number, dispatched: boolean) {
-      if (!worker) return !dispatched;
+      // A takeover or legacy launch has no activity reservation. Warn the
+      // human instead of silently dropping the alert or starting untracked work.
+      if (!worker) return dispatched ? 'notify' as const : true;
       if (worker.task !== task || worker.startup || worker.pending || worker.running || !idle(worker.ctx)) return false;
       if (!worker.store.beginWatcher(worker.key)) return false;
       worker.pending = Date.now();

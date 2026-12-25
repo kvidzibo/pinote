@@ -210,6 +210,7 @@ export class LocalStore {
   }
 
   bind(key: Binding, task: number, revision: string) {
+    if (!this.db.prepare('SELECT 1 FROM executions WHERE launch_id=?').get(key.launch_id)) return;
     return !!this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
       WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
       .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
