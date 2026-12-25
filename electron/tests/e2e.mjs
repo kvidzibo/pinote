@@ -368,6 +368,20 @@ try {
     await selectTaskAction(page,waiting,'Complete');
     await row(waiting).getByRole('button',{name:`Undo: restore task ${waiting}`}).waitFor();
     assert.equal(archived(waiting).agent_report,'Which project?');
+    // Restore with only a report or only feedback. Reassigning would discard it.
+    for (const id of [waiting,follow]) {
+      call('transition',{id,revision:archived(id).updated_at,state:'done',action:'restore'});
+      await page.locator(`.task-row[data-id="${id}"]:not(.undoable)`).waitFor();
+      const restored = task(id);
+      assert.equal(restored.agent_report || restored.agent_feedback,id === waiting ? 'Which project?' : 'Linux');
+      await selectTaskAction(page,id,'Assign to agent');
+      const assign = page.getByRole('dialog',{name:'Assign to agent?'});
+      await assign.getByText('Clear the agent report and feedback. Queue this task for an agent.',{exact:true}).waitFor();
+      await assign.getByRole('button',{name:'Cancel'}).click();
+      assert.deepEqual(task(id),restored);
+      await selectTaskAction(page,id,'Complete');
+      await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).waitFor();
+    }
     // Agent origin alone must still use ordinary completion.
     await selectTaskAction(page,suggested,'Complete');
     await row(suggested).getByRole('button',{name:`Undo: restore task ${suggested}`}).waitFor();
