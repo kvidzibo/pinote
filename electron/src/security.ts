@@ -113,9 +113,9 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
   if (!record(value) || !exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...(!legacy && Object.hasOwn(value, 'styles') ? ['styles'] : [])])) return false;
-  // Older orders can predate Duplicate, Export and Delegate.
+  // Older orders can predate Duplicate, Export, Delegate and Resume.
   const order = value.order;
-  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
+  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
   if (!Array.isArray(value.row) || value.row.length > ids.length + 3 + MAX_LAYOUT_FIELDS) return false;
   const fields = value.row.filter(validLayoutField);
@@ -126,11 +126,11 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
-  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate'), true);
+  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
   return Object.keys(value).length === TASK_ACTION_STATES.length && TASK_ACTION_STATES.every(state =>
-    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate'), legacy, legacy ? [] : custom));
+    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {

@@ -62,7 +62,7 @@ export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
-export const TASK_ACTION_IDS = ['kitty','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'] as const;
+export const TASK_ACTION_IDS = ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -135,7 +135,7 @@ export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -169,7 +169,8 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
     const order = known(preferences.order);
-    // Insert missing built-ins after Copy without moving actions already placed.
+    // Insert missing built-ins without moving actions already placed.
+    if (!order.includes('resume')) order.splice(order.indexOf('kitty') + 1, 0, 'resume');
     const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
     if (!order.includes('delegate')) order.splice(order.indexOf('start') + 1, 0, 'delegate');
@@ -413,9 +414,9 @@ export type PinoteApi = BackendApi & {
   /** Settles where a custom action will run for a task: its tag's folder, or one asked for in a native dialog when the
    * tag has none. False when that was cancelled. */
   actionFolder(task: number): Promise<boolean>;
-  /** Runs a saved custom action for a task in the folder `actionFolder` settled. A Kitty launch answers like `kitty`;
-   * a background run resolves when the command ends. */
-  runAction(action: string, target: Target): Promise<Result<Mutation> | ActionFailure>;
+  /** Runs a saved action or resumes a recorded Pi session in the folder `actionFolder` settled.
+   * A Kitty launch answers like `kitty`; a background run resolves when the command ends. */
+  runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
    * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
   previewAction(command: string[], target: Target): Promise<{ command: string[] | null; directory: string | null }>;

@@ -174,8 +174,8 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
 });
 
 // Formats saved before Preview, Export and Duplicate existed.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate');
-const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'kitty' ? ['kitty', 'resume'] : id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -283,7 +283,7 @@ test('row fields are bounded, independently placed and styled, and never become 
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview']);
+  assert.deepEqual(TASK_ACTION_IDS, ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
@@ -294,7 +294,7 @@ test('task action defaults and normalization migrate both legacy formats without
   }
   assert.deepEqual(normalizeTaskActions(), defaults);
   const previous = defaultTaskActions();
-  for (const state of TASK_ACTION_STATES) previous[state].order = previous[state].order.filter(id => id !== 'delegate');
+  for (const state of TASK_ACTION_STATES) previous[state].order = previous[state].order.filter(id => id !== 'delegate' && id !== 'resume');
   assert.ok(validState({ ...initialState(), taskActions: previous }));
   assert.deepEqual(normalizeTaskActions(previous), defaults);
   for (const primary of legacyIds) {
