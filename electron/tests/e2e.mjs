@@ -497,6 +497,12 @@ try {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.locator('#pinned .tag-progress').waitFor();
+    await selectTaskAction(page,progress,'Later or reminder…');
+    await page.getByRole('button',{name:'Move to Later',exact:true}).click();
+    await page.locator(`[data-id="${progress}"]`).waitFor({state:'detached'});
+    assert.equal(await peer.locator('.tag-progress').count(),0,'Later tasks do not count even when still in progress');
+    await page.getByRole('button',{name:'Undo move to Later',exact:true}).click();
+    await peer.locator('.tag-progress').waitFor();
     await page.locator('#ordinary').hover();
     await page.mouse.wheel(0,700);
     await page.waitForFunction(()=>document.getElementById('ordinary').scrollTop>0);
@@ -519,8 +525,13 @@ try {
     assert.ok(narrow.toolbar.left>=0 && narrow.toolbar.right<=narrow.width,'Compact toolbar must fit horizontally');
     assert.ok(await page.locator('#toolbar button').evaluateAll(nodes=>nodes.every(node=>{const r=node.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})),'Every compact toolbar control must fit');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),280);
-    assert.ok(await page.locator('#pinned .badge span:first-of-type').evaluate(label=>label.textContent==='Work' && label.scrollWidth<=label.clientWidth),
-      'A short tag must fit beside its progress count in the compact layout');
+    assert.ok(await page.locator('#pinned .badge').evaluate(badge=>{
+      const label=badge.querySelector('span'), count=badge.querySelector('.tag-progress'), original=count.textContent;
+      count.textContent='100';
+      const fits=label.textContent==='Work' && label.scrollWidth<=label.clientWidth && badge.scrollWidth<=badge.clientWidth;
+      count.textContent=original;
+      return fits;
+    }),'A short tag must fit beside a three-digit progress count in the compact layout');
     await page.screenshot({path:join(root,'task393-compact.png')});
 
     // Tab to a real Markdown link without activating it (and thus without network I/O).
@@ -915,6 +926,12 @@ try {
     const labels={kitty:'Start in Kitty…',copy:'Copy note',duplicate:'Duplicate task',export:'Export to Markdown…',start:'Start',delegate:'Assign to agent',done:'Complete',archive:'Remove to archive',edit:'Edit text…',schedule:'Later or reminder…',tag:'Change tag…',preview:'Preview'};
     for(const id of hidden) assert.equal(await bar.getByRole('button',{name:labels[id],exact:true}).count(),1,`Overflow ${id} must remain reachable`);
     await page.screenshot({path:join(root,'task-actions-row-narrow.png')});
+    // The same reflow runs when a live tag count changes the available width.
+    await resize(1100);
+    assert.equal(await bar.getByRole('button').count(),1,'Only Close remains when all actions fit inline');
+    assert.ok(await bar.getByRole('button',{name:'Close task actions'}).evaluate(b=>b===document.activeElement));
+    await resize(280);
+    for(const id of hidden) assert.ok(await bar.getByRole('button',{name:labels[id],exact:true}).isVisible());
     await page.keyboard.press('Escape');
     await openSettings();
     assert.ok(await settings.evaluate(n=>n.scrollWidth<=n.clientWidth),'280px settings must not clip horizontally');
