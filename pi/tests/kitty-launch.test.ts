@@ -173,9 +173,9 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const png = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==';
   writeFileSync(file, Buffer.from(png, 'base64'));
   const hash = createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex');
-  const titled = `Demo\n\n![selected](pinote:sha256-${hash} "Option 1")`;
-  const task = cli('agent', 'create', '--text', titled, '--tag=Project', '--folder', join(temp, 'project'), '--preview', file);
-  assert.equal(task.text, titled);
+  const table = `| Design ![selected][choice] | Notes |\n| --- | --- |\n\n[choice]: pinote:sha256-${hash} "Option 1"`;
+  const task = cli('agent', 'create', '--text', table, '--tag=Project', '--folder', join(temp, 'project'), '--preview', file);
+  assert.equal(task.text, table, 'The visible table image already references the selected PNG');
   unlinkSync(file);
   const id = String(task.id);
   const assigned = cli('agent', 'assign', id, '--expected-updated-at', task.updated_at);
@@ -507,6 +507,8 @@ test('the startup card shows stored task images inline, or a placeholder', () =>
     const heading = `Implement ${ref}\n\n[choice]: pinote:sha256-${hash}\n\n`;
     assert.deepEqual(taskImages(heading + example), [{ start: heading.length, end: heading.length + example.length, hash }]);
     assert.equal(renderImages(heading + example), 1, 'A plain title cannot resolve a definition from the body');
+    const table = `| Design ${ref} | Notes |\n| --- | --- |\n\n[choice]: pinote:sha256-${hash}`;
+    assert.equal(renderImages(table), 1, 'A table header resolves its reference against the body');
     assert.equal(renderImages(`Title\n\n<pre>\nReady?\n\n${example}`), 1, 'HTML examples do not swallow the preview');
     assert.equal(renderImages(literal), 0, 'Code samples are never images');
     assert.equal(renderImages(`${literal}\n\n${example}`), 1, 'Only the attached copy is visible');

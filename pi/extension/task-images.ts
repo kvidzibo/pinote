@@ -1,7 +1,13 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
+import { gfmTable } from 'micromark-extension-gfm-table';
 
-// Like the desktop and CLI, treat HTML examples as text, not raw HTML blocks.
-const parse = (source: string) => fromMarkdown(source, { extensions: [{ disable: { null: ['htmlFlow', 'htmlText'] } }] });
+// Like the desktop and CLI, parse tables (including their header references)
+// and treat HTML examples as text, not raw HTML blocks.
+const parse = (source: string) => fromMarkdown(source, {
+  extensions: [gfmTable(), { disable: { null: ['htmlFlow', 'htmlText'] } }],
+  mdastExtensions: [gfmTableFromMarkdown()],
+});
 type TaskImage = { start: number; end: number; hash: string };
 
 /** Use syntax positions, never a search for the image spelling: it can also appear in code or titles. */
