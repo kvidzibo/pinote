@@ -183,9 +183,57 @@ For `agent`, `show ID --json` and `list --json`, validation and store errors
 return exit 1 and `{"error":"…"}` on stdout. On a stale revision, read the task
 again before deciding whether to retry. Syntax errors exit 2 with usage on stderr.
 
+#### Interactive manager
+
+Use pinote 0.50.0+, pi-note 0.84.0+ and Electron 0.87.0+ together. Start
+Pi yourself. Run these commands in that session's shell tool; Pinote never
+starts a manager, picks a task or dispatches on a timer.
+
+```sh
+pinote agent executions                     # inspect first, also after a restart
+pinote agent executions --max-parallel 2    # optional, saved for this profile
+pinote list --agent-status assigned --json
+pinote show 3 --json
+pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
+pinote response 3 --json
+# If a human decision is needed, relay the question and wait:
+pinote agent needs-input 3 --expected-updated-at 'WORKING_REVISION' --message 'Which OS?'
+pinote show 3 --json                        # after Reply in Electron, read agent_feedback
+pinote message 3 'Use Linux.' --reply-to 'EVENT_ID' --expected-updated-at 'ANSWERED_REVISION'
+# Read the next result. For feedback, answer that new event in the same way.
+pinote response 3 --json
+pinote agent create --text 'Check packaging separately' --related-task-id 3
+pinote agent complete 3 --expected-updated-at 'LATEST_REVISION' --message 'Verified on Linux.
+
+Preview: open the demo and select Settings.'
+```
+
+- The default limit is **3**. A dispatch reserves one slot before contacting
+  Kitty. Waiting launches, working tasks (including manual work) and
+  `needs_input` count. Lowering the limit doesn't stop workers. Agent complete
+  frees the slot without marking the task Done. Related tasks start unassigned.
+- Resume the **same Pi manager session**. `agent executions` shows the
+  assigned queue and the current launch and worker for each delegated task.
+  A non-null `launch_id` is already reserved even if still listed as assigned.
+  `launching` can mean the CLI was interrupted. Neither `launched` nor
+  `uncertain` proves that Pi attached. Check Kitty. Only after confirming
+  there is no worker, cancel an unattached reservation with
+  `pinote agent release 3 --launch-id UUID --expected-updated-at REVISION`.
+  This invalidates delayed pickup. A new dispatch is always explicit.
+- For attached workers, compare `manager_session`, `pi_session_id`,
+  `worker_state`, `unread` and `reply_to`. Inspection doesn't consume events.
+  Read pending responses, including after a lost notification. Don't resend
+  a queued or running message. If the worker exited, disconnected or never
+  finished connecting, check the tab before requeuing in Electron.
+- After a human answer use **both** the latest reviewed task revision and
+  the event ID of the worker's question. A stale event or revision is rejected.
+  The manager decides which questions matter, how to interpret results and
+  when to report completion. Include a summary and preview steps in the
+  report. No second review, merge or human acceptance is performed by Pinote.
+
 #### Start in Kitty
 
-With pinote 0.48.0+ and pi-note 0.82.0+, use `pinote kitty` (or `note kitty`)
+With pinote 0.50.0+ and pi-note 0.84.0+, use `pinote kitty` (or `note kitty`)
 to open a normal Pi session. The task must have a tag with an existing saved
 folder. There is no fallback to the caller's directory or a folder picker.
 
@@ -213,7 +261,7 @@ pinote kitty 3 --dispatch --expected-updated-at 'ASSIGNED_REVISION'
 
 #### Local Pi responses
 
-With pinote 0.49.0+ and pi-note 0.83.0+, run the dispatch above from an
+With pinote 0.50.0+ and pi-note 0.84.0+, run the dispatch above from an
 interactive Pi session's shell tool. Pi supplies `PI_SESSION_ID`; that session
 is the manager. Standalone dispatch without it has no manager inbox. Use the
 same session and Pinote profile for follow-ups (`note` remains an alias):
@@ -414,13 +462,14 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 11 requires CLI 0.47.0+ and Electron 0.86.0+. Older clients cannot open the upgraded database.
+- Schema 12 requires CLI 0.50.0+ and Electron 0.87.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schema 1–9 to **11** atomically, keeping note
+- The first database open upgrades schemas 1–9 and 11 to **12** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
-  schema 1 or 2 start untagged. Existing tasks are unassigned; no creator
-  is inferred from handoff fields or prior sessions. An incompatible, unreleased
+  schema 1 or 2 start untagged. Schema 11 keeps existing assignments and
+  counts ongoing tasks toward the limit. Earlier tasks are unassigned.
+  No execution ownership is inferred from handoff fields or prior sessions. An incompatible, unreleased
   prototype used schema 10; this build refuses it rather than guessing.
 - History keeps the original event IDs and values. Events reference shared text
   and field versions. The migration does not discard old autosaves. Freed database
@@ -430,7 +479,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 11. Before upgrading the database, run
+`note` cannot open schema 12. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `pinote` and `note`
 both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits

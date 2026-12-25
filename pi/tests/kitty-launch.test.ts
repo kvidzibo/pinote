@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';
 import { registerTaskEntries } from '../extension/ui.ts';
@@ -32,6 +33,7 @@ if (process.argv[5] === 'launch') {
   assert.deepEqual(request, { task_id: task.id, updated_at: assigned.updated_at, dispatch: true, launch_id: receipt.launch_id });
   const turns = (entries: any[]) => entries.filter(entry => entry.options?.triggerTurn).length;
   for (const invalid of [{ ...request, updated_at: task.updated_at }, { ...request, launch_id: 'bad' },
+    { ...request, launch_id: '93768da2-1cb2-41e5-91a2-132f62b67018' }, // well-formed but not the reservation
     { ...request, prompt: 'incompatible' }, { ...request, dispatch: undefined }]) {
     const ignored = await open(invalid);
     assert.equal(ignored.selection().selectedId, null);
@@ -75,10 +77,27 @@ if (process.argv[5] === 'launch') {
   await worker.handlers.get('session_start')!({ reason: 'reload' }, worker.ctx);
   await worker.discover('reload');
   assert.equal(turns(worker.entries), 1);
+  assert.equal(worker.selection().selectedId, task.id);
+  const fork = await open(undefined, structuredClone(worker.entries), 'fork');
+  assert.equal(fork.selection().selectedId, null, 'fork does not inherit worker ownership');
   const replay = await open(request);
   assert.equal(turns(replay.entries), 0);
   assert.equal(replay.selection().selectedId, null);
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
+
+  // A queued Kitty tab might load Pi after the manager has reported a timeout.
+  const late = cli('agent', 'add', '--text=Late worker', '--tag=Project');
+  const id = String(late.id), revision = cli('agent', 'assign', id, '--expected-updated-at', late.updated_at).updated_at;
+  const delayed = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', revision],
+    { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
+  const inbox = new DatabaseSync(join(temp, 'data', 'pinote', 'notes.db.local.db'));
+  try { inbox.prepare('UPDATE executions SET started=0 WHERE launch_id=?').run(delayed.launch_id); }
+  finally { inbox.close(); }
+  assert.equal(cli('response', id).status, 'closed');
+  const expired = await open({ dispatch: true, task_id: late.id, updated_at: revision, launch_id: delayed.launch_id });
+  assert.equal(turns(expired.entries), 0);
+  assert.equal(cli('agent', 'get', id).agent_status, 'assigned');
+  assert.equal(cli('agent', 'release', id, '--launch-id', delayed.launch_id, '--expected-updated-at', revision).agent_status, 'assigned');
 });
 
 test('GUI launch consent selects exactly one revision, persists, and never replaces or replays', async (t) => {

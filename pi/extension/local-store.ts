@@ -63,11 +63,22 @@ export class LocalStore {
     this.db.prepare("DELETE FROM executions WHERE launch_id=? AND status='starting'").run(launch);
   }
 
+  // Normal completion isn't a worker failure. Suppress the later disconnect
+  // notice, but retain the final result for the dispatching session.
+  retire(launch: string) {
+    this.db.prepare("UPDATE executions SET status='closed',reply=NULL WHERE launch_id=?").run(launch);
+  }
+
   bind(key: Binding, task: number, revision: string) {
     if (!this.db.prepare('SELECT 1 FROM executions WHERE launch_id=?').get(key.launch_id)) return;
     return !!this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
       WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
       .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
+  }
+
+  boundManager(launch: string, worker: string) {
+    return this.db.prepare(`SELECT manager_session FROM executions WHERE launch_id=? AND worker_session=? AND status='running'`)
+      .get(launch, worker)?.manager_session as string | undefined;
   }
 
   // One result per running turn. Closing a session is a separate event even
@@ -103,6 +114,13 @@ export class LocalStore {
         if ((error as NodeJS.ErrnoException).code === 'ESRCH') this.finish(row as Binding, 'exited');
       }
     }
+  }
+
+  // A manager may inspect a run without reading or acknowledging its response.
+  inspect(launch: string, manager: string) {
+    return this.db.prepare(`SELECT status AS worker_state, reply_to,
+      (SELECT count(*) FROM responses r WHERE r.launch_id=e.launch_id AND seen=0) AS unread
+      FROM executions e WHERE launch_id=? AND manager_session=?`).get(launch, manager);
   }
 
   notifications(manager: string) {
@@ -155,14 +173,18 @@ export class LocalStore {
     });
   }
 
-  queue(task: number, manager: string, revision: string, text: string) {
+  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; event?: string }) {
     return this.write(() => {
       const run = this.latest(task);
-      if (!run || run.manager_session !== manager || run.status !== 'idle' || run.revision !== revision) return;
+      if (!run || run.manager_session !== manager || run.status !== 'idle') return;
+      if (target && run.launch_id !== target.launch) return;
+      // A human answer changes the task revision. Only an explicit reply to
+      // the last read event, against the freshly checked revision, may resume.
+      if (!target?.event && run.revision !== revision) return;
       const event = this.db.prepare('SELECT event_id,seen FROM responses WHERE launch_id=? ORDER BY rowid DESC LIMIT 1').get(run.launch_id);
-      if (!event?.seen) return;
-      this.db.prepare("UPDATE executions SET status='queued',reply=?,reply_to=? WHERE launch_id=?")
-        .run(text, event.event_id, run.launch_id);
+      if (!event?.seen || (target?.event !== undefined && event.event_id !== target.event)) return;
+      this.db.prepare("UPDATE executions SET status='queued',revision=?,reply=?,reply_to=? WHERE launch_id=?")
+        .run(revision, text, event.event_id, run.launch_id);
       return { launch_id: run.launch_id, reply_to: event.event_id, status: 'queued' };
     });
   }

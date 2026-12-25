@@ -16,9 +16,9 @@ import * as notify from './notify.ts';
 const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'kitty', 'response', 'message', 'import', 'export', 'schedule', 'reminders', 'backup', 'agent']);
 const MUTATIONS = new Set(['add', 'edit', 'done', 'start', 'rm', 'restore', 'import', 'schedule']);
 const AGENT_STATUSES = ['none', 'assigned', 'working', 'needs_input', 'complete'];
-const DELEGATION_ACTIONS = new Set(['assign', 'unassign', 'work', 'needs-input', 'complete']);
+const DELEGATION_ACTIONS = new Set(['assign', 'unassign', 'work', 'release', 'needs-input', 'complete']);
 const GUARDED_ACTIONS = new Set(['start', 'update', 'done', 'tag', ...DELEGATION_ACTIONS]);
-const AGENT_MUTATIONS = new Set(['select', 'add', 'create', ...GUARDED_ACTIONS]);
+const AGENT_MUTATIONS = new Set(['select', 'add', 'create', 'executions', ...GUARDED_ACTIONS]);
 class ArgumentError extends Error {}
 export function positive_id(value: string): bigint {
   // int() accepts signs, surrounding whitespace and digit separators.
@@ -56,6 +56,7 @@ export interface Arguments {
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean; agent_status?: string; dispatch?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
+  launch_id?: string; max_parallel?: number; reply_to?: string;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
   help?: boolean; version?: boolean; agent_text?: string; hash?: string; related_task_id?: bigint; message?: string;
 }
@@ -92,12 +93,15 @@ export function arguments_(input: string[]): Arguments {
   if (['list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
+  if (args.command === 'message') allowValue('--reply-to', '--expected-updated-at');
   if (args.command === 'agent') {
     const action = args.agent_action!;
     if (['selected', 'select', 'add'].includes(action)) allowValue('--cwd');
     if (GUARDED_ACTIONS.has(action)) allowValue('--expected-updated-at');
     if (['start', 'work', 'create'].includes(action)) allowValue('--pi-session-id');
     if (action === 'create') allowValue('--related-task-id');
+    if (action === 'work' || action === 'release') allowValue('--launch-id');
+    if (action === 'executions') allowValue('--max-parallel');
     if (action === 'needs-input' || action === 'complete') allowValue('--message');
     if (action === 'update') allowValue('--set-json', '--remove');
     if (['add', 'create', 'tag'].includes(action)) allowValue('--tag', '--folder');
@@ -130,6 +134,9 @@ export function arguments_(input: string[]): Arguments {
         case '--clear': args.clear = true; break;
         case '--after': args.after = event_cursor(value!); break;
         case '--limit': args.limit = event_limit(value!); break;
+        case '--max-parallel':
+          if (!/^[1-9]\d*$/.test(value!) || !Number.isSafeInteger(Number(value))) throw new ArgumentError('--max-parallel requires a positive safe integer');
+          args.max_parallel = Number(value); break;
         case '--remove': args.remove.push(value!); break;
         case '--text': args.agent_text = value; break;
         case '--related-task-id': args.related_task_id = safeTaskId(value!); break;
@@ -149,16 +156,20 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'response') count = 1;
   if (args.command === 'message') {
     count = 2;
+    if (args.reply_to !== undefined || args.expected_updated_at !== undefined) {
+      if (!args.reply_to?.trim() || !args.expected_updated_at?.trim()) throw new ArgumentError('Use --reply-to EVENT and --expected-updated-at REVISION together');
+    }
     if (!positionals[1]?.trim()) throw new ArgumentError('message requires a task ID and nonempty text');
     args.message = positionals[1];
   }
   if (args.dispatch) requireOption('expected_updated_at', '--expected-updated-at');
   if (args.command === 'agent') {
     const action = args.agent_action!;
-    count = ['selected', 'add', 'create', 'tags'].includes(action) ? 0 : 1;
+    count = ['selected', 'add', 'create', 'tags', 'executions'].includes(action) ? 0 : 1;
     if (['select', 'selected'].includes(action)) requireOption('cwd', '--cwd');
     if (GUARDED_ACTIONS.has(action)) requireOption('expected_updated_at', '--expected-updated-at');
     if (DELEGATION_ACTIONS.has(action) && !args.expected_updated_at!.trim()) throw new ArgumentError('--expected-updated-at requires a nonempty revision');
+    if (action === 'release') requireOption('launch_id', '--launch-id');
     if (action === 'needs-input') requireOption('message', '--message');
     if (action === 'add' || action === 'create') requireOption('agent_text', '--text');
     if (args.folder !== undefined) {
@@ -183,7 +194,7 @@ export function agent_task(note: Note | null): unknown {
   const task = { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
   const { agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id } = note;
   if (!agent_status && !agent_origin && !agent_report && !agent_feedback) return task;
-  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id };
+  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id };
 }
 function explicitTag(value: string): string {
   const tag = validate_tag(value);
@@ -211,8 +222,23 @@ function validateCommand(args: Arguments): void {
   if (args.message !== undefined) validate_text(args.message);
   if (args.agent_action === 'update') validateAgentPatch(parseAgentFields(args.set_json), args.remove);
 }
-export function execute_agent(args: Arguments, store: Store): void {
+export function execute_agent(args: Arguments, store: Store, database: string): void {
   const action = args.agent_action!;
+  if (action === 'executions') {
+    const manager = validatePiSession(checkedEnv('PI_SESSION_ID') || undefined);
+    const local = manager ? LocalStore.open(database) : undefined;
+    try {
+      if (manager) local?.reap(manager);
+      const snapshot = store.executions(args.max_parallel);
+      for (const task of snapshot.tasks) {
+        if (manager && task.manager_session === manager) {
+          Object.assign(task, local?.inspect(task.launch_id, manager) ?? { worker_state: 'unavailable' });
+        }
+      }
+      print(jsonStringify(snapshot));
+    } finally { local?.close(); }
+    return;
+  }
   if (['select', 'selected'].includes(action) && !isAbsolute(args.cwd!)) throw new NoteError('--cwd must be an absolute project directory.');
   if (action === 'tags') { print(jsonStringify(store.tags())); return; }
   if (action === 'image') {
@@ -229,7 +255,23 @@ export function execute_agent(args: Arguments, store: Store): void {
     if (!store.transition(args.id!, action, { expected_states: new Set(['active', 'in_progress']), expected_updated_at: args.expected_updated_at!, allow_unchanged: action === 'start', pi_session_id: action === 'start' ? args.pi_session_id : undefined })) throw new NoteError('This task changed elsewhere. Read it again before acting.');
     note = store.get(args.id!);
   } else if (DELEGATION_ACTIONS.has(action)) {
-    note = store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, args.message, args.pi_session_id);
+    const manager = checkedEnv('PI_SESSION_ID');
+    const settling = action === 'complete' || action === 'needs-input';
+    const launch = settling ? store.get(args.id!).worker_launch_id : args.launch_id;
+    const local = launch && (manager || action === 'work') ? LocalStore.open(database) : undefined;
+    try {
+      const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;
+      if (local && launch && manager && settling) {
+        local.reap(manager);
+        const worker = local.inspect(launch, manager);
+        if (worker && !['idle', 'closed'].includes(String(worker.worker_state)))
+          throw new NoteError('This worker is not settled. Check pinote agent executions.');
+      }
+      note = store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, args.message,
+        { piSessionId: args.pi_session_id, launchId: args.launch_id, manager, boundManager });
+      if (launch && action === 'release') local?.cancel(launch);
+      if (launch && action === 'complete') local?.retire(launch);
+    } finally { local?.close(); }
   } else if (action === 'add' || action === 'create') {
     const tag = args.tag === undefined ? null : explicitTag(args.tag);
     note = store.add_note(args.agent_text!, action === 'create'
@@ -270,6 +312,12 @@ function readTagBaseFolder(database: string): string | null {
     return null;
   }
 }
+// Once Kitty may have started, a status write failure must not turn into
+// "failed, safe to retry". The durable launching reservation still fences it.
+function recordLaunch(store: Store, launch: string, outcome: 'launched' | 'uncertain') {
+  try { store.finishDispatch(launch, outcome); }
+  catch { log('warning', 'Could not record the Kitty outcome. Check pinote agent executions.'); }
+}
 type PreparedImport = { source: string; entries: markdown.Entry[] };
 const showsReminder = (args: Arguments) => args.command === 'show' && !args.json;
 const shouldNotify = (args: Arguments) => showsReminder(args) || MUTATIONS.has(args.command) && !args.no_notify;
@@ -298,7 +346,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
       if (needsLock) store.activate_due();
       else if (!['events', 'field-events', 'task-events'].includes(args.command) && store.has_due()) await withDisplayLock(paths, true, () => { store.activate_due(); });
       switch (args.command) {
-        case 'agent': execute_agent(args, store); break;
+        case 'agent': execute_agent(args, store, paths.database); break;
         case 'add': print(`Added note ${store.add(args.text!.join(' '))}.`); break;
         case 'edit': {
           const note = store.get(args.id!);
@@ -331,7 +379,10 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               print(jsonStringify(result));
             } else {
               const note = store.get(args.id!);
-              const result = note.agent_status === 'working' && local?.queue(task, manager, note.updated_at, args.message!);
+              if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
+                throw new NoteError('This task changed elsewhere. Read it again before acting.');
+              const result = note.agent_status === 'working' && note.worker_launch_id &&
+                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, event: args.reply_to });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
               print(jsonStringify(result));
             }
@@ -347,20 +398,31 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             throw new NoteError(args.dispatch ? 'Dispatch requires an assigned task.' : 'Use --dispatch for an assigned task or unassign it first.');
           if (!note.tag || !folder) throw new NoteError('Start in Kitty requires a tag with a saved project folder.');
           const launch_id = randomUUID(), receipt = { task_id: note.id, launch_id };
-          const manager = args.dispatch && validatePiSession(checkedEnv('PI_SESSION_ID') || undefined);
+          const manager = args.dispatch ? validatePiSession(checkedEnv('PI_SESSION_ID') || undefined) : null;
           const local = manager ? LocalStore.open(paths.database, true) : undefined;
           try {
+            if (args.dispatch) store.reserveDispatch(note.id, note.updated_at, launch_id, manager);
             if (manager) local!.reserve(launch_id, Number(note.id), note.updated_at, manager);
-          } catch (error) { local?.close(); throw error; }
+          } catch (error) {
+            local?.close();
+            if (args.dispatch) store.finishDispatch(launch_id, 'failed');
+            throw error;
+          }
           try {
             await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch });
           } catch (error) {
             // As in the desktop bridge, only NoteError guarantees no launch was attempted.
-            if (error instanceof NoteError) { local?.cancel(launch_id); throw error; }
+            if (error instanceof NoteError) {
+              if (args.dispatch) store.finishDispatch(launch_id, 'failed');
+              local?.cancel(launch_id);
+              throw error;
+            }
+            if (args.dispatch) recordLaunch(store, launch_id, 'uncertain');
             const reason = error instanceof UncertainLaunch ? ` (${error.message})` : '';
             print(jsonStringify({ ...receipt, outcome: 'uncertain', error: `Kitty launch outcome is uncertain${reason}. Check Kitty before retrying.` }));
             return 3;
           } finally { local?.close(); }
+          if (args.dispatch) recordLaunch(store, launch_id, 'launched');
           print(jsonStringify({ ...receipt, outcome: 'launched' }));
           break;
         }
@@ -429,14 +491,14 @@ function help(args: Arguments): string {
     'field-events': 'read bounded active field changes as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     'task-events': 'read bounded task changes (created, edited, tagged, started, completed, removed, restored, scheduled) as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     response: 'read local Pi worker events (JSON)\n  ID --json',
-    message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT',
+    message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT [--reply-to EVENT --expected-updated-at REVISION]',
     kitty: 'launch Pi in the task tag folder (JSON)\n  ID [--expected-updated-at REVISION] [--json]\n  ID --dispatch --expected-updated-at REVISION  claim an assigned task in Pi and start once\n  Exit 3: uncertain launch. Check Kitty before retrying.',
     show: 'show or reopen the desktop reminder\n  show ID --json  read one task without refreshing the desktop', import: 'import a Markdown file once, without changing it\n  path  Markdown file',
     export: 'write active notes as Markdown to stdout\n  --all  include active/in-progress/done notes',
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,create,assign,unassign,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID]\n    creator session defaults to PI_SESSION_ID when available\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
+    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,create,assign,unassign,executions,release,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID]\n    creator session defaults to PI_SESSION_ID when available\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }

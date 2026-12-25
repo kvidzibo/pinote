@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { arguments_, positive_id, event_cursor, event_limit } from '../../src/cli.ts';
 import { Backups } from '../../src/backups.ts';
 import { Store } from '../../src/store.ts';
+import { LocalStore } from '../../../pi/extension/local-store.ts';
 const entry = resolve(import.meta.dirname, '../../src/cli-entry.ts');
 function fixture(t: {after(fn:()=>void):void}) {
   const root = mkdtempSync(join(tmpdir(),'pinote-cli-'));
@@ -22,6 +23,106 @@ function fixture(t: {after(fn:()=>void):void}) {
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
   return {root,bin,database,capture,cli,ok,env};
 }
+test('racing CLI dispatches reserve before Kitty, including an uncertain outcome', async t => {
+  const f = fixture(t);
+  const agent = (...args: string[]) => JSON.parse(f.ok('agent', ...args));
+  const tasks = ['first', 'second', 'third'].map(text => {
+    const added = agent('add', '--text', text, '--tag', 'project', '--folder', join(f.root, 'project'));
+    return agent('assign', String(added.id), '--expected-updated-at', added.updated_at);
+  });
+  writeFileSync(join(f.bin, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  writeFileSync(join(f.bin, 'kitty'), `#!/bin/sh
+if [ "$4" = launch ]; then
+  echo launch >> "$CAPTURE"
+  if [ "$FAIL" = yes ]; then exit 1; fi
+  echo 42
+fi
+`, { mode: 0o700 });
+  const env = { ...f.env, KITTY_LISTEN_ON: 'unix:@isolated', FAIL: 'yes' };
+  const dispatch = (index: number) => new Promise<number>((resolve, reject) => {
+    const task = tasks[index];
+    execFile(process.execPath, ['--experimental-strip-types', entry, 'kitty', String(task.id), '--dispatch', '--expected-updated-at', task.updated_at],
+      { env }, (error, stdout) => {
+        if (!stdout.includes('"outcome"')) reject(error ?? new Error(stdout));
+        else resolve(Number(error?.code ?? 0));
+      });
+  });
+  assert.equal(agent('executions').max_parallel, 3);
+  for (const n of ['0', '-1', '1.5', '9007199254740992']) assert.equal(f.cli('agent', 'executions', '--max-parallel', n).status, 2);
+  assert.equal(agent('executions', '--max-parallel', '2').occupied, 0);
+  assert.deepEqual((await Promise.all([dispatch(0), dispatch(0)])).sort(), [1, 3]);
+  env.FAIL = 'no';
+  assert.deepEqual((await Promise.all([dispatch(1), dispatch(2)])).sort(), [0, 1]);
+  const { tasks: snapshot, max_parallel, occupied } = agent('executions');
+  assert.deepEqual([max_parallel, occupied, snapshot[0].launch_state], [2, 2, 'uncertain']);
+  assert.equal(snapshot.filter((task: any) => task.launch_state === 'launched').length, 1);
+  assert.equal(await dispatch(0), 1);
+  assert.equal(readFileSync(f.capture, 'utf8').trim().split('\n').length, 2);
+  const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
+  assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
+  const released = agent(...release, snapshot[0].launch_id);
+  assert.notEqual(released.updated_at, tasks[0].updated_at);
+  assert.equal(agent('executions').occupied, 1);
+  assert.equal(await dispatch(0), 1, 'old revision cannot redispatch');
+});
+
+test('a restarted manager reads without replay, resumes the same worker after human input, and releases the slot', t => {
+  const f = fixture(t);
+  const manager = 'manual-manager', key = { launch_id: 'launch', worker_session: 'worker' };
+  f.env.PI_SESSION_ID = manager;
+  const store = new Store(f.database);
+  const local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const id = store.add('feature', { assign: true }), rev = () => store.get(id).updated_at;
+  const command = (...args: string[]) => JSON.parse(f.ok(...args));
+  const inspect = () => command('agent', 'executions').tasks[0];
+  const change = (action: string) => ['agent', action, '1', '--expected-updated-at', rev()];
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  const assigned = rev();
+  const pickup = [...change('work'), '--launch-id', key.launch_id, '--pi-session-id', key.worker_session];
+  assert.equal(f.cli(...pickup).status, 1, 'unbound manager dispatch cannot commit work');
+  assert.ok(local.bind(key, Number(id), assigned));
+  command(...pickup);
+  assert.equal(f.cli(...change('complete')).status, 1);
+  local.finish(key, 'response', 'Which target?', rev());
+  assert.equal(inspect().unread, 1);
+  assert.equal(inspect().unread, 1, 'inspection is not acknowledgement');
+  f.env.PI_SESSION_ID = 'different-manager';
+  assert.equal(inspect().unread, undefined);
+  assert.equal(f.cli(...change('complete')).status, 1);
+  f.env.PI_SESSION_ID = manager;
+  const response = () => command('response', '1').events.at(-1);
+  const question = response();
+  assert.equal(inspect().unread, 0);
+  command(...change('needs-input'), '--message', question.text);
+  assert.equal(inspect().agent_status, 'needs_input');
+  const stale = rev();
+  store.agentAction(id, 'reply', stale, 'Linux');
+  const { agent_feedback, pi_session_id, updated_at } = inspect();
+  assert.equal(pi_session_id, key.worker_session);
+  const answer = ['message', '1', agent_feedback, '--reply-to', question.event_id, '--expected-updated-at'];
+  assert.equal(f.cli(...answer, stale).status, 1);
+  assert.equal(f.cli('message', '1', agent_feedback).status, 1);
+  command(...answer, updated_at);
+  assert.equal(inspect().reply_to, question.event_id);
+  assert.equal(inspect().worker_state, 'queued');
+  assert.equal(f.cli(...answer, updated_at).status, 1);
+  assert.equal(local.queued(key)?.revision, updated_at);
+  assert.equal(local.queued(key)?.reply, 'Linux');
+  assert.ok(local.take(key, question.event_id));
+  assert.equal(local.take(key, question.event_id), false);
+  local.finish(key, 'response', 'Done', rev());
+  assert.equal(response().text, 'Done');
+  assert.equal(f.cli(...answer, updated_at).status, 1, 'cannot reply to an older event even at the same revision');
+  const complete = command(...change('complete'), '--message', 'Done.\\n\\nPreview: open the demo.');
+  assert.equal(complete.agent_status, 'complete');
+  assert.equal(complete.state, 'in_progress');
+  assert.equal(command('agent', 'executions').occupied, 0);
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager), []);
+});
+
 test('backup skips unchanged days and prunes only reviewed automatic copies', async t => {
   const f = fixture(t);
   f.ok('--no-notify', 'add', 'Keep me');
@@ -264,7 +365,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.49.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.50.0\n');
   assert.match(f.ok('--help'),/^usage: pinote .*durable history.*Shortcuts: pinote /s);
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);

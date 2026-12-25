@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, NoteError } from '../../src/store.ts';
-import { migrateToEight } from '../../src/schema.ts';
+import { migrateToEight, migrateAgentTasks } from '../../src/schema.ts';
 import { migrateHistory } from '../../src/history.ts';
 
 function fixture(t:TestContext) {
@@ -35,6 +35,66 @@ test('v9 notes, pending edits, fields, sessions and event cursors survive the up
   assert.throws(()=>s.connection.exec("UPDATE notes SET agent_status='complete' WHERE id=9"),/CHECK/);
   const reader=new Store(path,{readOnly:true}); t.after(()=>reader.close());
   assert.deepEqual(reader.get(8n),note);
+});
+
+test('v11 manual work counts without inferring ownership from session history', t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  migrateToEight(db,0); migrateHistory(db); migrateAgentTasks(db);
+  db.exec(`INSERT INTO notes(id,text,state,created_at,updated_at,pi_sessions,agent_status)
+    VALUES (1,'prior','in_progress','old','old','["prior-session"]','working')`);
+  db.close();
+  const s=new Store(path); t.after(()=>s.close());
+  const snapshot=s.executions(1);
+  assert.equal(snapshot.occupied,1n);
+  assert.equal(snapshot.tasks[0].pi_session_id,null);
+  const id=s.add('another',{assign:true});
+  assert.throws(()=>s.reserveDispatch(id,s.get(id).updated_at,'another'),/limit/);
+  s.agentAction(1n,'complete','old');
+  s.reserveDispatch(id,s.get(id).updated_at,'another');
+});
+
+test('interrupted and late launches are fenced across restart and feedback',t=>{
+  const path=fixture(t), first=new Store(path);
+  const ids=['a','b','c','d'].map(text=>first.add(text,{assign:true}));
+  const [a,b,c,d]=ids;
+  for(const id of [a,b,c]) first.reserveDispatch(id,first.get(id).updated_at,String(id));
+  first.finishDispatch('2','uncertain');
+  first.finishDispatch('3','launched');
+  first.close();
+  const s=new Store(path); t.after(()=>s.close());
+  const rev=(id:bigint)=>s.get(id).updated_at;
+  const work=(id:bigint,key?:string,session?:string)=>s.agentAction(id,'work',rev(id),undefined,{piSessionId:session,launchId:key});
+  assert.deepEqual(s.executions().tasks.map(t=>t.launch_state),['launching','uncertain','launched',null]);
+  assert.throws(()=>s.reserveDispatch(a,rev(a),'other'),/already/);
+  assert.throws(()=>s.reserveDispatch(d,rev(d),'other'),/limit/);
+  assert.throws(()=>work(d),/limit/);
+  assert.throws(()=>work(a,'wrong','worker'),/own/);
+  assert.throws(()=>work(a,undefined,'worker'),/own/);
+  assert.throws(()=>work(a,'1'),/own/);
+  assert.equal(work(a,'1','worker').worker_launch_id,'1');
+  assert.throws(()=>work(b,'2','worker'),/already/);
+  s.finishDispatch('1','failed');
+  assert.equal(s.executions().tasks[0].pi_session_id,'worker');
+  assert.throws(()=>s.agentAction(a,'release',rev(a),undefined,{launchId:'1'}),/awaiting/);
+  s.agentAction(a,'needs_input',rev(a),'Which OS?');
+  assert.equal(s.executions().occupied,3n);
+  const answered=s.agentAction(a,'reply',rev(a),'Linux');
+  assert.equal(answered.worker_launch_id,'1');
+  assert.equal(s.executions().tasks[0].agent_feedback,'Linux');
+  s.agentAction(a,'complete',rev(a),'Tested on Linux. Preview: open the demo.');
+  assert.equal(s.executions().occupied,2n);
+  assert.equal(s.get(a).state,'in_progress');
+  s.reserveDispatch(d,rev(d),'4');
+  assert.equal(s.agentAction(a,'accept',rev(a)).state,'done');
+  s.agentAction(b,'release',rev(b),undefined,{launchId:'2'});
+  s.reserveDispatch(b,rev(b),'new');
+  s.finishDispatch('2','failed');
+  assert.throws(()=>work(b,'2','late'),/own/);
+  work(b,'new','replacement');
+  s.agentAction(b,'requeue',rev(b));
+  s.agentAction(c,'unassign',rev(c));
+  s.finishDispatch('4','failed');
+  assert.equal(s.executions().occupied,0n);
 });
 
 test('an incompatible prototype database is refused before any migration',t=>{
