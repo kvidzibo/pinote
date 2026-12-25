@@ -17,7 +17,7 @@ const root = await mkdtemp(join(tmpdir(), 'pinote-fields-e2e-'));
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
   HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
   XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
-for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE']) delete env[name];
+for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PI_SESSION_ID']) delete env[name];
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 // A fixed size: the saved geometry disables the content-height fit.
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
@@ -30,7 +30,7 @@ const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check
 await writeFile(settingsFile, JSON.stringify({ handoffPrompt:'Keep me', footer:{ fields:[{name:'Notes'},{name:'Links',type:'list'},{name:'PRs'}] } }));
 // Text saved before PRs was a list: one URL per line.
 const pulls = [1,2,3].map(number => `https://github.com/owner/repo/pull/${number}`);
-let task = note('agent','add','--text=Typed fields');
+let task = note('add','--json','--','Typed fields');
 task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ PRs:`${pulls[0]}\n${pulls[1]}`, Notes:'Free **text**' }));
 const notes = () => note('agent','get',String(task.id)).agent_notes;
 
@@ -361,7 +361,7 @@ try {
   await page.screenshot({path:join(root,'editor-choice.png')});
   await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
   // Bulk changes are explicit even with autosave. A choice stores its value, not its label.
-  const other = note('agent','add','--text=Review keyboard shortcuts','--tag=Pinote');
+  const other = note('agent','create','--text=Review keyboard shortcuts','--tag=Pinote');
   const otherTask = () => note('agent','get',String(other.id)), untouched = notes();
   await page.locator('.task-row',{hasText:other.text}).waitFor();
   await row.locator('.task-title').click({modifiers:['Control']});
@@ -511,7 +511,7 @@ try {
   for (const name of ['Later','Archive']) await page.getByLabel(`Show ${name} in the toolbar`,{exact:true}).check();
   await settingsSaved(page,'Editor');
   await page.keyboard.press('Escape');
-  const sample = note('agent','add',`--text=Refresh preview\n\n**Formatted**\n\n${'Long paragraph.\n\n'.repeat(40)}`);
+  const sample = note('add','--json','--',`Refresh preview\n\n**Formatted**\n\n${'Long paragraph.\n\n'.repeat(40)}`);
   note('agent','update',String(sample.id),'--expected-updated-at',sample.updated_at,'--set-json',JSON.stringify({Notes:'External field'}));
   const config = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
   await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});

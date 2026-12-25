@@ -35,7 +35,7 @@ test('default package loads through Pi and two sessions share real local notes',
     ui: { notify: (message: string) => notices.push(message) } });
   const ctx = context(entries, randomUUID()), otherCtx = context(otherEntries, randomUUID());
   try {
-    const task = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'add', '--text=Shared task'], { encoding: 'utf8' }));
+    const task = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'add', '--json', '--', 'Shared task'], { encoding: 'utf8' }));
     entries.push({ type: 'custom', customType: ENTRY_TYPE, data: { scope: SCOPE, contextId: 'accepted-selection', state: { selectedId: task.id } } });
     const piEntry = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'));
     const { loadExtensions } = await import(pathToFileURL(join(dirname(piEntry), 'core/extensions/loader.js')).href);
@@ -129,7 +129,7 @@ test('default package loads through Pi and two sessions share real local notes',
     await assert.rejects(call(other, 'propose', { title: 'x'.repeat(61) }, otherCtx), /title/);
     assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), []);
     await assert.rejects(call(other, 'propose', { title: 'Task', tag: 'Later' }, otherCtx), /saved tag/);
-    execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'add', '--text=Tagged task', '--tag=Later']);
+    execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Tagged task', '--tag=Later']);
     assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), ['Later'], 'Tags added after session start are available immediately');
     const proposed = await call(other, 'propose', { title: 'Review task formatting', tag: 'Later', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
     assert.match(parsed(proposed).status, /No task is created or selected until accepted/);

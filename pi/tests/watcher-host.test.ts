@@ -54,7 +54,7 @@ echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid
   const path = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
   await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path, enabled: true }] }));
   const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
-  const task = await cli('agent', 'add', '--text=Private task');
+  const task = await cli('add', '--json', '--', 'Private task');
   const PRs = ['https://github.com/private/repo/pull/42', 'https://forgejo.example/private/repo/pulls/43', 'https://github.com/private/repo/pull/44'];
   await cli('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs }));
   const host = await startFieldWatchers();
@@ -89,7 +89,7 @@ test('a Pi session reads results and alerts saved by a scheduler in another proc
   let changes = 0;
   const peer = await connectPeer(() => { changes++; });
   try {
-    const task = await cli('agent', 'add', '--text=Watched task');
+    const task = await cli('add', '--json', '--', 'Watched task');
     await cli('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ Build: 'queued' }));
     const meta = { 'native-ui/context': { conversationId: 'reader', state: { selectedId: task.id } }, 'native-ui/features': { fieldEvents: true, fieldWatchers: true } };
     const signal = new AbortController().signal;

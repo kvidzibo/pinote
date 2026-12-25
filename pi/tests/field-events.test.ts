@@ -58,7 +58,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
   };
   try {
     await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path: handler, enabled: true }], footer: { fields: [{ name: 'PR', format: '#<number>' }] } }));
-    let task = await note('agent', 'add', '--text=Watch PR');
+    let task = await note('add', '--json', '--', 'Watch PR');
     const update = async (fields: Record<string, string>, remove: string[] = []) => {
       task = await note('agent', 'get', String(task.id));
       task = await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify(fields), ...remove.map((field) => `--remove=${field}`));
@@ -458,7 +458,7 @@ test('idle ticks start no CLI process; a committed change is read on the next ti
   const automation = await FieldAutomation.open({ path: join(dir, 'state.db'), noteCommand: command,
     watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled }] }) });
   try {
-    let task = await note('agent', 'add', '--text=Idle');
+    let task = await note('add', '--json', '--', 'Idle');
     for (let i = 0; i < 3; i++) await automation.tick(); // Drain history, then settle.
     const settled = await reads();
     assert.ok(settled > 0);

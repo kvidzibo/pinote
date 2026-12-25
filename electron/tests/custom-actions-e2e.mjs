@@ -20,7 +20,7 @@ const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pin
   HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
   XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory',
   PATH: `${bin}:${process.env.PATH}`, KITTY_LISTEN_ON:'unix:@pinote-e2e', TEST_KITTY_LOG: kittyLog };
-for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK']) delete env[name];
+for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK','PI_SESSION_ID']) delete env[name];
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 await mkdir(bin); await mkdir(project);
 // Kitty only records what it was asked to do.
@@ -41,12 +41,12 @@ const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
 call('create_tag',{name:'work',folder:project});
-let task = note('agent','add','--text=Run me','--tag=work');
+let task = note('agent','create','--text=Run me','--tag=work');
 task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1', Hidden:'saved value' }));
 const current = () => note('agent','get',String(task.id));
 const elsewhereProject = join(root,'elsewhere'); await mkdir(elsewhereProject);
 call('create_tag',{name:'misc',folder:elsewhereProject});
-const other = note('agent','add','--text=Elsewhere','--tag=misc');
+const other = note('agent','create','--text=Elsewhere','--tag=misc');
 
 let app, passed = false; const errors = [];
 try {
@@ -151,7 +151,7 @@ try {
 
   // Hold a real Start reply until another frontend has committed a retag, before launch reads its snapshot.
   const retagDuringStart = async () => {
-    const {id} = note('agent','add','--text=Retag during Start','--tag=work');
+    const {id} = note('agent','create','--text=Retag during Start','--tag=work');
     await app.evaluate(({ipcMain},id)=>{
       const backend = ipcMain._invokeHandlers.get('backend');
       ipcMain.removeHandler('backend');
@@ -467,7 +467,7 @@ try {
   // Resume uses the selected session, not the edited Start command or a new task handoff.
   const one = 'a1234567-89ab-4cde-8fab-0123456789ab', two = 'b1234567-89ab-4cde-8fab-0123456789ab';
   const resumeTask = (...sessions) => {
-    let item = note('agent','add','--text=Resume me','--tag=work');
+    let item = note('agent','create','--text=Resume me','--tag=work');
     for (const session of sessions) item = note('agent','start',String(item.id),'--expected-updated-at',item.updated_at,'--pi-session-id',session);
     call('transition',{id:item.id,revision:item.updated_at,state:item.state,action:'reset'});
     return note('agent','get',String(item.id));

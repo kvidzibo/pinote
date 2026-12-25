@@ -91,7 +91,7 @@ function boundedState(state: State): State {
 // Absolute executables that already reported a supported version, by file
 // identity: a replaced CLI is checked again, and a failed check is not remembered.
 // A name resolved through PATH is checked on every call.
-const supported = new Map<string, { agentCreate: boolean }>();
+const supported = new Map<string, { agentCreate: boolean; addJson: boolean }>();
 async function executable(command: string): Promise<string | null> {
   if (!isAbsolute(command)) return null;
   try {
@@ -110,7 +110,8 @@ async function prepareNote(signal: AbortSignal) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
     if (!match || Number(match[1]) === 0 && Number(match[2]) < 25) throw new Error('Pinote requires note 0.25.0+');
-    capabilities = { agentCreate: Number(match[1]) > 0 || Number(match[2]) >= 47 };
+    const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
+    capabilities = { agentCreate: supports(47), addJson: supports(51) };
     if (identity !== null) supported.set(identity, capabilities);
   }
   return {
@@ -658,7 +659,10 @@ return {
   } else if (action === 'add') {
     if (next.proposal) await consume(next.proposal.id);
     next.proposal = null;
-    const task: Task = JSON.parse(await note(['agent', 'add', `--text=${z.string().min(1).parse(value)}`], signal));
+    // The user typed this task. Before 0.51, only the legacy agent command returned its revision.
+    const cli = await prepareNote(signal);
+    const text = z.string().min(1).parse(value);
+    const task: Task = JSON.parse(await cli.run(cli.addJson ? ['add', '--json', '--', text] : ['agent', 'add', `--text=${text}`]));
     await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
   } else if (action === 'done') {
     await note(['agent', 'done', String(before.task!.id), '--expected-updated-at', before.task!.updated_at], signal);

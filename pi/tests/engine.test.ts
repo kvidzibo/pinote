@@ -282,7 +282,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.ok(Number(matches[0].id.slice(7)) > Number(matches[1].id.slice(7)), 'Search keeps newest first');
     view = (await act(view, 'search', '')).view;
     await t.test('search terms span text, tag and ID; preview is complete or explicitly limited', async () => {
-      const created = JSON.parse((await promisify(execFile)(join(root, '../backend/bin/note'), ['--no-notify', 'agent', 'add', '--text=Search title\n\nNeedle in details', '--tag=MixedTag'], { env: { ...process.env, XDG_DATA_HOME: dir } })).stdout);
+      const created = JSON.parse((await promisify(execFile)(join(root, '../backend/bin/note'), ['--no-notify', 'agent', 'create', '--text=Search title\n\nNeedle in details', '--tag=MixedTag'], { env: { ...process.env, XDG_DATA_HOME: dir } })).stdout);
       view = (await act(await read(), 'search', `needle  MIXEDTAG #${created.id}`)).view;
       const row = view.controls.find((control) => control.id === `select:${created.id}`)!;
       assert.equal(row.label, 'Search title');
@@ -451,13 +451,13 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     };
     try {
       let other: any;
-      await observedChange(async () => { other = JSON.parse(await external('agent', 'add', '--text', 'External task')); },
+      await observedChange(async () => { other = JSON.parse(await external('add', '--json', '--', 'External task')); },
         (next) => next.controls.some((control: any) => control.id === `select:${other?.id}`), { search: 'External' });
       assert.notEqual((await read()).revision, displayed.revision);
       assert.match((await act(displayed, 'preview')).preview!, /Scoped task/);
       view = (await act(displayed, 'done')).view;
       const selectable = view;
-      await external('agent', 'add', '--text', 'Another unrelated task');
+      await external('add', '--json', '--', 'Another unrelated task');
       view = (await act(selectable, `select:${other.id}`)).view;
       const selectedView = view;
       let current = JSON.parse(await external('agent', 'get', String(other.id)));
@@ -466,7 +466,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       await assert.rejects(act(selectedView, 'done'), rejected);
       assert.match((await act(selectedView, 'preview')).preview!, /Before/);
       view = (await act(await read(), 'screen:settings')).view;
-      await external('agent', 'add', '--text', 'Settings must survive this unrelated task');
+      await external('add', '--json', '--', 'Settings must survive this unrelated task');
       view = (await act(view, 'titleWidth', 82)).view;
       const document = JSON.parse(await readFile(config, 'utf8'));
       document.footer.fields = null;
@@ -511,7 +511,7 @@ test('agent context is the selected task only, read-only and fails closed; propo
   };
   try {
     assert.deepEqual(JSON.parse(await read()), { task: null });
-    const task = await cli('agent', 'add', '--text=Original task\n\nComplete task details', '--tag=Saved');
+    const task = await cli('agent', 'create', '--text=Original task\n\nComplete task details', '--tag=Saved');
     const updated = await cli('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ Next: 'Full handoff notes' }));
     state = { selectedId: task.id };
     const selectedText = await read();
@@ -548,7 +548,7 @@ test('agent context is the selected task only, read-only and fails closed; propo
     state = {};
     await assert.rejects(client.readContext(), /./, 'Missing host context is an error');
     // Simulate oversized legacy/imported data in the same database (normal writes are bounded).
-    const large = await cli('agent', 'add', '--text=Oversized legacy task');
+    const large = await cli('add', '--json', '--', 'Oversized legacy task');
     await promisify(execFile)(process.execPath, ['-e', `const {DatabaseSync}=require('node:sqlite'); const db=new DatabaseSync(process.argv[1]); db.prepare('UPDATE notes SET text = ? WHERE id = ?').run('x'.repeat(65000),BigInt(process.argv[2])); db.close();`, join(dir, 'pinote/notes.db'), String(large.id)]);
     state = { selectedId: large.id };
     // Text that does not fit is cut from its end, with a note beside it.

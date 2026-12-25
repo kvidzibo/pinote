@@ -41,7 +41,7 @@ console.log(args[0] === '--version' ? ${reported} : '[]');
   assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n'), ['--version', '--no-notify agent tags', '--version', '--no-notify agent tags']);
 });
 
-test('proposal acceptance checks compatibility before consumption and never retries uncertain creation', async (t) => {
+test('task creation checks compatibility before consumption and never retries uncertain creation', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-proposal-'));
   const env = process.env;
   process.env = { ...env, PINOTE_NOTE_COMMAND: 'note', PATH: `${dir}:${env.PATH}`, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
@@ -57,7 +57,9 @@ if (args[0] === '--version') {
   fs.appendFileSync(log, '');
   console.log('[]');
 } else {
-  if (['add', 'create'].includes(args[2])) {
+  if (args[1] === 'add') {
+    fs.appendFileSync(log, args.slice(1).join(' ') + '\\n');
+  } else if (['add', 'create'].includes(args[2])) {
     fs.appendFileSync(log, args.slice(2).join(' ') + '\\n');
     if (process.env.FAIL_CREATE) process.exit(2);
   }
@@ -69,6 +71,13 @@ if (args[0] === '--version') {
   const meta = { 'native-ui/context': { conversationId: 'fork', piSessionId: 'starter', state: {} } };
   const read = async () => JSON.parse(await client.readView(meta));
   const accept = (revision: string) => client.act({ revision, action: 'proposal:accept', _meta: meta });
+  for (const version of ['0.50.0', '0.51.0']) {
+    process.env.TEST_VERSION = version;
+    const { revision } = await read();
+    await client.act({ revision, action: 'add', value: '--help', _meta: meta });
+    assert.equal(await readFile(log, 'utf8'), version === '0.50.0' ? 'add --text=--help\n' : 'add --json -- --help\n');
+    await rm(log);
+  }
   for (const version of ['0.46.0', '0.47.0', '1.0.0']) {
     process.env.TEST_VERSION = version;
     const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Work' },

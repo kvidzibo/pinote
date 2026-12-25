@@ -16,7 +16,11 @@ npm install -g ./backend   # optional global installation
 ```
 
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
-with the same database, so existing scripts and integrations keep working.
+with the same database.
+
+**Upgrading to 0.51.0:** Replace `pinote agent add` with `pinote agent create`.
+All its options still work, including `--cwd`, and the task now records agent
+authorship. Upgrade pi-note to 0.88.0+ for its manual **New task** form.
 
 - Use the checkout executable or keep npm's global bin directory on `PATH`. After
   source changes, rebuild, and reinstall a global copy.
@@ -32,6 +36,7 @@ with the same database, so existing scripts and integrations keep working.
 
 ```sh
 pinote "check backups"     # Add, save, then refresh/reopen the desktop reminder
+pinote add --json "later"  # Add a human-written task and return its details and revision
 pinote                     # List active notes in the terminal
 pinote edit 2 "new text"   # Replace the text of active or in-progress note 2
 pinote done 2              # Complete note 2
@@ -84,9 +89,9 @@ pinote agent update 2 --expected-updated-at 'LATEST_REVISION' --remove Next
 pinote agent done 2 --expected-updated-at 'LATEST_REVISION'
 pinote agent tags
 pinote agent image HASH               # pasted image as {mime, data (base64)}, or null
-pinote agent add --text "check backups" --tag pinote
-pinote agent add --text "review changes" --tag Website --folder "$HOME/projects/site"
-pinote agent add --text "follow up" --tag pinote --cwd "$PWD"
+pinote agent create --text "check backups" --tag pinote
+pinote agent create --text "review changes" --tag Website --folder "$HOME/projects/site"
+pinote agent create --text "follow up" --tag pinote --cwd "$PWD"
 pinote agent tag 2 --expected-updated-at 'REVISION' --tag Work
 pinote agent tag 2 --expected-updated-at 'REVISION' --clear
 ```
@@ -104,12 +109,13 @@ completion; a stale revision fails without changing anything.
   an ID alone changes neither `updated_at` nor history. The array appears in task
   JSON, survives edits, completion and restoration, is not an editable field, and
   is omitted from Markdown exports.
-- **`add`** creates an active task and registers a new tag; `--cwd` also starts
-  and selects it for that project.
+- **`create`** records agent authorship and registers a new tag if needed.
+  By default the task is active. With `--cwd` (0.51.0+), creation also starts and
+  selects it for that project in the same transaction.
 - **`tag`** only changes active or in-progress tasks; `--clear` removes the tag.
   Tags reuse a case-insensitive match's saved spelling: `--tag pi` saves `Pi` if
   that tag exists. `tags` lists saved names.
-- With **`add`**, **`create`** or **`tag`**, use `--tag NAME --folder PATH` to set a new tag’s
+- With **`create`** or **`tag`**, use `--tag NAME --folder PATH` to set a new tag’s
   folder to that exact directory. Pinote creates it if needed; its parent
   must exist. Relative paths start from the shell’s working directory, not
   `--cwd`. Without `--folder`, Pinote uses Electron’s **Tags → Defaults → Base
@@ -130,18 +136,17 @@ completion; a stale revision fails without changing anything.
 
 #### Agent-created and delegated tasks
 
-`pinote agent add` creates an ordinary task. Use `create` to record that an agent
-created the task, optionally identifying the Pi session and a related task:
+`pinote agent create` marks the task as agent-created. You can also record the
+Pi session and a related task:
 
 ```sh
 pinote agent create --text "Check the restore instructions" --tag Docs \
   --pi-session-id session-1 --related-task-id 2
 ```
 
-The new task is active and unassigned. `create` does not accept `--cwd`.
-Without `--pi-session-id`, it uses `PI_SESSION_ID` when Pi exposes it to shell
-commands, otherwise the creator session is unknown.
-Its `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
+Without `--pi-session-id`, Pinote uses `PI_SESSION_ID` if available. Otherwise
+the creator session is unknown. This is separate from the sessions that work
+on the task. The task's `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
 immutable. Creation does not delegate work. A person can assign an active or
 in-progress task in Electron or from the CLI:
 
@@ -179,7 +184,7 @@ when agent-created. `show ID --json` and `agent get ID` return the same detail,
 including all six metadata fields for agent-created or delegated tasks, with
 `null` for missing values. Ordinary tasks keep their existing JSON format.
 
-For `agent`, `show ID --json` and `list --json`, validation and store errors
+For `agent`, `add --json`, `show ID --json` and `list --json`, validation and store errors
 return exit 1 and `{"error":"…"}` on stdout. On a stale revision, read the task
 again before deciding whether to retry. Syntax errors exit 2 with usage on stderr.
 
@@ -379,7 +384,7 @@ child notes:
   - [x] send invoice
 ```
 
-- Missing tags use the same base folder as `pinote agent add` without `--folder`;
+- Missing tags use the same base folder as `pinote agent create` without `--folder`;
   existing tags are reused case-insensitively. If an import fails, database
   changes roll back but directories already created may remain.
 - Headings, blank lines, and other non-list text are ignored. Only one child-list

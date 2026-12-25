@@ -18,7 +18,7 @@ const MUTATIONS = new Set(['add', 'edit', 'done', 'start', 'rm', 'restore', 'imp
 const AGENT_STATUSES = ['none', 'assigned', 'working', 'needs_input', 'complete'];
 const DELEGATION_ACTIONS = new Set(['assign', 'unassign', 'work', 'release', 'needs-input', 'complete']);
 const GUARDED_ACTIONS = new Set(['start', 'update', 'done', 'tag', ...DELEGATION_ACTIONS]);
-const AGENT_MUTATIONS = new Set(['select', 'add', 'create', 'executions', ...GUARDED_ACTIONS]);
+const AGENT_MUTATIONS = new Set(['select', 'create', 'executions', ...GUARDED_ACTIONS]);
 class ArgumentError extends Error {}
 export function positive_id(value: string): bigint {
   // int() accepts signs, surrounding whitespace and digit separators.
@@ -82,6 +82,7 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'agent') {
     if (['-h', '--help'].includes(argv[0])) { args.help = true; return args; }
     args.agent_action = argv.shift();
+    if (args.agent_action === 'add') throw new ArgumentError('agent add was removed; use pinote agent create instead');
     if (!args.agent_action || !AGENT_MUTATIONS.has(args.agent_action) && !['get', 'selected', 'tags', 'image'].includes(args.agent_action)) throw new ArgumentError('the following arguments are required: agent_action');
   }
   const positionals: string[] = [];
@@ -90,22 +91,21 @@ export function arguments_(input: string[]): Arguments {
   const allowValue = (...names: string[]) => { for (const name of names) { allowed.add(name); values.add(name); } };
   if (['events', 'field-events', 'task-events'].includes(args.command)) allowValue('--after', '--limit');
   if (['list', 'export'].includes(args.command)) allowed.add('--all');
-  if (['list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
+  if (['add', 'list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
   if (args.command === 'message') allowValue('--reply-to', '--expected-updated-at');
   if (args.command === 'agent') {
     const action = args.agent_action!;
-    if (['selected', 'select', 'add'].includes(action)) allowValue('--cwd');
+    if (['selected', 'select', 'create'].includes(action)) allowValue('--cwd');
     if (GUARDED_ACTIONS.has(action)) allowValue('--expected-updated-at');
     if (['start', 'work', 'create'].includes(action)) allowValue('--pi-session-id');
-    if (action === 'create') allowValue('--related-task-id');
+    if (action === 'create') allowValue('--text', '--related-task-id');
     if (action === 'work' || action === 'release') allowValue('--launch-id');
     if (action === 'executions') allowValue('--max-parallel');
     if (action === 'needs-input' || action === 'complete') allowValue('--message');
     if (action === 'update') allowValue('--set-json', '--remove');
-    if (['add', 'create', 'tag'].includes(action)) allowValue('--tag', '--folder');
-    if (action === 'add' || action === 'create') allowValue('--text');
+    if (['create', 'tag'].includes(action)) allowValue('--tag', '--folder');
     if (action === 'tag') allowed.add('--clear');
   }
   let literal = false;
@@ -165,13 +165,13 @@ export function arguments_(input: string[]): Arguments {
   if (args.dispatch) requireOption('expected_updated_at', '--expected-updated-at');
   if (args.command === 'agent') {
     const action = args.agent_action!;
-    count = ['selected', 'add', 'create', 'tags', 'executions'].includes(action) ? 0 : 1;
+    count = ['selected', 'create', 'tags', 'executions'].includes(action) ? 0 : 1;
     if (['select', 'selected'].includes(action)) requireOption('cwd', '--cwd');
     if (GUARDED_ACTIONS.has(action)) requireOption('expected_updated_at', '--expected-updated-at');
     if (DELEGATION_ACTIONS.has(action) && !args.expected_updated_at!.trim()) throw new ArgumentError('--expected-updated-at requires a nonempty revision');
     if (action === 'release') requireOption('launch_id', '--launch-id');
     if (action === 'needs-input') requireOption('message', '--message');
-    if (action === 'add' || action === 'create') requireOption('agent_text', '--text');
+    if (action === 'create') requireOption('agent_text', '--text');
     if (args.folder !== undefined) {
       if (args.tag === undefined) throw new ArgumentError('--folder requires --tag');
       if (!args.folder.trim()) throw new ArgumentError('--folder requires a nonempty path');
@@ -272,11 +272,11 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
       if (launch && action === 'release') local?.cancel(launch);
       if (launch && action === 'complete') local?.retire(launch);
     } finally { local?.close(); }
-  } else if (action === 'add' || action === 'create') {
-    const tag = args.tag === undefined ? null : explicitTag(args.tag);
-    note = store.add_note(args.agent_text!, action === 'create'
-      ? { tag, origin: { session: args.pi_session_id, related: args.related_task_id } }
-      : { tag, cwd: args.cwd });
+  } else if (action === 'create') {
+    note = store.add_note(args.agent_text!, {
+      tag: args.tag === undefined ? null : explicitTag(args.tag), cwd: args.cwd,
+      origin: { session: args.pi_session_id, related: args.related_task_id },
+    });
   } else if (action === 'tag') {
     store.set_tag(args.id!, args.clear ? null : explicitTag(args.tag!), { expected_updated_at: args.expected_updated_at! });
     note = store.get(args.id!);
@@ -347,7 +347,11 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
       else if (!['events', 'field-events', 'task-events'].includes(args.command) && store.has_due()) await withDisplayLock(paths, true, () => { store.activate_due(); });
       switch (args.command) {
         case 'agent': execute_agent(args, store, paths.database); break;
-        case 'add': print(`Added note ${store.add(args.text!.join(' '))}.`); break;
+        case 'add': {
+          const note = store.add_note(args.text!.join(' '));
+          print(args.json ? jsonStringify(agent_task(note)) : `Added note ${note.id}.`);
+          break;
+        }
         case 'edit': {
           const note = store.get(args.id!);
           if (!['active', 'in_progress'].includes(note.state)) throw new NoteError(`Note ${args.id} is ${note.state}; restore it first.`);
@@ -480,7 +484,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
-    add: 'add a note (also the default for text arguments)\n  text ...  note text; quote shell metacharacters',
+    add: 'add a note (also the default for text arguments)\n  [--json] text ...  note text; quote shell metacharacters',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress\n  id  positive note ID',
@@ -498,7 +502,7 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,create,assign,unassign,executions,release,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID]\n    creator session defaults to PI_SESSION_ID when available\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
+    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,assign,unassign,executions,release,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD]\n    --cwd also starts and selects the task for that project\n    creator session defaults to PI_SESSION_ID when available\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }

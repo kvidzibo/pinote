@@ -27,7 +27,7 @@ test('racing CLI dispatches reserve before Kitty, including an uncertain outcome
   const f = fixture(t);
   const agent = (...args: string[]) => JSON.parse(f.ok('agent', ...args));
   const tasks = ['first', 'second', 'third'].map(text => {
-    const added = agent('add', '--text', text, '--tag', 'project', '--folder', join(f.root, 'project'));
+    const added = agent('create', '--text', text, '--tag', 'project', '--folder', join(f.root, 'project'));
     return agent('assign', String(added.id), '--expected-updated-at', added.updated_at);
   });
   writeFileSync(join(f.bin, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
@@ -228,7 +228,7 @@ test('automatic checks recover from destination damage without restarting or cha
   assert.equal(await backups.create(settings, true), undefined);
 });
 test('agent update accepts a list and reports it as an array, as Markdown and in text form to watchers',t=>{
-  const f=fixture(t); let task=JSON.parse(f.ok('agent','add','--text','listed'));
+  const f=fixture(t); let task=JSON.parse(f.ok('agent','create','--text','listed'));
   task=JSON.parse(f.ok('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":["one","two"]}'));
   assert.deepEqual(task.agent_notes,{PRs:['one','two']}); assert.equal(task.markdown,'listed\n\n## Agent\nPRs:\n- one\n- two');
   assert.deepEqual(JSON.parse(f.ok('agent','get','1')).agent_notes.PRs,['one','two']);
@@ -237,10 +237,10 @@ test('agent update accepts a list and reports it as an array, as Markdown and in
   const invalid=f.cli('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":[]}');
   assert.equal(invalid.status,1); assert.match(invalid.stdout+invalid.stderr,/1–256 items/);
 });
-test('agent create records provenance without selecting or delegating; add keeps the legacy JSON', t => {
+test('agent create records provenance without delegating; manual add --json stays ordinary', t => {
   const f = fixture(t), folder = join(f.root, 'Docs');
   f.env.PI_SESSION_ID = 'inherited-id';
-  const ordinary = JSON.parse(f.ok('agent', 'add', '--text', 'Parent'));
+  const ordinary = JSON.parse(f.ok('--no-notify', 'add', '--json', '--', 'Parent'));
   assert.deepEqual(ordinary, { id: 1, text: 'Parent', state: 'active', tag: null, updated_at: ordinary.updated_at,
     agent_notes: {}, 'pi-sessions': [], markdown: 'Parent' });
   assert.deepEqual(JSON.parse(f.ok('list', '--json')), [{ id: 1, text: 'Parent', state: 'active', tag: null }]);
@@ -258,6 +258,10 @@ test('agent create records provenance without selecting or delegating; add keeps
   const automatic = JSON.parse(f.ok('agent', 'create', '--text', 'Another follow-up', '--related-task-id', '1'));
   assert.deepEqual([automatic.agent_origin, automatic.creator_session, automatic.related_task_id, automatic.agent_status],
     ['agent', 'inherited-id', 1, null]);
+  const selected = JSON.parse(f.ok('agent', 'create', '--text=Start here', '--related-task-id=1', '--cwd', f.root));
+  assert.deepEqual([selected.state, selected.agent_origin, selected.creator_session, selected.related_task_id,
+    selected.agent_status, selected['pi-sessions']], ['in_progress', 'agent', 'inherited-id', 1, null, []]);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'selected', '--cwd', f.root)), selected);
   assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
   assert.ok(!existsSync(f.capture));
 });
@@ -293,7 +297,7 @@ test('assignment is revision guarded, independent of origin and filterable witho
 test('delegated work requires fresh revisions, exposes feedback and leaves acceptance to the user', t => {
   const f = fixture(t);
   const agent = (...args: string[]) => JSON.parse(f.ok('agent', ...args));
-  const task = agent('add', '--text', 'Test restore');
+  const task = JSON.parse(f.ok('--no-notify', 'add', '--json', 'Test restore'));
   const store = new Store(f.database);
   try {
     const assigned = agent('assign', '1', '--expected-updated-at', task.updated_at);
@@ -338,14 +342,14 @@ test('invalid agent creation and worker options fail before opening the database
   const f = fixture(t), revision = '--expected-updated-at=x';
   for (const args of [
     ['assign', '1'], ['unassign', '1'], ['assign', '1', '--expected-updated-at= '], ['unassign', '1', revision, '--message=x'],
-    ['create'], ['create', '--text=x', '--cwd', f.root], ['create', '--text=x', '--folder', f.root],
+    ['create'], ['add', '--text=x'], ['add', '--text=x', '--cwd', f.root], ['create', '--text=x', '--folder', f.root],
     ['create', '--text=x', '--related-task-id=0'], ['create', '--text=x', '--related-task-id=9007199254740992'],
     ['add', '--text=x', '--pi-session-id=session-1'], ['accept', '1', revision], ['work', '1'],
     ['work', '9007199254740992', revision], ['work', '1', revision, '--message=x'], ['needs-input', '1', revision],
     ['complete', '1', '--expected-updated-at='], ['complete', '1', revision, '--cwd', f.root],
   ]) assert.equal(f.cli('agent', ...args).status, 2, args.join(' '));
   for (const args of [
-    ['create', '--text= '], ['create', '--text=x', '--pi-session-id=bad/id'],
+    ['create', '--text= '], ['create', '--text=x', '--pi-session-id=bad/id'], ['create', '--text=x', '--cwd=relative'],
     ['needs-input', '1', revision, '--message= '], ['complete', '1', revision, '--message', 'x'.repeat(32769)],
   ]) assert.equal(f.cli('agent', ...args).status, 1);
   assert.ok(!existsSync(f.database));
@@ -365,13 +369,17 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.50.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.51.0\n');
+  const help = f.ok('agent', '--help');
+  assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
+  assert.doesNotMatch(help, /,add,|add --text/);
+  assert.match(f.cli('agent', 'add', '--text=x').stderr, /use pinote agent create/);
   assert.match(f.ok('--help'),/^usage: pinote .*durable history.*Shortcuts: pinote /s);
   const missingId=f.cli('done');
   assert.equal(missingId.status,2);
   assert.match(missingId.stderr,/^usage: pinote .*\npinote: error:/m);
   for(const args of [['done','0'],['show','1'],['show','--json'],['list','--agent-status','unknown'],['show','unexpected'],['agent','update','1']]) assert.equal(f.cli(...args).status,2);
-  for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','add','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
+  for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','create','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
   const malformed=join(f.root,'malformed.md'); writeFileSync(malformed,'- [ ] \n');
   assert.equal(f.cli('--no-notify','import',malformed).status,1);
   for(const session of ['', 'bad/id', '-bad', 'a'.repeat(257)]) assert.equal(f.cli('agent','start','1','--expected-updated-at','x','--pi-session-id',session).status,1);
@@ -466,12 +474,12 @@ test('unsupported time zones reject wall times before saves and display explicit
 });
 test('CLI tag creation uses the saved Electron base folder, not the selection directory', t => {
   const f = fixture(t), base = join(f.root, 'projects'), desktop = join(f.root, 'data/pinote/electron');
-  f.ok('agent', 'add', '--text=before setup', '--tag=Straße');
+  f.ok('agent', 'create', '--text=before setup', '--tag=Straße');
   mkdirSync(desktop); mkdirSync(base);
   const state = JSON.stringify({ draft: 'untouched', tagBaseFolder: base + '/' });
   writeFileSync(join(desktop, 'state.json'), state);
 
-  const task = JSON.parse(f.ok('agent', 'add', '--text=Task', '--tag= cafe\u0301/web ', '--cwd', f.root));
+  const task = JSON.parse(f.ok('agent', 'create', '--text=Task', '--tag= cafe\u0301/web ', '--cwd', f.root));
   assert.equal(task.tag, 'café/web');
   assert.equal(JSON.parse(f.ok('agent', 'selected', '--cwd', f.root)).id, task.id);
   assert.ok(statSync(join(base, 'café-web')).isDirectory());
@@ -483,19 +491,19 @@ test('CLI tag creation uses the saved Electron base folder, not the selection di
   f.ok('--no-notify', 'import', source);
   assert.ok(statSync(join(base, 'New')).isDirectory());
   assert.ok(!existsSync(join(base, 'STRASSE')));
-  f.ok('agent', 'add', '--text=dots', '--tag=..');
+  f.ok('agent', 'create', '--text=dots', '--tag=..');
   const store = new Store(f.database);
   try {
     assert.deepEqual(store.tag_folders(), { Straße: null, 'café/web': join(base, 'café-web'), Work: join(base, 'Work'), New: join(base, 'New'), '..': null });
   } finally { store.close(); }
   assert.equal(readFileSync(join(desktop, 'state.json'), 'utf8'), state);
 });
-test('--folder overrides the base only when agent add or tag inserts a tag', t => {
+test('--folder overrides the base only when agent create or tag inserts a tag', t => {
   const f = fixture(t), desktop = join(f.root, 'data/pinote/electron');
   const custom = join(f.root, 'custom folder'), unused = join(f.root, 'unused');
   mkdirSync(desktop, { recursive: true });
   writeFileSync(join(desktop, 'state.json'), JSON.stringify({ tagBaseFolder: f.root }));
-  const task = JSON.parse(f.ok('agent', 'add', '--text=task', '--tag=Work', '--folder', custom, '--cwd', f.root));
+  const task = JSON.parse(f.ok('agent', 'create', '--text=task', '--tag=Work', '--folder', custom, '--cwd', f.root));
   assert.ok(statSync(custom).isDirectory());
   assert.equal(task.state, 'in_progress');
   const tag = ['agent', 'tag', String(task.id), '--expected-updated-at', task.updated_at];
@@ -509,12 +517,12 @@ test('--folder overrides the base only when agent add or tag inserts a tag', t =
 test('--folder requires --tag and does not create a dangling link target', t => {
   const f = fixture(t), link = join(f.root, 'link'), missing = join(f.root, 'missing');
   assert.match(f.ok('agent', '--help'), /--folder/);
-  assert.equal(f.cli('agent', 'add', '--text=task', '--folder', link).status, 2);
+  assert.equal(f.cli('agent', 'create', '--text=task', '--folder', link).status, 2);
   assert.equal(f.cli('agent', 'tag', '1', '--expected-updated-at=x', '--clear', '--folder', link).status, 2);
-  assert.equal(f.cli('agent', 'add', '--text=task', '--tag=Work', '--folder=').status, 2);
+  assert.equal(f.cli('agent', 'create', '--text=task', '--tag=Work', '--folder=').status, 2);
   assert.ok(!existsSync(f.database));
   symlinkSync(missing, link);
-  assert.equal(f.cli('agent', 'add', '--text=task', '--tag=Work', '--folder', link).status, 1);
+  assert.equal(f.cli('agent', 'create', '--text=task', '--tag=Work', '--folder', link).status, 1);
   assert.ok(!existsSync(missing));
   assert.deepEqual(JSON.parse(f.ok('agent', 'tags')), []);
 });
@@ -528,7 +536,7 @@ test('CLI tags use only a valid base next to the resolved database', t => {
   const state = join(desktop, 'state.json');
   for (const [tag, content] of [['Malformed', '{'], ['Relative', '{"tagBaseFolder":"."}'], ['Valid', JSON.stringify({ tagBaseFolder: f.root })]]) {
     writeFileSync(state, content);
-    f.ok('agent', 'add', '--text=test', '--tag', tag);
+    f.ok('agent', 'create', '--text=test', '--tag', tag);
   }
   const store = new Store(f.database);
   try { assert.deepEqual(store.tag_folders(), { Malformed: null, Relative: null, Valid: join(f.root, 'Valid') }); }
@@ -536,14 +544,14 @@ test('CLI tags use only a valid base next to the resolved database', t => {
 });
 test('failed or stale CLI tag creation leaves the task and tags unchanged', t => {
   const f = fixture(t), desktop = join(f.root, 'data/pinote/electron');
-  const task = JSON.parse(f.ok('agent', 'add', '--text=original'));
+  const task = JSON.parse(f.ok('agent', 'create', '--text=original'));
   mkdirSync(desktop);
   writeFileSync(join(desktop, 'state.json'), JSON.stringify({ tagBaseFolder: f.root }));
   writeFileSync(join(f.root, 'Blocked'), 'not a directory');
   const tag = ['agent', 'tag', String(task.id), '--expected-updated-at'];
   assert.equal(f.cli(...tag, 'stale', '--tag=Stale').status, 1);
   assert.ok(!existsSync(join(f.root, 'Stale')));
-  for (const args of [[...tag, task.updated_at], ['agent', 'add', '--text=blocked']]) {
+  for (const args of [[...tag, task.updated_at], ['agent', 'create', '--text=blocked']]) {
     const failed = f.cli(...args, '--tag=Blocked');
     assert.equal(failed.status, 1);
     assert.match(failed.stdout + failed.stderr, /exists but is not a folder/);
@@ -554,7 +562,7 @@ test('failed or stale CLI tag creation leaves the task and tags unchanged', t =>
 });
 test('agent revisions, selection, prototype-safe fields, sessions and field pagination',t=>{
   const f=fixture(t);
-  let task=JSON.parse(f.ok('agent','add','--text=Task','--tag=Work','--cwd',f.root));
+  let task=JSON.parse(f.ok('agent','create','--text=Task','--tag=Work','--cwd',f.root));
   assert.equal(task.state,'in_progress'); assert.deepEqual(JSON.parse(f.ok('agent','tags')),['Work']);
   assert.equal(JSON.parse(f.ok('agent','selected','--cwd',f.root)).id,task.id);
   task=JSON.parse(f.ok('agent','start','1','--expected-updated-at',task.updated_at,'--pi-session-id','session-1'));
@@ -639,7 +647,7 @@ test('termination during desktop delivery does not write a late warning', async 
 });
 test('agent image returns stored bytes as base64 JSON, null when missing, and rejects other hashes',t=>{
   const f=fixture(t);
-  f.ok('agent','add','--text=Task');
+  f.ok('agent','create','--text=Task');
   // A full-size image exceeds the pipe buffer several times over; the output must still arrive whole.
   const png=Buffer.alloc(3*1024*1024,7); Buffer.from('\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x03','latin1').copy(png);
   const store=new Store(f.database); const {hash}=store.add_image(png); store.close();

@@ -60,8 +60,8 @@ test('selecting a task starts it with one menu activation and returns to the unc
       },
     } } as any;
     const ui = new PinoteUI({} as any, session);
-    const task = cli('agent', 'add', '--text=Task selection target');
-    const other = cli('agent', 'add', '--text=Newer unrelated task');
+    const task = cli('add', '--json', '--', 'Task selection target');
+    const other = cli('add', '--json', '--', 'Newer unrelated task');
     for (const expectedState of ['active', 'in_progress']) {
       assert.equal(cli('agent', 'get', String(task.id)).state, expectedState);
       selections = 0;

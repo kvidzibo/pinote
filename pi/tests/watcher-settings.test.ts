@@ -35,7 +35,7 @@ test('selected task and field events reach a script with its parameters; earlier
   const watchers = () => discoverFieldWatchers({ fieldWatchers: [entry] });
   const note = async (...args: string[]) => JSON.parse((await exec(command, ['--no-notify', ...args])).stdout);
   const add = async (fields: Record<string, string>[]) => {
-    let task = await note('agent', 'add', '--text=Task');
+    let task = await note('add', '--json', '--', 'Task');
     for (const set of fields) task = await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify(set));
     return task;
   };

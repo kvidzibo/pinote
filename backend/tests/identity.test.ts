@@ -128,7 +128,7 @@ test('handshake and folder/selection keys never substitute a U+FFFD sibling for 
     assert.equal(existsSync(Buffer.concat([raw, Buffer.from('/pinote')])), false);
     const tag = (folder: string) => request('create_tag', { name: 'Work', folder });
     assert.equal(f.reply(f.run(bridge, { input: tag(bad) })).error.code, 'invalid');
-    const selection = f.run(cli, { args: ['agent', 'add', '--text=wrong folder', '--cwd=' + bad] });
+    const selection = f.run(cli, { args: ['agent', 'create', '--text=wrong folder', '--cwd=' + bad] });
     assert.equal(selection.status, 1);
     f.fresh(join(sibling, 'pinote'));
     const canonical = f.reply(f.run(bridge, { input: request('handshake'), bindings: { XDG_DATA_HOME: good } })).result.database;
