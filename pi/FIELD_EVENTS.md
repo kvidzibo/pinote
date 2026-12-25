@@ -224,7 +224,8 @@ properties are rejected.
 ### GitHub PR
 
 [`watchers/github-pr.mjs`](watchers/github-pr.mjs) handles `PRs` and legacy `PR`.
-It needs authenticated `gh` and Node 22.19+ on the **desktop's** `PATH`. Keep it in
+It needs authenticated `gh` and Node 22.19+ on the **desktop's** `PATH`.
+GitHub lookups use `github.com` even when `GH_HOST` points elsewhere. Keep it in
 its package directory so its shared parser stays available; a customized copy
 must be executable (`chmod u+x`).
 

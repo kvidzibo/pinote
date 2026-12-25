@@ -36,7 +36,7 @@ export const FieldResult = SingleFieldResult.extend({
 }).strict();
 export type FieldResult = z.infer<typeof FieldResult>;
 type FieldEvent = z.infer<typeof Event>;
-type Job = { watcherId: string; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
+type Job = { watcherId: string; githubHost?: string; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
 /** `field` is `task:<event>` for a task event and `app:startup` (without a task) for the startup event; neither is retried. */
 export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; lastSuccess: string | null; retryAt: string | null };
 class FieldHandlerFailure extends Error {}
@@ -285,7 +285,18 @@ export class FieldAutomation {
           this.db.prepare('DELETE FROM fw_watchers WHERE id=?').run(row.id);
         }
       }
-      for (const watcher of enabled) this.db.prepare('INSERT OR IGNORE INTO fw_watchers(id,path,config) VALUES (?,?,?)').run(watcher.id, watcher.path, settings(watcher));
+      for (const watcher of enabled) {
+        this.db.prepare('INSERT OR IGNORE INTO fw_watchers(id,path,config) VALUES (?,?,?)').run(watcher.id, watcher.path, settings(watcher));
+        // Older gh lookups could follow GH_HOST. Recheck those merges without
+        // passing unverified results into the batch's deadline recovery.
+        if (watcher.name !== 'GitHub PR') continue;
+        for (const row of this.db.prepare(`SELECT job FROM fw_jobs WHERE watcher_id=? AND field IN ('PR','PRs')
+          AND json_extract(job,'$.githubHost') IS NULL`).all(watcher.id) as Row[]) {
+          const { event, result } = JSON.parse(row.job) as Job;
+          if (result?.state === 'merged' || result?.items?.some(item => item.state === 'merged'))
+            this.save({ watcherId: watcher.id, event, attempts: 0, due: Date.now() });
+        }
+      }
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     this.stored = signature; this.drained = undefined; this.changed();
@@ -704,6 +715,7 @@ export class FieldAutomation {
           .run(job.watcherId, event.taskId, event.field, randomUUID(), notification.message);
       }
       this.save({ watcherId: job.watcherId, event, result, due: result.recheckAfterSeconds ? Date.now() + result.recheckAfterSeconds * 1000 : null,
+        ...(watcher.name === 'GitHub PR' && { githubHost: 'github.com' }),
         attempts: 0, checkedAt: new Date().toISOString(), stale: false });
       return true;
     });
@@ -720,7 +732,8 @@ export class FieldAutomation {
     // The cooldown counts from launching the script, not from preparing the check.
     this.started.set(watcher.id, Date.now());
     let outcome: { result: FieldResult } | { error: unknown };
-    const env = watcher.name === 'GitHub PR' ? { ...process.env, PINOTE_WATCHER_STATE_DIR: resolve(dirname(this.path)) } : process.env;
+    // Also pin the host for saved paths to older copies of the GitHub watcher.
+    const env = watcher.name === 'GitHub PR' ? { ...process.env, GH_HOST: 'github.com', PINOTE_WATCHER_STATE_DIR: resolve(dirname(this.path)) } : process.env;
     try { outcome = { result: await runFieldHandler(watcher.path, { ...input, params: watcher.params }, signal, watcher.timeoutSeconds * 1000, env) }; }
     catch (error) { outcome = { error }; }
     return signal.aborted ? undefined : outcome;

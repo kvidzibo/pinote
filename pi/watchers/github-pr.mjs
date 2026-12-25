@@ -76,7 +76,7 @@ function logRequest({ taskId, field, event }, item) {
 async function checkPullRequest({ url, number, item }, signal, event) {
   const [, owner, repo] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\//.exec(url);
   signal.throwIfAborted();
-  const execution = run('gh', ['pr', 'view', number, '--repo', `${owner}/${repo}`, '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions'], { timeout: 20_000, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
+  const execution = run('gh', ['pr', 'view', number, '--repo', `github.com/${owner}/${repo}`, '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions'], { timeout: 20_000, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
   execution.child.once('spawn', () => logRequest(event, item));
   // execFile's signal cancellation uses SIGTERM independently of its timeout killSignal.
   const abort = () => execution.child.kill('SIGKILL');

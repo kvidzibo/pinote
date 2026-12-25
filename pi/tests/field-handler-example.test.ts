@@ -65,7 +65,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(run(base, { event: 'check', previousResult: none }).output.state, 'passing');
   assert.equal(run({ ...base, headRefOid: 'b'.repeat(40) }, { event: 'check', previousResult: none }).output.state, 'pending', 'A new head is confirmed afresh');
   assert.equal(run({ ...base, mergeable: 'UNKNOWN' }, { event: 'check', previousResult: awaiting }).output.state, 'pending');
-  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
+  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
   const diff = { additions: 12, deletions: 0 };
   assert.deepEqual(run({ ...base, ...diff }).output, { ...awaiting, diff });
   for (const additions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -247,6 +247,12 @@ test('a slow batch accumulates exact merge confirmations across deadlines, never
   const second = await batch(first);
   assert.equal(second.items?.filter(item => item.state === 'merged').length, 64);
   assert.equal(second.recheckAfterSeconds, undefined);
+
+  // The first deferred URL already had a merge, but a later URL still needs
+  // checking. Resuming at zero would keep spending every pass on the prefix.
+  const prefix = FieldResult.parse(first);
+  prefix.items![32].state = 'merged';
+  assert.ok((await batch(prefix)).items?.every(item => item.state === 'merged'));
 
   first.items![0].state = 'closed';
   first.items![1].state = 'passing';

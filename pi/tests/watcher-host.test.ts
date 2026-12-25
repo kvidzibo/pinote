@@ -76,7 +76,7 @@ echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid
 test('desktop releases the saved report only after every linked GitHub PR merges', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-review-'));
   const env = process.env;
-  process.env = { ...env, PATH: dir, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, XDG_CONFIG_HOME: dir };
+  process.env = { ...env, PATH: dir, GH_HOST: 'enterprise.example', PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, XDG_CONFIG_HOME: dir };
   delete process.env.PI_SESSION_ID;
   delete process.env.PINOTE_MANAGER_LEASE;
   t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
@@ -87,6 +87,7 @@ test('desktop releases the saved report only after every linked GitHub PR merges
   await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path, enabled: true }] }));
   await writeFile(join(dir, 'gh'), `#!/bin/sh
 [ "$1 $2" = 'pr view' ] || exit 2
+[ "$5" = github.com/org/repo ] && [ "$GH_HOST" = github.com ] || exit 2
 state=MERGED
 if [ "$3" = 353 ]; then read state < "$PI_CODING_AGENT_DIR/state" || exit 1; fi
 echo '{"state":"'"$state"'","mergeable":"MERGEABLE","statusCheckRollup":[],"headRefOid":"${'a'.repeat(40)}"}'
@@ -111,9 +112,16 @@ echo '{"state":"'"$state"'","mergeable":"MERGEABLE","statusCheckRollup":[],"head
   const db = new DatabaseSync(automation.path);
   t.after(() => db.close());
   await automation.tick(); // Intake
+  // Simulate an older desktop's cached merges, potentially from GH_HOST.
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  await automation.tick();
+  assert.ok(automation.statuses(task)[0].result.items?.every(item => item.state === 'merged'));
+  await automation.close();
+  db.exec("UPDATE fw_jobs SET job=json_remove(job,'$.githubHost')");
+  automation = await open();
   for (const state of ['unavailable', 'OPEN', 'CLOSED']) {
     await writeFile(join(dir, 'state'), state + '\n');
-    db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+    if (state !== 'unavailable') db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
     await automation.tick();
     await automation.tick();
     assert.deepEqual(automation.statuses(task)[0].result.items?.map(item => item.state),
