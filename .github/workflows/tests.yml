@@ -2,6 +2,9 @@ name: tests
 
 on:
   pull_request:
+  # Run macOS independently of the two publish.yml calls on the same push.
+  push:
+    branches: [main]
   schedule:
     - cron: '23 3 * * 1'
   workflow_call:
@@ -30,6 +33,7 @@ jobs:
       backend: ${{ steps.affected.outputs.backend }}
       pi: ${{ steps.affected.outputs.pi }}
       electron: ${{ steps.affected.outputs.electron }}
+      macos: ${{ steps.affected.outputs.macos }}
       android: ${{ steps.affected.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +67,7 @@ jobs:
       - id: affected
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
-          TARGET: ${{ inputs.target }}
+          TARGET: ${{ inputs.target || github.event_name }}
           VERSION: ${{ steps.npm.outputs.version || steps.android.outputs.version }}
         run: |
           set -euo pipefail
@@ -91,16 +95,18 @@ jobs:
           fi
           # pi/ builds and runs backend/; electron/ builds backend/ and imports pi/.
           if [ "$all" = true ] || [ -n "$VERSION" ]; then backend=true android=true; fi
-          # On main each publisher waits only for its own validation.
-          case "$TARGET" in
-            npm) android=false ;;
-            android) backend=false pi=false electron=false ;;
-            '') ;;
-            *) exit 1 ;;
-          esac
           [ "$backend" = false ] || pi=true
           [ "$pi" = false ] || electron=true
-          printf '%s\n' "backend=$backend" "pi=$pi" "electron=$electron" "android=$android" | tee -a "$GITHUB_OUTPUT"
+          # Only the direct main push runs macOS. Publishers select their own Linux jobs.
+          macos=false
+          case "$TARGET" in
+            push) macos=$electron; backend=false pi=false electron=false android=false ;;
+            npm) android=false ;;
+            android) backend=false pi=false electron=false ;;
+            pull_request|schedule) ;;
+            *) exit 1 ;;
+          esac
+          printf '%s\n' "backend=$backend" "pi=$pi" "electron=$electron" "macos=$macos" "android=$android" | tee -a "$GITHUB_OUTPUT"
 
   pi:
     needs: changes
@@ -441,11 +447,10 @@ jobs:
             !/tmp/pinote-electron-package-*/i3.sock
           if-no-files-found: ignore
 
-  # PRs only: waiting for a hosted Mac must not delay or fail a release.
   # The disposable runner lacks the OpenGL support needed by real Kitty.
   macos:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -486,7 +491,7 @@ jobs:
 
   # The one required status check. A skipped job passes; `android` and `macos` stay advisory.
   ci:
-    if: always()
+    if: always() && (github.event_name != 'push' || inputs.target != '')
     needs: [changes, pi, backend, desktop, electron, android-profile]
     runs-on: ubuntu-latest
     timeout-minutes: 5
