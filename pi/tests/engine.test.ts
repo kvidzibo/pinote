@@ -104,7 +104,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const savedFields = footerCatalog(readFooterDocument().config);
     assert.ok(savedFields.some((f) => f.name === promoted && f.enabled !== false), 'The legacy name is a saved, enabled definition');
     const registered = [...agentTools(savedFields).values()];
-    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_propose', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_worktrees']);
+    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_worktrees']);
     assert.ok(!JSON.stringify(registered).includes(promoted), 'No tool name, label, description, snippet or rule carries the task-derived name');
     // PRs and Worktrees are unique lists: saved as arrays; an existing entry is skipped.
     assert.deepEqual(await field('Worktrees', 'unique-list', '/tmp/example-worktree'), ['/tmp/example-worktree']);
@@ -313,8 +313,8 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       state = view.state;
       view = (await act(view, 'search', '')).view;
     });
-    await t.test('structured proposal limits agree across the tool schema and engine without truncation or selection', async () => {
-      const toolSchema = Compile(agentTools().get('pinote_propose').parameters);
+    await t.test('structured proposal limits agree across the follow-up schema and engine without truncation or selection', async () => {
+      const toolSchema = Compile(agentTools().get('pinote_create_follow_up').parameters);
       const valid = [
         { title: 'T' }, { title: 'x'.repeat(60), description: '' },
         { title: '😀'.repeat(60), description: 'd'.repeat(3938) },
@@ -603,12 +603,12 @@ test('agent context is the selected task only, read-only and fails closed; propo
       assert.equal(JSON.parse(await client.readView(meta())).state.selectedId, task.id, 'Views ignore it too');
     }
     await rm(config);
-    // Saved tags are checked by the tool at execution, not in the schema.
+    // Saved tags are checked at execution, not in the follow-up schema.
     assert.deepEqual(JSON.parse((await client.callTool({ name: 'tags', arguments: {}, _meta: meta() })).content[0].text), ['Saved']);
-    const tagged = Compile(agentTools().get('pinote_propose').parameters);
+    const tagged = Compile(agentTools().get('pinote_create_follow_up').parameters);
     assert.equal(tagged.Check({ title: 'T', tag: 'Saved' }), true);
     assert.equal(tagged.Check({ title: 'T', tag: '' }), false);
-    assert.equal(tagged.Check({ title: 'T', task_id: task.id }), false, 'Existing tasks cannot be proposed');
+    assert.equal(tagged.Check({ title: 'T', task_id: task.id }), false, 'The follow-up parent comes from the active task');
     state = {};
     const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Pending new work', tag: 'Saved' }, _meta: meta() });
     assert.equal(proposal.isError, undefined);
