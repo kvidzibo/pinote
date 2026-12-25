@@ -64,6 +64,11 @@ export function notesVersion() {
         return `${opened}:${db.prepare('PRAGMA data_version').get()!.data_version}`;
       } catch { close(); return undefined; }
     },
+    managedDispatches() {
+      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return new Map<number, string>();
+      return new Map(db.prepare(`SELECT note_id,launch_id FROM agent_dispatches
+        WHERE manager_session<>'' AND pi_session_id IS NOT NULL`).all().map(row => [Number(row.note_id), String(row.launch_id)]));
+    },
     // Read only the fields needed to check the gate, never the private report.
     // Wait for any editor draft to be checkpointed before freezing it for review.
     pendingReviews() {

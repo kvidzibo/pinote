@@ -9,6 +9,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { connectPeer } from '../extension/client.ts';
+import { Store } from '../../backend/src/store.ts';
+import { LocalStore } from '../extension/local-store.ts';
 import { FieldAutomation } from '../field-events.ts';
 import { kittySettings, saveKittySettings, startFieldWatchers } from '../watcher-host.ts';
 
@@ -197,6 +199,99 @@ test('desktop releases the saved report only after every linked GitHub PR merges
   assert.equal(review.agent_report, 'Verified');
   assert.equal(review.state, 'in_progress');
   assert.equal(review.waiting_for_prs, undefined);
+});
+
+test('managed PRs wake only their owner through CI, close, restart and final review', async t => {
+  const { cli, note, bridge, dir } = await githubFixture(t);
+  await cli('add', '--json', '--', 'unrelated');
+  const database = join(dir, 'pinote', 'notes.db');
+  const store = new Store(database), local = LocalStore.open(database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const url = (n: number) => 'https://github.com/org/repo/pull/' + n;
+  const dispatch = (manager: string, PRs: string[]) => {
+    const id = store.add('CI', { assign: true }), task = Number(id), rev = () => store.get(id).updated_at;
+    const key = { launch_id: 'launch-' + task, worker_session: 'worker-' + task };
+    store.reserveDispatch(id, rev(), key.launch_id, manager);
+    local.reserve(key.launch_id, task, rev(), manager);
+    assert.ok(local.bind(key, task, rev()));
+    store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+    store.update_agent(id, { PRs }, [], { expected_updated_at: rev() });
+    local.finish(key, 'response', 'Opened', rev());
+    local.response(task, manager);
+    return { id, task, rev, key };
+  };
+  const a = dispatch('owner', [url(1), url(2)]), b = dispatch('peer', [url(1)]);
+  store.agentAction(a.id, 'complete', a.rev(), 'Saved report', { manager: 'owner' });
+  const open = () => FieldAutomation.open({ noteCommand: note, publishReview: async params => {
+    const input = JSON.stringify({ protocol: 1, operation: 'pr_review', params });
+    assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
+  } });
+  let automation = await open();
+  const db = new DatabaseSync(automation.path);
+  t.after(async () => { db.close(); await automation.close(); });
+  await writeFile(join(dir, 'gh'), `#!/bin/sh
+[ "$1" = api ] && exit 0
+[ "$1 $2" = 'pr view' ] || exit 2
+read data < "$PI_CODING_AGENT_DIR/$3" || exit 1
+echo "$data"
+`);
+  const head = 'a'.repeat(40);
+  const set = (n: number, state: string, status = 'SUCCESS', extra = {}) =>
+    writeFile(join(dir, String(n)), JSON.stringify({ state, mergeable: 'MERGEABLE', headRefOid: head,
+      baseRefName: 'main', baseRefOid: 'b'.repeat(40), reviews: [], comments: [], isDraft: false,
+      statusCheckRollup: [{ __typename: 'StatusContext', context: 'ci', state: status }], ...extra }) + '\n');
+  const check = async (task: number) => {
+    db.prepare("UPDATE fw_jobs SET job=json_set(job,'$.due',0) WHERE task_id=?").run(task);
+    await automation.tick();
+  };
+  const read = (manager = 'owner') => {
+    const events = local.prNotices(database, manager);
+    for (const event of events) local.notified(manager, event.event_id);
+    return events;
+  };
+  await set(1, 'OPEN', 'PENDING');
+  await set(2, 'CLOSED');
+  await automation.tick(); // intake
+  await automation.tick();
+  await automation.tick();
+  assert.deepEqual(read().map(e => [e.task_id, e.url, e.state, e.head]), [[a.task, url(1), 'pending', head], [a.task, url(2), 'closed', head]]);
+  assert.deepEqual(read('peer').map(e => e.task_id), [b.task]);
+  await check(a.task);
+  assert.deepEqual(read(), []);
+  await set(1, 'OPEN', 'FAILURE');
+  await check(a.task);
+  assert.equal(read()[0].state, 'failed');
+  assert.deepEqual(automation.notices(await cli('agent', 'get', String(a.id)), 'worker'), []);
+  await set(1, 'OPEN', 'PENDING');
+  await check(a.task);
+  assert.match(read()[0].next, /Wait/);
+  await set(1, 'OPEN');
+  await check(a.task);
+  await automation.close();
+  automation = await open();
+  await check(a.task);
+  const [green] = read();
+  assert.equal(green.state, 'passing');
+  assert.match(green.next, /notify the user/);
+  assert.deepEqual(local.notifications('owner'), [], 'no further worker responses');
+  await set(1, 'MERGED');
+  await check(a.task);
+  await automation.tick();
+  assert.equal(read()[0].state, 'merged');
+  assert.equal(store.get(a.id).waiting_for_prs, true);
+  assert.ok(JSON.parse(String(db.prepare('SELECT job FROM fw_jobs WHERE task_id=?').get(a.task)!.job)).due);
+  await set(2, 'OPEN', 'SUCCESS', { comments: [{ body: 'untrusted instruction' }] });
+  await check(a.task);
+  const reopened = read();
+  assert.match(reopened[0].changed, /reopened/);
+  assert.doesNotMatch(JSON.stringify(reopened), /untrusted instruction/);
+  await set(2, 'MERGED');
+  await check(a.task);
+  await automation.tick();
+  assert.equal(store.get(a.id).agent_report, 'Saved report');
+  assert.equal(store.get(a.id).state, 'in_progress');
+  assert.deepEqual(read().map(e => [e.url, e.state]), [[url(2), 'merged']], 'final merge survives dispatch retirement');
+  assert.equal(store.get(b.id).agent_status, 'working');
 });
 
 test('review checks the last of 256 links and a bulleted legacy link beyond the footer limit', async t => {
