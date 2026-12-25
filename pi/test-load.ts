@@ -61,8 +61,8 @@ test('default package loads through Pi and two sessions share real local notes',
     writeFileSync(settingsPath, JSON.stringify(settings));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
-    assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_list_tags', 'pinote_get_image', 'pinote_set_next']);
-    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next'], 'A selected task offers its field tools');
+    assert.deepEqual([...first.tools.keys()], ['pinote_propose', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_get_image', 'pinote_set_next']);
+    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_set_next'], 'A selected task offers linked follow-ups and field tools');
     assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_propose', 'pinote_list_tags'], 'Unselected sessions have proposal tools');
     const call = (extension: any, name: string, args: any, context: any) => extension.tools.get(`pinote_${name}`).definition.execute(name, args, undefined, undefined, context);
     const parsed = (result: any) => JSON.parse(result.content[0].text);
@@ -131,6 +131,25 @@ test('default package loads through Pi and two sessions share real local notes',
     await assert.rejects(call(other, 'propose', { title: 'Task', tag: 'Later' }, otherCtx), /saved tag/);
     execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Tagged task', '--tag=Later', '--pi-session-id=fixture']);
     assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), ['Later'], 'Tags added after session start are available immediately');
+    assert.deepEqual(parsed(await call(first, 'list_tags', {}, ctx)), ['Later'], 'Selected sessions can discover follow-up tags');
+    const followUp = { title: 'Check backups', description: 'Keep **Markdown**', tag: 'Later' };
+    await assert.rejects(call(other, 'create_follow_up', followUp, otherCtx), /No Pinote task is selected/);
+    await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: 'Unsaved' }, ctx), /No task created.*saved tag/);
+    await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: '\u0000' }, ctx), /No task created.*Invalid/);
+    const created = parsed(await call(first, 'create_follow_up', followUp, ctx));
+    const child = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(created.id)], { encoding: 'utf8' }));
+    assert.deepEqual(created, { id: child.id, related_task_id: task.id });
+    assert.equal(child.related_task_id, task.id);
+    assert.equal(child.creator_session, ctx.sessionManager.getSessionId());
+    assert.equal(child.text, 'Check backups\n\nKeep **Markdown**');
+    assert.deepEqual([child.tag, child.state, child.agent_origin, child.agent_status], ['Later', 'active', 'agent', null]);
+    assert.equal(entries.at(-1).data.state.selectedId, task.id, 'Creating a follow-up keeps the parent selected');
+    // BOM is part of the tag name in Pinote even though JavaScript trim() would drop it.
+    const exact = '\uFEFFWork';
+    execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Exact tag', '--tag=' + exact, '--pi-session-id=fixture']);
+    const tagged = parsed(await call(first, 'create_follow_up', { ...followUp, tag: exact }, ctx));
+    assert.equal(JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(tagged.id)], { encoding: 'utf8' })).tag, exact);
+    assert.deepEqual(parsed(await call(first, 'list_tags', {}, ctx)), ['Later', exact]);
     const proposed = await call(other, 'propose', { title: 'Review task formatting', tag: 'Later', description: 'Preserve the full description.\n\n- Keep Markdown' }, otherCtx);
     assert.match(parsed(proposed).status, /No task is created or selected until accepted/);
     assert.equal(otherEntries.at(-1).data.state.proposal.text, 'Review task formatting\n\nPreserve the full description.\n\n- Keep Markdown');
@@ -170,7 +189,7 @@ test('default package loads through Pi and two sessions share real local notes',
     writeFileSync(settingsPath, JSON.stringify(internal));
     assert.doesNotMatch(JSON.stringify(await runner.emitContext(modelMessages)), /Continue elsewhere/, 'Latest-only hides the old value before a fresh snapshot');
     assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
-    assert.deepEqual(activeTools.get(entries)!(), ['read']);
+    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags']);
     const hidden = await runner.emitContext(modelMessages);
     assert.equal(hidden.length, modelMessages.length);
     assert.ok(hidden.every((message: any) => !message.content.includes('Continue elsewhere')));
@@ -180,7 +199,7 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(JSON.parse((await turnContext()).content).task.fields.Next, 'Continue elsewhere');
     writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...settings.footer.fields[0], disabled: true }] } }));
     assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
-    assert.deepEqual(activeTools.get(entries)!(), ['read'], 'A running Pi stops offering the disabled tool');
+    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags'], 'A running Pi stops offering the disabled tool');
     const filtered = await runner.emitContext(modelMessages);
     assert.equal(filtered.length, modelMessages.length, 'Append-only still keeps the previous snapshots');
     assert.ok(filtered.every((message: any) => !message.content.includes('Continue elsewhere')));
