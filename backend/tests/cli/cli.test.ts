@@ -80,8 +80,10 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   store.reserveDispatch(id, rev(), key.launch_id, manager);
   local.reserve(key.launch_id, Number(id), rev(), manager);
   const assigned = rev();
-  command(...change('work'), '--launch-id', key.launch_id, '--pi-session-id', key.worker_session);
+  const pickup = [...change('work'), '--launch-id', key.launch_id, '--pi-session-id', key.worker_session];
+  assert.equal(f.cli(...pickup).status, 1, 'unbound manager dispatch cannot commit work');
   assert.ok(local.bind(key, Number(id), assigned));
+  command(...pickup);
   assert.equal(f.cli(...change('complete')).status, 1);
   local.finish(key, 'response', 'Which target?', rev());
   assert.equal(inspect().unread, 1);

@@ -256,17 +256,19 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
     note = store.get(args.id!);
   } else if (DELEGATION_ACTIONS.has(action)) {
     const manager = checkedEnv('PI_SESSION_ID');
-    const launch = action === 'release' ? args.launch_id : action === 'complete' || action === 'needs-input' ? store.get(args.id!).worker_launch_id : undefined;
-    const local = launch && manager ? LocalStore.open(database) : undefined;
+    const settling = action === 'complete' || action === 'needs-input';
+    const launch = settling ? store.get(args.id!).worker_launch_id : args.launch_id;
+    const local = launch && (manager || action === 'work') ? LocalStore.open(database) : undefined;
     try {
-      if (local && launch && manager && action !== 'release') {
+      const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;
+      if (local && launch && manager && settling) {
         local.reap(manager);
         const worker = local.inspect(launch, manager);
         if (worker && !['idle', 'closed'].includes(String(worker.worker_state)))
           throw new NoteError('This worker is not settled. Check pinote agent executions.');
       }
       note = store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, args.message,
-        { piSessionId: args.pi_session_id, launchId: args.launch_id, manager });
+        { piSessionId: args.pi_session_id, launchId: args.launch_id, manager, boundManager });
       if (launch && action === 'release') local?.cancel(launch);
       if (launch && action === 'complete') local?.retire(launch);
     } finally { local?.close(); }

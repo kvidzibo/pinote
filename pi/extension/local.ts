@@ -28,6 +28,9 @@ export function localSessions(pi: ExtensionAPI) {
     if (!worker) return;
     const selected = worker.session.view?.state.selectedId;
     if (worker.ctx.sessionManager.getSessionId() !== worker.key.worker_session) { stop(); return; }
+    // The inbox is bound while the CLI is still committing the selection.
+    // The startup deadline in tick still limits this wait.
+    if (worker.startup && selected == null) return;
     // Agent completion clears selection before the final assistant message.
     // Only allow the already running turn to settle, never a new selection.
     if (worker.running && selected === null) { worker.released = true; return; }

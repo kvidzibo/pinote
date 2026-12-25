@@ -76,6 +76,11 @@ export class LocalStore {
       .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
   }
 
+  boundManager(launch: string, worker: string) {
+    return this.db.prepare(`SELECT manager_session FROM executions WHERE launch_id=? AND worker_session=? AND status='running'`)
+      .get(launch, worker)?.manager_session as string | undefined;
+  }
+
   // One result per running turn. Closing a session is a separate event even
   // if its last response is unread. Never let an exit replace the response.
   finish(key: Binding, outcome: Outcome, text = '', revision?: string) {

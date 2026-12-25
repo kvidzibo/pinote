@@ -225,6 +225,9 @@ export default function pinote(pi: ExtensionAPI): void {
             command = launchCommand(pi, task.text, settings.commandPrefix);
           }
         }
+        // Bind before agent work: a timed-out inbox must leave the task
+        // assigned and its launch explicitly releasable, never half-started.
+        if (launch.dispatch) local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!);
         await session.action(view, control, command ? 'consume-command' : undefined);
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
@@ -233,10 +236,7 @@ export default function pinote(pi: ExtensionAPI): void {
             if (launchId) pi.appendEntry('pinote-launch', { launch_id: launchId, task_id: launch.task_id, pi_session_id: piSessionId });
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
-            if (launch.dispatch) {
-              local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!);
-              autostart = 'context';
-            }
+            if (launch.dispatch) autostart = 'context';
             else if (command) autostart = { text: command, command: true };
             else if (settings && settings.autostart !== 'never' && (settings.autostartWithoutPrompt || settings.autostartPrompt.trim())) {
               const { autostart: mode, autostartSuffix: suffixes } = settings;
@@ -258,6 +258,7 @@ export default function pinote(pi: ExtensionAPI): void {
           else ctx.ui.setEditorText(prompt);
         }
       } catch (error) {
+        if (launch.dispatch) local.stop();
         if (!unselected) throw error;
         // Not a GUI launch: return to the ordinary unselected view rather than keep the one-task filter.
         // An uncertain write keeps its own warning: the task may have started.

@@ -235,7 +235,7 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string}={}):Note {
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string}={}):Note {
     const {launchId,manager}=owner;
     const session=validatePiSession(owner.piSessionId);
     if(session!==null&&action!=='work') throw new NoteError('Pi sessions can only be recorded when starting work.');
@@ -268,6 +268,8 @@ export class Store {
           if(dispatch||launchId!==undefined) {
             if(!session||!dispatch||dispatch.launch_id!==launchId||dispatch.revision!==revision||dispatch.pi_session_id||session===dispatch.manager_session)
               throw new NoteError('This launch does not own the current dispatch.');
+            if(dispatch.manager_session&&dispatch.manager_session!==owner.boundManager)
+              throw new NoteError('This worker is not bound to the dispatching manager.');
             if(this.row('SELECT 1 FROM agent_dispatches WHERE pi_session_id=?',session)) throw new NoteError('Pi session already owns a task.');
             this.run('UPDATE agent_dispatches SET pi_session_id=? WHERE note_id=?',session,id);
           } else this.requireCapacity();
