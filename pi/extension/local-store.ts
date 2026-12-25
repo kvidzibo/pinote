@@ -229,10 +229,10 @@ export class LocalStore {
   awaitingExit(manager: string) {
     return !!this.db.prepare(`SELECT 1 FROM executions e WHERE manager_session=? AND (status='retired'
       OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=e.launch_id AND outcome='exited' AND seen=0 AND notified=0
-        AND EXISTS (SELECT 1 FROM responses i WHERE i.launch_id=e.launch_id AND i.outcome='interrupted'))) LIMIT 1`).get(manager);
+        AND EXISTS (SELECT 1 FROM responses i WHERE i.launch_id=e.launch_id AND i.outcome IN ('interrupted','error','settled')))) LIMIT 1`).get(manager);
   }
 
-  // A reload in the original process may recover lifecycle signals only.
+  // A reload or tree change in the original process may recover lifecycle signals only.
   // Never bind a restored session to a worker inbox or launch request.
   disconnected(worker: string) {
     return this.db.prepare(`SELECT launch_id,worker_session,task_id FROM executions

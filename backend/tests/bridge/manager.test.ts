@@ -148,7 +148,8 @@ test('a disconnected manager starts fresh with only queued assignments', async (
   } finally { local.close(); }
 });
 
-test('a disconnected worker exit remains deliverable after the last report and Manager restart', async () => {
+for (const disconnect of ['interrupted', 'error'] as const)
+test(`a worker exit after ${disconnect} remains deliverable after the last report and Manager restart`, async () => {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
   await manager('start');
   const local = LocalStore.open(paths.database)!, session = randomUUID();
@@ -158,7 +159,7 @@ test('a disconnected worker exit remains deliverable after the last report and M
     local.reserve(key.launch_id, 1, 'assigned', session);
     assert.ok(local.bind(key, 1, 'assigned'));
     local.finish(key, 'response', 'Report', 'working');
-    local.finish(key, 'interrupted');
+    local.finish(key, disconnect);
     local.detached(key, 'busy');
     local.detached(key, 'settled');
     local.response(1, session);

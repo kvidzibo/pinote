@@ -264,17 +264,17 @@ export function localSessions(pi: ExtensionAPI) {
 
   // A dispatched session can itself dispatch, including after manual takeover.
   // Its own inbox belongs to the Pi session, not to the incoming worker link.
-  function listen(database: string, ctx: ExtensionContext, token?: string, reload?: PinoteSession) {
+  function listen(database: string, ctx: ExtensionContext, token?: string, restored?: PinoteSession) {
     if (ctx.mode !== 'tui') return;
     const manager = ctx.sessionManager.getSessionId();
     if (!manager) return;
-    if (reload && !token && !worker && !detached && existsSync(database)) {
+    if (restored && !token && !worker && !detached && existsSync(database)) {
       let store: LocalStore | undefined;
       try {
         store = LocalStore.open(database);
         const key = store?.disconnected(manager);
-        if (store && key) detached = { key, session: reload, ctx, task: key.task_id, store,
-          exitOnly: reload.view?.state.selectedId !== key.task_id };
+        if (store && key) detached = { key, session: restored, ctx, task: key.task_id, store,
+          exitOnly: restored.view?.state.selectedId !== key.task_id };
       } catch { ctx.ui.notify('Pinote could not restore worker exit tracking.', 'warning'); }
       finally { if (!detached) store?.close(); }
     }

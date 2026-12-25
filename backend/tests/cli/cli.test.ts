@@ -192,6 +192,9 @@ test('Manager chat and Electron answer one reviewed question through the same du
   const notices = local.queueNotices(f.database, manager, resumed.token);
   assert.deepEqual(notices.map(e => [e.outcome, e.revision]), [['reply', rev()]]);
   const send = ['message', '1', 'Linux', '--reply-to', question, '--expected-updated-at', rev()];
+  assert.equal(local.queue(1, manager, rev(), 'Linux', { token, launch: key.launch_id, event: question,
+    replyRevision: rev(), feedback: 'Linux' }), undefined, 'superseded token cannot forward the pending answer');
+  assert.equal(local.queued(key), undefined);
   assert.equal(f.cli(...send.map(arg => arg === 'Linux' ? 'different' : arg)).status, 1);
   f.ok(...send);
   assert.equal(f.cli(...send).status, 1);

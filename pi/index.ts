@@ -291,11 +291,11 @@ export default function pinote(pi: ExtensionAPI): void {
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
     local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
-      reason === 'reload' ? session : undefined);
+      reason === 'reload' || reason === 'tree' ? session : undefined);
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
   };
   pi.on('session_start', (event, ctx) => start(ctx, event.reason, event.previousSessionFile, true));
-  pi.on('session_tree', (_event, ctx) => start(ctx));
+  pi.on('session_tree', (_event, ctx) => start(ctx, 'tree'));
   // Follows session_start, so the card lands below other extensions' startup output.
   pi.on('resources_discover', async (_event, ctx) => {
     const id = startupTask, run = autostart, remote = phone;
