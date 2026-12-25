@@ -129,8 +129,8 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
   });
   pi.registerTool<TSchema>({
     name: 'pinote_get_image', label: 'Pinote get_image', namespace, defaultActive: false,
-    description: 'View an image pasted into the active task. Its text references one as ![image](pinote:sha256-<hash>); pass that 64-character hash.',
-    promptSnippet: 'View an image pasted into the active task',
+    description: 'View an image attached to the active task. Its text references one as ![alt](pinote:sha256-<hash>); pass that 64-character hash.',
+    promptSnippet: 'View an image attached to the active task',
     parameters: Type.Object({ hash: Type.String({ pattern: '^[0-9a-f]{64}$', description: 'The 64 lowercase hexadecimal characters after pinote:sha256-.' }) }, { additionalProperties: false }),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     async execute(_id, args, signal) {

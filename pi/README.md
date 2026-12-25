@@ -159,7 +159,7 @@ or stale revision fails closed. See
 
 Pinote waits one second before showing a launched or `/new`-carried task in
 the transcript to let other extensions print startup messages. Autostart
-follows the task. Up to eight pasted images appear inline, following
+follows the task. Up to eight stored images appear inline, following
 Pi's image settings; otherwise `[image]` is shown. Displayed images are saved
 in the session file.
 
@@ -306,7 +306,7 @@ The agent sees one of two tool sets, swapped when the selection changes:
   history. Requires note 0.54.0+ so the parent and exact saved tag can be
   checked in the same transaction as creation. Older versions won't create a task.
   Pi also offers **`pinote_get_image`** while the task text or launch
-  command arguments reference a pasted image, and one tool per enabled
+  command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design), and one tool per enabled
   [field](#field-types) with **Agent instructions**:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
   replaces text, chooses an option or checks a checkbox. `<name>` is the field name in lowercase, with other

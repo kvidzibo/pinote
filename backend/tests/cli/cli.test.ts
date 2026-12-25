@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -498,7 +499,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.58.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.59.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);
@@ -786,6 +787,74 @@ test('termination during desktop delivery does not write a late warning', async 
   assert.equal(await closed,143);
   assert.equal(readFileSync(join(f.root,'state/pinote/app.log'),'utf8'),'');
   assert.match(f.ok(),/committed before cancellation/);
+});
+const previewPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==', 'base64');
+test('agent previews survive pruning and source removal; retries preserve the task and history', t => {
+  const f = fixture(t), file = join(f.root, 'option 1.png');
+  writeFileSync(file, previewPng);
+  const agent = (...args:string[]) => JSON.parse(f.ok('agent', ...args));
+  const hash = createHash('sha256').update(previewPng).digest('hex');
+  const text = 'Implement Option 1\n\nKeep **all** details from #1.';
+  const source = agent('create', '--text=Compare designs');
+  const task = agent('create', '--related-task-id=1', '--tag=Project', '--text', text);
+  const updated = agent('update', '2', '--set-json={"Next":"Check"}', '--expected-updated-at', task.updated_at);
+  const attach = ['agent', 'attach', '2', '--preview', file];
+  assert.equal(f.cli(...attach).status, 2);
+  assert.equal(f.cli(...attach, '--expected-updated-at=').status, 2);
+  assert.match(f.cli(...attach, '--expected-updated-at', task.updated_at).stdout, /changed elsewhere/);
+  assert.deepEqual(agent('get', '2'), updated);
+  const saved = JSON.parse(f.ok(...attach, '--alt=Option 1', '--expected-updated-at', updated.updated_at));
+  assert.equal(saved.text, `${text}\n\n![Option 1](pinote:sha256-${hash})`);
+  assert.equal(saved.related_task_id, source.id);
+  assert.equal(saved.tag, 'Project');
+  assert.deepEqual(saved.agent_notes, updated.agent_notes);
+  assert.notEqual(saved.updated_at, updated.updated_at);
+  const history = f.ok('history', '2');
+  assert.match(history, /edit .*Option 1/);
+  assert.deepEqual(JSON.parse(f.ok(...attach, '--expected-updated-at', saved.updated_at)), saved);
+  assert.equal(f.ok('history', '2'), history);
+  assert.match(f.cli(...attach, '--expected-updated-at', updated.updated_at).stdout, /changed elsewhere/);
+  const created = agent('create', '--text', text, '--related-task-id=1', '--preview', file, '--alt=Option 1');
+  assert.equal(created.text, saved.text);
+  assert.equal(created.related_task_id, source.id);
+  const followUp = agent('create', '--text', text, '--follow-up-to=1', '--preview', file);
+  assert.equal(followUp.related_task_id, source.id);
+  assert.ok(followUp.text.endsWith(`![Preview](pinote:sha256-${hash})`));
+  unlinkSync(file);
+  const store = new Store(f.database);
+  try {
+    assert.deepEqual(store.prune_images([]), []);
+    assert.equal(store.query('SELECT hash FROM images').length, 1);
+  } finally { store.close(); }
+  assert.deepEqual(agent('image', hash), { mime: 'image/png', data: previewPng.toString('base64') });
+  assert.deepEqual(agent('get', '1'), source);
+});
+test('invalid previews and text overflow leave no partial writes', t => {
+  const f = fixture(t), file = join(f.root, 'image.png');
+  const create = ['agent', 'create', '--text=Task', '--preview', file];
+  assert.equal(f.cli(...create).status, 1);
+  for (const data of ['not a PNG', previewPng.subarray(0, 24), Buffer.alloc(4 * 1024 * 1024 + 1)]) {
+    writeFileSync(file, data);
+    assert.equal(f.cli(...create).status, 1);
+  }
+  writeFileSync(file, previewPng);
+  assert.equal(f.cli(...create, '--alt=broken](url)').status, 1);
+  assert.equal(f.cli('agent', 'create', '--text=Task', '--alt=Option').status, 2);
+  const svg = join(f.root, 'design.svg');
+  writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+  f.env.PATH = f.bin; // No renderer: don't store SVG or silently create a text-only task.
+  assert.match(f.cli('agent', 'create', '--text=Task', '--preview', svg).stdout, /rsvg-convert/);
+  assert.equal(existsSync(f.database), false);
+  const long = 'x'.repeat(32768);
+  const task = JSON.parse(f.ok('agent', 'create', '--text', long));
+  assert.match(f.cli('agent', 'attach', '1', '--preview', file, '--expected-updated-at', task.updated_at).stdout, /32768/);
+  assert.match(f.cli('agent', 'create', '--text', long, '--preview', file).stdout, /32768/);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', '1')), task);
+  const store = new Store(f.database);
+  try {
+    assert.equal(store.image(createHash('sha256').update(previewPng).digest('hex')), null);
+    assert.equal(store.query('SELECT id FROM notes').length, 1);
+  } finally { store.close(); }
 });
 test('agent image returns stored bytes as base64 JSON, null when missing, and rejects other hashes',t=>{
   const f=fixture(t);

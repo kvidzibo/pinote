@@ -11,7 +11,8 @@ const queuePrompt = 'Process the Pinote queue. Run pinote agent executions first
 const managerRule = 'For every user-facing task summary (chat and completion), use one line of at most 30 words including the estimated worker cost in USD. ' +
   'In chat copy worker_cost_label from pinote response ID --json for the current launch; if missing, say “Estimated worker cost: usage unavailable.” Never guess or sum events. ' +
   'For pinote agent complete --message give up to 25 words without cost on line one (the CLI adds it); use the returned first line in chat. ' +
-  'Keep required Preview: steps and any detailed Verification: evidence in separate sections below the summary.';
+  'Keep required Preview: steps and any detailed Verification: evidence in separate sections below the summary. ' +
+  'When the user picks a design, attach just the chosen PNG or SVG before dispatch: pinote agent create --text TEXT --related-task-id SOURCE --preview FILE or pinote agent attach ID --expected-updated-at REV --preview FILE. Use the returned revision.';
 const idle = (ctx: ExtensionContext) => ctx.isIdle() && !ctx.hasPendingMessages?.() && !ctx.ui.getEditorText?.();
 
 // Match Pi's session stats, including compacted history and nested usage.

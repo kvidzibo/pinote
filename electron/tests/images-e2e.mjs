@@ -1,6 +1,7 @@
 // Pasted images in the running desktop: real clipboard paste, conversion, preview, Backspace deletion and pruning.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { chmod, mkdtemp, mkdir, readdir, readFile, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -278,6 +279,42 @@ try {
   assert.equal((await readFile(join(exports,'draft (1).assets',`${image.hash.slice(0,16)}.webp`))).length, image.size);
   await page.keyboard.press('Control+s'); await noteDialog.locator('.edit-status:empty:not([data-pending])').waitFor({state:'attached'});
   await page.keyboard.press('Escape');
+  // The Manager attaches just the chosen design, not a path to its temporary source.
+  const agent = (...args) => {
+    const result = spawnSync(env.PINOTE_NOTE_COMMAND, ['agent', ...args], { env:{ ...env, PI_SESSION_ID:'test-manager' }, encoding:'utf8' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const comparison = agent('create', '--text=Compare options');
+  const implementation = agent('create', '--text=Implement Option 1\n\nKeep the sidebar.', '--related-task-id', String(comparison.id));
+  const svg = spawnSync('rsvg-convert', ['--version'], { env }).status === 0;
+  const file = join(root, svg ? 'option 1.svg' : 'option 1.png');
+  await writeFile(file, svg
+    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
+        <rect width="400" height="200" fill="#f4f6fb"/><rect width="80" height="200" fill="#367be2"/>
+        <text x="110" y="60" font-family="sans-serif" font-size="24">Option 1</text>
+        <path stroke="#c0cbe0" stroke-width="12" d="M110 100H350M110 128H280"/>
+      </svg>`
+    : Buffer.from(screenshot.split(',')[1], 'base64'));
+  const attach = task => agent('attach', String(task.id), '--expected-updated-at', task.updated_at, '--preview', file, '--alt=Option 1');
+  const attached = attach(implementation);
+  assert.deepEqual(attach(attached), attached);
+  await unlink(file);
+  assert.equal(attached.related_task_id, comparison.id);
+  const hash = attached.text.match(/pinote:sha256-([0-9a-f]{64})/)[1];
+  const choiceOpened = app.waitForEvent('window');
+  await page.locator(`[data-id="${attached.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  const choice = await choiceOpened;
+  const selected = choice.locator('#body .note-image img[alt="Option 1"]');
+  await selected.waitFor();
+  await until(() => selected.evaluate(img => img.complete && img.naturalWidth > 0), 'The selected design is visible');
+  assert.deepEqual(await selected.evaluate(img => [img.naturalWidth, img.naturalHeight]), svg ? [2048, 1024] : [3200, 1600]);
+  await choice.getByText('Keep the sidebar.', {exact:true}).waitFor();
+  const worker = agent('image', hash);
+  assert.equal(worker.mime, 'image/png');
+  assert.equal(await selected.getAttribute('src'), `images/${hash}`);
+  assert.equal(createHash('sha256').update(Buffer.from(worker.data, 'base64')).digest('hex'), hash);
+  await choice.screenshot({ path:join(root,'selected-preview.png') });
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);
 } catch (error) { await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }

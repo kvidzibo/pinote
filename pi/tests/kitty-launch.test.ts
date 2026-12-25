@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -167,7 +167,11 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const { cli, open, temp } = kittySession(t);
   writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });
   writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
-  const task = cli('agent', 'create', '--text=Demo', '--tag=Project', '--folder', join(temp, 'project'));
+  const file = join(temp, 'option 1.png');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==';
+  writeFileSync(file, Buffer.from(png, 'base64'));
+  const task = cli('agent', 'create', '--text=Demo', '--tag=Project', '--folder', join(temp, 'project'), '--preview', file, '--alt=Option 1');
+  unlinkSync(file);
   const id = String(task.id);
   const assigned = cli('agent', 'assign', id, '--expected-updated-at', task.updated_at);
   const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;
@@ -183,12 +187,16 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const rule = (await prompt(owner)).promptGuidelines.at(-1);
   assert.match(rule, /30 words.*estimated worker cost in USD.*worker_cost_label.*usage unavailable/);
   assert.match(rule, /Preview:.*Verification:/);
+  assert.match(rule, /--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV/);
   const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
     { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
   delete process.env.PI_SESSION_ID;
   // Opening the worker here disconnects the Manager before the result arrives.
   const worker = await open({ dispatch: true, task_id: task.id, updated_at: assigned.updated_at, launch_id: launch.launch_id });
   assert.ok(!(await prompt(worker)).promptGuidelines.includes(rule));
+  const hash = task.text.match(/pinote:sha256-([a-f0-9]{64})/)[1];
+  assert.ok(worker.activeTools().includes('pinote_get_image'));
+  assert.deepEqual(worker.cards()[0].images[hash], { mime: 'image/png', data: png });
   worker.ctx.sessionManager.getEntries = () => worker.entries;
   const message = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done. Cost $99' }], usage: { cost: { total: 0.12345 } } };
   await worker.handlers.get('agent_start')!({}, worker.ctx);
