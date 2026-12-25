@@ -379,6 +379,8 @@ pinote message 3 'Please use the existing branch.'
 - Escape stops the turn, not the session. A managed worker marked `paused`
   keeps its slot and inbox. Its previous response and new `interrupted`
   event remain readable. Watchers and nested results cannot restart it.
+  The owner can still ask for a decision with `agent needs-input`.
+  Recording an answer doesn't itself start a turn or allow completion.
   Only when explicitly asked to continue, read `pinote response ID --json`
   and send `pinote message ID TEXT --reply-to EVENT --expected-updated-at REV`
   with the latest event for that launch and the current task revision.

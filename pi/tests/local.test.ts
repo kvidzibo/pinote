@@ -35,11 +35,11 @@ function setup(t: TestContext) {
       sendMessage: (message: any, options: unknown) => branch.push({ type: 'custom_message', ...message, options }),
     } as unknown as ExtensionAPI);
     clients.push(local);
-    const state = { sessionId, shutdowns: 0, disconnected: false, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
+    const state = { sessionId, leaf: 'same-branch', shutdowns: 0, disconnected: false, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
     const ctx = {
       shutdown: () => { state.shutdowns++; state.sessionId = ''; },
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
-      sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch, getEntries: () => branch },
+      sessionManager: { getSessionId: () => state.sessionId, getLeafId: () => state.leaf, getBranch: () => branch, getEntries: () => branch },
     } as unknown as ExtensionContext;
     const emit = (name: string, data: unknown = {}, beforeFlush?: () => void) => {
       const result = handlers.get(name)!(data, ctx);
@@ -791,6 +791,39 @@ test('Escape pauses nested work through reloads; only an explicit continuation u
   assert.equal(w.read().status, 'running');
 });
 
+test('unconfirmed replies pause once on timeout or reload, without replaying the claim', async t => {
+  const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const reason of ['timeout', 'reload']) {
+    const w = await dispatch();
+    const id = Number(w.id), { launch_id: launch, worker_session: session } = w.key;
+    const previous = w.read().events[0].event_id;
+    assert.ok(store.queue(id, manager, 'working', 'once'));
+    await tick();
+    assert.equal(w.sent.length, 1);
+    assert.equal(w.read().status, 'running');
+    if (reason === 'timeout') {
+      now += 31_000;
+      await tick();
+      assert.equal(w.read().status, 'paused');
+    }
+    w.local.stop('interrupted', true);
+    const tab = open(session);
+    tab.local.restore(database, w.session, tab.ctx);
+    await tick(); await tick();
+    assert.deepEqual(tab.sent, []);
+    const paused = w.read();
+    assert.equal(paused.status, 'paused');
+    assert.deepEqual(paused.events.map(e => e.outcome), ['response', 'interrupted']);
+    assert.equal(notes.managerCounts().occupied, id);
+    assert.equal(store.queue(id, manager, 'working', 'repeat', { launch, event: previous }), undefined);
+    assert.ok(store.queue(id, manager, 'working', 'new instruction', { launch, event: paused.events.at(-1)!.event_id }));
+    await tick(); await tick();
+    assert.deepEqual(tab.sent, [['new instruction', { deliverAs: 'followUp' }]]);
+  }
+});
+
 test('a temporary view outage retains settlement, then reconnects the same launch through reload', async t => {
   const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
   const w = await dispatch();
@@ -822,7 +855,7 @@ test('a temporary view outage retains settlement, then reconnects the same launc
 test('reload never restores delivery after takeover, detach, replacement or an ownership mismatch', async t => {
   const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
   notes.executions(8);
-  for (const change of ['input', 'detach', 'manager', 'worker', 'replacement', 'session', 'retire']) {
+  for (const change of ['input', 'detach', 'manager', 'worker', 'replacement', 'session', 'leaf', 'retire']) {
     const w = await dispatch();
     const id = Number(w.id), { launch_id: launch, worker_session: session } = w.key;
     w.read();
@@ -834,6 +867,7 @@ test('reload never restores delivery after takeover, detach, replacement or an o
     if (change === 'replacement') store.reserve(randomUUID(), id, 'assigned', manager);
     if (change === 'retire') store.retire(launch);
     const tab = open(change === 'session' ? randomUUID() : session);
+    if (change === 'leaf') tab.state.leaf = 'another-branch';
     tab.local.restore(database, w.session, tab.ctx);
     tab.local.listen(database, tab.ctx, undefined, w.session);
     await tick();
