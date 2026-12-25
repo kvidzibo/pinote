@@ -296,6 +296,25 @@ test('row indicators migrate next to the title and keep independent positions ou
   }
 });
 
+test('agent origin visibility follows row settings without removing the status slot', () => {
+  const settings = defaultTaskActions();
+  settings.active.hideAgentOrigin = true;
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  const active = { ...settings.active, hideAgentOrigin: 'yes' };
+  assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active } }));
+  applyTaskActions(settings, 'active');
+  assert.equal(settings.in_progress.hideAgentOrigin, true);
+  assert.equal(settings.marked.hideAgentOrigin, true);
+  assert.equal(settings.assigned.hideAgentOrigin, undefined);
+  assert.ok(settings.in_progress.row.includes('agent-status'));
+  applyTaskActions(settings, 'assigned');
+  assert.equal(settings.active.hideAgentOrigin, true);
+  delete settings.active.hideAgentOrigin;
+  applyTaskActions(settings, 'active');
+  assert.equal(settings.in_progress.hideAgentOrigin, undefined);
+});
+
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
