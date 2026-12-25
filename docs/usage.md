@@ -184,6 +184,12 @@ up while working or awaiting input. A conflict returns exit 1 and `outcome`
 of `parent_changed` or `tag_changed`, without creating a task, tag or folder.
 This form does not accept `--cwd` or `--folder`.
 
+With 0.64.0+, pass `--request-id UUID` (a fresh lowercase UUID per approved
+follow-up) to make retries safe. After a lost reply, repeat the same request
+with the same ID. Pinote returns the original task, including any later edits,
+without adding another history event. Reusing the ID with different details,
+parent, session or launch fails. Without an ID, each call creates a new task.
+
 Without `--pi-session-id`, Pinote uses `PI_SESSION_ID` if available. Otherwise
 the creator session is unknown. This is separate from the sessions that work
 on the task. The task's `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
@@ -312,7 +318,7 @@ For Electron's queue Manager only (backend 0.55.0+, pi-note 0.91.0+),
 `pinote response ID --json` includes `estimated_worker_cost_usd` (or
 `null`) and `worker_cost_label` for the current launch. The estimate
 already includes follow-ups. Don't add earlier results or the Manager's
-own usage. With backend 0.64.0+ and pi-note 0.100.0+, omit cost and usage
+own usage. With backend 0.65.0+ and pi-note 0.101.0+, omit cost and usage
 notices from chat and completion reports. For `agent complete --message`,
 give a one-line summary of at most 30 words, then a separate `Preview:`
 section and any `Verification:` evidence. The estimate appears in the

@@ -431,8 +431,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   total, including follow-ups, not the Manager's work or earlier workers.
   The estimate is unavailable during a turn, when usage is missing, or
   after a manual takeover of the active task. Private turns aren't tracked.
-  Don't add Pi Child usage to this total. With pi-note 0.100.0+ and backend
-  0.64.0+, Manager chat and reports omit cost and usage notices. Summaries
+  Don't add Pi Child usage to this total. With pi-note 0.101.0+ and backend
+  0.65.0+, Manager chat and reports omit cost and usage notices. Summaries
   stay within 30 words; preview steps and verification appear separately.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means

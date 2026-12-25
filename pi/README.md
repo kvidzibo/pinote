@@ -197,7 +197,7 @@ report, only settlement and exit metadata can reach the owner, never private
 turn contents. Exit releases the slot without redispatching the task.
 [Verify the delivery](../docs/usage.md#interactive-manager) before reporting completion.
 
-With pi-note 0.100.0+ and backend 0.64.0+, new and resumed queue managers
+With pi-note 0.101.0+ and backend 0.65.0+, new and resumed queue managers
 keep each task summary to 30 words without cost or usage notices. Preview
 steps and verification details go below the summary. The local inbox stores
 one cumulative estimate per launch from Pi's recorded session usage for
@@ -337,8 +337,12 @@ The available actions follow the selection:
   too. The new task is active and unassigned.
   Electron shows **Related task: #…** in its preview. The link comes from the
   selected task shown to the agent, not the working directory or session
-  history. Requires note 0.54.0+ so the parent and exact saved tag can be
-  checked in the same transaction as creation. Older versions won't create a task.
+  history. Requires note 0.64.0+; older versions won't create a follow-up.
+  If Pi reports an uncertain write, retry with the same details in the same
+  session for the same parent. Pi keeps the request ID in the private local
+  inbox until the CLI returns a valid receipt or a definite rejection. After
+  success, a separately approved follow-up gets a new ID even if its contents
+  are identical.
   Pi also offers **`pinote_get_image`** while the task text or launch
   command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design).
   Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**

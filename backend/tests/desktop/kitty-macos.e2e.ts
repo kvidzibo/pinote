@@ -19,7 +19,14 @@ const home = join(root, 'home'), temp = join(root, 'tmp'), records = join(root, 
 for (const directory of [home, temp, records, folder]) mkdirSync(directory, { recursive: true, mode: 0o700 });
 // Pi stand-in found only in ~/.pi/agent/bin: it records what Kitty started it with and stays open.
 mkdirSync(join(home, '.pi/agent/bin'), { recursive: true });
-writeFileSync(join(home, '.pi/agent/bin/pi'), `#!/bin/sh\nprintf '%s\\n%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" "$PATH" > '${records}/'$$\nexec /bin/sleep 600\n`, { mode: 0o700 });
+// The reader counts directory entries, so publish each record only after printf finishes.
+writeFileSync(join(home, '.pi/agent/bin/pi'), `#!/bin/sh
+set -e
+record='${records}.'$$
+printf '%s\\n%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" "$PATH" > "$record"
+/bin/mv "$record" '${records}/'$$
+exec /bin/sleep 600
+`, { mode: 0o700 });
 // Neither kitty nor pi is on PATH, as for an app opened from the Dock.
 const path = `${dirname(process.execPath)}:/usr/bin:/bin`;
 Object.assign(process.env, { HOME: home, TMPDIR: temp, PATH: path });

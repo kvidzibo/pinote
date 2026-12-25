@@ -9,7 +9,7 @@ import { parsePreview } from './preview-markdown.ts';
 import { imageInfo, MAX_IMAGE_BYTES } from './images.ts';
 import { cancellationSignal, checkCancelled, expandHome, findExecutable } from './runtime.ts';
 
-export type Preview = { bytes: Uint8Array; attach(text: string, hash: string): string };
+export type Preview = { bytes: Uint8Array; alt: string; attach(text: string, hash: string): string };
 
 function attach(text: string, hash: string, alt: string): string {
   const markdown = new MarkdownIt();
@@ -78,5 +78,5 @@ export async function readPreview(path: string, alt = 'Preview'): Promise<Previe
       new PNG().on('error', reject).on('parsed', () => resolve()).parse(bytes);
     });
   } catch { throw new NoteError('Could not decode the PNG preview.'); }
-  return { bytes, attach: (text, hash) => attach(text, hash, alt) };
+  return { bytes, alt, attach: (text, hash) => attach(text, hash, alt) };
 }
