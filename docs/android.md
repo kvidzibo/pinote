@@ -43,6 +43,10 @@ being written.
 - The **tag** button chooses or clears the task's tag. **New tag…** saves
   the tag and applies it. A new task starts with the previous task's tag,
   even after you close the app.
+- **Tag → New tag… → From PC** suggests tags from paired computers, even
+  offline. It skips everything already in the tag menu, including **Other tags**.
+  Type to filter, or tap a suggestion to fill in the name. Only **Use** saves
+  and applies it. If nothing matches, you can still type a new tag.
 - **Tag → Manage tags…** lets you add a tag with **+** without changing the
   current task. Checked tags stay in the list even when no task uses them.
   Uncheck a tag to remove it without changing any tasks. You can check it

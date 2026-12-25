@@ -391,6 +391,12 @@ async function boot() {
   const phoneHandle = async (request: PhoneRequest): Promise<PhoneReply> => {
     if (exiting || closing || !window || window.isDestroyed()) return { ok: false, error: 'Pinote is closing.' };
     if (request.op === 'prompts') return { ok: true, prompts: (await piPromptNames()).slice(0, 4096) };
+    if (request.op === 'tags') {
+      // All views include every tag. Scheduled avoids active-view writes and loading the archive.
+      const snapshot = await backend.call('snapshot', { view: 'scheduled' });
+      if (!snapshot.ok) return { ok: false, error: 'Could not load tag names.' };
+      return { ok: true, tags: (snapshot.result as Snapshot).tags.map(tag => tag.name).sort().slice(0, 4096) };
+    }
     if (Object.hasOwn(request, 'live')) {
       if (!liveTasks || readonly || state.warning || phoneSaving) return { ok: false, error: 'Enable Live tasks in Settings → Phone on the computer.' };
       return liveTasks.handle(request.live);
@@ -568,7 +574,7 @@ async function boot() {
       try {
         if (enabled && !phoneOn) {
           const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Allow a paired phone to connect?',
-            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Anyone with the pairing code can send and receive selected tasks and attached images, and see your personal Pi prompt names (not templates).',
+            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Anyone with the pairing code can send and receive selected tasks and attached images, and see your tag and personal Pi prompt names (not folders or templates).',
             buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
           if (result.response !== 1) return phoneStatus();
         }

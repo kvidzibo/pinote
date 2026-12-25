@@ -39,6 +39,18 @@ Reminders, agent fields, Pi sessions and history stay behind. Later edits,
 completion and deletion never propagate. Cancel stops waiting but cannot
 recall a copy already delivered. Check the destination if unsure.
 
+## Tag suggestions
+
+When Pinote comes to the foreground or reconnects, the phone automatically
+requests each paired computer's tag names. **Tag → New tag…** lists names
+missing from the phone's tag menu under **From PC**. Sync alone never adds,
+renames or removes a local tag. Forgetting a computer clears its offline
+suggestions, not tags you saved.
+
+**Anyone with the pairing code can request tag names while the link is on,
+even with Live tasks off.** Tag folders and tasks are not part of the reply.
+Older computers without this feature still transfer tasks.
+
 ## Slash suggestions
 
 When the phone connects, it requests personal Pi prompt names from the
@@ -178,6 +190,11 @@ the computer's clock by more than five minutes is refused, and so is one whose
 `ts` is not greater than that of the last request taken: a later attempt must
 carry a later `ts`, so that an earlier one arriving after it changes nothing. A failure is
 `{"ok":false,"error":"<message for the user>"}`.
+
+For tag suggestions send exactly `{"v":2,"ts":1765000000000,"op":"tags"}`.
+The reply, for example `{"ok":true,"tags":["Home","Work"]}`, contains up to
+4096 sorted tag names. An empty list clears this computer's cached names.
+A failed request leaves the previous list intact.
 
 For slash suggestions send exactly `{"v":2,"ts":1765000000000,"op":"prompts"}`.
 No other fields are accepted. The reply is, for example,

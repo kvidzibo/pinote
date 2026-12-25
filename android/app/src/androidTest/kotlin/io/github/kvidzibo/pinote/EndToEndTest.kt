@@ -45,7 +45,9 @@ class EndToEndTest : AppTest() {
         check(app.model.all.any { it.text == "# Local draft\n/review" })
         // A task under a tag the computer does not have.
         tap("Tag")
+        check("PC tag" !in app.model.tags())
         tap("New tag…")
+        await("PC tag")
         screen.onNode(hasSetTextAction() and !hasContentDescription("Task")).performTextInput("Phone tag")
         tap("Use")
         editor.performTextInput(note)
