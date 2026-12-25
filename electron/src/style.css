@@ -442,12 +442,15 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
   .edit-hint { display: none; }
 }
 .warning { color: #e8bc78; }
-.agent-status { flex: none; font-size: 11px; min-height: 22px; padding: 2px 5px; margin-inline: 3px; border-radius: 4px; color: #c6dafe; background: #344158; }
-.agent-status img { width: 13px; height: 13px; }
-.agent-status.complete, .agent-status.complete:hover { background: #234740; color: #a0efda; }
-.agent-status.working { background: #29414e; color: #8adafa; }
-.agent-status.needs_input { background: #50402d; color: #ffd399; }
-.agent-status.origin { color: #c0c9da; background: #323a47; }
+.agent-status { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; font-size: 11px; min-height: 22px; padding: 2px 5px; margin-inline: 3px; border-radius: 4px; }
+.agent-status::before { content: ''; width: 16px; height: 16px; background: currentColor; forced-color-adjust: preserve-parent-color; mask: var(--agent-icon) center/contain no-repeat; }
+.agent-status.assigned { --agent-icon: url(icons/lucide-clock.svg); color: #c6dafe; }
+.agent-status.working { --agent-icon: url(icons/lucide-orbit.svg); color: #8adafa; }
+.agent-status.origin { --agent-icon: url(icons/lucide-bot.svg); color: #c0c9da; }
+.agent-status.needs_input { --agent-icon: url(icons/lucide-message-square.svg); background: #50402d; color: #ffd399; }
+.agent-status.complete { --agent-icon: url(icons/lucide-eye.svg); background: #234740; color: #a0efda; }
+.agent-status:is(.needs_input, .complete)::before { width: 14px; height: 14px; }
+.agent-status[aria-expanded=true] { border-color: currentColor; }
 .task-title[role=button] { cursor: pointer; }
 .task-row:has(.agent-details) { flex-direction: column; align-items: stretch; gap: 0; border-color: #718096; background: #283141; }
 .task-row:has(.agent-details)::after { display: none; }
@@ -471,7 +474,7 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 }
 @media (max-width: 370px) {
   .agent-status { padding-inline: 2px; margin-inline: 0; }
-  .agent-status img, .agent-details .controls img { display: none; }
+  .agent-details .controls img { display: none; }
 }
 .preview-window > .panel { border: 0; border-radius: 0; }
 .preview-window header .controls { flex-wrap: nowrap; }

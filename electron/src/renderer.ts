@@ -169,10 +169,13 @@ function recoveryWarning(text: string, preserveDrafts = false): void {
 /** An application icon, or a custom action's own. */
 type IconSource = Icon | { src: string };
 const iconUrl = (icon: IconSource) => typeof icon === 'string' ? `icons/${icons[icon]}-symbolic.svg` : icon.src;
-function button(icon: IconSource, label: string, action: (event: MouseEvent) => unknown, disabled = false): HTMLButtonElement {
+function button(icon: IconSource | null, label: string, action: (event: MouseEvent) => unknown, disabled = false): HTMLButtonElement {
   const b = el('button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
-  const image = el('img'); image.src = iconUrl(icon); image.alt = ''; image.setAttribute('aria-hidden', 'true');
-  b.append(image); b.disabled = disabled;
+  if (icon) {
+    const image = el('img'); image.src = iconUrl(icon); image.alt = ''; image.setAttribute('aria-hidden', 'true');
+    b.append(image);
+  }
+  b.disabled = disabled;
   b.addEventListener('click', event => {
     if (stopped()) return;
     try {
@@ -1389,6 +1392,23 @@ function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: TaskActionPre
   if (style === 'icon') iconOnly(label);
   return label;
 }
+function agentBadge(task: Task, interactive: boolean): HTMLElement {
+  const status = task.agent_status ?? 'origin';
+  const label = status === 'origin' ? 'Agent origin' : agentLabels[status];
+  const action = status === 'needs_input' ? 'Reply' : status === 'complete' ? 'Review' : '';
+  const name = (action ? action + ' — ' : '') + label + ': task ' + task.id;
+  const badge = interactive ? button(null, name, () => toggleDetails(task)) : el('span');
+  if (interactive) badge.setAttribute('aria-expanded', String(expandedTask === task.id));
+  else {
+    badge.title = label;
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', label);
+  }
+  badge.classList.add('agent-status', status);
+  badge.textContent = action;
+  return badge;
+}
+
 function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
   const mark = marked.has(task.id);
   // A lower-cased title of another length has other offsets: such a title is listed without the mark.
@@ -1462,13 +1482,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (node === title && !sample) {
       // The row shows the first line only: say how many more the preview holds.
       const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
-      if (expandable) {
-        const label = task.agent_status ? agentLabels[task.agent_status] : 'Agent origin';
-        const badge = labelled(button(expandedTask === task.id ? 'collapse' : bot, label + ': task ' + task.id, () => toggleDetails(task)), label);
-        badge.classList.add('agent-status', task.agent_status ?? 'origin');
-        badge.setAttribute('aria-expanded', String(expandedTask === task.id));
-        content.append(badge);
-      }
+      if (expandable) content.append(agentBadge(task, true));
       if (lines > 0 && expandedTask !== task.id) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
     }
   }
@@ -1657,7 +1671,7 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
       if (item) label.append(item);
     }
   }
-  if (task.agent_status) label.append(el('span', agentLabels[task.agent_status], 'agent-status ' + task.agent_status));
+  if (task.agent_status || task.agent_origin) label.append(agentBadge(task, false));
   return label;
 }
 

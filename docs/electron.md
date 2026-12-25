@@ -405,9 +405,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   worker. **Request changes** goes to a replacement worker in its initial task
   context. Neither action gives workers permission to accept their own work.
 
-- **Assigned** waits in the active list. **Working**, **Needs input** and
-  **Agent complete** stay in progress. In the filter, **Agent status** applies
-  to both lists. It resets on restart.
+- The clock means **Assigned** (waiting in the active list). The orbit means
+  **Working**, amber **Reply** means **Needs input**, and green **Review**
+  means **Agent complete**. These three stay in progress. A robot alone
+  marks an agent-created task with no current assignment. Hover for the full
+  status. The **Agent status** filter applies to both lists and resets on restart.
 - Select the status or title to expand one task. **Escape** collapses it.
   **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
