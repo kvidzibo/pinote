@@ -1,7 +1,7 @@
 // Private to the local CLI and Pi. Never put responses in task fields, phone
 // transcripts or launch requests. The one-shot Kitty launch ID names an execution.
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, openSync, realpathSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 
 const BUSY_MS = 2000;
@@ -27,6 +27,7 @@ type Execution = {
 type Notice = { event_id: string; launch_id: string; task_id: number; outcome: Outcome };
 type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
 export type Binding = { launch_id: string; worker_session: string };
+export type Activity = 'busy' | 'settled' | 'interrupted';
 
 // Read the authoritative review, not a manager's current lease or the most
 // recent execution for a task. Only human acceptance sets agent_accepted.
@@ -115,8 +116,11 @@ export class LocalStore {
 
   close() { this.db.close(); }
 
-  private write<T>(fn: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
+  private write<T>(fn: () => T, immediate = false): T {
+    // Never hold up manual input behind a Manager waiting on the notes lock.
+    if (immediate) this.db.exec('PRAGMA busy_timeout=0');
+    try { this.db.exec('BEGIN IMMEDIATE'); }
+    finally { if (immediate) this.db.exec(`PRAGMA busy_timeout=${BUSY_MS}`); }
     try { const result = fn(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
@@ -238,9 +242,10 @@ export class LocalStore {
   // A reload or tree change in the original process may recover lifecycle signals only.
   // Never bind a restored session to a worker inbox or launch request.
   disconnected(worker: string) {
-    return this.db.prepare(`SELECT launch_id,worker_session,task_id FROM executions
-      WHERE worker_session=? AND pid=? AND status IN ('closed','detached','retired')
-      ORDER BY seq DESC LIMIT 1`).get(worker, process.pid) as Binding & { task_id: number } | undefined;
+    const row = this.db.prepare(`SELECT launch_id,worker_session,task_id,status FROM executions
+      WHERE worker_session=? AND pid=? ORDER BY seq DESC LIMIT 1`).get(worker, process.pid) as Execution | undefined;
+    if (row && (['closed','detached','retired'].includes(row.status) || this.pendingActivity(row.launch_id)))
+      return { launch_id: row.launch_id, worker_session: worker, task_id: row.task_id };
   }
 
   bind(key: Binding, task: number, revision: string) {
@@ -268,6 +273,7 @@ export class LocalStore {
       // Disconnect revokes delivery but retains the original process identity.
       // Exit clears it atomically, fencing a concurrent reaper.
       const exit = outcome === 'exited';
+      if (exit && this.pendingActivity(key.launch_id)) this.recoverDisconnect(key);
       const guard = exit ? `pid IS NOT NULL AND NOT EXISTS
           (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`
         : closing ? "status IN ('running','idle','queued')" : "status='running'";
@@ -277,25 +283,49 @@ export class LocalStore {
       if (changed.changes) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
         VALUES(?,?,?,?,?)`).run(randomUUID(), key.launch_id, outcome, text, Date.now());
       return changed.changes;
-    });
+    }, outcome === 'interrupted' || outcome === 'error' && revision === undefined);
     if (recorded && outcome === 'exited') rmSync(this.busyFile(key.launch_id), { force: true });
   }
 
   // A contended writer cannot revoke an earlier settlement in SQLite yet.
-  // This empty, launch-specific fence blocks completion until it can.
+  // This launch-specific fence contains only the pending phase, never text.
   private busyFile(launch: string) {
     return this.path + '.' + encodeURIComponent(launch) + '.busy';
   }
 
+  pendingActivity(launch: string) { return existsSync(this.busyFile(launch)); }
+
+  defer(key: Binding, phase: Activity) {
+    const file = this.busyFile(key.launch_id), tmp = file + '.' + randomUUID();
+    writeFileSync(tmp, phase, { mode: 0o600, flag: 'wx' });
+    try { renameSync(tmp, file); }
+    catch (error) { rmSync(tmp, { force: true }); throw error; }
+  }
+
+  deferred(key: Binding): Activity | undefined {
+    if (!this.pendingActivity(key.launch_id)) return;
+    const phase = readFileSync(this.busyFile(key.launch_id), 'utf8');
+    return phase === 'settled' || phase === 'interrupted' ? phase : 'busy';
+  }
+
+  // A lock refusal can precede even the first interruption. Record that
+  // transition once, before any subsequent settlement or confirmed exit.
+  private recoverDisconnect(key: Binding, pid?: number) {
+    if (this.db.prepare(`UPDATE executions SET status='closed',reply=NULL
+        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','running','queued')`)
+        .run(key.launch_id, key.worker_session, pid ?? null).changes)
+      this.db.prepare("INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'interrupted','',?)")
+        .run(randomUUID(), key.launch_id, Date.now());
+  }
+
   // Activity after takeover is metadata only. Never reopen the inbox, read
   // manual turns or confuse a quiet session with a successful delivery.
-  detached(key: Binding, phase: 'busy' | 'settled' | 'interrupted') {
+  detached(key: Binding, phase: Activity) {
     const file = this.busyFile(key.launch_id);
     const pending = existsSync(file);
-    // Never hold up manual input behind a Manager waiting on the notes lock.
-    this.db.exec('PRAGMA busy_timeout=0');
     try {
       this.write(() => {
+        if (pending) this.recoverDisconnect(key, process.pid);
         const change = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
           AND pid=? AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
           AND EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response')`);
@@ -304,12 +334,12 @@ export class LocalStore {
         if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, process.pid, 'detached').changes)
           this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
             VALUES(?,?,?,'',?)`).run(randomUUID(), key.launch_id, phase, Date.now());
-      });
+      }, true);
     } catch (error) {
       if ((error as { errcode?: number }).errcode !== 5) throw error;
-      if (!pending && phase === 'busy') closeSync(openSync(file, 'wx', 0o600));
+      this.defer(key, phase);
       return false;
-    } finally { this.db.exec(`PRAGMA busy_timeout=${BUSY_MS}`); }
+    }
     if (pending) rmSync(file, { force: true });
     return true;
   }
@@ -344,7 +374,7 @@ export class LocalStore {
       (SELECT outcome FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1) AS last_outcome,
       (SELECT count(*) FROM responses r WHERE r.launch_id=e.launch_id AND seen=0) AS unread
       FROM executions e WHERE launch_id=? AND manager_session=?`).get(launch, manager);
-    if (row?.worker_state === 'closed' && row.last_outcome !== 'exited' && existsSync(this.busyFile(launch))) row.worker_state = 'detached';
+    if (row && row.last_outcome !== 'exited' && this.pendingActivity(launch)) row.worker_state = 'detached';
     return row;
   }
 
@@ -448,7 +478,7 @@ export class LocalStore {
       if (!run) return;
       const { launch_id, worker_session } = run;
       const status = run.status === 'retired' ? 'closed'
-        : run.status === 'closed' && existsSync(this.busyFile(launch_id)) ? 'detached' : run.status;
+        : this.pendingActivity(launch_id) ? 'detached' : run.status;
       // Keep the actual report readable through disconnect, settlement and exit.
       // Unread events from an older launch remain individually identified.
       const events = this.db.prepare(`SELECT event_id,launch_id,worker_session,outcome,text,at FROM responses r
@@ -469,6 +499,7 @@ export class LocalStore {
   }
 
   private reviewed(launch: string) {
+    if (this.pendingActivity(launch)) return;
     const event = this.db.prepare('SELECT event_id,seen FROM responses WHERE launch_id=? ORDER BY seq DESC LIMIT 1').get(launch);
     return event?.seen ? event.event_id as string : undefined;
   }

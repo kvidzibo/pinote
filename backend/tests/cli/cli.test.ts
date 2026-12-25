@@ -254,6 +254,16 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   assert.equal(f.cli(...command, report).status, 1, 'unread');
   assert.equal(read(), 'settled');
   assert.equal(f.cli(...command, summary).status, 1);
+  const worker = LocalStore.open(f.database)!;
+  t.after(() => worker.close());
+  assert.throws(() => local.settle(key.launch_id, true, () => {
+    assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'closed');
+    // A new turn starts after inspection, while Manager owns the inbox lock.
+    assert.equal(worker.detached(key, 'busy'), false);
+    return store.agentAction(id, 'complete', rev(), report, { manager, inbox: local });
+  }), /Worker activity changed/);
+  assert.equal(store.get(id).agent_status, 'working');
+  assert.equal(store.managerCounts().occupied, 1);
   local.detached(key, 'busy');
   assert.equal(f.cli(...command, report).status, 1, 'verification overtaken by another manual turn');
   local.detached(key, 'settled');

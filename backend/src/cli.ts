@@ -307,7 +307,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
         // Hold the idle event across the same revision-guarded write as Electron.
         // Neither caller sends directly: the reply wake drives the normal queue.
         const answered = local.answer(Number(args.id), manager, checkedEnv('PINOTE_MANAGER_LEASE'), launch, args.reply_to!, worker =>
-          store.agentAction(args.id!, 'reply', args.expected_updated_at!, message, { manager, launchId: launch, worker }));
+          store.agentAction(args.id!, 'reply', args.expected_updated_at!, message, { manager, launchId: launch, worker, inbox: local }));
         if (!answered) throw new NoteError('Check the current launch and read the latest idle worker response before replying.');
         note = answered;
       } else {
@@ -325,7 +325,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
           }
           if (queueReport) message = managerReport(message, launch ? local!.workerCost(launch, manager!) : null);
           return store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, message,
-            { piSessionId: args.pi_session_id, launchId: args.launch_id, manager, boundManager });
+            { piSessionId: args.pi_session_id, launchId: args.launch_id, manager, boundManager, inbox: settling ? local : undefined });
         };
         note = local && launch && settling ? local.settle(launch, action === 'complete', apply) : apply();
         if (launch && action === 'release') local?.cancel(launch);

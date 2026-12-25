@@ -288,7 +288,7 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;worker?:string}={}):Note {
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;worker?:string;inbox?:LocalStore}={}):Note {
     const {launchId,manager}=owner;
     const session=validatePiSession(owner.piSessionId);
     if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
@@ -368,7 +368,12 @@ export class Store {
       // A slot can be filled and freed while the manager is busy or offline.
       if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
-      return this.get(id);
+      const result=this.get(id);
+      // The inbox lock is still held, but a manual turn may have reserved
+      // activity while we waited for the notes lock. Roll back in that case.
+      if(dispatch && owner.inbox?.pendingActivity(dispatch.launch_id))
+        throw new NoteError('Worker activity changed. Wait for the next notification.');
+      return result;
     });
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {

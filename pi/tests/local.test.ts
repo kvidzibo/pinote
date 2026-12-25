@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Store } from '../../backend/src/store.ts';
 import { localSessions } from '../extension/local.ts';
@@ -738,6 +739,7 @@ test('detached settlement waits for reconnect and deferred watcher turns; manual
   assert.equal(w.read().events.at(-1)?.outcome, 'settled');
   w.emit('user_bash');
   assert.equal(w.read().detached_busy, true);
+  w.branch.push({ type: 'message', message: { role: 'bashExecution' } });
   w.emit('agent_start');
   await w.emit('agent_settled', { aborted: false }, () => {
     assert.equal(w.read().detached_busy, true);
@@ -754,6 +756,39 @@ test('detached settlement waits for reconnect and deferred watcher turns; manual
   w.state.disconnected = false;
   w.local.check();
   assert.equal(w.read().detached_busy, true, 'another task cannot settle the disconnected work');
+});
+
+test('shell-only and overlapping manual commands wait for the private result journal', { timeout: 5000 }, async t => {
+  const { database, dispatch } = reviews(t);
+  const w = await dispatch();
+  const journal = database + '.jsonl';
+  writeFileSync(journal, '');
+  w.ctx.sessionManager.getSessionFile = () => journal;
+  for (const concurrent of [false, true]) {
+    if (concurrent) {
+      w.state.idle = false;
+      w.emit('agent_start');
+    }
+    w.emit('user_bash');
+    if (concurrent) {
+      w.state.idle = true;
+      await w.settle();
+    }
+    assert.equal(w.read().detached_busy, true);
+    const journalSeen = new Promise<void>(resolve => {
+      w.ctx.sessionManager.getEntries = () => { resolve(); return w.branch; };
+    });
+    w.branch.push({ type: 'message', message: { role: 'bashExecution', output: 'private' } });
+    writeFileSync(journal, 'result\\n', { flag: 'a' });
+    // The production watcher is deliberately unref'ed. Keep the test alive
+    // until its notification (and fail promptly if no notification arrives).
+    const timer = new AbortController();
+    try {
+      await Promise.race([journalSeen, delay(2000, undefined, { signal: timer.signal }).then(() => assert.fail('No journal change'))]);
+    } finally { timer.abort(); }
+    const event = w.read().events.at(-1)!;
+    assert.deepEqual([event.outcome, event.text], ['settled', '']);
+  }
 });
 
 test('a contended inbox fences old settlements and retries only the latest private activity', async t => {
@@ -795,6 +830,37 @@ test('a contended inbox fences old settlements and retries only the latest priva
   assert.deepEqual(store.notifications(manager), []);
   await w.settle();
   assert.deepEqual(store.notifications(manager).map(n => n.outcome), ['settled']);
+});
+
+test('takeover during inbox contention fences delivery and carries settlement across reload and reconnect', async t => {
+  const { database, store, manager, dispatch, open } = reviews(t);
+  const w = await dispatch();
+  const lock = new DatabaseSync(database + '.local.db');
+  t.after(() => lock.close());
+  w.read();
+  lock.exec('BEGIN IMMEDIATE');
+  w.emit('input', { source: 'interactive', text: 'manual' });
+  lock.exec('ROLLBACK');
+  assert.equal(store.inspect(w.key.launch_id, manager)?.worker_state, 'detached');
+  assert.equal(store.queue(Number(w.id), manager, 'working', 'stale'), undefined);
+  lock.exec('BEGIN IMMEDIATE');
+  w.emit('agent_start');
+  await w.settle();
+  w.local.stop('interrupted', true);
+  lock.exec('ROLLBACK');
+  const reload = open(w.key.worker_session);
+  reload.local.listen(database, reload.ctx, undefined, w.session);
+  assert.deepEqual(w.read().events.map(e => e.outcome), ['response', 'interrupted', 'settled']);
+  reload.emit('agent_start');
+  w.state.disconnected = true;
+  await reload.emit('agent_settled', { aborted: false });
+  reload.local.stop('interrupted', true);
+  const tree = open(w.key.worker_session);
+  tree.local.listen(database, tree.ctx, undefined, w.session);
+  assert.equal(w.read().detached_busy, true);
+  w.state.disconnected = false;
+  tree.local.check();
+  assert.deepEqual(store.notifications(manager).map(e => e.outcome), ['settled']);
 });
 
 test('reload restores only lifecycle events; graceful quit records exit before PID reaping', async t => {
