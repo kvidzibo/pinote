@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
-import { LocalStore, type Binding, type Outcome } from './local-store.ts';
+import { LocalStore, workerReview, type Binding, type Outcome } from './local-store.ts';
 import type { PinoteSession } from './session.ts';
 
 const NOTICE = 'pinote-response';
@@ -15,6 +15,13 @@ export function localSessions(pi: ExtensionAPI) {
     store: LocalStore; key: Binding; session: PinoteSession; task: number; ctx: ExtensionContext;
     startup?: number; pending?: number; running?: boolean; released?: boolean; expected?: string; final?: { text: string; reason: string };
   };
+  // Unlike the response inbox, this capability survives release for review.
+  // Only the original process gets it, never a resume, fork or manager.
+  type Review = {
+    task: number; session: PinoteSession; key: Binding; verify: () => Promise<boolean>;
+    settled?: boolean; verifying?: boolean;
+  };
+  let review: Review | undefined;
   let worker: Worker | undefined, listener: LocalStore | undefined;
   let timer: ReturnType<typeof setInterval> | undefined, listenerTimer: ReturnType<typeof setInterval> | undefined;
   let checking = false, managed = false;
@@ -30,6 +37,10 @@ export function localSessions(pi: ExtensionAPI) {
   }
 
   function check() {
+    if (review) {
+      const selected = review.session.view?.state.selectedId;
+      if (typeof selected === 'number' && selected !== review.task) review = undefined;
+    }
     if (!worker) return;
     const selected = worker.session.view?.state.selectedId;
     if (worker.ctx.sessionManager.getSessionId() !== worker.key.worker_session) { stop(); return; }
@@ -40,6 +51,33 @@ export function localSessions(pi: ExtensionAPI) {
     // Only allow the already running turn to settle, never a new selection.
     if (worker.running && selected === null) { worker.released = true; return; }
     if (worker.released || selected !== worker.task) stop();
+  }
+
+  async function checkReview(r: Review, database: string, ctx: ExtensionContext) {
+    if (!r.settled || r.verifying) return;
+    const owns = (released: boolean) => {
+      const selected = r.session.view?.state.selectedId;
+      return review === r && ctx.sessionManager.getSessionId() === r.key.worker_session &&
+        (selected === r.task || released && selected === null) && !r.session.signal.aborted && idle(ctx);
+    };
+    try {
+      const state = workerReview(database, r.task, r.key);
+      if (!state || !owns(state !== 'active')) {
+        review = undefined;
+        return;
+      }
+      if (state !== 'accepted') return;
+      r.verifying = true;
+      // Input, session changes and Undo can all race the Kitty round trip.
+      if (await r.verify() && owns(true) && workerReview(database, r.task, r.key) === 'accepted') {
+        review = undefined;
+        ctx.shutdown();
+      }
+    } catch (error) {
+      if ((error as { errcode?: number }).errcode !== 5 && review === r) review = undefined;
+    } finally {
+      if (r.verifying && review === r) review = undefined;
+    }
   }
 
   async function current(w: Worker) {
@@ -78,10 +116,17 @@ export function localSessions(pi: ExtensionAPI) {
   // A human taking over the tab revokes this execution, including replies
   // already queued by the manager. Never capture subsequent private turns.
   pi.on('input', event => {
-    if (worker && (event.source !== 'extension' || event.text !== worker.expected)) stop();
+    if (!worker || event.source !== 'extension' || event.text !== worker.expected) {
+      review = undefined;
+      if (worker) stop();
+    }
   });
-  pi.on('user_bash', () => { if (worker) stop(); });
+  pi.on('user_bash', () => { review = undefined; if (worker) stop(); });
   pi.on('agent_start', () => {
+    if (review) {
+      if (review.settled && !worker?.pending) review = undefined;
+      else review.settled = false;
+    }
     if (!worker) return;
     if (!worker.pending && !worker.running) { stop(); return; }
     worker.pending = undefined;
@@ -89,6 +134,7 @@ export function localSessions(pi: ExtensionAPI) {
     worker.final = undefined;
   });
   pi.on('message_end', ({ message }) => {
+    if (message.role === 'user' && worker?.expected === undefined) review = undefined;
     if (!worker) return;
     if (message.role === 'user') {
       if (worker.expected === undefined) stop();
@@ -103,6 +149,8 @@ export function localSessions(pi: ExtensionAPI) {
     }
   });
   pi.on('agent_settled', async event => {
+    if (event.aborted || worker?.final?.reason === 'aborted') review = undefined;
+    else if (review) review.settled = true;
     const w = worker;
     if (!w?.running) return;
     const { reason, text } = w.final ?? {};
@@ -119,10 +167,11 @@ export function localSessions(pi: ExtensionAPI) {
     } catch { if (worker === w) stop('error'); }
   });
 
-  function bind(database: string, session: PinoteSession, ctx: ExtensionContext, task: number, revision: string, launch: string) {
+  function bind(database: string, session: PinoteSession, ctx: ExtensionContext, task: number, revision: string, launch: string, verify?: () => Promise<boolean>) {
+    const key = { launch_id: launch, worker_session: ctx.sessionManager.getSessionId() };
+    if (verify) review = { task, key, session, verify };
     const store = LocalStore.open(database);
     if (!store) return; // Standalone CLI dispatch without a Pi manager.
-    const key = { launch_id: launch, worker_session: ctx.sessionManager.getSessionId() };
     try {
       const bound = store.bind(key, task, revision);
       if (bound === undefined) return; // No manager for this dispatch.
@@ -168,6 +217,7 @@ export function localSessions(pi: ExtensionAPI) {
       if (ctx.sessionManager.getSessionId() !== manager) { stopListening(); return; }
       try {
         if (worker?.startup || worker?.pending || worker?.running || checking) return;
+        if (review) void checkReview(review, database, ctx);
         if (!listener && existsSync(database)) listener = LocalStore.open(database);
         if (!listener) return;
         if (token && !listener.heartbeat(token, manager)) {
@@ -203,13 +253,14 @@ export function localSessions(pi: ExtensionAPI) {
 
   return { bind, listen, check,
     stop(outcome?: 'interrupted' | 'exited', reload = false) {
+      review = undefined;
       stopListening(reload);
       stop(outcome);
       managed = false;
     },
     begin(turnStarted = false) {
-      if (!worker) return !managed && !turnStarted;
-      if (turnStarted || !idle(worker.ctx)) { stop(); return false; }
+      if (turnStarted || worker && !idle(worker.ctx)) { review = undefined; stop(); return false; }
+      if (!worker) return !managed;
       worker.startup = undefined;
       worker.pending = Date.now();
       return true;

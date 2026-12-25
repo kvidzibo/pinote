@@ -231,7 +231,8 @@ export default function pinote(pi: ExtensionAPI): void {
         }
         // Bind before agent work: a timed-out inbox must leave the task
         // assigned and its launch explicitly releasable, never half-started.
-        if (launch.dispatch) local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!);
+        if (launch.dispatch) local.bind(database(), session, ctx, launch.task_id, launch.updated_at, launchId!,
+          await kitty.workerTab(launchId!, session.signal));
         await session.action(view, control, command ? 'consume-command' : undefined);
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');

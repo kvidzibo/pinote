@@ -202,7 +202,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.51.0+ with protocol 1.');
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.55.0+ with protocol 1.');
   const database = identity.database;
   const hash = createHash('sha256').update(database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');

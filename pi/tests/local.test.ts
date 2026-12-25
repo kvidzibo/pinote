@@ -32,25 +32,27 @@ function setup(t: TestContext) {
       sendMessage: (message: any, options: unknown) => branch.push({ type: 'custom_message', ...message, options }),
     } as unknown as ExtensionAPI);
     clients.push(local);
-    const state = { sessionId, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
+    const state = { sessionId, shutdowns: 0, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
     const ctx = {
-      shutdown: () => { state.sessionId = ''; },
+      shutdown: () => { state.shutdowns++; state.sessionId = ''; },
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
       sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch },
     } as unknown as ExtensionContext;
     const emit = (name: string, data: unknown = {}) => handlers.get(name)!(data, ctx);
     return { local, state, ctx, emit, sent, branch };
   }
-  function worker(task: number, startupBusy = false) {
+  function worker(task: number, startupBusy = false, verify?: () => Promise<boolean>) {
     const client = open(randomUUID()), { local, state, ctx, emit } = client;
     state.task = task;
     const key = { launch_id: randomUUID(), worker_session: state.sessionId };
     store.reserve(key.launch_id, task, 'assigned', manager);
     const session = {
+      signal: new AbortController().signal,
       get view() { return { state: { selectedId: state.task } }; },
       tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status }),
     } as unknown as PinoteSession;
-    local.bind(database, session, ctx, task, 'assigned', key.launch_id);
+    local.bind(database, session, ctx, task, 'assigned', key.launch_id, verify);
+    if (verify) local.listen(database, ctx);
     assert.equal(local.begin(startupBusy), !startupBusy);
     if (!startupBusy) emit('agent_start');
     const assistant = (text: string, stopReason = 'stop') => emit('message_end', {
@@ -61,6 +63,111 @@ function setup(t: TestContext) {
   }
   return { database, store, manager, tick, open, worker };
 }
+
+function reviews(t: TestContext) {
+  const setup_ = setup(t);
+  const { database, worker, manager, store } = setup_;
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  async function dispatch(verify = async () => true, id = notes.add('Review', { assign: true })) {
+    const w = worker(Number(id), false, verify);
+    const { launch_id, worker_session } = w.key;
+    const rev = () => notes.get(id).updated_at;
+    notes.reserveDispatch(id, rev(), launch_id, manager);
+    notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker_session, launchId: launch_id, boundManager: manager });
+    w.assistant('Result');
+    await w.settle();
+    const complete = () => {
+      notes.agentAction(id, 'complete', rev(), 'Report', { manager });
+      store.retire(launch_id);
+      w.state.task = null; // The ordinary selection and reply inbox are released.
+      w.local.check();
+    };
+    return { ...w, id, rev, complete, accept: () => notes.agentAction(id, 'accept', rev()) };
+  }
+  return { ...setup_, notes, dispatch };
+}
+
+test('only accepted worker shuts down once across manager restart; response, history and other sessions survive', async t => {
+  const { dispatch, notes, database, store, manager, open, tick } = reviews(t);
+  const first = open(manager);
+  first.local.listen(database, first.ctx, store.startManager().token);
+  const w = await dispatch(), other = await dispatch();
+  first.local.stop();
+  const resumed = open(manager);
+  resumed.local.listen(database, resumed.ctx, store.startManager(manager).token);
+  const working = w.rev();
+  w.complete();
+  assert.throws(() => notes.agentAction(w.id, 'accept', working), /changed/);
+  await tick();
+  assert.equal(w.state.shutdowns, 0);
+  assert.equal(notes.managerCounts().occupied, 1);
+  const revision = w.rev();
+  w.accept();
+  assert.throws(() => notes.agentAction(w.id, 'accept', revision), /changed/);
+  await tick(); await tick();
+  assert.equal(w.state.shutdowns, 1);
+  assert.equal(other.state.shutdowns, 0);
+  assert.equal(resumed.state.sessionId, manager);
+  assert.equal(store.managerState().state, 'running');
+  assert.deepEqual(w.read().events.map(e => e.text), ['Result']);
+  assert.deepEqual(notes.get(w.id).pi_sessions, [w.key.worker_session]);
+  assert.equal(notes.get(w.id).agent_report, 'Report');
+  assert.equal(notes.history(w.id).filter(e => e.action === 'done').length, 1);
+});
+
+test('changes, replacement and manual Done after unassignment cannot close a prior launch', async t => {
+  const { dispatch, notes, tick } = reviews(t);
+  const prior = await dispatch(), manual = await dispatch();
+  prior.complete();
+  notes.agentAction(prior.id, 'changes', prior.rev(), 'Redo');
+  notes.agentAction(manual.id, 'unassign', manual.rev());
+  notes.transition(manual.id, 'done');
+  const replacement = await dispatch(undefined, prior.id);
+  replacement.complete();
+  replacement.accept();
+  await tick();
+  assert.equal(replacement.state.shutdowns, 1);
+  assert.equal(prior.state.shutdowns, 0);
+  assert.equal(manual.state.shutdowns, 0);
+});
+
+test('missing or stale worker, user takeover and failed cleanup leave acceptance intact', async t => {
+  const { dispatch, notes, tick } = reviews(t);
+  for (const reason of ['exit', 'input', 'draft', 'session', 'selection', 'missing', 'wrong-worker', 'reused', 'failure']) {
+    const w = await dispatch(async () => {
+      if (reason === 'failure') throw new Error('Kitty unavailable');
+      return reason !== 'reused';
+    });
+    w.complete();
+    if (reason === 'exit') w.local.stop('exited');
+    if (reason === 'input') w.emit('input', { source: 'interactive', text: 'mine now' });
+    if (reason === 'draft') w.state.draft = 'editing';
+    if (reason === 'session') w.state.sessionId = randomUUID();
+    if (reason === 'selection') w.state.task = 42;
+    if (reason === 'missing') notes.connection.prepare('DELETE FROM agent_reviews WHERE note_id=?').run(w.id);
+    if (reason === 'wrong-worker') notes.connection.prepare('UPDATE agent_reviews SET pi_session_id=? WHERE note_id=?').run(randomUUID(), w.id);
+    w.accept();
+    await tick(); await tick();
+    assert.equal(w.state.shutdowns, 0, reason);
+    assert.equal(notes.get(w.id).state, 'done');
+  }
+});
+
+test('recheck after Kitty verification: Undo or takeover in flight cancels shutdown', async t => {
+  const { dispatch, notes, tick } = reviews(t);
+  for (const undo of [true, false]) {
+    let finish!: (owned: boolean) => void;
+    const w = await dispatch(() => new Promise(resolve => { finish = resolve; }));
+    w.complete(); w.accept();
+    await tick();
+    if (undo) notes.agentAction(w.id, 'undo_accept', w.rev());
+    else w.emit('user_bash');
+    finish(true);
+    await tick();
+    assert.equal(w.state.shutdowns, 0);
+  }
+});
 
 test('one opted-in manager wakes on assignments and freed capacity, not on idle polls or resume', async t => {
   const { database, store, open, manager, tick } = setup(t);

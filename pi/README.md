@@ -161,7 +161,10 @@ An explicit `--dispatch` handoff is for an assigned task only. It consumes the
 assigned revision with `agent work`, then uses promptless autostart once,
 regardless of the interactive draft, command or autostart settings. Reloading
 or resuming never repeats that turn. Pi omits completion actions for delegated
-tasks; acceptance stays in Electron.
+tasks; acceptance stays in Electron. **Agent complete** leaves Pi open.
+After **Accept & mark Done**, the original idle worker checks its session,
+launch and dedicated Kitty tab before exiting normally. Taking over the
+worker, switching sessions or splitting its tab prevents automatic closure.
 
 When dispatched from Pi's shell tool, the [local response inbox](../docs/usage.md#local-pi-responses)
 notifies the dispatching session on settlement. Resume that manager session
@@ -254,8 +257,8 @@ in Pi**) applies after you complete the selected task from the menu or footer:
   control to identify the pane; otherwise only Pi exits.
 - `keep-open`: keep the conversation and editor.
 
-An externally completed task, or a failed or uncertain completion, never closes
-Pi. Completion itself runs no Git commands, but an enabled watcher such as
+Outside the dispatched worker acceptance described above, external completion
+never closes Pi. Failed or uncertain completion never closes Pi. Completion itself runs no Git commands, but an enabled watcher such as
 [Worktree cleanup](FIELD_EVENTS.md#worktree-cleanup) can.
 
 ### Agent tools and context

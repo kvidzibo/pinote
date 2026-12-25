@@ -2,10 +2,10 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-// 0.51.0 owns schema 13, including human reply revisions and the manager bridge.
+// 0.55.0 owns schema 14, including the launch retained for review.
 export function supportsDelegation(version: unknown): boolean {
   const parts = typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version);
-  return !!parts && (+parts[1] > 0 || +parts[2] >= 51);
+  return !!parts && (+parts[1] > 0 || +parts[2] >= 55);
 }
 
 export function backendEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
