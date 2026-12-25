@@ -1,6 +1,8 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { spawn, execFile } from 'node:child_process';
-import { join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { getAgentDir } from '../../pi/config-path.js';
+import { GuiConfig } from './config.ts';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { NoteError, type Note } from './store.ts';
@@ -224,15 +226,56 @@ function managerBinding(token: string) {
   return `PINOTE_QUEUE_MANAGER=${token}`;
 }
 
+// Accept the verification extension and launch tools, then optionally an
+// explicit extension list. The plan cannot replace the queue session.
+function managerArgs(args: unknown): args is string[] {
+  if (!Array.isArray(args) || !args.every(arg => typeof arg === 'string' && !arg.includes('\0'))) return false;
+  if (args[0] !== '-e' || !isAbsolute(args[1] ?? '') || args[2] !== '--tools' || args[3] !== 'read,bash') return false;
+  if (args.length === 4) return true;
+  if (args[4] !== '--no-extensions' || args.length < 7) return false;
+  for (let i = 5; i < args.length; i += 2) {
+    const extension = args[i + 1];
+    if (args[i] !== '-e' || !extension || !(isAbsolute(extension) || extension.startsWith('builtin:'))) return false;
+  }
+  return true;
+}
+
+// Resolve the saved preset on every start, including resume. Neither the
+// renderer nor task data can specify a program, extra arguments or environment.
+async function managerPlan(preset: string | undefined, path: string) {
+  if (!preset) return { args: [], env: [] };
+  const agent = getAgentDir();
+  if (!isAbsolute(agent)) throw new NoteError('Manager presets require an absolute Pi agent directory.');
+  const planner = join(agent, 'extensions/pi-context/bin/pi-context.js');
+  let plan;
+  try {
+    const { stdout } = await exec(process.execPath, [planner, 'launch', `--preset=${preset}`], {
+      cwd: '/', env: { ...process.env, PATH: path }, timeout: 10000, killSignal: 'SIGKILL',
+    });
+    plan = JSON.parse(stdout);
+  } catch {
+    throw new NoteError(`Cannot load Manager preset "${shown(preset)}". Check Pi Context and the saved preset in /pi-context.`);
+  }
+  const fingerprint = plan?.env?.PI_CONTEXT_FINGERPRINT;
+  const args: unknown = plan?.args;
+  if (plan?.env?.PI_CONTEXT_PRESET !== preset || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) ||
+      !managerArgs(args))
+    throw new NoteError('Expected a verified Pi Context Manager preset with launch tools read,bash.');
+  return { args, env: [`PI_CODING_AGENT_DIR=${agent}`, `PI_CONTEXT_PRESET=${preset}`, `PI_CONTEXT_FINGERPRINT=${fingerprint}`] };
+}
+
 export async function start_manager_in_kitty(token: string, session: string | null, dataHome: string): Promise<void> {
   if (session !== null && !uuid.test(session)) throw new NoteError('Invalid saved queue manager session.');
   const kitty = locate('kitty'), pi = locate('pi');
   if (!kitty || !pi) throw new NoteError('Starting the queue manager requires Kitty and Pi on PATH or in their usual install locations.');
-  const path = checkedEnv('PATH');
+  const bundled = join(import.meta.dirname, 'bin');
+  const path = [findExecutable(join(bundled, 'pinote')) && bundled, dirname(pi), dirname(process.execPath), checkedEnv('PATH')]
+    .filter(Boolean).join(delimiter);
+  const plan = await managerPlan(GuiConfig.load().manager_preset, path);
   // Scope the handoff to this one command, not the environment of later
   // Kitty tabs. --session-id also works if Pi quit before saving a first turn.
-  const run = custom_command(['/usr/bin/env', managerBinding(token), `XDG_DATA_HOME=${dataHome}`, ...(path ? [`PATH=${path}`] : []),
-    pi, ...(session === null ? [] : ['--session-id', session])], false);
+  const run = custom_command(['/usr/bin/env', managerBinding(token), `XDG_DATA_HOME=${dataHome}`, `PATH=${path}`, ...plan.env,
+    pi, ...(session === null ? [] : ['--session-id', session]), ...plan.args], false);
   await launchInKitty(kitty, '/', 'Pinote Queue Manager', run);
 }
 

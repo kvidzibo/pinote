@@ -19,7 +19,8 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-manager-')));
   bin = join(root, 'bin'); log = join(root, 'kitty.log'); mkdirSync(bin);
   Object.assign(process.env, { HOME: root, TMPDIR: root, PATH: bin, XDG_DATA_HOME: join(root, 'data'),
-    XDG_STATE_HOME: join(root, 'state'), PI_CODING_AGENT_DIR: join(root, 'agent'), TEST_KITTY_LOG: log });
+    XDG_STATE_HOME: join(root, 'state'), XDG_CONFIG_HOME: join(root, 'config'),
+    PI_CODING_AGENT_DIR: join(root, 'agent'), TEST_KITTY_LOG: log });
   for (const name of ['DISPLAY', 'WAYLAND_DISPLAY', 'KITTY_LISTEN_ON', 'TEST_KITTY_FAIL']) delete process.env[name];
   paths = discoverPaths();
 });
@@ -130,6 +131,55 @@ test('a disconnected manager resumes its prior Pi session with a fresh token', a
     assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${resumed.token}`));
     assert.deepEqual(launch.slice(-3), [`:${join(bin, 'pi')}`, ':--session-id', `:${session}`]);
   } finally { local.close(); }
+});
+
+function setupPreset() {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  const dir = join(root, 'config/pinote'), context = join(root, 'agent/extensions/pi-context/bin');
+  mkdirSync(dir, { recursive: true }); mkdirSync(context, { recursive: true });
+  writeFileSync(join(dir, 'config.toml'), '[gui]\nmanager_preset = "My Manager"\n');
+  return join(context, 'pi-context.js');
+}
+
+test('a configured queue preset is resolved anew on start and resume, without a shell wrapper', async () => {
+  const planner = setupPreset();
+  const args = ['-e', '/path with spaces/verify.ts', '--tools', 'read,bash', '--no-extensions', '-e', '/pinote.ts'];
+  const configure = (fingerprint: string) => writeFileSync(planner, `
+    if (process.cwd() !== '/' || process.argv[2] !== 'launch' || process.argv[3] !== '--preset=My Manager') process.exit(1);
+    console.log(JSON.stringify({ args: ${JSON.stringify(args)}, env: {
+      PI_CONTEXT_PRESET: 'My Manager', PI_CONTEXT_FINGERPRINT: '${fingerprint}', OTHER: 'not forwarded'
+    }}));`);
+  const session = randomUUID();
+  for (const [index, fingerprint] of ['a'.repeat(64), 'b'.repeat(64)].entries()) {
+    configure(fingerprint);
+    assert.deepEqual(await manager('start'), status('starting'));
+    const launch = calls().filter(call => call[3] === 'launch').at(-1)!;
+    assert.ok(launch.includes(':PI_CONTEXT_PRESET=My Manager'));
+    assert.ok(launch.includes(`:PI_CONTEXT_FINGERPRINT=${fingerprint}`));
+    assert.ok(launch.includes(`:PI_CODING_AGENT_DIR=${join(root, 'agent')}`));
+    assert.ok(!launch.includes(':OTHER=not forwarded'));
+    const pi = `:${join(bin, 'pi')}`;
+    assert.deepEqual(launch.slice(launch.indexOf(pi)), [pi, ...(index ? [':--session-id', ':' + session] : []),
+      ...args.map(arg => ':' + arg)]);
+    const local = LocalStore.open(paths.database)!;
+    try {
+      assert.ok(local.connectManager(managerState().token!, session));
+      local.disconnectManager(managerState().token!, false);
+    } finally { local.close(); }
+  }
+});
+
+test('missing or invalid preset plans cancel the reservation instead of launching ordinary Pi', async () => {
+  const planner = setupPreset();
+  for (const script of [undefined, 'console.log("invalid")', `console.log(JSON.stringify({
+    env: { PI_CONTEXT_PRESET: 'My Manager', PI_CONTEXT_FINGERPRINT: 'a'.repeat(64) },
+    args: ['-e', '/verify.ts', '--tools', 'read,bash', '--session-id', 'other']
+  }))`]) {
+    if (script) writeFileSync(planner, script);
+    assert.equal((await manager('start')).error.code, 'invalid');
+    assert.deepEqual(await manager('status'), status('stopped'));
+    assert.deepEqual(calls(), []);
+  }
 });
 
 test('a new Kitty window passes the handoff only to its first command', () => {

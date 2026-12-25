@@ -378,9 +378,19 @@ report progress. They cannot sign off.
 
 **Start manager** (network icon beside the bot) opens a dedicated Pi session
 in Kitty. This authorizes processing the assigned queue, including future
-assignments. Use Pi with shell session variables enabled, pi-note 0.88.0+
-and the matching pinote CLI on PATH. Workers still need a tag with a saved
+assignments. Use Pi with shell session variables enabled and pi-note 0.88.0+.
+Backend 0.53.0+ puts its bundled `pinote` CLI on the manager's PATH; earlier
+versions need a matching CLI on PATH. Workers still need a tag with a saved
 project folder. Only one queue manager can be active per local profile.
+
+By default Pinote launches ordinary Pi. To use a saved Pi Context preset,
+add `manager_preset = "Manager"` under `[gui]` in [config.toml](#configuration).
+Install Pi Context in your Pi agent directory at `extensions/pi-context`,
+save a named copy with **Launch tools** set to `read,bash`, and keep the
+Pinote extension and your model provider enabled. Start and Resume resolve
+the preset again each time without changing the session ID or worker settings.
+If the plan cannot be loaded, Pinote reports an error instead of starting
+plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
@@ -734,6 +744,8 @@ markdown_preview = true
 - `max_visible_notes` (positive integer) caps the rows used to calculate the
   checklist's automatic height, at no fewer than two rows. It does not hide tasks or override
   a manually sized window.
+- `manager_preset` (optional, backend 0.53.0+) names the saved Pi Context
+  preset for the [queue manager](#agent-tasks) only. Omit it to use plain Pi.
 - `markdown_preview = false` shows task text and agent field values literally in
   the preview and expanded Archive and Later entries.
 
