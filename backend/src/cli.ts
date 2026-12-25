@@ -340,6 +340,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
   };
   return needsLock ? withDisplayLock(paths, true, run) : run();
 }
+const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
     add: 'add a note (also the default for text arguments)\n  text ...  note text; quote shell metacharacters',
@@ -359,12 +360,12 @@ function help(args: Arguments): string {
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
     agent: 'add/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,add,create,work,needs-input,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  add --text TEXT [--tag TAG [--folder PATH]] [--cwd CWD]\n  create --text TEXT [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID]\n  work ID --expected-updated-at REVISION\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  complete ID --expected-updated-at REVISION [--message TEXT]\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
-  return `usage: note [--version] [--no-notify] COMMAND ...\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: note lists active notes; note "some text" adds a note. Use note add "done" for text matching a command name.`;
+  return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   let args: Arguments;
   try { args = arguments_(argv); }
-  catch (error) { process.stderr.write(`usage: note [--version] [--no-notify] COMMAND ...\nnote: error: ${(error as Error).message}\n`); return 2; }
+  catch (error) { process.stderr.write(`${usage}\npinote: error: ${(error as Error).message}\n`); return 2; }
   if (args.version) { print(`pinote ${VERSION}`); return 0; }
   if (args.help) { print(help(args)); return 0; }
   let imported: PreparedImport | undefined;
@@ -407,7 +408,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if ((error as Error).name === 'AbortError') return process.exitCode === 143 ? 143 : 130;
     const message = error instanceof Error ? error.message : String(error);
     const expected = error instanceof NoteError || error instanceof InputEncodingError || typeof (error as NodeJS.ErrnoException).code === 'string' || (error instanceof TypeError && error.message.includes('encoded data'));
-    log('error', expected ? message : `Unexpected failure. Run note to check the saved state.\n${error instanceof Error ? error.stack : message}`);
+    log('error', expected ? message : `Unexpected failure. Run pinote to check the saved state.\n${error instanceof Error ? error.stack : message}`);
     return 1;
   }
 }

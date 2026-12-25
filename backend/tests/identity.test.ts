@@ -12,7 +12,7 @@ import { discoverPaths } from '../src/runtime.ts';
 // after building: PINOTE_TEST_WRAPPERS=1 node --test --experimental-strip-types tests/identity.test.ts
 const wrappers = process.env.PINOTE_TEST_WRAPPERS === '1';
 const bridge = resolve(wrappers ? 'bin/pinote-electron-backend' : 'src/bridge-entry.ts');
-const cli = resolve(wrappers ? 'bin/note' : 'src/cli-entry.ts');
+const cli = resolve(wrappers ? 'bin/pinote' : 'src/cli-entry.ts');
 const request = (operation: string, params: object = {}) => JSON.stringify({ protocol: 1, operation, params });
 const malformed = (path: string) => Buffer.concat([Buffer.from(path), Buffer.from([0xff])]);
 const hex = (value: string | Buffer) => Buffer.from(value).toString('hex');

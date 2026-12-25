@@ -244,7 +244,7 @@ The agent sees one of two tool sets, swapped when the selection changes:
   **`pinote_list_tags`** lists saved tags on demand. A tagged proposal must
   match a saved tag at the time of the proposal, without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
-  With note 0.46.0+, accepted suggestions are marked as agent-created.
+  With note 0.47.0+, accepted suggestions are marked as agent-created.
   The creator is the Pi session that proposed the task (if known), even
   when a fork accepts and starts it. Older CLIs create ordinary tasks.
   Tasks added manually are always ordinary tasks.

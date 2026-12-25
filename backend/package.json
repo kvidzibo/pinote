@@ -1,14 +1,15 @@
 {
   "name": "pinote-backend",
-  "version": "0.46.0",
+  "version": "0.47.0",
   "private": true,
-  "description": "Pinote's shared SQLite backend and note CLI",
+  "description": "Pinote's shared SQLite backend and pinote CLI",
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
   },
   "bin": {
+    "pinote": "bin/pinote",
     "note": "bin/note",
     "pinote-electron-backend": "bin/pinote-electron-backend"
   },

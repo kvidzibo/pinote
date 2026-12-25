@@ -1,6 +1,7 @@
 # Pinote Node backend
 
-Provides the `note` CLI used by Pi and a one-request JSON bridge for Electron.
+Provides the `pinote` CLI and a one-request JSON bridge for Electron.
+The `note` alias keeps existing scripts and Pi integrations working.
 Requires Node.js 22.19+ on Linux or macOS; Dunst is optional for notifications.
 
 From the repository root:
@@ -8,7 +9,7 @@ From the repository root:
 ```sh
 npm --prefix backend ci --ignore-scripts
 npm --prefix backend run build
-./backend/bin/note --help
+./backend/bin/pinote --help
 npm install -g ./backend      # optional global CLI
 (cd backend && npm pack)      # or a self-contained tarball
 ```

@@ -102,7 +102,7 @@ async function prepareNote(signal: AbortSignal) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
     if (!match || Number(match[1]) === 0 && Number(match[2]) < 25) throw new Error('Pinote requires note 0.25.0+');
-    capabilities = { agentCreate: Number(match[1]) > 0 || Number(match[2]) >= 46 };
+    capabilities = { agentCreate: Number(match[1]) > 0 || Number(match[2]) >= 47 };
     if (identity !== null) supported.set(identity, capabilities);
   }
   return {
