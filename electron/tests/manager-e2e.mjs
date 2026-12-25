@@ -143,7 +143,10 @@ try {
   assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);
 
   // Only In Progress groups managed rows. Use snapshot order, not ID, origin or badge order.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(568, 380));
+  // Keep the window clear of Xvfb's centered pointer, even on the 800×600 screen.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 20, y: 20, width: 360, height: 380 }));
+  await page.waitForFunction(() => innerWidth === 360 && innerHeight === 380);
+  await page.locator('#draft').hover();
   await page.mouse.move(-20, -20);
   const order = list => page.locator(`#${list} .task-row`).evaluateAll(rows => rows.map(row => Number(row.dataset.id)));
   const queued = { id: 7, state: 'active', agent_status: 'assigned' }, ordinary = { id: 8, state: 'active', agent_status: null };
