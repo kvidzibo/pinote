@@ -12,7 +12,12 @@ export function runCommand(event) {
   if (!Array.isArray(rows) || rows.some((row) => typeof row?.value !== 'string')) return Promise.reject(new Error('Invalid arguments'));
   return new Promise((resolve, reject) => {
     // Output is discarded: the watcher's own output is limited, and it reports only success or failure.
-    const child = spawn(command, rows.map((row) => row.value), { cwd: dirname(command), stdio: 'ignore' });
+    // Pass only the trigger, never task fields. Override any inherited marker.
+    const trigger = event.scope === 'app' && event.event === 'startup' ? 'app:startup'
+      : event.scope === 'task' && event.event === 'completed' ? 'task:completed' : '';
+    const child = spawn(command, rows.map((row) => row.value), {
+      cwd: dirname(command), stdio: 'ignore', env: { ...process.env, PINOTE_WATCHER_EVENT: trigger },
+    });
     child.once('error', reject);
     child.once('exit', (code) => code === 0 ? resolve({}) : reject(new Error('Command failed')));
   });
