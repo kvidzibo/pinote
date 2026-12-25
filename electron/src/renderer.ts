@@ -1452,10 +1452,13 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     }
     else if (id === 'more-lines') {
       if (expandedTask === task.id) continue;
-      const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
-      if (lines < 1) continue;
-      node = el('span', `+${lines}`, 'more-lines');
-      node.title = `${lines} more line${lines === 1 ? '' : 's'}`;
+      const titleEnd = task.text.indexOf('\n');
+      if (titleEnd < 0) continue;
+      const words = task.text.slice(titleEnd + 1).match(/\S+/g)?.length;
+      if (!words) continue;
+      const count = `${words} word${words === 1 ? '' : 's'}`;
+      node = el('span', count, 'word-count');
+      node.title = `${count} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
       const label = taskRowLabel(task, id, preferences, sample);
@@ -1505,6 +1508,8 @@ function fitTaskRows(): void {
     const actions = Array.from(content.querySelectorAll<HTMLElement>('.row-action'));
     const labels = Array.from(content.querySelectorAll<HTMLElement>('.task-field'));
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
+    const wordCount = content.querySelector<HTMLElement>('.word-count');
+    if (wordCount) wordCount.hidden = false;
     for (const item of [...actions, ...labels]) item.hidden = false;
     if (overflow) overflow.hidden = true;
     const row = content.closest<HTMLElement>('.task-row')!;
@@ -1532,6 +1537,8 @@ function fitTaskRows(): void {
       if (content.scrollWidth <= content.clientWidth) break;
       label.hidden = true;
     }
+    // A tag and a Reply or Review badge can still crowd out the menu at minimum width.
+    if (wordCount && content.scrollWidth > content.clientWidth) wordCount.hidden = true;
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
     const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-field:not([hidden])'), node => node.getBoundingClientRect());
@@ -2294,7 +2301,7 @@ function configureTaskActions(modal: Pane): void {
   modal.panel.append(page);
   const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
     : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
-    : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Extra line count' }
+    : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body word count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
   const name = (id: TaskRowElementId) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
@@ -2341,7 +2348,7 @@ function configureTaskActions(modal: Pane): void {
   // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
   function drawPreview(focus?: TaskRowElementId): void {
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row\nAnother line', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\nDetails', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
