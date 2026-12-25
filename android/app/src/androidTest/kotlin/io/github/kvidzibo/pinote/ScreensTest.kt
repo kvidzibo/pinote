@@ -996,6 +996,33 @@ class ScreensTest : AppTest() {
         assertFilteredBrowsing()
     }
 
+    @Test fun tasksLeavingTheListAreDeselectedAndDismissPendingActions() {
+        TaskStore(dir).write(Saved()
+            .put(1, "# First", "work", 1000, TaskState.IN_PROGRESS)
+            .put(2, "# Second", "work", 2000, TaskState.IN_PROGRESS))
+        launch()
+        tap("Tasks")
+        tap("Select tasks")
+        tap("Select all")
+        tap("Delete selected")
+        await("Delete 2 selected tasks")
+
+        // A live task can finish on the computer while an action is open.
+        screen.runOnIdle { app.model.setState(1, TaskState.DONE) }
+        await("1 of 1")
+        screen.onNodeWithText("Delete").assertDoesNotExist()
+        assertEquals(setOf(2L), app.model.selected)
+
+        tap("Send to PC")
+        await("Pair with computer")
+        screen.runOnIdle { app.model.setState(2, TaskState.DONE) }
+        await("0 of 0")
+        gone("Pair with computer")
+        assertTrue(app.model.selected.isEmpty())
+        screen.onNodeWithContentDescription("Send to PC").assertIsNotEnabled()
+        screen.onNodeWithContentDescription("Delete selected").assertIsNotEnabled()
+    }
+
     @Test fun rescanningALegacyPairingAfterAnAddressChangePreservesItsHistory() {
         val alias = "pairing-5f0c2c0e-8f0e-4a43-9d0b-0d0c4b8d2f11"
         KeystoreVault.put(alias, KEY.copyOf())
