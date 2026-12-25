@@ -191,10 +191,26 @@ try {
     assert.equal(page.isClosed(), false, 'Escape closes only the preview');
   };
   const checkAgentQueue = async () => {
-    await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(420,360));
-    await page.waitForFunction(() => innerWidth === 420 && innerHeight === 360);
+    const resize = async width => {
+      await app.evaluate(({BrowserWindow}, w) => BrowserWindow.getAllWindows()[0].setSize(w,360), width);
+      await page.waitForFunction(w => innerWidth === w && innerHeight === 360, width);
+    };
+    await resize(360);
     const draft = page.locator('#draft[aria-readonly="false"]');
     const row = id => page.locator(`.task-row[data-id="${id}"]`);
+    const checkBadge = async (id, status, icon, action = '') => {
+      const badge = row(id).locator('button.agent-status');
+      const name = (action ? action + ' — ' : '') + status + ': task ' + id;
+      assert.equal(await badge.getAttribute('aria-label'),name);
+      assert.equal(await badge.getAttribute('title'),name);
+      assert.equal(await badge.textContent(),action);
+      assert.equal(await badge.getAttribute('aria-expanded'),'false');
+      const mask = await badge.evaluate(b => {
+        const style = getComputedStyle(b,'::before');
+        return style.display !== 'none' && style.maskImage;
+      });
+      assert.ok(mask && mask.includes(`/lucide-${icon}.svg`),mask);
+    };
     const task = id => call('snapshot',{view:'active'}).notes.find(n => n.id === id);
     const worker = (id, action, message) => cli(['agent',action,String(id),'--expected-updated-at',task(id).updated_at,...(message ? ['--message',message] : [])]);
     const create = async text => {
@@ -218,12 +234,15 @@ try {
     assert.equal(task(review).agent_status,'assigned');
     assert.equal(task(review).agent_origin,null);
     assert.equal(task(follow).agent_status,null);
+    await checkBadge(review,'Assigned','clock');
+    assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
     assert.equal(await row(follow).locator('.agent-details').isVisible(),false);
     const {id: suggested} = cli(['agent','create','--text=Suggested follow-up','--pi-session-id',sessions[0],'--related-task-id',String(review)]);
     await row(suggested).waitFor();
     const origin = task(suggested);
     assert.deepEqual([origin.agent_origin,origin.creator_session,origin.related_task_id,origin.agent_status],['agent',sessions[0],review,null]);
+    await checkBadge(suggested,'Agent origin','bot');
     await row(suggested).locator('.task-title').press('Enter');
     const created = row(suggested).locator('.agent-details');
     await created.getByText('Pi session: '+sessions[0]).waitFor();
@@ -253,14 +272,24 @@ try {
     await filter('agent');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
     assert.deepEqual(await page.locator('#pinned .task-row').evaluateAll(rows => rows.map(r => Number(r.dataset.id))),[follow]);
+    await checkBadge(follow,'Working','orbit');
+    await page.screenshot({path:join(root,'agent-queue.png')});
+    await row(follow).locator('.task-title').click({modifiers:['Control']});
+    const bulkStatus = row(follow).getByRole('img',{name:'Working'});
+    await bulkStatus.waitFor();
+    assert.equal(await bulkStatus.textContent(),'');
+    await page.keyboard.press('Escape');
     await filter('working');
     assert.equal(await row(review).count(),0);
     await row(follow).waitFor();
     worker(follow,'needs-input','Which build target?');
     await row(follow).waitFor({state:'detached'});
     await filter('needs_input');
-    await row(follow).locator('.task-title').click();
+    await checkBadge(follow,'Needs input','message-square','Reply');
+    await row(follow).locator('.agent-status').click();
     await row(follow).locator('.agent-details').filter({hasText:'Which build target?'}).waitFor();
+    await row(follow).locator('.task-title').click();
+    await row(follow).locator('.agent-status[aria-expanded=false]').press('Enter');
 
     await row(follow).getByRole('button',{name:'Reply to agent'}).click();
     const reply = page.getByRole('dialog',{name:'Reply to agent'});
@@ -273,6 +302,8 @@ try {
     worker(review,'work');
     worker(review,'complete','Patch verified on Linux');
     await filter('complete');
+    await checkBadge(review,'Agent complete','eye','Review');
+    await resize(420);
     const details = row(review).locator('.agent-details');
     const expand = async () => {
       await row(review).locator('.agent-status').waitFor();
@@ -280,6 +311,7 @@ try {
       await details.filter({hasText:'Patch verified on Linux'}).waitFor();
     };
     await expand();
+    assert.equal(await row(review).locator('.agent-status').getAttribute('aria-expanded'),'true');
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
     const shown = await accept.boundingBox(), editor = await draft.boundingBox();
     assert.ok(shown.y > 0 && shown.y + shown.height <= editor.y && editor.y + editor.height <= 360,'Review actions and composer both fit');
