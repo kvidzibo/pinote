@@ -253,6 +253,11 @@ else {delete result.wait; console.log(JSON.stringify(result));}
         assert.ok(tight.some(item => item.url === link));
         assert.ok(tight.some(item => item.text.includes('Review')), 'Counts never displace a legacy link or its label');
         assert.ok(!tight.some(item => item.style?.italic));
+        await update({ PR: 'alpha\nbeta' });
+        await mixed(visibleWidth(` · ${pr} +128 −43 · alphabeta`));
+        const multiline = (await view()).footer!;
+        assert.ok(multiline.some(item => item.text === ' · alpha beta'), 'A legacy line break occupies one cell in the footer');
+        assert.ok(!multiline.some(item => item.style?.italic));
         await mixed(1000);
       }
       await update({}, ['PRs']);

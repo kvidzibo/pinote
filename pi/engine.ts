@@ -227,6 +227,7 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
 type FooterItem = { text: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean } & NonNullable<FieldResult['display']>; width?: number };
+const footerLine = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 /** Ordinary field text, including any non-PR lines alongside a PR group. */
 function fieldContent(field: FooterField, raw: string | undefined, label: string) {
   if (!raw) return;
@@ -258,8 +259,7 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
       const diff = expanded && !status?.stale && result?.state !== 'error' ? result?.diff : undefined;
       if (!diff && !plainFormat && field.format) continue;
       const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
-      const format = (part: string) => stripVTControlCharacters(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]))
-        .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+      const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
       const prefix = items.length ? ' ' : ` · ${label}`;
       // Split the template, never a substituted label. Keep the original link for terminal resizes.
       const parts = diff ? field.format.split('<diff>') : [plainFormat];
@@ -282,7 +282,7 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
     if (expanded && remainder) {
       // The legacy PR text shares this field. Don't let optional counts displace it or its link icon.
       const icon = features.footerNativeActions && remainder.target ? ` ${icons['external-link']}` : '';
-      if (room < Math.max(3, visibleWidth(remainder.rendered) + visibleWidth(icon)) || items.length + (icon ? 2 : 1) > slots) return;
+      if (room < Math.max(3, visibleWidth(footerLine(remainder.rendered).slice(0, 20_000)) + visibleWidth(icon)) || items.length + (icon ? 2 : 1) > slots) return;
     }
     return { items, room };
   }
@@ -445,7 +445,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
         // Clip before splitting: each field still consumes one field slot, and
         // the icon (including its space) shares the field's cell budget.
         const icon = target ? ` ${icons['external-link']}` : '';
-        const plain = stripVTControlCharacters(rendered).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+        const plain = footerLine(rendered);
         footer.push({ text: truncateToWidth(plain.slice(0, 20_000), Math.max(0, width - visibleWidth(icon)), ''), width, ...(style ? { style } : {}) });
         if (target) footer.push({ text: icon, url: target });
       } else footer.push({ text: rendered.slice(0, 20_000), ...(target ? { url: target } : {}), width, ...(style ? { style } : {}) });
