@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -581,7 +581,7 @@ function choiceMenu(field: FieldDefinition): void {
   menu.panel.append(list, el('p', 'Set on each new task. Right-click the picker to clear it.', 'tag-hint'));
   (list.querySelector<HTMLButtonElement>('.chosen') ?? list.querySelector('button'))?.focus();
 }
-const bot = { src: customIconUrl('bot') };
+const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
@@ -603,7 +603,7 @@ const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
-  manager: { icon: { src: 'icons/lucide-network.svg' }, label: 'Queue manager', node: manager.control },
+  manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
@@ -2128,7 +2128,7 @@ function actionsVersion(): number {
   return actionsCount;
 }
 /** The custom action placed as `id`; for `kitty`, Start in Kitty as saved or as shipped. */
-const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
+const customAction = (id: string) => findCustomAction(id, state.customActions);
 const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
   resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
   delegate: { icon: bot, label: 'Assign to agent' },
@@ -2140,25 +2140,23 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
-  return marked.has(task.id) ? 'marked' : isProgress(task) ? 'in_progress' : 'active';
+  return marked.has(task.id) ? 'marked' : task.agent_status === 'assigned' ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
 }
-const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', in_progress: 'In progress', marked: 'Marked for deletion' };
+const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', assigned: 'Assigned to manager', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
+  if (id === 'delegate' && shown === 'assigned') return { icon: bot, label: 'Unassign' };
   if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
-  if (id === 'delegate' && task.agent_status) return { id, icon: bot, label: 'Unassign' };
+  if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
-  if (!task.agent_status) return false;
-  const custom = customAction(id);
-  return id === 'start' && !isProgress(task) || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && task.agent_status === 'complete'
-    || !!(custom?.start || custom?.handoff);
+  return !!task.agent_status && unavailableForAgent(task.agent_status, id, state.customActions);
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
   return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
@@ -2253,7 +2251,9 @@ function configureTaskActions(modal: Pane): void {
   const states = [...TASK_ACTION_STATES, 'bulk'] as const;
   let multi = false;
   const tabButtons = states.map((state, index) => {
-    const tab = textButton(state === 'bulk' ? 'Multi-select' : actionStateLabels[state], () => selectState(state));
+    const label = state === 'bulk' ? 'Multi-select' : actionStateLabels[state];
+    const tab = button(state === 'assigned' ? managerIcon : null, label, () => selectState(state));
+    tab.append(label);
     tab.id = `task-action-tab-${state}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', panel.id);
     tab.addEventListener('keydown', event => {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? states.length - 1 : event.key === 'ArrowRight' ? (index + 1) % states.length : event.key === 'ArrowLeft' ? (index + states.length - 1) % states.length : undefined;
@@ -2269,8 +2269,8 @@ function configureTaskActions(modal: Pane): void {
     draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
-    `The other two states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
-    async () => { if (locked()) return; applyTaskActions(draft, selected); draw(); }, 'Apply'), readonly);
+    `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
+    async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); draw(); }, 'Apply'), readonly);
   applyAll.append(el('span', applyAll.title));
   const tabLine = el('div', undefined, 'action-state-line'); tabLine.append(tabs, applyAll);
   const previewRow = el('div', undefined, 'task-row layout-preview');
@@ -2332,18 +2332,21 @@ function configureTaskActions(modal: Pane): void {
       styles.append(label);
     }
   }
+  const visible = (id: TaskRowElementId) => (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableForAgent('assigned', id, state.customActions));
+  // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.
+  function mergeOrder<T extends TaskRowElementId>(all: T[], shown: T[]): T[] {
+    let index = 0;
+    return all.map(id => visible(id) ? shown[index++] : id);
+  }
   // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
   function drawPreview(focus?: TaskRowElementId): void {
-    const visible = (id: TaskRowElementId) => !isLayoutField(id) || rowFields.has(id);
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row\nAnother line', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\nAnother line', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
-    const content = taskContent(sample, preferences, true), wire = reorderer(row, locked, (id, to) => {
-      // Move only visible items, leaving disabled fields in their saved slots.
-      let index = 0;
-      preferences.row = preferences.row.map(item => visible(item) ? row[index++] : item);
+    const content = taskContent(sample, { ...preferences, row }, true), wire = reorderer(row, locked, (id, to) => {
+      preferences.row = mergeOrder(preferences.row, row);
       drawPreview(id); position(id, to, row.length);
     }, true);
     for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
@@ -2355,8 +2358,11 @@ function configureTaskActions(modal: Pane): void {
     if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
   function drawList(focus?: TaskActionId): void {
-    const preferences = draft[selected];
-    orderedList(items, preferences.order, id => choice(id).label, name, locked, (id, to) => { drawList(id); position(id, to, preferences.order.length); }, (row, id) => {
+    const preferences = draft[selected], order = preferences.order.filter(visible);
+    orderedList(items, order, id => choice(id).label, name, locked, (id, to) => {
+      preferences.order = mergeOrder(preferences.order, order);
+      drawList(id); position(id, to, order.length);
+    }, (row, id) => {
       const custom = customAction(id);
       if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => openEditor(custom)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
       row.append(inRow(id), check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));
@@ -2510,6 +2516,9 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   prompt.className = 'action-prompt'; prompt.rows = 2; prompt.spellcheck = false; prompt.value = from?.prompt ?? ''; prompt.disabled = readonly; promptLabel.append(prompt);
   const unknown = el('p', undefined, 'warning'); unknown.setAttribute('role', 'status');
   const check = () => {
+    const blocked = start.input.checked || handoff.input.checked;
+    assigned.input.disabled = readonly || blocked;
+    assigned.label.title = blocked ? 'Queued tasks cannot run actions that start a task or pass it to Pi.' : '';
     const lines = commandLines(command.value), parts = splitArguments(lines[0] ?? '');
     spaces.hidden = !lines.length || parts.length === 1 && parts[0] === lines[0];
     spacesText.textContent = parts.length > 1 ? 'Line 1 has spaces: it would run as one program name.' : 'Line 1 starts or ends with spaces: they would be part of the program name.';
@@ -2587,7 +2596,8 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     const row = { state, placed: () => !!existing && inRow(state), touched: !existing && inRow(state), ...checkbox(actionStateLabels[state], inRow(state)) };
     row.input.addEventListener('input', () => { row.touched = true; }); return row;
   }), rowLine = el('div', undefined, 'action-rows');
-  const rowChanges = () => rows.filter(row => row.touched && row.input.checked !== row.placed());
+  const assigned = rows.find(row => row.state === 'assigned')!;
+  const rowChanges = () => rows.filter(row => !row.input.disabled && row.touched && row.input.checked !== row.placed());
   rowLine.append(...rows.map(row => row.label));
   const start = checkbox('Start the task first', from?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', from?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
@@ -2597,7 +2607,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     el('p', 'Pi\'s draft when not autostarting. Takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
   const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked,
     ...(prompt.value ? { prompt: prompt.value } : {}), ...(tags.length ? { tags: [...tags] } : {}) });
-  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.map(row => [row.state, row.input.checked])); };
+  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.filter(row => !row.input.disabled).map(row => [row.state, row.input.checked])); };
   const store = async (list: CustomAction[], placed?: TaskActionId) => {
     if (readonly || stopped() || busy) return;
     const problem = customActionProblem(list);
@@ -2625,6 +2635,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', () => store(all.filter(other => other.id !== existing.id)), 'Reset'), readonly)); }
   else if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
   bar.append(save);
+  check();
   // Leaving with changes asks first, like the other editors; a save leaves without asking.
   const form = () => JSON.stringify([action(''), rowChanges().map(row => row.state)]), opened = form();
   const dirty = () => !stored && form() !== opened;
@@ -2641,7 +2652,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (event.key !== 'Escape' && !saves) return;
     event.preventDefault(); event.stopPropagation(); if (saves) save.click(); else close();
   });
-  check(); preview(0);
+  preview(0);
   const sync = () => {
     for (const row of rows) if (!row.touched) row.input.checked = row.placed();
     if (tagNames() !== offered) showTags();

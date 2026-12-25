@@ -104,18 +104,24 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .action-layout { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; container-type: inline-size; }
 .action-state-line { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
 .action-state-line > button { color: #bcd4f9; gap: 7px; font-size: 12px; padding-inline: 9px; }
-.action-state-tabs { display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr; flex: 1; min-width: 0; gap: 1px; padding: 3px; border: 1px solid #414c5e; border-radius: 8px; background: #1a202a; }
+.action-state-tabs { display: grid; grid-template-columns: 1fr 1.8fr 1fr 1.5fr 1fr; flex: 1; min-width: 0; gap: 1px; padding: 3px; border: 1px solid #414c5e; border-radius: 8px; background: #1a202a; }
 .action-state-tabs button { min-width: 0; min-height: 26px; overflow-wrap: anywhere; padding: 4px 2px; color: #c1c9d5; font-size: 12px; font-weight: 500; border: 0; border-radius: 5px; }
 .action-state-tabs [aria-selected="true"] { background: #3b4c64; color: white; font-weight: bold; }
 /* The custom action editor can leave the list much narrower than the window. */
-@container (max-width: 610px) {
+@container (max-width: 740px) {
   .action-state-line { gap: 4px; }
   .action-state-line > button { padding: 3px; }
   .action-state-line > button span { display: none; }
   .action-state-tabs button { font-size: 11px; }
 }
+@container (max-width: 500px) {
+  .action-state-tabs { grid-template-columns: 1fr 1.4fr 1fr; }
+  #task-action-tab-marked { grid-column: span 2; }
+}
 @container (max-width: 380px) {
   .action-state-tabs { grid-template-columns: 1fr 1fr; }
+  #task-action-tab-marked { grid-column: auto; }
+  #task-action-tab-bulk { grid-column: span 2; }
   .action-layout .action-setting { grid-template-columns: 24px minmax(0, 1fr) 39px 39px; }
   .action-layout .bulk-preview .action-setting { grid-template-columns: 24px minmax(0, 1fr) 39px; }
   .action-layout .layout-preview { padding-inline: 2px; font-size: 12px; }
