@@ -29,6 +29,7 @@ env.PINOTE_NOTE_COMMAND=resolve('../backend/bin/note');
 env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 const reviewPR = 'https://github.com/example/pinote/pull/350';
+const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
 const runLayout = !handoffOnly && (part === undefined || part === '2');
 if (runLayout || handoffOnly) {
   // A real local watcher, without credentials or network access.
@@ -37,7 +38,7 @@ if (runLayout || handoffOnly) {
   await writeFile(watcher,`#!${process.execPath}
 import fs from 'node:fs';
 fs.readFileSync(0);
-console.log(JSON.stringify({items:[{url:'${reviewPR}',state:'pending',diff:{additions:128,deletions:43}}]}));
+console.log(JSON.stringify({items:[{url:'${reviewPR}',state:'pending',diff:{additions:128,deletions:43}},{url:'${forgejoPR}',state:'passing'}]}));
 `,{mode:0o700});
   await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers:[{path:watcher,enabled:true,fields:['PRs']}]}));
   // Content fits can otherwise restore the startup width during a layout check.
@@ -386,8 +387,9 @@ try {
     cli(['agent','work',String(review),'--expected-updated-at',task(review).updated_at,'--pi-session-id',sessions[0]]);
     const worktree = '/tmp/pinote-review';
     cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
-      JSON.stringify({PRs:['- '+reviewPR,'Review the release branch'],Worktrees:[worktree]})]);
-    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com'));
+      JSON.stringify({PRs:['- '+reviewPR,forgejoPR,'Review the release branch'],Worktrees:[worktree]})]);
+    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
+      forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example'));
     await filter('complete');
     await checkBadge(review,'Agent complete','eye','Review');
     await checkManagerRow(review);
@@ -408,7 +410,8 @@ try {
     assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
     assert.equal(await pr.locator('a').evaluate(a=>getComputedStyle(a).color),'rgb(255, 204, 121)');
     assert.deepEqual(await pr.locator('em').allTextContents(),['+128','−43']);
-    assert.equal(await details.locator('.agent-review a').getAttribute('data-color'),'warning');
+    const reportLinks = details.locator('.agent-review a');
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'warning'],[forgejoPR,'success']]);
     for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
       await details.getByRole('button',{name,exact:true}).click();
       assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);
@@ -429,9 +432,9 @@ try {
     const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
     const config = await readFile(settingsPath,'utf8');
     await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),fieldWatchers:[]}));
-    await details.locator('aside li[data-color=muted]').waitFor();
-    assert.equal(await details.locator('aside .pr-diff').textContent(),'');
-    assert.equal(await details.locator('.agent-review a').getAttribute('data-color'),'muted');
+    await details.locator('aside li[data-color=muted]').first().waitFor();
+    assert.deepEqual(await details.locator('aside .pr-diff').allTextContents(),['','']);
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>a.dataset.color)),['muted','muted']);
     // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
     await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
     await resize(420);

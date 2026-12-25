@@ -33,7 +33,8 @@ function previewLink(url: string, options: PreviewOptions, inline = true): HTMLA
     a.href = url; a.title = url;
     a.addEventListener('click', e => { e.preventDefault(); options.openLink(url); });
     if (options.review && inline) {
-      const pr = parsePullRequests(url)[0];
+      // URL schemes are case-insensitive; preserve the path's spelling for Forgejo.
+      const pr = parsePullRequests(url.replace(/^https?:/i, scheme => scheme.toLowerCase()))[0];
       if (pr) a.dataset.pr = pr.url;
     }
   }
