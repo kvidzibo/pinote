@@ -28,8 +28,19 @@ for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KIT
 env.PINOTE_NOTE_COMMAND=resolve('../backend/bin/note');
 env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
+const reviewPR = 'https://github.com/example/pinote/pull/350';
+const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
 const runLayout = !handoffOnly && (part === undefined || part === '2');
 if (runLayout || handoffOnly) {
+  // A real local watcher, without credentials or network access.
+  const watcher = join(root,'review-pr.mjs');
+  await mkdir(env.PI_CODING_AGENT_DIR,{recursive:true});
+  await writeFile(watcher,`#!${process.execPath}
+import fs from 'node:fs';
+fs.readFileSync(0);
+console.log(JSON.stringify({items:[{url:'${reviewPR}',state:'pending',diff:{additions:128,deletions:43}},{url:'${forgejoPR}',state:'passing'}]}));
+`,{mode:0o700});
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers:[{path:watcher,enabled:true,fields:['PRs']}]}));
   // Content fits can otherwise restore the startup width during a layout check.
   const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
   await mkdir(dataDir,{recursive:true});
@@ -221,7 +232,7 @@ try {
       assert.equal(await badge.getAttribute('aria-label'),name);
       assert.equal(await badge.getAttribute('title'),name);
       assert.equal(await badge.textContent(),action);
-      assert.equal(await badge.getAttribute('aria-expanded'),'false');
+      assert.equal(await badge.getAttribute('aria-haspopup'),'dialog');
       const mask = await badge.evaluate(b => {
         const style = getComputedStyle(b,'::before');
         return style.display !== 'none' && style.maskImage;
@@ -271,7 +282,9 @@ try {
     assert.equal(await copy(follow).count(),0);
     assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
-    assert.equal(await row(follow).locator('.agent-details').isVisible(),false);
+    const details = page.getByRole('dialog',{name:'Agent review',exact:true});
+    const back = details.getByRole('button',{name:'Back to tasks'});
+    assert.equal(await details.isVisible(),false);
     const {id: suggested} = cli(['agent','create','--text=Suggested follow-up','--pi-session-id',sessions[0],'--related-task-id',String(review)]);
     await row(suggested).waitFor();
     const origin = task(suggested);
@@ -299,12 +312,12 @@ try {
     assert.equal(await row(suggested).locator('.agent-status').count(),0);
     await page.keyboard.press('Escape');
     await row(suggested).locator('.task-title').press('Enter');
-    assert.ok(await row(suggested).locator('.task-title').evaluate(n=>n===document.activeElement));
-    const created = row(suggested).locator('.agent-details');
-    await created.getByText('Pi session: '+sessions[0]).waitFor();
-    await created.getByText('Related task: #'+review,{exact:true}).waitFor();
+    await details.getByText('Pi session: '+sessions[0]).waitFor();
+    await details.getByText('Related task: #'+review,{exact:true}).waitFor();
+    assert.ok(await back.evaluate(n=>n===document.activeElement));
     await page.keyboard.press('Escape');
-    assert.equal(await created.count(),0);
+    assert.equal(await details.count(),0);
+    assert.ok(await row(suggested).locator('.task-title').evaluate(n=>n===document.activeElement));
     await filter('unassigned');
     await row(suggested).waitFor();
     assert.equal(await row(review).count(),0);
@@ -352,37 +365,84 @@ try {
     await checkManagerRow(follow);
     await checkManagerMenu(follow,true);
     await row(follow).locator('.agent-status').click();
-    await row(follow).locator('.agent-details').filter({hasText:'Which build target?'}).waitFor();
-    await row(follow).locator('.task-title').click();
-    await row(follow).locator('.agent-status[aria-expanded=false]').press('Enter');
-
-    await row(follow).getByRole('button',{name:'Reply to agent'}).click();
+    await details.filter({hasText:'Which build target?'}).waitFor();
+    await back.click();
+    assert.ok(await row(follow).locator('.agent-status').evaluate(n=>n===document.activeElement));
+    await page.keyboard.press('Enter');
+    await details.getByRole('button',{name:'Reply to agent'}).click();
     const reply = page.getByRole('dialog',{name:'Reply to agent'});
+    // A background edit replaces the button that opened this child dialog.
+    await reply.waitFor();
+    cli(['agent','update',String(follow),'--expected-updated-at',task(follow).updated_at,'--set-json',JSON.stringify({Next:'Build target pending'})]);
+    await details.getByText('Build target pending').waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await details.evaluate(n=>n.contains(document.activeElement)));
+    await details.getByRole('button',{name:'Reply to agent'}).click();
     await reply.locator('textarea').fill('Linux');
     await reply.getByText('Send reply').click();
     await reply.waitFor({state:'detached'});
     assert.equal(task(follow).agent_feedback,'Linux');
     assert.equal(task(follow).agent_status,'working');
 
-    worker(review,'work');
-    worker(review,'complete','Patch verified on Linux');
+    cli(['agent','work',String(review),'--expected-updated-at',task(review).updated_at,'--pi-session-id',sessions[0]]);
+    const worktree = '/tmp/pinote-review';
+    cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
+      JSON.stringify({PRs:['- '+reviewPR,forgejoPR,'Review the release branch'],Worktrees:[worktree]})]);
+    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
+      forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example'));
     await filter('complete');
     await checkBadge(review,'Agent complete','eye','Review');
     await checkManagerRow(review);
     await checkManagerMenu(review,true);
     await resize(420);
-    const details = row(review).locator('.agent-details');
     const expand = async () => {
       await row(review).locator('.agent-status').waitFor();
       if (!await details.isVisible()) await row(review).locator('.agent-status').click();
       await details.filter({hasText:'Patch verified on Linux'}).waitFor();
     };
     await expand();
-    assert.equal(await row(review).locator('.agent-status').getAttribute('aria-expanded'),'true');
+    assert.equal(await draft.isVisible(),false);
+    assert.equal(await row(review).isVisible(),false);
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
-    const shown = await accept.boundingBox(), editor = await draft.boundingBox();
-    assert.ok(shown.y > 0 && shown.y + shown.height <= editor.y && editor.y + editor.height <= 360,'Review actions and composer both fit');
-    await page.screenshot({path:join(root,'agent-complete.png')});
+    const pr = details.locator('aside li[data-color=warning]');
+    await pr.getByText('Pending').waitFor({timeout:15000});
+    assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
+    assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
+    assert.equal(await pr.locator('a').evaluate(a=>getComputedStyle(a).color),'rgb(255, 204, 121)');
+    assert.deepEqual(await pr.locator('em').allTextContents(),['+128','−43']);
+    const reportLinks = details.locator('.agent-review a');
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'warning'],[forgejoPR,'success']]);
+    for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
+      await details.getByRole('button',{name,exact:true}).click();
+      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);
+    }
+    await back.focus();
+    await details.locator('.review-content').evaluate(n=>n.scrollTop=0);
+    for (const width of [280,420,Math.min(997,await page.evaluate(()=>screen.width))]) {
+      await resize(width);
+      assert.deepEqual(await details.boundingBox(),{x:0,y:0,width,height:360});
+      assert.ok(await details.evaluate(n=>[n,...n.querySelectorAll('.controls,.review-content,aside,.review-report')].every(el=>el.scrollWidth<=el.clientWidth)));
+      const sidebar = await details.locator('aside').boundingBox(), report = await details.locator('.review-report').boundingBox();
+      assert.equal(sidebar.x > report.x,width>=720);
+      const shown = await accept.boundingBox();
+      assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
+      await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
+    }
+    // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
+    const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
+    const config = await readFile(settingsPath,'utf8');
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),fieldWatchers:[]}));
+    await details.locator('aside li[data-color=muted]').first().waitFor();
+    assert.deepEqual(await details.locator('aside .pr-diff').allTextContents(),['','']);
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>a.dataset.color)),['muted','muted']);
+    // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
+    await resize(420);
+    await back.click();
+    await row(review).locator('.task-title').click();
+    await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
+    await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
+    await writeFile(settingsPath,config);
     assert.equal(await row(follow).count(),0);
     await accept.click();
     const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});
@@ -392,8 +452,11 @@ try {
     await expand();
     assert.equal(task(review).agent_status,'complete');
     await details.getByRole('button',{name:'Request changes',exact:true}).click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('dialog',{name:'Request changes',exact:true});
     assert.equal(await dialog.getByRole('button',{name:'Return to queue',exact:true}).isDisabled(),true);
+    await page.keyboard.press('Escape');
+    assert.ok(await details.isVisible());
+    await details.getByRole('button',{name:'Request changes',exact:true}).click();
     await dialog.locator('textarea').fill('Also verify macOS');
     await dialog.getByRole('button',{name:'Return to queue',exact:true}).click();
     await row(review).waitFor({state:'detached'});
@@ -1026,9 +1089,9 @@ try {
     assert.equal(await wordCount.textContent(),'+281');
     assert.equal(await wordCount.getAttribute('title'),'281 words below the title');
     await movedBadge.click();
-    await suggestion.locator('.agent-details').waitFor();
-    assert.equal(await suggestion.locator('.word-count').count(),0);
-    await movedBadge.press('Enter');
+    await page.getByRole('dialog',{name:'Agent review'}).waitFor();
+    assert.equal(await suggestion.isVisible(),false);
+    await page.keyboard.press('Escape');
     await wordCount.waitFor();
     // Reserve space for a wide tag and status badge at minimum window width.
     const content = suggestion.locator('.task-content');

@@ -8,7 +8,7 @@ import { actionForTag, applyTaskActions, commandFields, commandLines, shownComma
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
-import { agentLabels, fillPreview, withFieldIcon } from './preview-content';
+import { agentLabels, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -30,7 +30,6 @@ const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
 new ResizeObserver(() => document.documentElement.style.setProperty('--notice-height', `${notice.hidden ? 0 : notice.getBoundingClientRect().height + 6}px`)).observe(notice);
 let state: UIState = initialState();
 let active: Snapshot | null = null;
-let expandedTask: number | undefined;
 let agentFilter = 'all', assignNext = false;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
@@ -143,9 +142,9 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (checklist.querySelector('.agent-details') ? 200 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
+  const height = list + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560
-    : laterOpen ? 320 : undefined;
+    : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
 function report(message: string): void {
@@ -425,9 +424,13 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     const index = layers.indexOf(item); if (index < 0) return;
     for (const child of layers.slice(index + 1).reverse()) child.close();
     layers.splice(index, 1); overlay.remove();
-    if (prior?.isConnected) prior.focus(); else composer.focus();
+    // A poll may have replaced the review controls while a child dialog was open.
+    const parent = layers.at(-1);
+    if (prior?.isConnected) prior.focus();
+    else if (parent?.kind === 'review') parent.panel.focus();
+    else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'later' || kind === 'schedule') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -1400,8 +1403,8 @@ function agentBadge(task: Task, interactive: boolean): HTMLElement {
   const label = status === 'origin' ? 'Agent origin' : agentLabels[status];
   const action = status === 'needs_input' ? 'Reply' : status === 'complete' ? 'Review' : '';
   const name = (action ? action + ' — ' : '') + label + ': task ' + task.id;
-  const badge = interactive ? button(null, name, () => toggleDetails(task)) : el('span');
-  if (interactive) badge.setAttribute('aria-expanded', String(expandedTask === task.id));
+  const badge = interactive ? button(null, name, () => openReview(task, '.agent-status')) : el('span');
+  if (interactive) badge.setAttribute('aria-haspopup', 'dialog');
   else {
     badge.title = label;
     badge.setAttribute('role', 'img');
@@ -1421,11 +1424,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
   const expandable = !sample && !!(task.agent_status || task.agent_origin);
   if (expandable) {
-    if (expandedTask === task.id) title.textContent = 'Task ' + task.id;
     title.setAttribute('role', 'button');
-    title.setAttribute('aria-expanded', String(expandedTask === task.id));
+    title.setAttribute('aria-haspopup', 'dialog');
     title.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDetails(task); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openReview(task, '.task-title'); }
     });
   }
   if (!sample) title.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, title); });
@@ -1434,7 +1436,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     if (event.button !== 0 || nativeMenuOpen) return;
     if (event.ctrlKey || event.metaKey) { selectionMode(true, task.id); return; }
     const selection = window.getSelection()?.toString();
-    if (!selection) { if (expandable) toggleDetails(task); else composer.focus(); return; }
+    if (!selection) { if (expandable) openReview(task, '.task-title'); else composer.focus(); return; }
     // A click inside a selection collapses it only after mouseup. Keep a real selection
     // focused so Ctrl+C copies the title text, not the draft's current line.
     setTimeout(() => {
@@ -1454,7 +1456,6 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
     }
     else if (id === 'more-lines') {
-      if (expandedTask === task.id) continue;
       const titleEnd = task.text.indexOf('\n');
       if (titleEnd < 0) continue;
       const words = task.text.slice(titleEnd + 1).match(/\S+/g)?.length;
@@ -1826,30 +1827,87 @@ function bulkEdit(): void {
 const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...agentLabels };
 type ReviewAction = Operations['agent_action']['params']['action'];
 
-function toggleDetails(task: Task): void {
+function openReview(initial: Task, trigger: string): void {
+  const id = initial.id;
   closeTaskActions(false);
-  expandedTask = expandedTask === task.id ? undefined : task.id;
-  if (expandedTask && unread(task)) { state.read[String(task.id)] = task.agent_event_id; saveSoon(); }
-  renderTasks();
-  const row = rowNodes.get(task.id);
-  const trigger = row?.querySelector<HTMLElement>('.agent-status') ?? row?.querySelector<HTMLElement>('.task-title');
-  trigger?.focus({ preventScroll: true });
-  row?.scrollIntoView({ block: 'nearest' });
+  if (unread(initial)) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
+  const page = layer('Agent review', 'review', id);
+  page.overlay.classList.add('review-page');
+  const header = page.panel.querySelector('header')!, title = el('h2');
+  const move = moveControl.cloneNode(true) as HTMLElement;
+  const back = button('back', 'Back to tasks', () => page.close());
+  const content = el('div', undefined, 'review-content preview');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside');
+  content.append(reportBody, sidebar);
+  page.panel.append(content);
+  const bar = controls(page.panel);
+  // Keep a plain single-line task readable in the body only when the header truncates it.
+  function fitTitle() {
+    const task = reportBody.querySelector<HTMLElement>('.review-task');
+    if (task && reportBody.querySelector('.agent-review') && task.childElementCount === 1 &&
+        !task.firstElementChild!.childElementCount && task.textContent === title.textContent) {
+      task.hidden = title.scrollWidth <= title.clientWidth;
+    }
+  }
+  const resize = new ResizeObserver(fitTitle);
+  resize.observe(title);
+  const close = page.close;
+  page.close = () => {
+    if (!page.panel.isConnected) return;
+    resize.disconnect();
+    close();
+    rowNodes.get(id)?.querySelector<HTMLElement>(trigger)?.focus({ preventScroll: true });
+  };
+
+  let rendered = '', painted = '', request = 0;
+  page.update = () => {
+    const task = active?.notes.find(t => t.id === id);
+    if (!task || !(task.agent_status || task.agent_origin) || !visible(task)) {
+      if (layers.at(-1) === page) page.close();
+      return;
+    }
+    const markdown = active?.config.markdownPreview !== false;
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, busyTasks.has(id)]);
+    const shown = previewTask(task);
+    if (key !== rendered) {
+      rendered = key; painted = '';
+      title.textContent = title.title = compactTitle(task.text);
+      header.replaceChildren(back, title, el('span', '#' + id), ...(task.tag ? [tagBadge(task.tag)] : []), move);
+      fillPreview(reportBody, shown, { markdown, fields: fieldDisplays(task),
+        openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
+        review: { sidebar, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
+      reviewControls(bar, task);
+      fitTitle();
+      if (layers.at(-1) === page && !page.panel.contains(document.activeElement)) back.focus();
+    }
+    const token = ++request;
+    const prs = fieldText(shown.agent_notes.PRs ?? ''), legacy = fieldText(shown.agent_notes.PR ?? '');
+    if (!prs && !legacy) return;
+    // Watchers publish independently of task revisions. Ignore replies for a superseded view.
+    void api.reviewPRs(id, prs, legacy).catch(() => []).then(checks => {
+      if (token !== request || !page.panel.isConnected) return;
+      const revision = JSON.stringify(checks);
+      if (revision !== painted) { updateReviewPRs(content, checks); painted = revision; }
+    });
+  };
+  page.update(); back.focus(); fitWindow();
+  void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
 async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
   if (busyTasks.has(task.id)) return false;
+  const review = layers.find(l => l.kind === 'review' && l.taskId === task.id);
   busyTasks.add(task.id);
   try {
     const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
     if (!result) return false;
     marked.delete(task.id);
-    if (expandedTask === task.id) expandedTask = undefined;
+    review?.close();
     if (action === 'accept') offerUndo(task, 'done', result.revision);
     await refreshAfterWrite();
     if (action !== 'accept') showSaved(task.id);
     return true;
-  } finally { busyTasks.delete(task.id); renderTasks(); }
+  } finally { busyTasks.delete(task.id); renderTasks(); if (review?.panel.isConnected) review.update?.(); }
 }
 async function delegate(task: Task): Promise<void> {
   const unassign = !!task.agent_status;
@@ -1881,13 +1939,10 @@ function agentMessage(task: Task, action: 'reply' | 'changes'): void {
   text.focus();
 }
 
-function agentDetails(task: Task): HTMLElement {
-  const details = el('section', undefined, 'agent-details');
-  const body = el('div', undefined, 'preview scroll agent-details-body');
-  fillPreview(body, previewTask(task), { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task),
-    openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
-  details.append(body);
-  const bar = controls(details);
+function reviewControls(bar: HTMLElement, task: Task): void {
+  const status = agentBadge(task, false);
+  status.textContent = status.title;
+  bar.replaceChildren(status);
   const add = (icon: IconSource, label: string, run: () => unknown) => {
     const control = labelled(button(icon, label, run, readonly || busyTasks.has(task.id)), label);
     bar.append(control); return control;
@@ -1900,14 +1955,12 @@ function agentDetails(task: Task): HTMLElement {
     if (task.agent_status === 'needs_input') add({ src: customIconUrl('send') }, 'Reply to agent', () => agentMessage(task, 'reply')).classList.add('primary');
     if (task.agent_status === 'working') add('reset', 'Reset to Assigned', () => requeue(task));
   }
-  return details;
 }
 
 function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
   row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
-  if (expandedTask === task.id) row.append(agentDetails(task));
   return row;
 }
 // A sibling can start or stop without changing this task. Keep its row, focus and open actions.
@@ -1926,8 +1979,7 @@ function renderTasks(): void {
   if (!active) return;
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  if (expandedTask !== undefined && (!bulkBar.hidden || !active.notes.some(t => t.id === expandedTask && (t.agent_status || t.agent_origin) && visible(t)))) expandedTask = undefined;
-  const rowKey = (task: Task) => JSON.stringify([task, expandedTask === task.id, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -4516,7 +4568,6 @@ document.addEventListener('keydown', e => {
   if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
-  if (expandedTask !== undefined) { const task = active?.notes.find(t => t.id === expandedTask); if (task) toggleDetails(task); return; }
   if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }
