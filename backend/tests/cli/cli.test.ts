@@ -868,13 +868,18 @@ test('cancelling an SVG preview stops its renderer without saving a task', async
   const closed = new Promise<number|null>((resolve,reject) => { child.once('close',resolve); child.once('error',reject); });
   try {
     const deadline = Date.now() + 10000;
-    while (!existsSync(f.capture) && child.exitCode === null && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.ok(existsSync(f.capture), 'renderer started');
+    let pid = '';
+    while (child.exitCode === null && Date.now() < deadline) {
+      if (existsSync(f.capture)) pid = readFileSync(f.capture, 'utf8');
+      if (pid.endsWith('\n')) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.match(pid, /^[1-9]\d*\n$/, 'renderer recorded its PID');
     const started = Date.now();
     child.kill('SIGTERM');
     assert.equal(await closed, 143);
     assert.ok(Date.now() - started < 5000, 'does not wait for the 15 second timeout');
-    assert.throws(() => process.kill(Number(readFileSync(f.capture, 'utf8')), 0), { code:'ESRCH' });
+    assert.throws(() => process.kill(Number(pid), 0), { code:'ESRCH' });
     assert.equal(existsSync(f.database), false);
   } finally { child.kill('SIGKILL'); }
 });
