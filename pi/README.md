@@ -182,6 +182,11 @@ notifies the dispatching session on settlement. Resume that manager session
 to recover pending events. Escape pauses a managed turn without releasing
 its slot. The same Pi worker stays connected through `/reload` and waits
 for an explicit Manager reply; neither operation replays the launch.
+With pi-note 0.101.0+, desktop 0.108.0+ and CLI 0.65.0+, enable the
+[current bundled PR watchers](FIELD_EVENTS.md#github-pr) for the providers
+you use. On managed tasks the owner receives PR changes directly, even
+while a report awaits merges. No worker turn or selected task is required.
+See [handling PR events](../docs/usage.md#local-pi-responses).
 Manual input in the worker tab ends the link;
 ordinary sessions have no new tools or worker instructions.
 
@@ -197,7 +202,7 @@ report, only settlement and exit metadata can reach the owner, never private
 turn contents. Exit releases the slot without redispatching the task.
 [Verify the delivery](../docs/usage.md#interactive-manager) before reporting completion.
 
-With pi-note 0.101.0+ and backend 0.66.0+, new and resumed queue managers
+With pi-note 0.102.0+ and backend 0.66.0+, new and resumed queue managers
 keep each task summary to 30 words without cost or usage notices. Preview
 steps and verification details go below the summary. The local inbox stores
 one cumulative estimate per launch from Pi's recorded session usage for

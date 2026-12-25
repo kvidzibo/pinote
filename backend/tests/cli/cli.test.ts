@@ -379,6 +379,43 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
   assert.equal(local.inspect(key.launch_id, manager ?? '')?.last_outcome, 'exited');
 });
 
+for (const field of ['PRs', 'PR']) test(`message uses a recorded PR event for a canonical ${field} link`, t => {
+  const f = fixture(t), manager = f.env.PI_SESSION_ID = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const id = store.add('PR delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  const url = 'https://github.com/org/repo/pull/353';
+  const link = '[Delivery](https://github.com/Org/Repo/pull/353/)';
+  const setLink = (value: string) => store.update_agent(id, { [field]: field === 'PRs' ? [value] : value }, [], { expected_updated_at: rev() });
+  setLink(link);
+  local.finish(key, 'response', 'PR opened', rev());
+  const readWorker = () => JSON.parse(f.ok('response', String(id))).events.at(-1).event_id as string;
+  let workerEvent = readWorker();
+  assert.equal(JSON.parse(f.ok('agent', 'complete', String(id), '--expected-updated-at', rev(), '--message', 'PR opened')).waiting_for_prs, true);
+  local.recordPRs(Number(id), key.launch_id, [{ url, state: 'conflict', observation: { head: 'a'.repeat(40) } }]);
+  const prEvent = local.prNotices(f.database, manager)[0].event_id;
+  const message = ['message', String(id), 'Resolve the conflicts'];
+  const reply = (revision = rev()) => [...message, '--reply-to', workerEvent, '--expected-updated-at', revision];
+  const send = (revision = rev()) => [...reply(revision), '--pr-event', prEvent];
+  assert.equal(f.cli(...reply()).status, 1, 'an idle worker awaiting merges needs a PR event');
+  const stale = rev();
+  setLink('https://github.com/org/repo/pull/354');
+  assert.equal(f.cli(...send()).status, 1, 'a PR event cannot authorize work on a link that was replaced');
+  setLink(link);
+  assert.match(f.cli(...send(stale)).stdout, /changed elsewhere/);
+  assert.equal(JSON.parse(f.ok(...send())).reply_to, workerEvent);
+  assert.equal(local.queued(key)?.reply, 'Resolve the conflicts');
+  assert.ok(local.take(key, workerEvent));
+  local.finish(key, 'response', 'Conflicts resolved', rev());
+  workerEvent = readWorker();
+  assert.equal(f.cli(...send()).status, 1, 'a fresh worker response does not make the PR event reusable');
+});
+
 for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} releases just the exited slot across restart`, t => {
   const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
   t.after(() => { local.close(); store.close(); });
@@ -884,6 +921,15 @@ test('invalid agent creation and worker options fail before opening the database
   ]) assert.equal(f.cli('agent', ...args).status, 1);
   assert.ok(!existsSync(f.database));
   assert.ok(!existsSync(join(f.root, 'data/pinote/display.lock')));
+});
+test('message PR events require a worker event and revision before opening the database', t => {
+  const f = fixture(t), message = ['message', '1', 'Resolve the conflicts'];
+  for (const flags of [
+    ['--pr-event=p'], ['--pr-event=p', '--reply-to=w'], ['--pr-event=p', '--expected-updated-at=r'],
+    ['--pr-event=', '--reply-to=w', '--expected-updated-at=r'], ['--pr-event= ', '--reply-to=w', '--expected-updated-at=r'],
+    ['--pr-event=p', '--reply-to=w', '--expected-updated-at=r', '--pr-links=https://github.com/org/repo/pull/353'],
+  ]) assert.equal(f.cli(...message, ...flags).status, 2, flags.join(' '));
+  assert.ok(!existsSync(f.database));
 });
 test('argument validation is exact for bigint IDs and bounded event cursors',()=>{
   assert.equal(positive_id('9223372036854775807'),9223372036854775807n);
