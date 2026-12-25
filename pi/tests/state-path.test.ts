@@ -7,6 +7,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { connectPeer } from '../extension/client.ts';
 import { FieldAutomation } from '../field-events.ts';
+import { profileDatabase } from '../notes-version.ts';
+
+test('Kitty database identity preserves the original joined path across trailing separators', t => {
+  const env = process.env;
+  process.env = { ...env, XDG_DATA_HOME: '/home/user/./data/' };
+  t.after(() => { process.env = env; });
+  assert.equal(profileDatabase(), '/home/user/data/pinote/notes.db');
+});
 
 test('a symlink before .. cannot share another profile’s watcher cursor or merge evidence', async t => {
   const home = await mkdtemp(join(tmpdir(), 'pinote-watch-profile-'));

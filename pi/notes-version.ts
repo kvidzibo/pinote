@@ -30,7 +30,9 @@ export function resolveAbsolutePath(absolute: string, decodeIdentity: (bytes: Ui
 
 export function profileDatabase() {
   const dataHome = process.env.XDG_DATA_HOME;
-  return `${dataHome && isAbsolute(dataHome) ? dataHome : `${homedir()}/.local/share`}/pinote/notes.db`;
+  const home = dataHome && isAbsolute(dataHome) ? dataHome : `${homedir()}/.local/share`;
+  // Keep the existing Kitty record spelling without folding symlink/.. before lookup.
+  return home.split('/').includes('..') ? `${home}/pinote/notes.db` : join(home, 'pinote/notes.db');
 }
 
 /** In-process change detector for notes.db, so idle polling starts no CLI process.
