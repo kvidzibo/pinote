@@ -46,13 +46,18 @@ if (process.argv[5] === 'launch') {
   Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated', KITTY_PID: String(process.pid), XDG_RUNTIME_DIR: join(temp, 'run') });
   delete process.env.SSH_CONNECTION; delete process.env.SSH_TTY;
   let tab = 5, failLookup = false;
+  const user_vars: Record<string, string> = {};
   setExec(async (_command, args) => {
     if (failLookup && args[3] === 'ls') return { code: 1, stdout: '', stderr: 'timeout' };
     if (args[3] === 'set-tab-title') {
       if (args[4] === '--match=window_id:42 and not title:^🤖' && title.startsWith('🤖')) return { code: 1, stdout: '', stderr: 'no match' };
       title = args.at(-1)!;
     }
-    const windows = [{ id: 42, foreground_processes: [{ pid: process.pid }] }];
+    if (args[3] === 'set-user-vars') for (const pair of args.slice(5)) {
+      const [key, value] = pair.split('=');
+      if (value) user_vars[key] = value; else delete user_vars[key];
+    }
+    const windows = [{ id: 42, user_vars, foreground_processes: [{ pid: process.pid }] }];
     return { code: 0, stderr: '', stdout: args[3] === 'ls' ? JSON.stringify([{ tabs: [{ id: tab, title, windows }] }]) : '' };
   });
   const worker = await open(request);
@@ -141,6 +146,18 @@ if (process.argv[5] === 'launch') {
   assert.equal(title, '🤖 Follow up manually', 'An uncertain tab lookup skips the rename rather than stripping the mark');
   failLookup = false;
   assert.equal(cli('agent', 'release', id, '--launch-id', delayed.launch_id, '--expected-updated-at', revision).agent_status, 'assigned');
+
+  // No usable runtime directory: the pane's origin survives extension replacement but not a move.
+  process.env.XDG_RUNTIME_DIR = 'relative';
+  tab++; title = '🤖 [Project] Late worker';
+  await open({ dispatch: true, task_id: late.id, updated_at: revision, launch_id: delayed.launch_id });
+  const reloaded = await open(undefined, [], 'reload');
+  await reloaded.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually');
+  tab++;
+  await reloaded.choose('Clear');
+  await reloaded.choose(another.text);
+  assert.equal(title, 'Different selection');
 });
 
 test('replacement workers get only the claimed Request changes feedback in their initial task context', async (t) => {

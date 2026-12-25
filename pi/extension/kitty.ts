@@ -10,6 +10,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 const TASK_VAR = 'pinote_task';
 /** Kitty user variable with the selected task's most urgent PR state, for a tab bar to show while idle. Unset without a PR. */
 const PR_VAR = 'pinote_pr';
+const WORKER_TAB_VAR = 'pinote_worker_tab';
 export type PRStatus = 'failing' | 'pending' | 'passing' | 'merged' | 'unknown' | 'closed';
 type Exec = ExtensionAPI['exec'];
 type Window = { id?: unknown; is_active?: unknown; user_vars?: Record<string, unknown>; foreground_processes?: { pid?: unknown }[] };
@@ -107,14 +108,22 @@ export class KittyPane {
   async claim(taskId: number | undefined, signal: AbortSignal, title?: string): Promise<string | undefined> {
     const target = pane(), records = tabRecords();
     if (!target) return;
-    const lookup = records || this.workerTab !== undefined;
+    const lookup = process.env.KITTY_PID || this.workerTab !== undefined;
     const tab = lookup ? await this.tab(target, signal, true).catch(() => undefined) : undefined;
     const id = typeof tab?.id === 'number' && Number.isSafeInteger(tab.id) ? tab.id : undefined;
     const file = records && id !== undefined ? join(records.dir, `${records.prefix}${id}`) : undefined;
     // Only manager dispatches start marked. Remember the tab, not the moving pane or the manager connection.
-    if (this.workerTab === 'pending' && id !== undefined) this.workerTab = tab?.title?.startsWith('🤖 ') ? id : undefined;
+    if (this.workerTab === 'pending' && id !== undefined) {
+      this.workerTab = tab?.title?.startsWith('🤖 ') ? id : undefined;
+      // Without private record storage, let the pane remember its original tab ID across /reload.
+      if (!file && this.workerTab !== undefined) {
+        await this.kitty(target.socket, ['set-user-vars', `--match=id:${target.window}`, `${WORKER_TAB_VAR}=${id}`], signal).catch(() => {});
+      }
+    }
     // Kitty can reuse a PID and tab ID. Don't apply a stale record to an unmarked tab.
-    const worker = id !== undefined && (id === this.workerTab || tab?.title?.startsWith('🤖') && file && tabRecord(file)?.worker);
+    const marked = tab?.title?.startsWith('🤖') && (file ? tabRecord(file)?.worker
+      : tab.windows?.some(window => window.user_vars?.[WORKER_TAB_VAR] === String(id)));
+    const worker = id !== undefined && (id === this.workerTab || marked);
     if (title) {
       const name = worker && !title.startsWith('🤖') ? `🤖 ${title}` : title;
       // Ownership is required for pickup, not renaming. If ls failed or a multiplexer owns the pane,
