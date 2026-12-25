@@ -10,7 +10,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Store } from '../../backend/src/store.ts';
-import { localSessions, observeShellSubmit } from '../extension/local.ts';
+import { localSessions } from '../extension/local.ts';
 import { LocalStore } from '../extension/local-store.ts';
 import type { PinoteSession } from '../extension/session.ts';
 
@@ -798,10 +798,45 @@ test('shell-only and overlapping manual commands wait for the private result jou
   }
 });
 
+test('an earlier shell handler cannot bypass takeover, including during manual compaction', async t => {
+  const { dispatch } = reviews(t);
+  const w = await dispatch();
+  w.emit('agent_start');
+  await w.settle();
+  for (const shellFirst of [true, false]) {
+    let finishCompact!: () => void, finishShell!: () => void;
+    const compact = new Promise<void>(resolve => { finishCompact = resolve; });
+    const shell = new Promise<void>(resolve => { finishShell = resolve; });
+    const submit = w.local.observeSubmit(async text => {
+      if (text === '/compact') {
+        w.state.idle = false;
+        await compact;
+        w.state.idle = true;
+      } else {
+        // An earlier extension supplied operations. Pi never calls our user_bash.
+        assert.equal(w.read().detached_busy, true);
+        await shell;
+        w.branch.push({ type: 'message', message: { role: 'bashExecution', output: 'private' } });
+      }
+    });
+    const previous = w.read().events.at(-1)?.event_id;
+    const compacted = submit('/compact'), executed = submit('!!private');
+    if (shellFirst) { finishShell(); await executed; }
+    else { finishCompact(); await compacted; }
+    assert.equal(w.read().detached_busy, true);
+    assert.equal(w.read().events.at(-1)?.event_id, previous);
+    finishCompact(); finishShell();
+    await Promise.all([compacted, executed]);
+    const result = w.read();
+    assert.notEqual(result.events.at(-1)?.event_id, previous);
+    assert.deepEqual([result.events.at(-1)?.outcome, result.events.at(-1)?.text], ['settled', '']);
+  }
+});
+
 test('cancelled or unlaunched private shells interrupt without blocking later turns', async t => {
   const { dispatch } = reviews(t);
   const w = await dispatch();
-  const submit = observeShellSubmit(async text => {
+  const submit = w.local.observeSubmit(async text => {
     await w.emit('user_bash');
     if (text !== '!missing') w.branch.push({ type: 'message',
       message: { role: 'bashExecution', cancelled: text === '!cancel', output: 'private' } });
@@ -1020,6 +1055,26 @@ test('dead disconnected Pi releases exactly its own slot, retaining delivery and
   store.finish({ launch_id: launch, worker_session: worker }, 'exited');
   assert.equal(notes.managerCounts().occupied, 1);
   assert.deepEqual(store.notifications(manager), []);
+});
+
+test('a reused PID cannot restore a detached worker or conceal its exit from a restarted Manager', async t => {
+  const { database, dispatch, store, manager, notes } = reviews(t);
+  const w = await dispatch();
+  w.local.stop();
+  const resumed = LocalStore.open(database)!;
+  const db = new DatabaseSync(database + '.local.db');
+  t.after(() => { resumed.close(); db.close(); });
+  resumed.reap(manager);
+  assert.equal(notes.managerCounts().occupied, 1);
+  assert.ok(resumed.disconnected(w.key.worker_session));
+  // Model a different incarnation at the same (still signalable) PID.
+  assert.equal(db.prepare('UPDATE worker_processes SET identity=? WHERE launch_id=?')
+    .run('previous boot', w.key.launch_id).changes, 1);
+  assert.equal(resumed.disconnected(w.key.worker_session), undefined);
+  resumed.reap(manager);
+  store.reap(manager);
+  assert.deepEqual(w.read().events.map(e => e.outcome), ['response', 'interrupted', 'exited']);
+  assert.equal(notes.managerCounts().occupied, 0);
 });
 
 test('retiring an already exited pre-upgrade worker clears its legacy PID', async t => {

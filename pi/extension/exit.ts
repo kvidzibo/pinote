@@ -1,11 +1,13 @@
 import { CustomEditor, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth } from '@earendil-works/pi-tui';
 import { clean } from './protocol.ts';
-import { observeShellSubmit } from './local.ts';
 import type { PinoteSession } from './session.ts';
 
 /** Exit and /new companion. /quit and nonempty-editor exit input remain Pi-owned. */
-export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession | undefined, prepareCompletedExit: () => Promise<(() => void) | undefined> = async () => undefined): void {
+type Submit = (text: string) => void;
+export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession | undefined,
+  prepareCompletedExit: () => Promise<(() => void) | undefined> = async () => undefined,
+  observeSubmit?: (submit: Submit) => Submit): void {
   let invalidate: (() => void) | undefined;
   let stop: (() => void) | undefined;
   let confirm: ((reason: 'exit' | 'new') => Promise<boolean>) | undefined;
@@ -78,7 +80,7 @@ export function registerExit(pi: ExtensionAPI, getSession: () => PinoteSession |
       const editor = previous ? previous(tui, theme, keybindings) : new CustomEditor(tui, theme, keybindings);
       // Pi assigns its submit callback immediately after the factory returns.
       queueMicrotask(() => {
-        if (alive && editor.onSubmit) editor.onSubmit = observeShellSubmit(editor.onSubmit.bind(editor));
+        if (alive && observeSubmit && editor.onSubmit) editor.onSubmit = observeSubmit(editor.onSubmit.bind(editor));
       });
       const handleInput = editor.handleInput.bind(editor);
       editor.handleInput = (data) => {

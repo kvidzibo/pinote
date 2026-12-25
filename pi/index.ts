@@ -405,5 +405,6 @@ export default function pinote(pi: ExtensionAPI): void {
     syncs = run.catch(() => {});
     return run;
   });
-  registerExit(pi, () => session, async () => taskCompletion() === 'close-pane' ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined);
+  registerExit(pi, () => session, async () => taskCompletion() === 'close-pane'
+    ? paneCloser((command, args, options) => pi.exec(command, args, options)) : undefined, local.observeSubmit);
 }

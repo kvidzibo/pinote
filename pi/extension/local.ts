@@ -4,21 +4,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { LocalStore, workerReview, type Binding, type Outcome } from './local-store.ts';
 import type { PinoteSession } from './session.ts';
 
-// Pi awaits the shell in its editor callback, even on launch errors where
-// there is no journal entry. Associate that return only with its user_bash
-// hook. Do not replace shell operations, route commands or record their text.
-const submissions = new AsyncLocalStorage<{ done?: () => void }>();
-export function observeShellSubmit(submit: (text: string) => void) {
-  return (text: string) => {
-    if (!text.trimStart().startsWith('!')) return submit(text);
-    const submission: { done?: () => void } = {};
-    return submissions.run(submission, async () => {
-      try { await submit(text); }
-      finally { submission.done?.(); }
-    });
-  };
-}
-
 // A shell can outlive an extension reload but not the Pi process. Reattach
 // the observer only to the same live launch, including on tree navigation.
 type Settlement = 'settled' | 'interrupted';
@@ -127,7 +112,7 @@ export function localSessions(pi: ExtensionAPI) {
     const d = detached, shell = d?.shell;
     // Pi buffers shell results while streaming. Only the idle journal can
     // distinguish a launch failure from a result still waiting to be flushed.
-    if (!d || !shell || !d.ctx.isIdle()) return;
+    if (!d || !shell?.ready || !d.ctx.isIdle()) return;
     const results = d.ctx.sessionManager.getEntries().slice(shell.since).flatMap(entry =>
       entry.type === 'message' && entry.message.role === 'bashExecution' ? [entry.message.cancelled] : []);
     if (results.length < shell.count && shell.returned < shell.count) return;
@@ -136,7 +121,7 @@ export function localSessions(pi: ExtensionAPI) {
     shell.changed = undefined;
     shells.delete(d.key.launch_id);
     d.shell = undefined;
-    if (shell.ready && !d.ctx.hasPendingMessages?.()) activity(interrupted ? 'interrupted' : shell.ready);
+    if (!d.ctx.hasPendingMessages?.()) activity(interrupted ? 'interrupted' : shell.ready);
   }
 
   function activity(phase: 'busy' | Settlement, retry = false) {
@@ -262,7 +247,7 @@ export function localSessions(pi: ExtensionAPI) {
       else busy();
     }
   });
-  pi.on('user_bash', () => {
+  function startShell() {
     review = undefined;
     if (worker) stop();
     busy();
@@ -273,10 +258,43 @@ export function localSessions(pi: ExtensionAPI) {
     shell.count++;
     shell.ready = ready;
     if (!d.shell) trackShell(shell);
-    const submission = submissions.getStore();
-    if (submission) submission.done = () => { shell.returned++; shell.changed?.(); };
-    return d.store.beforeManualWork(d.key);
+    return {
+      gate: d.store.beforeManualWork(d.key),
+      done() { shell.returned++; shell.changed?.(); },
+    };
+  }
+
+  // Pi stops at the first user_bash handler supplying operations or a result.
+  // Fence the editor submission BEFORE those handlers, keeping user_bash as
+  // fallback for other editors. Pi awaits the command even on launch failure.
+  const submitting = new AsyncLocalStorage<boolean>();
+  pi.on('user_bash', () => {
+    if (!submitting.getStore()) return startShell()?.gate;
   });
+  function observeSubmit(submit: (text: string) => void) {
+    return async (text: string) => {
+      const line = text.trim();
+      if (line === '/compact' || line.startsWith('/compact ')) {
+        // Manual compaction has no agent_settled. Its extension event fires
+        // before Pi becomes idle, but the editor awaits the entire operation.
+        try { await submit(text); }
+        finally {
+          if (detached?.shell && detached.ctx.isIdle()) {
+            detached.shell.ready ??= 'settled';
+            shellChanged();
+          }
+        }
+        return;
+      }
+      if (!line.startsWith('!') || !line.slice(line.startsWith('!!') ? 2 : 1).trim()) return submit(text);
+      const progress = startShell();
+      if (!progress) return submit(text);
+      try {
+        await progress.gate;
+        await submitting.run(true, () => submit(text));
+      } finally { progress.done(); }
+    };
+  }
   pi.on('agent_start', () => {
     if (review) {
       if (review.settled && !worker?.pending) review = undefined;
@@ -438,7 +456,7 @@ export function localSessions(pi: ExtensionAPI) {
     }, 1000).unref();
   }
 
-  return { bind, listen, check, busy,
+  return { bind, listen, check, busy, observeSubmit,
     // The later agent_settled handler may reserve another turn before Pi
     // runs it. Such a reservation invalidates this candidate settlement.
     afterWatchers() {

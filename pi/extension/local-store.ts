@@ -1,5 +1,6 @@
 // Private to the local CLI and Pi. Never put responses in task fields, phone
 // transcripts or launch requests. The one-shot Kitty launch ID names an execution.
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
@@ -8,6 +9,22 @@ import { setTimeout as delay } from 'node:timers/promises';
 const BUSY_MS = 2000;
 const START_MS = 120_000;
 const HEARTBEAT_MS = 15_000;
+
+// kill(pid, 0) alone cannot distinguish a reused PID after a restart.
+function processIdentity(pid: number) {
+  try {
+    if (process.platform === 'linux') {
+      // Field 22 is ticks since boot. The parenthesized comm can include
+      // spaces and ')' so count fields only after the final closing paren.
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+      if (/^\d+$/.test(start)) return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() + ':' + start;
+    } else if (process.platform === 'darwin') {
+      return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='],
+        { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' }, timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
+    }
+  } catch { /* Unknown identity is not evidence of death. */ }
+}
 
 // Shared with the dispatch reservation check. The listener only reads notes;
 // the authoritative slot and revision checks still run in the CLI transaction.
@@ -76,6 +93,8 @@ export class LocalStore {
         manager TEXT NOT NULL, task_id INTEGER NOT NULL, revision TEXT NOT NULL, outcome TEXT NOT NULL,
         event_id TEXT UNIQUE NOT NULL, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0,
         folder TEXT, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(manager,task_id));
+      CREATE TABLE IF NOT EXISTS worker_processes (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, identity TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS last_messages (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, revision TEXT NOT NULL);`);
   }
@@ -246,17 +265,24 @@ export class LocalStore {
   // A reload or tree change in the original process may recover lifecycle signals only.
   // Never bind a restored session to a worker inbox or launch request.
   disconnected(worker: string) {
-    const row = this.db.prepare(`SELECT launch_id,worker_session,task_id,status FROM executions
-      WHERE worker_session=? AND pid=? ORDER BY seq DESC LIMIT 1`).get(worker, process.pid) as Execution | undefined;
+    const row = this.db.prepare(`SELECT launch_id,worker_session,task_id,status,identity FROM executions
+      LEFT JOIN worker_processes USING(launch_id)
+      WHERE worker_session=? AND pid=? ORDER BY seq DESC LIMIT 1`).get(worker, process.pid) as (Execution & { identity: string | null }) | undefined;
+    if (row?.identity && row.identity !== processIdentity(process.pid)) return;
     if (row && (['closed','detached','retired'].includes(row.status) || this.pendingActivity(row.launch_id)))
       return { launch_id: row.launch_id, worker_session: worker, task_id: row.task_id };
   }
 
   bind(key: Binding, task: number, revision: string) {
     if (!this.db.prepare('SELECT 1 FROM executions WHERE launch_id=?').get(key.launch_id)) return;
-    return !!this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
-      WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
-      .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
+    const identity = processIdentity(process.pid);
+    return this.write(() => {
+      const bound = this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
+        WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
+        .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
+      if (bound && identity) this.db.prepare('INSERT INTO worker_processes VALUES(?,?)').run(key.launch_id, identity);
+      return !!bound;
+    });
   }
 
   boundManager(launch: string, worker: string) {
@@ -386,14 +412,17 @@ export class LocalStore {
             .run(randomUUID(), launch_id, Date.now());
       });
     }
-    for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid FROM executions
-      WHERE manager_session=? AND pid IS NOT NULL AND (status IN ('running','idle','queued','detached','retired')
+    for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid,identity FROM executions
+      LEFT JOIN worker_processes USING(launch_id) WHERE manager_session=? AND pid IS NOT NULL AND (status IN ('running','idle','queued','detached','retired')
         OR (status='closed' AND (SELECT outcome FROM responses r WHERE r.launch_id=executions.launch_id
           ORDER BY seq DESC LIMIT 1) IN ('interrupted','error','settled')))`).all(manager)) {
-      try { process.kill(Number(row.pid), 0); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ESRCH') this.finish(row as Binding, 'exited');
+      const pid = Number(row.pid);
+      const identity = row.identity && processIdentity(pid);
+      if (!identity || identity === row.identity) {
+        try { process.kill(pid, 0); continue; }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
       }
+      this.finish(row as Binding, 'exited');
     }
   }
 
