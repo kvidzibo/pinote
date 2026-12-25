@@ -167,14 +167,13 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
     local = LocalStore.open(paths.database, create);
     local?.reap('');
     const counts = store.managerCounts();
-    const resume = (session: string | null) => session && (store.hasManagerDispatch(session) || local?.awaitingExit(session)) ? session : null;
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');
       // Serialize the ownership check and token change with the CLI's dispatch reservation.
       const launch = await withDisplayLock(paths, false, () => {
-        const { state, session } = local!.managerState();
+        const { state, session } = local!.managerStatus(store.connection);
         if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
-        return local!.startManager(resume(session));
+        return local!.startManager(session);
       });
       try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
       catch (error) {
@@ -189,9 +188,7 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
         await focus_manager_in_kitty(token);
       } else if (token) local!.stopManager(token);
     }
-    const current = local?.managerState();
-    const state = current?.state === 'running' || current?.state === 'starting' ? current.state
-      : resume(current?.session ?? null) ? 'disconnected' : 'stopped';
+    const state = local?.managerStatus(store.connection).state ?? 'stopped';
     return { state, ...counts };
   } finally { local?.close(); store.close(); }
 }

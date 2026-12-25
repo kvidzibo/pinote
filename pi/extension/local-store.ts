@@ -86,6 +86,14 @@ export class LocalStore {
         outcome TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
         seen INTEGER NOT NULL DEFAULT 0, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS timeline ON responses(launch_id);
+      CREATE TABLE IF NOT EXISTS silent_exits (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE);
+      CREATE TRIGGER IF NOT EXISTS silence_late_exit AFTER INSERT ON responses
+        WHEN NEW.outcome='exited' AND EXISTS (SELECT 1 FROM silent_exits WHERE launch_id=NEW.launch_id)
+        BEGIN
+          UPDATE responses SET notified=1 WHERE seq=NEW.seq;
+          DELETE FROM silent_exits WHERE launch_id=NEW.launch_id;
+        END;
       CREATE TABLE IF NOT EXISTS queue_manager (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), session TEXT, token TEXT, pid INTEGER,
         heartbeat INTEGER NOT NULL, capacity_epoch INTEGER NOT NULL DEFAULT 0);
@@ -269,12 +277,32 @@ export class LocalStore {
       pid=CASE WHEN ${awaiting} THEN pid END WHERE launch_id=?`).run(launch);
   }
 
-  // A verified report can release the last dispatch before a manual tab
-  // exits. Keep its Manager resumable until that final notification arrives.
-  awaitingExit(manager: string) {
-    return !!this.db.prepare(`SELECT 1 FROM executions e WHERE manager_session=? AND (status='retired'
-      OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=e.launch_id AND outcome='exited' AND seen=0 AND notified=0
-        AND EXISTS (SELECT 1 FROM responses i WHERE i.launch_id=e.launch_id AND i.outcome IN ('interrupted','error','settled')))) LIMIT 1`).get(manager);
+  // Only current dispatches need their owner, including reservations before
+  // pickup and exited workers awaiting verification. Never infer this from slots.
+  managerStatus(notes: DatabaseSync) {
+    const current = this.managerState();
+    if (current.state === 'running' || current.state === 'starting') return current;
+    return this.write(() => {
+      // A reconnect or another start may have won the inbox lock.
+      const { state, session } = this.managerState();
+      if (state === 'running' || state === 'starting') return { state, session };
+      if (!session) return { state: 'stopped', session: null } as const;
+      const launches = notes.prepare('SELECT launch_id FROM agent_dispatches WHERE manager_session=?')
+        .all(session).map(row => row.launch_id);
+      const obsolete = `FROM executions WHERE manager_session=? AND launch_id NOT IN (SELECT value FROM json_each(?))`;
+      const active = JSON.stringify(launches);
+      // Acknowledge only the notification. Keep the receipt, unread history
+      // and process tracking intact, even for a replacement on the same task.
+      this.db.prepare(`UPDATE responses SET notified=1 WHERE outcome='exited' AND seen=0 AND notified=0
+        AND launch_id IN (SELECT launch_id ${obsolete})`).run(session, active);
+      // A detached tab can outlive even the next Manager. Let the real exit
+      // (including one written by an older Pi process) consume this marker.
+      this.db.prepare(`INSERT OR IGNORE INTO silent_exits SELECT launch_id ${obsolete}
+        AND (pid IS NOT NULL OR status='starting')
+        AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`)
+        .run(session, active);
+      return launches.length ? { state: 'disconnected', session } as const : { state: 'stopped', session: null } as const;
+    });
   }
 
   // Only the original runtime can hand off the live inbox on /reload. Validate

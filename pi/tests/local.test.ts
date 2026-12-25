@@ -1339,7 +1339,7 @@ test('retiring an already exited pre-upgrade worker clears its legacy PID', asyn
   assert.equal(w.read().events.at(-1)?.outcome, 'exited');
   w.complete();
   store.reap(manager);
-  assert.equal(store.awaitingExit(manager), false);
+  assert.equal(store.inspect(w.key.launch_id, manager)?.worker_state, 'closed');
   assert.equal(legacy.prepare('SELECT pid FROM executions WHERE launch_id=?').get(w.key.launch_id)?.pid, null);
   assert.deepEqual(store.notifications(manager), []);
 });
