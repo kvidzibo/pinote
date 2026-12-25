@@ -91,8 +91,10 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
 }
 const fieldOptions = (v: unknown) => Array.isArray(v) && v.length <= 64 && [...v].every(option => record(option) && Object.keys(option).every(k => ['value', 'label'].includes(k)) &&
   str(option.value, 1024) && (option.label === undefined || str(option.label, 256)));
+const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export function validPreviewData(value: unknown): value is PreviewData {
-  return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields'].includes(k)) &&
+  return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields','workerCost'].includes(k)) &&
+    (value.workerCost === undefined || workerCost(value.workerCost)) &&
     validTask(value.task) && typeof value.markdown === 'boolean' && typeof value.unread === 'boolean' &&
     (value.fields === undefined || Array.isArray(value.fields) && value.fields.length <= 128 && [...value.fields].every(field => record(field) &&
       Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'options', 'icon'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
@@ -239,6 +241,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   }
   if (operation === 'action_command' && !(Array.isArray(result.command) && result.command.length > 0 && result.command.length <= CUSTOM_ACTION_LIMITS.arguments && result.command.every(part => str(part, 131072)) && absolute(result.directory) && (result.launch === undefined || str(result.launch, 65536)))) return false;
   if (operation === 'snapshot') {
+    if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
+      !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
     return Array.isArray(result.notes) && result.notes.every(validTask) && Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
   }
   if (typeof result.changed !== 'boolean' || (result.id !== undefined && !id(result.id)) || (result.tag !== undefined && !str(result.tag,256))) return false;

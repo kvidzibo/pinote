@@ -65,6 +65,13 @@ export function workerReview(database: string, task: number, key: Binding) {
   } finally { notes.close(); }
 }
 
+// A follow-up invalidates the previous total until the new turn settles.
+const costQuery = `SELECT CASE WHEN status IN ('idle','paused','closed','retired') THEN usd END AS usd
+  FROM worker_costs JOIN executions USING(launch_id) WHERE launch_id=?`;
+function estimate(usd: unknown) {
+  return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0 ? usd : null;
+}
+
 export class LocalStore {
   private db: DatabaseSync;
   private readonly path: string;
@@ -235,9 +242,31 @@ export class LocalStore {
   }
 
   workerCost(launch: string, manager: string) {
-    const row = this.db.prepare(`SELECT usd FROM worker_costs JOIN executions USING(launch_id)
-      WHERE launch_id=? AND manager_session=? AND status IN ('idle','paused','closed','retired')`).get(launch, manager);
-    return typeof row?.usd === 'number' && Number.isFinite(row.usd) && row.usd >= 0 ? row.usd : null;
+    return estimate(this.db.prepare(costQuery + ' AND manager_session=?').get(launch, manager)?.usd);
+  }
+
+  // Called inside the desktop's notes snapshot. Only the dispatch or retained
+  // review identifies the worker; never fall back to the last execution by task.
+  static previewCosts(notes: DatabaseSync, database: string, archive: boolean) {
+    const launches = notes.prepare(archive
+      ? `SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE agent_accepted=1`
+      : `SELECT note_id,launch_id,pi_session_id FROM agent_dispatches WHERE pi_session_id IS NOT NULL
+         UNION ALL SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE agent_status='complete'`).all();
+    if (!launches.length) return;
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return;
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        const lookup = db.prepare(costQuery + ' AND task_id=? AND worker_session=?');
+        const costs: Record<string, number | null> = {};
+        for (const { note_id, launch_id, pi_session_id } of launches) {
+          const row = lookup.get(launch_id, note_id, pi_session_id);
+          if (row) costs[String(note_id)] = estimate(row.usd);
+        }
+        if (Object.keys(costs).length) return costs;
+      } finally { db.close(); }
+    } catch { /* An unavailable or older local inbox must not block task previews. */ }
   }
 
   cancel(launch: string) {

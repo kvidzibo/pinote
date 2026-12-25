@@ -34,33 +34,66 @@ for (const managed of [true, false]) test(`merged PRs wait for a resumed ${manag
   const key = { launch_id: 'launch', worker_session: 'worker' }, manager = managed ? 'manager' : undefined;
   const rev = () => store.get(id).updated_at;
   store.reserveDispatch(id, rev(), key.launch_id, manager);
-  local.reserve(key.launch_id, Number(id), rev(), manager ?? '');
+  local.reserve(key.launch_id, Number(id), rev(), manager ?? '', managed);
+  const costs = async () => (await call('snapshot', { view: 'active' })).workerCosts;
+  assert.equal(await costs(), undefined, 'no worker yet');
   assert.ok(local.bind(key, Number(id), rev()));
   store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
   const merged = ['https://github.com/org/repo/pull/353'];
   store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
-  local.finish(key, 'response', 'First response', rev());
+  assert.deepEqual(await costs(), managed ? { [String(id)]: null } : undefined);
+  local.finish(key, 'response', 'First response', rev(), 0.25);
+  assert.deepEqual(await costs(), managed ? { [String(id)]: 0.25 } : undefined);
   store.agentAction(id, 'complete', rev(), 'Saved report', { manager });
   const params = { ...target(id), database: paths.database, merged };
   assert.ok(local.beginWatcher(key));
+  assert.deepEqual(await costs(), managed ? { [String(id)]: null } : undefined);
   const blocked = await respond(request('pr_review', params), paths);
   assert.equal(blocked.error.code, 'busy');
   assert.equal(store.get(id).agent_report, null);
   assert.equal(store.get(id).worker_launch_id, key.launch_id);
-  local.finish(key, 'response', 'Follow-up', rev());
+  local.finish(key, 'response', 'Follow-up', rev(), 0.75);
+  assert.deepEqual(await costs(), managed ? { [String(id)]: 0.75 } : undefined);
   assert.equal((await respond(request('pr_review', { ...params, merged: [] }), paths)).ok, false);
   assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
   await call('pr_review', params);
   assert.equal(store.get(id).agent_report, 'Saved report');
+  assert.deepEqual(await costs(), managed ? { [String(id)]: 0.75 } : undefined);
   const result = local.response(Number(id), manager ?? '')!;
   assert.equal(result.status, 'closed');
   assert.deepEqual(result.events.map(event => event.text), managed ? ['First response', 'Follow-up'] : []);
   assert.equal(local.beginWatcher(key), false);
 });
 
+test('preview follows the bound worker through acceptance, changes and replacement', async t => {
+  const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const id = store.add('Preview', { assign: true }), rev = () => store.get(id).updated_at;
+  const cost = async (view = 'active') => (await call('snapshot', { view })).workerCosts?.[String(id)];
+  for (const [manager, usd] of [['first', 0.125], ['second', null], ['third', 0]] as const) {
+    assert.equal(await cost(), undefined);
+    const key = { launch_id: 'launch-' + manager, worker_session: 'worker-' + manager };
+    store.reserveDispatch(id, rev(), key.launch_id, manager);
+    local.reserve(key.launch_id, Number(id), rev(), manager, true);
+    assert.ok(local.bind(key, Number(id), rev()));
+    store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+    assert.equal(await cost(), null);
+    local.finish(key, 'response', 'Not a price: $999', rev(), usd);
+    assert.equal(await cost(), usd);
+    store.agentAction(id, 'complete', rev(), 'Reported', { manager });
+    assert.equal(await cost(), usd);
+    await call('agent_action', { ...target(id), action: 'accept' });
+    assert.equal(await cost('archive'), usd);
+    assert.equal(await cost(), undefined);
+    await call('agent_action', { ...target(id), action: 'undo_accept' });
+    assert.equal(await cost(), usd);
+    await call('agent_action', { ...target(id), action: 'changes', message: 'Try again' });
+  }
+});
+
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.63.1', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.64.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);

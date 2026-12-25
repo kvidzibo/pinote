@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { Store } from '../../backend/src/store.ts';
+import { LocalStore } from '../../pi/extension/local-store.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { chmod, mkdtemp, mkdir, readdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -521,6 +523,46 @@ try {
     await row(review).waitFor({state:'detached'});
     assert.equal(task(review),undefined);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
+    // A sidecar settlement alone (no task edit) must refresh the open preview.
+    const { database } = call('handshake', {});
+    const store = new Store(database), inbox = LocalStore.open(database, true);
+    try {
+      const id = store.add('Check worker estimate', { assign: true }), rev = () => store.get(id).updated_at;
+      const preview = await openPreview(() => row(Number(id)).getByRole('button',{name:'Preview full task'}).click());
+      const cost = preview.locator('.worker-cost');
+      assert.equal(await cost.count(), 0);
+      for (const manager of ['original', 'replacement']) {
+        const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+        store.reserveDispatch(id, rev(), key.launch_id, manager);
+        inbox.reserve(key.launch_id, Number(id), rev(), manager, true);
+        assert.ok(inbox.bind(key, Number(id), rev()));
+        store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+        await preview.getByText('Working', { exact: true }).waitFor();
+        await cost.filter({ hasText: 'usage unavailable' }).waitFor();
+        const first = manager === 'original';
+        if (first) {
+          inbox.finish(key, 'response', 'Progress', rev(), 0.25);
+          await cost.filter({ hasText: '$0.25 USD' }).waitFor();
+          assert.ok(inbox.beginWatcher(key));
+          await cost.filter({ hasText: 'usage unavailable' }).waitFor();
+        }
+        inbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : null);
+        if (first) await cost.filter({ hasText: '$0.75 USD' }).waitFor();
+        const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
+        inbox.settle(key.launch_id, true, () => store.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
+        await preview.getByText('Agent complete', { exact: true }).waitFor();
+        assert.equal(await cost.textContent(), 'Estimated worker cost: ' + (first ? '$0.75 USD' : 'usage unavailable.'));
+        assert.equal((await preview.locator('#body').textContent()).match(/Estimated worker cost:/g).length, 1);
+        if (first) {
+          store.agentAction(id, 'changes', rev(), 'Try again');
+          await preview.getByText('Assigned', { exact: true }).waitFor();
+          assert.equal(await cost.count(), 0);
+        }
+      }
+      await dismissPreview(preview);
+      store.agentAction(id, 'accept', rev());
+      await row(Number(id)).waitFor({ state: 'detached' });
+    } finally { inbox.close(); store.close(); }
     // The unsharded run continues with other workflows on this same database.
     if (!handoffOnly && !part) {
       for (const id of [suggested,follow]) {

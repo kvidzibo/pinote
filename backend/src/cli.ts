@@ -1,3 +1,4 @@
+import { workerCostLabel } from './worker-cost.ts';
 import { LocalStore } from '../../pi/extension/local-store.ts';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_START_PROMPT, start_in_kitty, tab_title, UncertainLaunch } from './kitty.ts';
@@ -244,20 +245,14 @@ function checkManager(local: LocalStore | undefined, manager: string | undefined
   if (local && manager && !local.allowsManager(manager, checkedEnv('PINOTE_MANAGER_LEASE')))
     throw new NoteError('This queue manager is no longer active. Resume it from Electron.');
 }
-function workerCostLabel(usd: number | null) {
-  if (usd === null) return 'Estimated worker cost: usage unavailable.';
-  const amount = usd > 0 && usd < 0.000001 ? '<$0.000001' : '$' + usd.toFixed(6).replace(/(\.\d{2,}?)0+$/, '$1');
-  return `Estimated worker cost: ${amount} USD`;
-}
-
-function managerReport(message: string | undefined, usd: number | null) {
+function managerReport(message: string | undefined) {
   const [summary, ...rest] = (message ?? '').trim().split(/\r?\n/);
   const details = rest.join('\n').trim();
-  if (!summary || summary.trim().split(/\s+/).length > 25 || /estimated worker cost:/i.test(summary))
-    throw new NoteError('Give a one-line summary of at most 25 words without cost. Pinote adds the five-word estimate.');
+  if (!summary || summary.trim().split(/\s+/).length > 30 || /estimated worker cost:/i.test(summary))
+    throw new NoteError('Give a one-line summary of at most 30 words without cost.');
   if (!/^Preview:\s*\S/i.test(details) || /^Preview:\s*Verification:/i.test(details))
     throw new NoteError('Put Preview: steps below the summary, then any Verification: evidence separately.');
-  return `${summary.trim()} ${workerCostLabel(usd)}\n\n${details}`;
+  return `${summary.trim()}\n\n${details}`;
 }
 
 export function execute_agent(args: Arguments, store: Store, database: string): void {
@@ -348,7 +343,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
                 throw new NoteError('Below the summary and preview, include Verification: final delivery, tests, review and available CI evidence after disconnect.');
             }
           }
-          if (queueReport) message = managerReport(message, launch ? local!.workerCost(launch, manager!) : null);
+          if (queueReport) message = managerReport(message);
           return store.agentAction(args.id!, action === 'needs-input' ? 'needs_input' : action, args.expected_updated_at!, message,
             { piSessionId: args.pi_session_id, launchId: launch, manager, boundManager, inbox: settling ? local : undefined });
         };
