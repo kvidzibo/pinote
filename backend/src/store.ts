@@ -414,9 +414,12 @@ export class Store {
           if(!status||status==='assigned') throw invalid();
           change('reset','active',{status:'assigned'}); break;
         case 'force_done':
-          if(status!=='working'&&status!=='needs_input') throw invalid();
-          // Desktop targets the displayed revision. Pi must also own this exact dispatch.
-          if(!owner.desktop&&(!session||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==session)) throw invalid();
+          if(!status) throw invalid();
+          // Desktop can end any managed task. Pi must own the running dispatch.
+          if(!owner.desktop) {
+            if(status!=='working'&&status!=='needs_input') throw invalid();
+            if(!session||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==session) throw invalid();
+          }
           retireLaunch=dispatch?.launch_id;
           change('done','done',{status:null,report,feedback}); break;
         case 'accept':

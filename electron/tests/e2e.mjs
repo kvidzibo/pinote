@@ -284,24 +284,23 @@ try {
       assert.equal(await copy(id).count(),1);
       assert.equal(await row(id).locator('[data-row-element="edit"], [data-row-element="start"], [data-row-element="done"]').count(),0);
     };
-    const checkManagerMenu = async (id, canReset, canForce) => {
+    const checkManagerMenu = async (id, canReset) => {
       await row(id).locator('[data-row-element="actions"]').click();
       const bar = row(id).locator('.task-actions');
       await bar.waitFor();
       assert.equal(await bar.getByRole('button',{name:'Edit text…'}).count(),0);
       assert.equal(await bar.getByRole('button',{name:'Reset to Assigned'}).isVisible(),canReset);
       const force = bar.getByRole('button',{name:'Force complete',exact:true});
-      assert.equal(await force.isVisible(),canForce);
-      if (canForce) {
-        const icon = force.locator('img');
-        assert.equal(await icon.getAttribute('src'),'icons/task-force-complete-symbolic.svg');
-        assert.equal(await icon.evaluate(async img => { await img.decode(); return img.naturalWidth; }),16);
-      }
+      assert.ok(await force.isVisible());
+      assert.ok(await force.isEnabled());
+      const icon = force.locator('img');
+      assert.equal(await icon.getAttribute('src'),'icons/task-force-complete-symbolic.svg');
+      assert.equal(await icon.evaluate(async img => { await img.decode(); return img.naturalWidth; }),16);
       assert.equal(await bar.getByRole('button',{name:'Complete',exact:true}).count(),0);
       await page.keyboard.press('Escape');
     };
     await checkManagerRow(review);
-    await checkManagerMenu(review,false,false);
+    await checkManagerMenu(review,false);
     assert.equal(await copy(follow).count(),0);
     assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
@@ -367,7 +366,7 @@ try {
     worker(follow,'work');
     await page.locator(`#pinned .task-row[data-id="${follow}"]`).waitFor();
     await checkManagerRow(follow);
-    await checkManagerMenu(follow,true,true);
+    await checkManagerMenu(follow,true);
     const prompt = id => page.getByRole('dialog',{name:`Mark task #${id} Done now?`,exact:true});
     const before = task(follow).updated_at;
     await selectTaskAction(page,follow,'Force complete');
@@ -394,7 +393,7 @@ try {
     await filter('needs_input');
     await checkBadge(follow,'Needs input','message-square','Reply');
     await checkManagerRow(follow);
-    await checkManagerMenu(follow,true,true);
+    await checkManagerMenu(follow,true);
     await selectTaskAction(page,follow,'Force complete');
     await prompt(follow).getByRole('button',{name:'Cancel',exact:true}).click();
     await row(follow).locator('.agent-status').click();
@@ -441,7 +440,12 @@ try {
     await row(review).waitFor({timeout:30000});
     await checkBadge(review,'Agent complete','eye','Review');
     await checkManagerRow(review);
-    await checkManagerMenu(review,true,false);
+    await checkManagerMenu(review,true);
+    await selectTaskAction(page,review,'Force complete');
+    assert.match(await prompt(review).innerText(),/without accepting the report/);
+    await page.keyboard.press('Escape');
+    await prompt(review).waitFor({state:'detached'});
+    assert.equal(task(review).agent_status,'complete');
     await resize(420);
     const expand = async () => {
       await row(review).locator('.agent-status').waitFor();

@@ -2,10 +2,10 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-// 0.61.0 adds desktop force completion for managed tasks.
+// 0.65.0 supports desktop force completion for every managed status.
 export function supportsDelegation(version: unknown): boolean {
   const parts = typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version);
-  return !!parts && (+parts[1] > 0 || +parts[2] >= 61);
+  return !!parts && (+parts[1] > 0 || +parts[2] >= 65);
 }
 
 export function backendEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

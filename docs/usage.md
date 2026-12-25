@@ -318,7 +318,7 @@ For Electron's queue Manager only (backend 0.55.0+, pi-note 0.91.0+),
 `pinote response ID --json` includes `estimated_worker_cost_usd` (or
 `null`) and `worker_cost_label` for the current launch. The estimate
 already includes follow-ups. Don't add earlier results or the Manager's
-own usage. With backend 0.65.0+ and pi-note 0.101.0+, omit cost and usage
+own usage. With backend 0.66.0+ and pi-note 0.101.0+, omit cost and usage
 notices from chat and completion reports. For `agent complete --message`,
 give a one-line summary of at most 30 words, then a separate `Preview:`
 section and any `Verification:` evidence. The estimate appears in the
@@ -597,8 +597,8 @@ Back up `notes.db` first, then update every installation that opens the database
   prototype used schema 10; this build refuses it rather than guessing.
 - New `done` events in `events` and `event_history` record `completion_kind`:
   `normal` for ordinary completion, `accepted` for human acceptance of an agent
-  report, or `forced` for ending delegated work early. Earlier events and other
-  actions have `NULL`. Restoring a task does not rewrite its completion history.
+  report, or `forced` for completing a managed task without acceptance. Earlier
+  events and other actions have `NULL`. Restoring a task does not rewrite its completion history.
 - History keeps the original event IDs and values. Events reference shared text
   and field versions. The migration does not discard old autosaves. Freed database
   pages are reused by SQLite; the file need not shrink immediately.

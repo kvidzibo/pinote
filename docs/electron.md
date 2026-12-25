@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.61.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.65.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -432,7 +432,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   The estimate is unavailable during a turn, when usage is missing, or
   after a manual takeover of the active task. Private turns aren't tracked.
   Don't add Pi Child usage to this total. With pi-note 0.101.0+ and backend
-  0.65.0+, Manager chat and reports omit cost and usage notices. Summaries
+  0.66.0+, Manager chat and reports omit cost and usage notices. Summaries
   stay within 30 words; preview steps and verification appear separately.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means
@@ -454,11 +454,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
   changing active/in-progress state or stopping a running process.
-- While **Working** or **Needs input**, choose **Force complete** in the
-  task’s Actions menu to mark it Done without waiting for a report or PR
-  merges. Confirming frees the worker slot and runs enabled completion
-  handlers, including worktree cleanup. Pi stays open and a running worker
-  can still change files. **Cancel** or **Esc** leaves the task unchanged.
+- **Force complete** is available in the Actions menu for every managed task,
+  including **Assigned** and **Review**. It marks the task Done without waiting
+  for PR merges or accepting a report. Confirming frees any reserved worker slot
+  and runs enabled completion handlers, including worktree cleanup. Pi stays
+  open and a running worker can still change files. **Cancel** or **Esc** leaves
+  the task unchanged.
 - For tasks with linked PRs, **Working** continues until every current link
   in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
   [field watchers](#field-watchers). Open, closed without merge and unavailable

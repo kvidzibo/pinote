@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -2422,7 +2422,7 @@ function configureTaskActions(modal: Pane): void {
   }
   const visible = (id: TaskRowElementId) => {
     if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
-    return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableForAgent('assigned', id, state.customActions));
+    return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
   };
   // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.
   function mergeOrder<T extends TaskRowElementId>(all: T[], shown: T[]): T[] {
@@ -2800,7 +2800,10 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'delegate': await delegate(task); break;
     case 'force_done': {
       const title = Array.from(compactTitle(task.text)).slice(0, 100).join('');
-      confirmAction(`Mark task #${task.id} Done now?`, `“${title}” — This frees the worker slot and runs enabled cleanup. Pi stays open. A running worker can still change files.`,
+      const warning = task.agent_status === 'complete'
+        ? 'This marks the task Done without accepting the report. Enabled cleanup runs and Pi stays open.'
+        : 'This frees any reserved worker slot and runs enabled cleanup. Pi stays open. A running worker can still change files.';
+      confirmAction(`Mark task #${task.id} Done now?`, `“${title}” — ${warning}`,
         async () => { await reviewAction(task, 'force_done'); }, 'Force complete');
       break;
     }
