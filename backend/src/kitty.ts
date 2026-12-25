@@ -143,7 +143,7 @@ export function expand_command(command: string[], note: Note, folder: string): s
 }
 // The prompt takes the same placeholders. What a value brings is held to the prompt's own rules: no control characters
 // except tabs and newlines, at most 4000 characters.
-export const launch_request = (note: Note, prompt: string, folder: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at,
+export const launch_request = (note: Note, prompt: string, folder: string, launch_id?: string) => jsonStringify({ task_id: note.id, updated_at: note.updated_at, launch_id,
   prompt: Array.from(fill(prompt, note, folder).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/gu, '').slice(0, 8000)).slice(0, 4000).join('') });
 // Runs a custom command in its tab without parsing it; a failed one keeps the tab open until Enter, so its output can be read.
 // The program is a path, found before the launch: the shell runs that file, never a builtin or a name on the tab's PATH.
@@ -161,13 +161,14 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // Runs an action's expanded command in a Kitty tab; the task is handed over only when it asks. A program named without
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string): Promise<void> {
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: boolean }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
   // A live task carries only a one-use capability, never the phone's prompt or pairing key.
   const launch = live ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, live })
-    : handoff ? launch_request(note, prompt, folder) : '';
+    : cli?.dispatch ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, launch_id: cli.launch_id, dispatch: true })
+    : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   const run = custom_command([program, ...command.slice(1)], handoff);
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];

@@ -42,15 +42,20 @@ pinote reminders           # List scheduled reminders, earliest first
 pinote history             # All timestamped events, oldest first (UTC)
 pinote history 3           # Activity for one note
 pinote list --all          # Include done, removed, and scheduled notes
-pinote list --json         # id, text, state, tag; also agent_status for delegated tasks
+pinote list --json         # id, text, state, tag; agent_status and agent_origin when present
+pinote list --agent-status assigned --json  # Tasks waiting for an agent
 pinote start 2             # Mark a task in progress
 pinote show                # Show/reopen the persistent desktop notification
+pinote show 2 --json       # Read one task and its revision without notifying
 pinote --no-notify "later" # Save without refreshing the desktop
 pinote export              # Active notes as Markdown on stdout
 pinote export --all        # Active and done notes; removed/scheduled notes remain in the DB
 ```
 
 - IDs are permanent, never renumbered or reused.
+- `list --agent-status` filters text or JSON output by `assigned`, `working`,
+  `needs_input` (also `needs-input`), `complete`, or `none` (not delegated,
+  regardless of who created the task). Add `--all` to include non-active states.
 - Repeating a transition to the current state is a no-op, not a history event.
 - Restore a removed note before marking it done. Removing a completed note is allowed.
 - In-progress tasks stay in the active list, marked **[in progress]**.
@@ -134,7 +139,18 @@ pinote agent create --text "Check the restore instructions" --tag Docs \
 
 The new task is active and unassigned. `create` does not accept `--cwd`.
 Its `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
-immutable. Creation does not delegate work; a person assigns a task in Electron.
+immutable. Creation does not delegate work. A person can assign an active or
+in-progress task in Electron or from the CLI:
+
+```sh
+pinote show 3 --json
+pinote agent assign 3 --expected-updated-at 'REVISION_FROM_SHOW'
+# To cancel delegation instead of continuing:
+pinote agent unassign 3 --expected-updated-at 'LATEST_REVISION'
+```
+
+Assignment resets progress and clears project selections. Unassigning clears
+agent status, report and feedback without accepting work or changing task state.
 
 For an assigned task, use `agent get` to read the current `agent_status`,
 `agent_report`, `agent_feedback` and `updated_at`. Pass the latest revision to
@@ -152,10 +168,17 @@ pinote agent complete 3 --expected-updated-at 'REVISION_AFTER_REPLY' --message "
 `work` moves `assigned` to `working`. From `working`, use `needs-input` with a
 required report (`needs_input`) or `complete` with an optional report (`complete`).
 Messages follow the same rules as note text. Completion requests human review;
-neither `pinote done` nor `pinote agent done` can accept delegated work. `list --json`
-includes only the extra `agent_status` when delegated. `agent get` includes all
-six metadata fields for agent-created or delegated tasks, with `null` for missing
-values. Ordinary tasks keep their existing JSON format.
+neither `pinote done` nor `pinote agent done` can accept delegated work. Review
+and accept or request changes in Electron.
+
+`list --json` adds `agent_status` only when delegated and `agent_origin` only
+when agent-created. `show ID --json` and `agent get ID` return the same detail,
+including all six metadata fields for agent-created or delegated tasks, with
+`null` for missing values. Ordinary tasks keep their existing JSON format.
+
+For `agent`, `show ID --json` and `list --json`, validation and store errors
+return exit 1 and `{"error":"…"}` on stdout. On a stale revision, read the task
+again before deciding whether to retry. Syntax errors exit 2 with usage on stderr.
 
 #### Agent fields
 

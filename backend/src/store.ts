@@ -190,7 +190,9 @@ export class Store {
     if(!live(target)||review?.status==='assigned') this.run('DELETE FROM agent_selections WHERE note_id=?',id);
     return when;
   }
-  agentAction(id:Id,action:string,revision:string,message?:string):Note {
+  agentAction(id:Id,action:string,revision:string,message?:string,piSessionId?:string):Note {
+    const session=validatePiSession(piSessionId);
+    if(session!==null&&action!=='work') throw new NoteError('Pi sessions can only be recorded when starting work.');
     return this.transaction(()=>{
       const r=this.row('SELECT * FROM notes WHERE id=?',id);
       if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
@@ -209,7 +211,9 @@ export class Store {
           change(null,r.state,{status:null}); break;
         case 'work':
           if(status!=='assigned') throw invalid();
-          change('start','in_progress',{status:'working',feedback}); break;
+          change('start','in_progress',{status:'working',feedback});
+          if(session!==null) this.recordSession(id,r.pi_sessions,session);
+          break;
         case 'needs_input':
         case 'complete':
           if(status!=='working'||action==='needs_input'&&!text) throw invalid();
@@ -272,9 +276,13 @@ export class Store {
       if(r.state===target&&!options.allow_unchanged) return null;
       if((['start','reset'].includes(action)&&['done','removed','scheduled'].includes(r.state))||(action==='done'&&['removed','scheduled'].includes(r.state))) throw new NoteError(`Note ${note_id} is ${r.state}; restore it first.`);
       const revision=r.state===target?r.updated_at:this.changeState(note_id,action,r.state,target);
-      if(session!==null) { const sessions:string[]=JSON.parse(r.pi_sessions); if(!sessions.includes(session)) { sessions.push(session); this.run('UPDATE notes SET pi_sessions=? WHERE id=?',JSON.stringify(sessions).replaceAll(',',', '),note_id); } }
+      if(session!==null) this.recordSession(note_id,r.pi_sessions,session);
       return revision;
     });
+  }
+  private recordSession(id:Id,encoded:string,session:string):void {
+    const sessions:string[]=JSON.parse(encoded);
+    if(!sessions.includes(session)) this.run('UPDATE notes SET pi_sessions=? WHERE id=?',JSON.stringify([...sessions,session]).replaceAll(',',', '),id);
   }
   archived_notes():Note[] { return this.query("WITH archived_events AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('done','rm','import') AND state IN ('done','removed') GROUP BY note_id) SELECT notes.*,COALESCE(events.occurred_at,notes.updated_at) AS archived_at FROM notes LEFT JOIN archived_events ON archived_events.note_id=notes.id LEFT JOIN events ON events.id=archived_events.event_id WHERE notes.state IN ('done','removed') ORDER BY archived_at DESC,notes.id DESC").map(noteFromRow); }
   notes(options:{all_states?:boolean}={}):Note[] {
