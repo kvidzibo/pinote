@@ -29,10 +29,11 @@ const fieldGlyph = (icon?: string) => { const index = icon ? glyphIcons.indexOf(
 const TaskId = z.number().int().positive().safe();
 const NewProposal = z.object({ text: z.string().min(1).refine((value) => [...value].length <= 4000, 'Task text exceeds 4000 characters'), tag: z.string().trim().min(1).max(64).optional() }).strict();
 const TaskRead = z.object({ task_id: TaskId }).strict();
-// Matches the backend's tag rules, so an accepted suggestion cannot fail on its tag.
-const InputTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value), 'tag must be a single line without control characters')
-  .transform((value) => value.trim().normalize('NFC')).refine((value) => value !== '' && [...value].length <= 64, 'tag must be 1–64 characters').optional();
-const TaskInput = z.object({ title: z.string(), description: z.string().optional(), tag: z.string().optional() }).strict();
+const SingleLineTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value), 'tag must be a single line without control characters');
+const InputTag = SingleLineTag.transform((value) => value.trim().normalize('NFC'))
+  .refine((value) => value !== '' && [...value].length <= 64, 'tag must be 1–64 characters').optional();
+const SavedTag = SingleLineTag.refine((value) => /\P{Zs}/u.test(value) && [...value].length <= 64).optional();
+const TaskInput = z.object({ title: z.string(), description: z.string().optional(), tag: SavedTag }).strict();
 const ProposalInput = TaskInput.extend({ tag: InputTag })
   .transform(({ title, description, ...rest }) => ({ ...rest, text: proposalText(title, description) }));
 const PiSessionId = z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional();
@@ -116,7 +117,7 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     if (identity !== null) supported.add(identity);
     if (forCreation) {
       const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
-      capabilities = { agentCreate: supports(47), addJson: supports(52), followUp: supports(53) };
+      capabilities = { agentCreate: supports(47), addJson: supports(52), followUp: supports(54) };
     }
   }
   return {
@@ -131,14 +132,19 @@ async function note(args: string[], signal: AbortSignal): Promise<string> {
 // A lost response or invalid receipt after launch is still an uncertain write.
 async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, signal: AbortSignal) {
   const { state, piSessionId } = caller;
-  const { task_id, task } = z.object({ task_id: TaskId, task: TaskInput }).strict().parse(input);
+  // Don't run a saved tag through proposal normalization: e.g. U+FEFF is significant.
+  const parsed = z.object({ task_id: TaskId, task: TaskInput }).strict().safeParse(input);
+  if (!parsed.success) return { error: 'No task created. Invalid follow-up details.' };
+  const { task_id, task } = parsed.data;
   const dispatched = state.dispatchedId === task_id;
   const stale = { error: 'No task created. The active Pinote task changed; wait for the updated Pinote context message.' };
   if (state.selectedId !== task_id || dispatched && !state.worker) return stale;
-  const text = proposalText(task.title, task.description);
+  let text: string;
+  try { text = proposalText(task.title, task.description); }
+  catch { return { error: 'No task created. Invalid follow-up text.' }; }
   const cli = await prepareNote(signal, { forCreation: true }).catch(() => null);
   if (!cli) return { error: 'No task created. Could not check the note CLI version.' };
-  if (!cli.followUp) return { error: 'No task created. Linked follow-ups require note 0.53.0+.' };
+  if (!cli.followUp) return { error: 'No task created. Linked follow-ups require note 0.54.0+.' };
   // The CLI checks eligibility, worker ownership and exact saved tag in the insert transaction.
   const args = ['agent', 'create', `--text=${text}`, '--follow-up-to', String(task_id)];
   if (task.tag !== undefined) args.push(`--tag=${task.tag}`);

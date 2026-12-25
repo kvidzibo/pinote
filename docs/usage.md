@@ -144,7 +144,7 @@ pinote agent create --text "Check the restore instructions" --tag Docs \
   --pi-session-id session-1 --related-task-id 2
 ```
 
-For a follow-up, use `--follow-up-to ID` (0.53.0+) instead of
+For a follow-up, use `--follow-up-to ID` (0.54.0+) instead of
 `--related-task-id ID`. It checks the parent and optional exact saved tag in
 the insert transaction. The parent must be active or in progress and not
 delegated. An attached worker passes its `--launch-id` and session to follow

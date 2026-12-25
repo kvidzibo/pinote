@@ -134,7 +134,8 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.deepEqual(parsed(await call(first, 'list_tags', {}, ctx)), ['Later'], 'Selected sessions can discover follow-up tags');
     const followUp = { title: 'Check backups', description: 'Keep **Markdown**', tag: 'Later' };
     await assert.rejects(call(other, 'create_follow_up', followUp, otherCtx), /No Pinote task is selected/);
-    await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: 'Unsaved' }, ctx), /saved tag/);
+    await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: 'Unsaved' }, ctx), /No task created.*saved tag/);
+    await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: '\u0000' }, ctx), /No task created.*Invalid/);
     const created = parsed(await call(first, 'create_follow_up', followUp, ctx));
     const child = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(created.id)], { encoding: 'utf8' }));
     assert.deepEqual(created, { id: child.id, related_task_id: task.id });
