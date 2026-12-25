@@ -162,8 +162,9 @@ assigned revision with `agent work`, then uses promptless autostart once,
 regardless of the interactive draft, command or autostart settings. Reloading
 or resuming never repeats that turn. Pi omits completion actions for delegated
 tasks; acceptance stays in Electron. **Agent complete** leaves Pi open.
-After **Accept & mark Done**, the original idle worker checks its session,
-launch and dedicated Kitty tab before exiting normally. Taking over the
+With pi-note 0.92.0+, backend 0.56.0+ and Desktop 0.99.0+, **Accept & mark
+Done** lets the original idle worker check its session, launch and dedicated
+Kitty tab before exiting normally. Taking over the
 worker, switching sessions or splitting its tab prevents automatic closure.
 
 When dispatched from Pi's shell tool, the [local response inbox](../docs/usage.md#local-pi-responses)
@@ -177,6 +178,13 @@ editor for unreserved assignments with capacity, including newly freed slots.
 An Electron reply wakes the original dispatching session, not a different
 queue manager. The notification carries identifiers, not feedback text.
 Review the latest revision and response before continuing the same worker.
+
+With pi-note 0.91.0+ and backend 0.55.0+, new and resumed queue managers
+keep each task summary to 30 words including the estimated worker cost in
+USD. The local inbox stores one cumulative estimate per launch from Pi's
+recorded session usage. A follow-up replaces the estimate; a replacement
+worker starts fresh. Missing usage is reported as unavailable. Preview
+steps and verification details go below the summary.
 A replacement worker gets Request changes feedback as `requestChangesFeedback`
 in its initial task context.
 

@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.55.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.56.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -406,6 +406,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Reply to agent** notifies the owning manager to continue with the same
   worker. **Request changes** goes to a replacement worker in its initial task
   context. Neither action gives workers permission to accept their own work.
+- With pi-note 0.91.0+ and backend 0.55.0+, Manager summaries are at most
+  30 words, including an estimated USD cost for the current worker session
+  or a notice that usage is unavailable. The estimate includes follow-ups,
+  not the Manager's own work or previous workers. Preview steps and detailed
+  verification appear separately.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means
   **Working**, amber **Reply** means **Needs input**, and green **Review**

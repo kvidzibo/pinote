@@ -36,16 +36,18 @@ function setup(t: TestContext) {
     const ctx = {
       shutdown: () => { state.shutdowns++; state.sessionId = ''; },
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
-      sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch },
+      sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch, getEntries: () => branch },
     } as unknown as ExtensionContext;
     const emit = (name: string, data: unknown = {}) => handlers.get(name)!(data, ctx);
     return { local, state, ctx, emit, sent, branch };
   }
-  function worker(task: number, startupBusy = false, verify?: () => Promise<boolean>) {
+  function worker(task: number, { startupBusy = false, queueManager = false, verify }: {
+    startupBusy?: boolean; queueManager?: boolean; verify?: () => Promise<boolean>;
+  } = {}) {
     const client = open(randomUUID()), { local, state, ctx, emit } = client;
     state.task = task;
     const key = { launch_id: randomUUID(), worker_session: state.sessionId };
-    store.reserve(key.launch_id, task, 'assigned', manager);
+    store.reserve(key.launch_id, task, 'assigned', manager, queueManager);
     const session = {
       signal: new AbortController().signal,
       get view() { return state.disconnected ? undefined : { state: { selectedId: state.task } }; },
@@ -70,11 +72,12 @@ function reviews(t: TestContext) {
   const notes = new Store(database);
   t.after(() => notes.close());
   async function dispatch(verify = async () => true, id = notes.add('Review', { assign: true })) {
-    const w = worker(Number(id), false, verify);
+    const w = worker(Number(id), { queueManager: true, verify });
     const { launch_id, worker_session } = w.key;
     const rev = () => notes.get(id).updated_at;
     notes.reserveDispatch(id, rev(), launch_id, manager);
     notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker_session, launchId: launch_id, boundManager: manager });
+    w.branch.push({ type: 'message', message: { role: 'assistant', usage: { cost: { total: 0.125 } } } });
     w.assistant('Result');
     await w.settle();
     const complete = () => {
@@ -96,6 +99,7 @@ test('only accepted worker shuts down once across manager restart; response, his
   first.local.stop();
   const resumed = open(manager);
   resumed.local.listen(database, resumed.ctx, store.startManager(manager).token);
+  assert.equal(store.workerCost(w.key.launch_id, manager), 0.125);
   const working = w.rev();
   w.complete();
   assert.throws(() => notes.agentAction(w.id, 'accept', working), /changed/);
@@ -107,10 +111,18 @@ test('only accepted worker shuts down once across manager restart; response, his
   assert.throws(() => notes.agentAction(w.id, 'accept', revision), /changed/);
   await tick(); await tick();
   assert.equal(w.state.shutdowns, 1);
+  w.local.stop('exited');
   assert.equal(other.state.shutdowns, 0);
   assert.equal(resumed.state.sessionId, manager);
   assert.equal(store.managerState().state, 'running');
-  assert.deepEqual(w.read().events.map(e => e.text), ['Result']);
+  const reopened = LocalStore.open(database)!;
+  try {
+    const result = reopened.response(Number(w.id), manager, true)!;
+    assert.equal(result.status, 'closed');
+    assert.equal(result.launch_id, w.key.launch_id);
+    assert.equal(result.estimated_worker_cost_usd, 0.125);
+    assert.deepEqual(result.events.map(e => e.text), ['Result']);
+  } finally { reopened.close(); }
   assert.deepEqual(notes.get(w.id).pi_sessions, [w.key.worker_session]);
   assert.equal(notes.get(w.id).agent_report, 'Report');
   assert.equal(notes.history(w.id).filter(e => e.action === 'done').length, 1);
@@ -421,6 +433,73 @@ test('human reply wakes only the dispatcher at capacity and reaches the same wor
   assert.deepEqual(other.branch, []);
 });
 
+test('Manager costs replace each settlement with the worker session total, including follow-ups', async t => {
+  const { store, manager, worker, tick } = setup(t);
+  const w = worker(1, { queueManager: true }), cost = () => store.workerCost(w.key.launch_id, manager);
+  const usage = (total: number) => ({ cost: { total }, totalTokens: 42 });
+  w.branch.push(
+    { type: 'message', message: { role: 'assistant', usage: usage(0.25) } },
+    { type: 'message', message: { role: 'toolResult', usage: usage(0.125) } },
+    { type: 'message', message: { role: 'toolResult' } },
+    { type: 'usage', usage: usage(0.0625) },
+    { type: 'compaction', usage: usage(0.0625) },
+    { type: 'custom', usage: usage(99) },
+  );
+  w.assistant('Which OS?');
+  await w.settle();
+  await w.settle();
+  assert.equal(cost(), 0.5);
+  assert.equal(store.workerCost(w.key.launch_id, 'other'), null);
+  w.read();
+  assert.ok(store.queue(1, manager, 'working', 'Linux'));
+  await tick();
+  assert.equal(cost(), null, 'never quote a previous total during a running follow-up');
+  w.emit('agent_start');
+  w.emit('message_end', { message: { role: 'user' } });
+  w.branch.push({ type: 'message', message: { role: 'assistant', usage: usage(0.25) } });
+  w.assistant('Done');
+  await w.settle();
+  store.finish(w.key, 'response', 'duplicate', 'working', 99);
+  assert.equal(cost(), 0.75);
+  w.local.stop('exited');
+  assert.equal(cost(), 0.75);
+  const replacement = worker(1, { queueManager: true });
+  replacement.assistant('New run');
+  await replacement.settle();
+  assert.equal(store.workerCost(replacement.key.launch_id, manager), null);
+});
+
+test('losing a running follow-up clears the earlier total even after the worker closes', async t => {
+  const { worker, store, manager, tick } = setup(t);
+  const w = worker(1, { queueManager: true });
+  w.branch.push({ type: 'message', message: { role: 'assistant', usage: { cost: { total: 0.25 } } } });
+  w.assistant('First result');
+  await w.settle();
+  const response = () => store.response(1, manager, true)!;
+  assert.equal(response().estimated_worker_cost_usd, 0.25);
+  assert.ok(store.queue(1, manager, 'working', 'Check again'));
+  await tick();
+  w.emit('agent_start');
+  assert.equal(response().status, 'running');
+  w.local.stop('exited');
+  const closed = response();
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.estimated_worker_cost_usd, null);
+});
+
+test('missing or invalid worker usage is not a zero or partial estimate', async t => {
+  const { worker, store, manager } = setup(t);
+  for (const [i, total] of [undefined, -1, NaN, Infinity, '0.25', 0].entries()) {
+    const w = worker(i + 1, { queueManager: true });
+    const entry = (value: unknown) => ({ type: 'message', message: { role: 'assistant', usage: { cost: { total: value }, totalTokens: 10 } } });
+    if (total !== 0) w.branch.push(entry(1));
+    w.branch.push(entry(total));
+    w.assistant('Result');
+    await w.settle();
+    assert.equal(store.workerCost(w.key.launch_id, manager), total === 0 ? 0 : null);
+  }
+});
+
 test('two executions: only settled text wakes the owning idle manager, once across restart', async t => {
   const { database, store, manager, open, worker, tick } = setup(t);
   const a = worker(1), b = worker(2), owner = open(manager), other = open(randomUUID());
@@ -578,7 +657,7 @@ test('never-attached and preempted launches wake the manager without retrying', 
   t.mock.method(Date, 'now', () => now - 121_000);
   store.reserve(launch, 1, 'assigned', manager);
   t.mock.restoreAll();
-  const busy = worker(2, true);
+  const busy = worker(2, { startupBusy: true });
   m.local.listen(database, m.ctx);
   await tick(); await tick();
   assert.equal(m.branch.length, 1);

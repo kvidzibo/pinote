@@ -198,7 +198,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.55.0+, pi-note 0.91.0+ and Electron 0.99.0+ together.
+Use pinote 0.56.0+, pi-note 0.92.0+ and Electron 0.99.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets
@@ -250,6 +250,16 @@ Preview: open the demo and select Settings.'
   The manager decides which questions matter, how to interpret results and
   when to report completion. Include a summary and preview steps in the
   report. No second review, merge or human acceptance is performed by Pinote.
+
+For Electron's queue Manager only (backend 0.55.0+, pi-note 0.91.0+),
+`pinote response ID --json` includes `estimated_worker_cost_usd` (or
+`null`) and `worker_cost_label` for the current launch. The estimate
+already includes follow-ups. Don't add earlier results or the Manager's
+own usage. For `agent complete --message`, give a one-line summary of at
+most 25 words **without** cost, then a separate `Preview:` section and
+any `Verification:` evidence. The CLI adds the five-word label, for
+example: “Verified on Linux. Estimated worker cost: $0.42 USD”. If usage
+is missing it adds “Estimated worker cost: usage unavailable.”
 
 #### Start in Kitty
 
@@ -482,7 +492,7 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 14 requires CLI 0.55.0+ and Electron 0.99.0+. Older clients cannot open the upgraded database.
+- Schema 14 requires CLI 0.56.0+ and Electron 0.99.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
 - The first database open upgrades schemas 1–9 and 11–13 to **14** atomically, keeping note

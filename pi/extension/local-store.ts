@@ -57,6 +57,8 @@ export class LocalStore {
         reply TEXT, reply_to TEXT);
       CREATE INDEX IF NOT EXISTS owners ON executions(manager_session,status);
       CREATE INDEX IF NOT EXISTS tasks ON executions(task_id);
+      CREATE TABLE IF NOT EXISTS worker_costs (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, usd REAL);
       CREATE TABLE IF NOT EXISTS responses (
         seq INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL, launch_id TEXT NOT NULL REFERENCES executions(launch_id),
         outcome TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
@@ -155,9 +157,22 @@ export class LocalStore {
       : current.session !== manager;
   }
 
-  reserve(launch: string, task: number, revision: string, manager: string) {
-    this.db.prepare(`INSERT INTO executions(launch_id,task_id,revision,manager_session,status,started)
-      VALUES(?,?,?,?,'starting',?)`).run(launch, task, revision, manager, Date.now());
+  reserve(launch: string, task: number, revision: string, manager: string, queueManager = false) {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO executions(launch_id,task_id,revision,manager_session,status,started)
+        VALUES(?,?,?,?,'starting',?)`).run(launch, task, revision, manager, Date.now());
+      if (queueManager) this.db.prepare('INSERT INTO worker_costs(launch_id) VALUES(?)').run(launch);
+    });
+  }
+
+  tracksCost(launch: string) {
+    return !!this.db.prepare('SELECT 1 FROM worker_costs WHERE launch_id=?').get(launch);
+  }
+
+  workerCost(launch: string, manager: string) {
+    const row = this.db.prepare(`SELECT usd FROM worker_costs JOIN executions USING(launch_id)
+      WHERE launch_id=? AND manager_session=? AND status IN ('idle','closed')`).get(launch, manager);
+    return typeof row?.usd === 'number' && Number.isFinite(row.usd) && row.usd >= 0 ? row.usd : null;
   }
 
   cancel(launch: string) {
@@ -190,8 +205,13 @@ export class LocalStore {
 
   // One result per running turn. Closing a session is a separate event even
   // if its last response is unread. Never let an exit replace the response.
-  finish(key: Binding, outcome: Outcome, text = '', revision?: string) {
+  finish(key: Binding, outcome: Outcome, text = '', revision?: string, cost: number | null = null) {
     this.write(() => {
+      // Replace the whole-session snapshot, never add it to a prior turn.
+      // A lost running turn invalidates the estimate; an idle exit preserves it.
+      this.db.prepare(`UPDATE worker_costs SET usd=? WHERE launch_id=(
+        SELECT launch_id FROM executions WHERE launch_id=? AND worker_session=? AND status='running')`)
+        .run(cost, key.launch_id, key.worker_session);
       const closing = revision === undefined;
       const changed = this.db.prepare(`UPDATE executions SET status=?,revision=coalesce(?,revision),reply=NULL
         WHERE launch_id=? AND worker_session=? AND ${closing ? "status<>'closed'" : "status='running'"}`)
@@ -321,7 +341,7 @@ export class LocalStore {
     return this.db.prepare('SELECT * FROM executions WHERE task_id=? ORDER BY rowid DESC LIMIT 1').get(task) as Execution | undefined;
   }
 
-  response(task: number, manager: string) {
+  response(task: number, manager: string, queueManager = false) {
     return this.write(() => {
       const run = this.db.prepare(`SELECT * FROM executions WHERE task_id=? AND manager_session=? ORDER BY seq DESC LIMIT 1`)
         .get(task, manager) as Execution | undefined;
@@ -335,7 +355,8 @@ export class LocalStore {
         .all(task, manager, launch_id, status === 'closed' ? 2 : 1) as Event[];
       this.db.prepare(`UPDATE responses SET seen=1 WHERE seen=0 AND launch_id IN
         (SELECT launch_id FROM executions WHERE task_id=? AND manager_session=?)`).run(task, manager);
-      return { task_id: task, launch_id, manager_session: manager, worker_session, status, events };
+      const cost = queueManager ? { estimated_worker_cost_usd: this.workerCost(launch_id, manager) } : {};
+      return { task_id: task, launch_id, manager_session: manager, worker_session, status, events, ...cost };
     });
   }
 
