@@ -836,7 +836,9 @@ test('only visible Markdown images count as duplicates and unfinished fences sta
   const example = `![image](pinote:sha256-${hash})`;
   const text = 'Implement\n\nExample: `' + example + '`\n\n~~~~md\n' + example;
   const task = JSON.parse(f.ok('agent', 'create', '--text', text, '--preview', file));
-  assert.equal(task.text, `${text}\n~~~~\n\n![Preview](pinote:sha256-${hash})`);
+  assert.equal(task.text, text.replace('~~~~md', `![Preview](pinote:sha256-${hash})\n\n~~~~md`));
+  assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(task.id), '--preview', file,
+    '--expected-updated-at', task.updated_at)), task);
   const titled = `Existing\n\n![selected](pinote:sha256-${hash} "Option 1")`;
   const existing = JSON.parse(f.ok('agent', 'create', '--text', titled));
   assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(existing.id), '--preview', file,
@@ -873,7 +875,8 @@ test('invalid previews and text overflow leave no partial writes', t => {
   const noPixels = Buffer.concat([previewPng.subarray(0, 33), previewPng.subarray(-12)]);
   for (const data of ['not a PNG', previewPng.subarray(0, 24), noPixels, Buffer.alloc(4 * 1024 * 1024 + 1)]) {
     writeFileSync(file, data);
-    assert.equal(f.cli(...create).status, 1);
+    const result = f.cli(...create);
+    assert.equal(result.status, 1, `Invalid preview (${data.length} bytes): ${result.stdout}${result.stderr}`);
   }
   writeFileSync(file, previewPng);
   assert.equal(f.cli(...create, '--alt=broken](url)').status, 1);

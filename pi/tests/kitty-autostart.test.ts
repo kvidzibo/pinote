@@ -178,6 +178,9 @@ test('CLI preview paragraphs preserve Kitty commands, their context and autostar
   };
   const command = attached(`Implement layout\n\n> ~~~\n> ![Preview](pinote:sha256-${hash})\n> ~~~\n\n/review spacing`);
   const question = attached('Implement layout\nReady?');
+  const html = attached('Implement layout\n\n<pre>\nReady?');
+  const fence = attached('Implement layout\n\n```text\nReady?');
+  const review = attached('Implement layout\n\n~~~text\n/review spacing');
   unlinkSync(file);
   configure({ commandOnStart: true, autostart: 'never' });
   const client = await open(command.launch);
@@ -190,9 +193,16 @@ test('CLI preview paragraphs preserve Kitty commands, their context and autostar
   await client.discover('reload');
   assert.equal(client.sent.length, 1);
   assert.deepEqual(contextTexts(client).at(-1), command.text.replace('\n/review spacing', ''));
+  const fenced = await open(review.launch);
+  assert.deepEqual(fenced.sent, ['/review spacing after pinote-startup-task']);
+  assert.deepEqual(contextTexts(fenced), [review.text.replace('\n/review spacing', '')]);
   for (const autostart of ['text-ends-with', 'title-or-text-ends-with']) {
     configure({ autostart, autostartPrompt: 'Begin' });
-    assert.deepEqual((await open(question.launch)).sent, ['Begin after pinote-startup-task']);
+    for (const task of [question, html, fence]) {
+      const started = await open(task.launch);
+      assert.deepEqual(started.sent, ['Begin after pinote-startup-task'], task.text);
+      assert.equal(started.cards()[0].images[hash].data, png.toString('base64'));
+    }
   }
 });
 

@@ -9,6 +9,7 @@ import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';
 import { LocalStore } from '../extension/local-store.ts';
 import { registerTaskEntries } from '../extension/ui.ts';
+import { taskImages } from '../extension/task-images.ts';
 import { kittySession } from './kitty-session.ts';
 
 test('CLI dispatch claims one assigned revision and starts exactly one ordinary context-only turn', async (t) => {
@@ -499,6 +500,11 @@ test('the startup card shows stored task images inline, or a placeholder', () =>
     const example = `![example](pinote:sha256-${hash})`;
     const literal = `Title\n\n\`${example}\`\n\n~~~md\n${example}\n~~~`;
     const renderImages = (text: string) => render!({ data: { ...data, text } }, {}, theme).render(80).filter(isImageLine).length;
+    const title = `[details](https://example.com "${example}") and `;
+    assert.deepEqual(taskImages(title + example), [{ start: title.length, end: title.length + example.length, hash }]);
+    const ref = '![selected][choice]';
+    assert.deepEqual(taskImages(`${ref}\n\n[choice]: pinote:sha256-${hash}`), [{ start: 0, end: ref.length, hash }]);
+    assert.equal(renderImages(`Title\n\n<pre>\nReady?\n\n${example}`), 1, 'HTML examples do not swallow the preview');
     assert.equal(renderImages(literal), 0, 'Code samples are never images');
     assert.equal(renderImages(`${literal}\n\n${example}`), 1, 'Only the attached copy is visible');
     assert.equal(renderImages(`Title\n\n![selected](pinote:sha256-${hash} "Option 1")`), 1, 'A titled attachment renders');

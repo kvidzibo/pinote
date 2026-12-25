@@ -25,9 +25,16 @@ function attach(text: string, hash: string, alt: string): string {
 
   const reference = `![${alt}](${src})`;
   const appended = `${text}\n\n${reference}`;
-  const last = parsePreview(markdown, appended).body.at(-1);
-  // If the new reference became literal code, close the task's unfinished fence first.
-  return validate_text(last?.type === 'fence' ? `${text}\n${last.markup}\n\n${reference}` : appended);
+  const parsed = parsePreview(markdown, appended);
+  const last = parsed.body.at(-1);
+  if (last?.type !== 'fence' || !last.map) return validate_text(appended);
+
+  // Insert before an unfinished fence instead of closing it: the original
+  // final line still controls Kitty command and suffix matching.
+  const lines = text.split('\n');
+  const line = last.map[0] + (parsed.heading ? 1 : 0);
+  lines.splice(line, 0, ...(line && lines[line - 1] ? [''] : []), reference, '');
+  return validate_text(lines.join('\n'));
 }
 
 // Read a bounded snapshot before taking the display or database lock.

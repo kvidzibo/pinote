@@ -1,24 +1,25 @@
-import { marked } from 'marked';
+import { fromMarkdown } from 'mdast-util-from-markdown';
 
-/** Use Pi's Markdown lexer so quotes of an image in code stay literal and titles work. */
+/** Use syntax positions, never a search for the image spelling: it can also appear in code or titles. */
 export function taskImages(source: string) {
   const images: { start: number; end: number; hash: string }[] = [];
   if (!source.includes('pinote:sha256-')) return images;
-  let offset = 0;
-  for (const block of marked.lexer(source)) {
-    // A code example (even inside a blockquote) can be identical to a later image.
-    let from = source.indexOf(block.raw, offset);
-    if (from < 0) continue;
-    offset = from + block.raw.length;
-    marked.walkTokens([block], token => {
-      if (!['code', 'codespan', 'escape', 'image'].includes(token.type)) return;
-      const start = source.indexOf(token.raw, from);
-      if (start < 0 || start + token.raw.length > offset) return;
-      from = start + token.raw.length;
-      if (token.type !== 'image') return;
-      const match = /^pinote:sha256-([0-9a-f]{64})$/.exec(token.href);
-      if (match && source.includes(token.href)) images.push({ start, end: from, hash: match[1] });
-    });
+  // Like the desktop and CLI, treat HTML examples as text, not raw HTML blocks.
+  const root = fromMarkdown(source, { extensions: [{ disable: { null: ['htmlFlow', 'htmlText'] } }] });
+  const definitions = new Map<string, string>();
+  const nodes = [];
+  const stack = [...root.children].reverse();
+  while (stack.length) {
+    const node = stack.pop()!;
+    if ('children' in node) stack.push(...node.children.slice().reverse());
+    if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    if (node.type === 'image' || node.type === 'imageReference') nodes.push(node);
+  }
+  for (const node of nodes) {
+    const url = node.type === 'image' ? node.url : definitions.get(node.identifier);
+    const start = node.position?.start.offset, end = node.position?.end.offset;
+    if (url && start !== undefined && end !== undefined && /^pinote:sha256-[0-9a-f]{64}$/.test(url) && source.includes(url))
+      images.push({ start, end, hash: url.slice(-64) });
   }
   return images;
 }
