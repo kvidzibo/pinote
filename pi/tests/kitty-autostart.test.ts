@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parseAutostart } from '../footer-config.ts';
@@ -164,6 +165,37 @@ test('Kitty Start invokes only the last line and omits it from agent context, no
   assert.deepEqual(prefixed.editor.writes, []);
 });
 
+test('CLI preview paragraphs preserve Kitty commands, their context and autostart suffixes', async t => {
+  const { open, request, configure, cli, temp } = launchFixture(t);
+  const file = join(temp, 'choice.png');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==', 'base64');
+  const hash = createHash('sha256').update(png).digest('hex');
+  writeFileSync(file, png);
+  const attached = (text: string) => {
+    const launch = request(text);
+    const saved = cli('agent', 'attach', String(launch.task_id), '--preview', file, '--expected-updated-at', launch.updated_at);
+    return { launch: { ...launch, updated_at: saved.updated_at }, text: saved.text };
+  };
+  const command = attached(`Implement layout\n\n> ~~~\n> ![Preview](pinote:sha256-${hash})\n> ~~~\n\n/review spacing`);
+  const question = attached('Implement layout\nReady?');
+  unlinkSync(file);
+  configure({ commandOnStart: true, autostart: 'never' });
+  const client = await open(command.launch);
+  assert.deepEqual(client.sent, ['/review spacing after pinote-startup-task']);
+  assert.deepEqual(contextTexts(client), [command.text.replace('\n/review spacing', '')]);
+  assert.equal(client.cards()[0].text, command.text);
+  assert.equal(client.cards()[0].images[hash].data, png.toString('base64'));
+  assert.ok(client.activeTools().includes('pinote_get_image'));
+  await client.handlers.get('session_start')!({ reason: 'reload' }, client.ctx);
+  await client.discover('reload');
+  assert.equal(client.sent.length, 1);
+  assert.deepEqual(contextTexts(client).at(-1), command.text.replace('\n/review spacing', ''));
+  for (const autostart of ['text-ends-with', 'title-or-text-ends-with']) {
+    configure({ autostart, autostartPrompt: 'Begin' });
+    assert.deepEqual((await open(question.launch)).sent, ['Begin after pinote-startup-task']);
+  }
+});
+
 test('Kitty command arguments keep image access, and /new gets the full task without invoking it', async (t) => {
   const { open, request, configure } = launchFixture(t);
   configure({ commandOnStart: true });
@@ -188,6 +220,7 @@ test('Kitty Start does not dispatch commands without opt-in, registration, and c
     ['default off', {}, audit],
     ['explicitly off', { commandOnStart: false }, audit],
     ['earlier command only', enabled, ineligible],
+    ['non-preview final line', enabled, request(`Title\n/audit earlier\n\nSee ![image](pinote:sha256-${'a'.repeat(64)})`)],
     ['unknown final command', enabled, request('Title\n/audit earlier\n/missing not registered')],
     ['partial match', enabled, request('Title\n/audit-extra')],
     ['indented', enabled, request('Title\n\t/audit indented')],

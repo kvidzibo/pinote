@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -170,7 +171,10 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const file = join(temp, 'option 1.png');
   const png = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==';
   writeFileSync(file, Buffer.from(png, 'base64'));
-  const task = cli('agent', 'create', '--text=Demo', '--tag=Project', '--folder', join(temp, 'project'), '--preview', file, '--alt=Option 1');
+  const hash = createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex');
+  const titled = `Demo\n\n![selected](pinote:sha256-${hash} "Option 1")`;
+  const task = cli('agent', 'create', '--text', titled, '--tag=Project', '--folder', join(temp, 'project'), '--preview', file);
+  assert.equal(task.text, titled);
   unlinkSync(file);
   const id = String(task.id);
   const assigned = cli('agent', 'assign', id, '--expected-updated-at', task.updated_at);
@@ -194,7 +198,6 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   // Opening the worker here disconnects the Manager before the result arrives.
   const worker = await open({ dispatch: true, task_id: task.id, updated_at: assigned.updated_at, launch_id: launch.launch_id });
   assert.ok(!(await prompt(worker)).promptGuidelines.includes(rule));
-  const hash = task.text.match(/pinote:sha256-([a-f0-9]{64})/)[1];
   assert.ok(worker.activeTools().includes('pinote_get_image'));
   assert.deepEqual(worker.cards()[0].images[hash], { mime: 'image/png', data: png });
   worker.ctx.sessionManager.getEntries = () => worker.entries;
@@ -493,6 +496,12 @@ test('the startup card shows stored task images inline, or a placeholder', () =>
     const shown = () => [rows().filter(isImageLine).length, rows().join('\n').match(/\[image\]/g)?.length ?? 0];
     assert.deepEqual(shown(), [1, 1], 'A stored image is inline; a missing one keeps its placeholder');
     assert.ok(rows().findIndex(isImageLine) < rows().findIndex((row) => row.includes('after [image]')), 'Text order is kept');
+    const example = `![example](pinote:sha256-${hash})`;
+    const literal = `Title\n\n\`${example}\`\n\n~~~md\n${example}\n~~~`;
+    const renderImages = (text: string) => render!({ data: { ...data, text } }, {}, theme).render(80).filter(isImageLine).length;
+    assert.equal(renderImages(literal), 0, 'Code samples are never images');
+    assert.equal(renderImages(`${literal}\n\n${example}`), 1, 'Only the attached copy is visible');
+    assert.equal(renderImages(`Title\n\n![selected](pinote:sha256-${hash} "Option 1")`), 1, 'A titled attachment renders');
     terminal = { showImages: false };
     assert.deepEqual(shown(), [0, 2], 'The card on screen follows Pi\'s Show images setting');
     terminal = {};

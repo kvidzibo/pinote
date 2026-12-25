@@ -232,6 +232,8 @@ decides when Pi starts a turn instead of inserting the draft:
 ending, while `"autostartSuffix": "?!"` matches only the literal pair.
 In Electron, enter one ending per line. Each ending takes 1 to 100 characters
 on one line without surrounding spaces. Trailing whitespace in the task is ignored.
+Autostart and command matching ignore trailing `![label](pinote:sha256-HASH)`
+previews separated by a blank line. The task and startup card keep them.
 
 `autostartPrompt` defaults to `?` independently of the ending. It is literal
 text (up to 4000 characters, tabs and newlines allowed). By default, a blank
@@ -248,7 +250,7 @@ In **Settings → Kitty → Autostart**, enable **Invoke command on start**
 `commandPrefix` defaults to `/`.
 
 On an explicit desktop **Start in Kitty**, Pi checks only the **last line**
-of the displayed task. The prefix must start in column one. For example,
+of the description before any trailing preview paragraphs. The prefix must start in column one. For example,
 with prefix `!`, a final line `!audit security` invokes `/audit security`,
 even when ordinary autostart is **Never**. Pi must list the name as an
 extension command, prompt template or skill (e.g. `skill:review`).

@@ -1,6 +1,7 @@
 import { getMarkdownTheme, resizeImage, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Container, getCapabilities, Image, Markdown, Text, truncateToWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
 import { NativeFooter } from './footer.ts';
+import { taskImages } from './task-images.ts';
 import { clean, cleanMarkdown, editorText, footerText, type NativeControl, type NativeView } from './protocol.ts';
 import { PinoteFailure } from './client.ts';
 import { PinoteSession } from './session.ts';
@@ -311,7 +312,6 @@ export class PinoteUI {
 }
 
 const STARTUP_TASK = 'pinote-startup-task';
-const TASK_IMAGE = /!\[[^\]\n]*\]\(pinote:sha256-([0-9a-f]{64})\)/g;
 type TaskImages = Record<string, { mime: string; data: string }>;
 
 /** Prepare the startup card now so it can be appended just before autostart. */
@@ -323,7 +323,7 @@ export async function prepareStartupTask(pi: ExtensionAPI, ctx: ExtensionContext
     if (!current() || session.view?.state.selectedId !== id || task?.id !== id || typeof task.text !== 'string') return;
     const text = cleanMarkdown(task.text), images: TaskImages = {};
     // Stored with the entry, scaled for the terminal; a missing or unreadable image keeps its placeholder.
-    for (const hash of [...new Set([...text.matchAll(TASK_IMAGE)].map((match) => match[1]))].slice(0, 8)) try {
+    for (const hash of [...new Set(taskImages(text).map(image => image.hash))].slice(0, 8)) try {
       const { mime, data } = (await session.tool('get_image', { hash }) ?? {}) as { mime?: unknown; data?: unknown };
       const resized = typeof mime === 'string' && typeof data === 'string' && await resizeImage(Buffer.from(data, 'base64'), mime, { maxWidth: 1200, maxHeight: 1200 });
       if (resized) images[hash] = { mime: resized.mimeType, data: resized.data };
@@ -351,9 +351,9 @@ export function registerTaskEntries(pi: ExtensionAPI): void {
       card.addChild(new Text(theme.fg('accent', `Task #${data.id}`), 0, 0));
       let text = '', last = 0;
       const flush = () => { if (text.trim()) card.addChild(new Markdown(text, 0, 0, getMarkdownTheme())); text = ''; };
-      for (const match of source.matchAll(TASK_IMAGE)) {
-        text += source.slice(last, match.index); last = match.index + match[0].length;
-        const image = data.images?.[match[1]];
+      for (const { start, end, hash } of taskImages(source)) {
+        text += source.slice(last, start); last = end;
+        const image = data.images?.[hash];
         if (!width || typeof image?.mime !== 'string' || typeof image.data !== 'string') { text += '[image]'; continue; }
         flush();
         card.addChild(new Image(image.data, image.mime, { fallbackColor: (value) => theme.fg('dim', value) }, { maxWidthCells: width }));
