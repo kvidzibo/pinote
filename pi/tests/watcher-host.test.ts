@@ -119,6 +119,7 @@ echo '{"state":"'"$state"'","mergeable":"MERGEABLE","statusCheckRollup":[],"head
   await automation.close();
   db.exec("UPDATE fw_jobs SET job=json_remove(job,'$.githubHost')");
   automation = await open();
+  assert.deepEqual(automation.statuses(task), [], 'readers hide unbound merges before the scheduler runs');
   for (const state of ['unavailable', 'OPEN', 'CLOSED']) {
     await writeFile(join(dir, 'state'), state + '\n');
     if (state !== 'unavailable') db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
@@ -127,6 +128,14 @@ echo '{"state":"'"$state"'","mergeable":"MERGEABLE","statusCheckRollup":[],"head
     assert.deepEqual(automation.statuses(task)[0].result.items?.map(item => item.state),
       ['merged', state === 'unavailable' ? 'error' : state === 'OPEN' ? 'pending' : 'closed']);
     assert.deepEqual(await read(), task);
+    if (state === 'OPEN') {
+      // A matching head observed on another host cannot confirm a no-check pass.
+      await automation.close();
+      db.exec("UPDATE fw_jobs SET job=json_set(json_remove(job,'$.githubHost'),'$.result.items[0].state','pending','$.due',0)");
+      automation = await open();
+      await automation.tick();
+      assert.equal(automation.statuses(task)[0].result.items?.[1].state, 'pending');
+    }
   }
   // Closed is not terminal while the report depends on it. Simulate reopening
   // and merging, then a desktop restart between the last check and publication.

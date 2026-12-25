@@ -50,6 +50,8 @@ type Row = { job: string };
 type PRNoticeRow = { url: string; notification_key: string; id: string; message: string };
 // By name, not install location: the desktop's bundled copy and a package checkout are the same watcher.
 const builtinPR = (watcher: FieldWatcher) => ['GitHub PR', 'Forgejo PR'].includes(watcher.name);
+const unboundGitHub = (watcher: FieldWatcher, job: Job) => watcher.name === 'GitHub PR'
+  && job.githubHost !== 'github.com' && (job.event.field === 'PR' || job.event.field === 'PRs');
 function prResults(watcher: FieldWatcher, field: string, value: string, result: FieldResult): FieldResult['items'] {
   if (field === 'PRs' && result.items) {
     const urls = new Set(parsePullRequests(value).map((item) => item.url));
@@ -287,14 +289,13 @@ export class FieldAutomation {
       }
       for (const watcher of enabled) {
         this.db.prepare('INSERT OR IGNORE INTO fw_watchers(id,path,config) VALUES (?,?,?)').run(watcher.id, watcher.path, settings(watcher));
-        // Older gh lookups could follow GH_HOST. Recheck those merges without
-        // passing unverified results into the batch's deadline recovery.
+        // Older gh lookups could follow GH_HOST. Start fresh, including
+        // terminal results and multi-observation checks for an open PR.
         if (watcher.name !== 'GitHub PR') continue;
         for (const row of this.db.prepare(`SELECT job FROM fw_jobs WHERE watcher_id=? AND field IN ('PR','PRs')
-          AND json_extract(job,'$.githubHost') IS NULL`).all(watcher.id) as Row[]) {
+          AND json_extract(job,'$.githubHost') IS NOT 'github.com'`).all(watcher.id) as Row[]) {
           const { event, result } = JSON.parse(row.job) as Job;
-          if (result?.state === 'merged' || result?.items?.some(item => item.state === 'merged'))
-            this.save({ watcherId: watcher.id, event, attempts: 0, due: Date.now() });
+          if (result) this.save({ watcherId: watcher.id, event, attempts: 0, due: Date.now() });
         }
       }
       this.db.exec('COMMIT');
@@ -359,7 +360,7 @@ export class FieldAutomation {
     this.reconcile();
     return this.enabled.flatMap((watcher) => (this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=?').all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
       const job = JSON.parse(raw) as Job;
-      if (this.disabled.has(job.event.field) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
+      if (unboundGitHub(watcher, job) || this.disabled.has(job.event.field) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
       return [{ watcherId: watcher.id, field: job.event.field, value: job.event.value, result: job.result, checkedAt: job.checkedAt, stale: job.stale ?? false }];
     }));
   }
@@ -681,6 +682,10 @@ export class FieldAutomation {
       });
       return;
     }
+    if (unboundGitHub(watcher, job)) {
+      delete job.result;
+      job.githubHost = 'github.com';
+    }
     const run = await this.invoke(watcher, {
       version: 1, eventId: `${event.id}:${event.field}`, taskId: event.taskId, field: event.field,
       event: job.checkedAt ? 'check' : event.event, value: event.value, previousValue: event.previousValue,
@@ -715,7 +720,7 @@ export class FieldAutomation {
           .run(job.watcherId, event.taskId, event.field, randomUUID(), notification.message);
       }
       this.save({ watcherId: job.watcherId, event, result, due: result.recheckAfterSeconds ? Date.now() + result.recheckAfterSeconds * 1000 : null,
-        ...(watcher.name === 'GitHub PR' && { githubHost: 'github.com' }),
+        githubHost: job.githubHost,
         attempts: 0, checkedAt: new Date().toISOString(), stale: false });
       return true;
     });
