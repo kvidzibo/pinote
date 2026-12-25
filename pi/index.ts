@@ -42,6 +42,9 @@ export default function pinote(pi: ExtensionAPI): void {
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
   const ours = new Set<string>();
   let cli: string | undefined;
+  // A run's prompt can be frozen before the user selects a task. Keep direct
+  // tools for actions the current prompt did not explain until the next run.
+  let cliGuide: 'none' | 'tags' | 'all' = 'none';
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
@@ -59,7 +62,8 @@ export default function pinote(pi: ExtensionAPI): void {
   const applyTools = () => {
     if (!tools || shownSelection === undefined) return;
     const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
-    const same = applied?.id === id, shell = !!cli && active.includes('bash');
+    const same = applied?.id === id;
+    const shell = active.includes('bash') && (cliGuide === 'all' || id === null && cliGuide === 'tags');
     const { toolFields, routine, image: imageTool } = tools;
     let hidden: Set<string>;
     try { hidden = hiddenFields(); }
@@ -298,6 +302,7 @@ export default function pinote(pi: ExtensionAPI): void {
     }
     if (registering) register(ctx);
     cli = session && tools ? await sessionCli(pi, ctx, session, tools.commands).catch(() => undefined) : undefined;
+    cliGuide = cli ? 'all' : 'none';
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
     local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
@@ -395,9 +400,11 @@ export default function pinote(pi: ExtensionAPI): void {
     const options = event.systemPromptOptions;
     const proposal = `While no Pinote task is selected: ${await proposalGuidance(pi, ctx, settings)}`;
     const rules = [...RULES, proposal];
+    cliGuide = 'none';
     if (cli && pi.getActiveTools().includes('bash')) {
+      cliGuide = shownSelection == null ? 'tags' : 'all';
       const usage = ['tags (saved tags)'];
-      if (shownSelection != null) {
+      if (cliGuide === 'all') {
         usage.push('follow-up ID TITLE [DESCRIPTION [TAG]] only with explicit user approval (active task ID, single-line title ≤60, total ≤4000)');
         let hidden: Set<string> | undefined;
         try { hidden = hiddenFields(); } catch { /* Do not advertise fields without settings. */ }

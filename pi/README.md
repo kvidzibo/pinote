@@ -310,7 +310,9 @@ the matching Pi session ID during a run. Writes also require the current
 task ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
 reply is lost, check the task before retrying. If the socket cannot be
-created, Pi keeps the direct tools.
+created, Pi keeps the direct tools. If a run starts without a selection and
+you select a task mid-run, Pi offers the direct tools until the next run
+can include the task commands in its prompt.
 
 The available actions follow the selection:
 
