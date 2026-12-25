@@ -46,8 +46,8 @@ export function parseTaskContextUpdates(root: Record<string, unknown>): "append-
   if (value !== "append-only" && value !== "latest-only") throw new Error("taskContextUpdates in pi-note.json must be append-only or latest-only.");
   return value;
 }
-/** When a launch starts a turn instead of inserting a draft: always, never, or for a task whose title (first line), text or either ends with any configured suffix. */
-export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "never"] as const;
+/** When a launch starts a turn instead of inserting a draft. */
+export const autostartModes = ["always", "title-ends-with", "text-ends-with", "title-or-text-ends-with", "any-line-ends-with", "never"] as const;
 export type AutostartMode = typeof autostartModes[number];
 export function parseAutostart(root: Record<string, unknown>) {
   const autostart = Object.hasOwn(root, "autostart") ? root.autostart : "text-ends-with";

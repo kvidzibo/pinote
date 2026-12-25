@@ -1001,7 +1001,8 @@ function configureKitty(modal: Pane): void {
   const updates = segmented<TaskContextUpdates>('Task context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
   const completion = segmented<TaskCompletionAction>('When a task is completed in Pi', 'kitty-completion', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
   autostart.append(...([['always', 'Always'], ['title-ends-with', 'If the title ends with'], ['text-ends-with', 'If the task ends with'],
-    ['title-or-text-ends-with', 'If the title or the task ends with'], ['never', 'Never']] as [AutostartMode, string][]).map(([value, text]) => new Option(text, value)));
+    ['title-or-text-ends-with', 'If the title or the task ends with'], ['any-line-ends-with', 'If any line ends with'],
+    ['never', 'Never']] as [AutostartMode, string][]).map(([value, text]) => new Option(text, value)));
   const usesEndings = () => autostart.value.endsWith('ends-with');
   const readEndings = () => endings.value.split('\n').map(line => line.trim()).filter(Boolean);
   for (const input of [name, prompt, autoPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });

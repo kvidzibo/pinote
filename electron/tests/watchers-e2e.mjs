@@ -275,12 +275,13 @@ try {
   assert.equal(await kittySave.isDisabled(),true,'Blank lines cannot match every task');
   await endings.fill('?\n' + '!'.repeat(101));
   assert.equal(await kittySave.isDisabled(),true,'Each ending must fit the limit');
-  await autostart.selectOption('never'); assert.equal(await endings.isHidden(),true); await autostart.selectOption('title-ends-with');
+  await autostart.selectOption('never'); assert.equal(await endings.isHidden(),true); await autostart.selectOption({label:'If any line ends with'});
   assert.equal(await endings.inputValue(),'!!','Hiding invalid endings restores the saved value');
   await endings.fill(' ? \n\n ! ');
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.deepEqual((await saved()).autostartSuffix,['?', '!']);
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'}); await openKitty();
+  assert.equal(await autostart.inputValue(),'any-line-ends-with','Any-line autostart reopens with the saved endings');
   assert.equal(await endings.inputValue(),'?\n!','Multiple endings reopen one per line');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Reloading multiple endings does not mark settings dirty');
   // Both tabs write pi-note.json: a save in one leaves the other's unsaved draft saveable.

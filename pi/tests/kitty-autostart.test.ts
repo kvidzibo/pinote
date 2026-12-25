@@ -51,6 +51,24 @@ test('Kitty starts for either literal ending and keeps the draft for invalid lis
   assert.deepEqual(invalid.editor.writes, ['is task clear?']);
 });
 
+test('Any-line autostart matches trimmed line endings but gives a final command priority', async (t) => {
+  const { open, request, configure } = launchFixture(t);
+  const settings = { autostartSuffix: ['?', 'go now'], autostartPrompt: 'Start', commandOnStart: true };
+  const middle = request('Title\nReady to go now  \t\n/unknown');
+  configure({ ...settings, autostart: 'title-or-text-ends-with' });
+  assert.deepEqual((await open(middle)).editor.writes, ['is task clear?']);
+
+  configure({ ...settings, autostart: 'any-line-ends-with' });
+  assert.deepEqual((await open(middle)).sent, ['Start after pinote-startup-task']);
+  const draft = await open(request('Title\nReady? Not yet\nDetails'));
+  assert.deepEqual(draft.sent, []);
+  assert.deepEqual(draft.editor.writes, ['is task clear?']);
+
+  const command = await open(request('Title\nReady?\n/review changes'));
+  assert.deepEqual(command.sent, ['/review changes after pinote-startup-task']);
+  assert.deepEqual(contextTexts(command), ['Title\nReady?']);
+});
+
 test('Kitty autostart settings distinguish title and text endings, and invalid settings draft', async (t) => {
   const { open, clients, request, configure } = launchFixture(t);
   const ask = request('# How hard would it be\n- to start at once?\n');

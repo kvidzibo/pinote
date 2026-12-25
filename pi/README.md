@@ -195,6 +195,7 @@ decides when Pi starts a turn instead of inserting the draft:
 - `text-ends-with` (default): when the task text ends with any configured ending.
 - `title-ends-with`: when the task's first line does.
 - `title-or-text-ends-with`: when either does.
+- `any-line-ends-with`: when any line does, ignoring trailing whitespace on each line.
 - `always` or `never`.
 
 `autostartSuffix` accepts a single string (default `"?"`) or an array of 1 to
