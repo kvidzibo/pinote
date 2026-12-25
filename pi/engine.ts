@@ -40,7 +40,8 @@ const Proposal = NewProposal.extend({ id: z.string().uuid(), creatorSession: PiS
 const Context = z.object({ conversationId: z.string().min(1).max(256), piSessionId: PiSessionId, contextId: z.string().min(1).max(256).optional(), fieldReceipts: z.array(z.string().uuid()).max(4096).optional(), state: z.object({
   // A saved suggestion of an existing task, which agents can no longer make, is ignored.
   proposal: Proposal.nullable().optional().catch(null),
-  launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128) }).strict().optional(),
+  launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128), dispatch: z.literal(true).optional() }).strict().optional(),
+  dispatchedId: TaskId.optional(),
   launchCommandHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   selectedId: z.number().int().positive().safe().nullable().optional(), screen: z.enum(['tasks', 'settings', 'field']).optional(),
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
@@ -95,7 +96,8 @@ async function executable(command: string): Promise<string | null> {
 async function prepareNote(signal: AbortSignal) {
   signal.throwIfAborted();
   // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
-  const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 };
+  // A parent shell's Pi session is not the creator of this conversation's suggestions.
+  const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PI_SESSION_ID: undefined } };
   const command = noteCommand(), identity = await executable(command);
   let capabilities = identity === null ? undefined : supported.get(identity);
   if (!capabilities) {
@@ -115,12 +117,14 @@ async function note(args: string[], signal: AbortSignal): Promise<string> {
 }
 // The picker and Kitty pickup both run ordinary Start. A selection is also
 // released if the task is delegated from Electron during the conversation.
-export function selectable(task: { state?: unknown; agent_status?: unknown }): boolean {
+export function selectable(task: { state?: unknown; agent_status?: unknown }, launch?: State['launch']): boolean {
+  if (launch?.dispatch) return task.agent_status === 'assigned' && task.state === 'active';
   return !task.agent_status && (task.state === 'active' || task.state === 'in_progress');
 }
 async function selected(state: State, signal: AbortSignal): Promise<Task | null> {
   if (!state.selectedId) return null;
   const task: Task | null = JSON.parse(await note(['agent', 'get', String(state.selectedId)], signal));
+  if (state.dispatchedId === state.selectedId) return task?.agent_status === 'working' || task?.agent_status === 'needs_input' ? task : null;
   return task && selectable(task) ? task : null;
 }
 function fields(config: ReturnType<typeof readFooterDocument>['config'], notes?: Record<string, FieldValue>) {
@@ -137,12 +141,13 @@ function settings() {
 async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
   const launchTask: Task | null = state.launch ? JSON.parse(await note(['agent', 'get', String(state.launch.task_id)], signal)) : null;
   const tasks: Task[] = state.launch
-    ? launchTask && selectable(launchTask) ? [launchTask] : []
+    ? launchTask && selectable(launchTask, state.launch) ? [launchTask] : []
     : JSON.parse(await note(['list', '--json'], signal));
   const task = await selected(state, signal);
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null, proposal };
+  if (state.dispatchedId !== task?.id) delete state.dispatchedId;
   if (state.launchCommandHash && (!task || state.launchCommandHash !== launchCommandHash(task))) delete state.launchCommandHash;
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;
@@ -230,7 +235,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   // Footer actions remain valid on every screen, including Settings.
   if (task) {
     action('preview', 'Preview full task', { description: 'Display only; never sent to the model' });
-    action('done', 'Complete task', { icon: icons.check, ...(features.footerNativeActions ? { description: 'Complete the selected task' } : {}) });
+    if (!task.agent_status) action('done', 'Complete task', { icon: icons.check, ...(features.footerNativeActions ? { description: 'Complete the selected task' } : {}) });
   } else if (state.proposal) {
     const acceptance = 'Create, start, and select this suggestion.';
     action('proposal:preview', 'Preview suggestion', { description: `${acceptance} Preview only; does not accept or select the suggestion.` });
@@ -307,7 +312,8 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     controls.push({ id: 'add', label: 'New task', icon: icons.add, kind: 'text', multiline: true, value: '', confirm: 'Create and select this task?' });
     controls.push({ id: 'search', label: 'Filter tasks', kind: 'text', value: state.search ?? '' });
     const terms = (state.search ?? '').toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const matches = tasks.filter((t) => selectable(t) && (state.launch
+    // Only an explicit dispatch may claim the exact assigned revision.
+    const matches = tasks.filter((t) => selectable(t, state.launch) && (state.launch
       ? t.id === state.launch.task_id && t.updated_at === state.launch.updated_at
       : terms.every((term) => `${t.text} ${t.tag ?? ''} #${t.id}`.toLowerCase().includes(term))));
     // IDs are assigned by SQLite AUTOINCREMENT at creation and retained on edits/restores.
@@ -319,11 +325,11 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     { text: `${icons.note} `, width: 3, ...(features.footerNativeActions ? { openApp: true as const } : {}) },
   ];
   if (features.footerNativeActions) {
-    if (task) footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', ...(features.footerDoubleActions ? { doubleAction: 'done' } : {}), width: config.config.titleWidth });
+    if (task) footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', ...(features.footerDoubleActions && !task.agent_status ? { doubleAction: 'done' } : {}), width: config.config.titleWidth });
     else if (state.proposal) footer.push({ text: `? ${suggestion!.tag ? `[${suggestion!.tag}] ` : ''}${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerDoubleActions ? { doubleAction: 'proposal:accept' } : {}), ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
     else footer.push({ text: 'Pinote · No task', width: config.config.titleWidth });
   } else if (task) {
-    footer.push({ text: `${icons.check} `, action: 'done', width: 3 });
+    if (!task.agent_status) footer.push({ text: `${icons.check} `, action: 'done', width: 3 });
     footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', width: config.config.titleWidth });
   } else if (state.proposal) {
     footer.push({ text: `${icons.add} `, action: 'proposal:accept', ...(secondary ? { secondaryAction: 'proposal:dismiss' } : {}), width: 3 });
@@ -588,10 +594,12 @@ return {
     const candidate = before.tasks.find((task) => task.id === id);
     if (!candidate) staleAction();
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
-    if (!selectable(target) || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
+    if (!selectable(target, state.launch) || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
     if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
     if (next.proposal) await consume(next.proposal.id);
-    await note(['agent', 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs], signal); next.selectedId = id; next.proposal = null;
+    await note(['agent', state.launch?.dispatch ? 'work' : 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs], signal);
+    next.selectedId = id; next.proposal = null;
+    if (state.launch?.dispatch) next.dispatchedId = id;
   } else if (action === 'add') {
     if (next.proposal) await consume(next.proposal.id);
     next.proposal = null;

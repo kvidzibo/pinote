@@ -164,8 +164,8 @@ export default function pinote(pi: ExtensionAPI): void {
       file = ctx.sessionManager.getSessionFile();
       const branch = ctx.sessionManager.getBranch();
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
-      let launch: { task_id: number; updated_at: string } | undefined;
-      let prompt: string | undefined, liveToken: string | undefined;
+      let launch: { task_id: number; updated_at: string; dispatch?: true } | undefined;
+      let prompt: string | undefined, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
@@ -173,6 +173,9 @@ export default function pinote(pi: ExtensionAPI): void {
           const parsed = JSON.parse(request);
           if (!parsed || !Number.isSafeInteger(parsed.task_id) || parsed.task_id < 1 ||
               typeof parsed.updated_at !== 'string' || !parsed.updated_at.length || parsed.updated_at.length > 128) throw new Error('Invalid launch request');
+          if (parsed.launch_id !== undefined && (!uuid(parsed.launch_id) || parsed.live !== undefined)) throw new Error('Invalid launch ID');
+          if (parsed.dispatch !== undefined && (parsed.dispatch !== true || !parsed.launch_id || parsed.prompt !== undefined ||
+              ctx.mode !== 'tui' || !ctx.sessionManager.getSessionId())) throw new Error('Invalid dispatch');
           if (parsed.live !== undefined) {
             if (!uuid(parsed.live) || parsed.prompt !== undefined) throw new Error('Invalid live launch');
             liveToken = parsed.live;
@@ -181,7 +184,8 @@ export default function pinote(pi: ExtensionAPI): void {
             if (typeof parsed.prompt !== 'string' || [...parsed.prompt].length > 4000) throw new Error('Invalid launch prompt');
             prompt = editorText(parsed.prompt);
           }
-          launch = { task_id: parsed.task_id, updated_at: parsed.updated_at };
+          launchId = parsed.launch_id;
+          launch = { task_id: parsed.task_id, updated_at: parsed.updated_at, ...(parsed.dispatch ? { dispatch: true } : {}) };
           carried = { scope: SCOPE, contextId: randomUUID(), state: { launch } };
         } catch {
           ctx.ui.notify('Pinote launch ignored: invalid request or nonempty/resumed session. Existing selection is unchanged.', 'warning');
@@ -209,7 +213,7 @@ export default function pinote(pi: ExtensionAPI): void {
         if (JSON.stringify(view.state.launch) !== JSON.stringify(launch)) throw new Error('Launch handoff was not applied');
         const select = `select:${launch.task_id}`, control = view.controls.find((item) => item.id === select);
         if (!control) throw new Error('Launch task changed');
-        // Only explicit desktop handoffs supply a prompt (possibly empty). Match the exact
+        // Only interactive handoffs supply a prompt (possibly empty). Match the exact
         // revision shown at Start, before selecting the task changes its timestamp.
         let settings, command;
         if (prompt !== undefined && ctx.mode === 'tui') {
@@ -224,9 +228,12 @@ export default function pinote(pi: ExtensionAPI): void {
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
           if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
           else {
+            // Non-model metadata in the actual Pi session, never authority to replay the launch.
+            if (launchId) pi.appendEntry('pinote-launch', { launch_id: launchId, task_id: launch.task_id, pi_session_id: piSessionId });
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
-            if (command) autostart = { text: command, command: true };
+            if (launch.dispatch) autostart = 'context';
+            else if (command) autostart = { text: command, command: true };
             else if (settings && settings.autostart !== 'never' && (settings.autostartWithoutPrompt || settings.autostartPrompt.trim())) {
               const { autostart: mode, autostartSuffix: suffixes } = settings;
               // The title is the first line, split as the backend splits it for the tab name. Read last: a failed read drops the view, and only the draft and the card depend on it.
