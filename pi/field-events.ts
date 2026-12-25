@@ -43,7 +43,7 @@ export type FieldStatus = { watcherId: string; field: string; value: string; res
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
 // Watchers see a list in its text form, as the CLI's field events report it.
 type Task = { id: number; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
-export type PublishReview = (params: { id: number; revision: string; merged: string[] }) => Promise<void>;
+export type PublishReview = (params: { database: string; id: number; revision: string; merged: string[] }) => Promise<void>;
 const noteText = (task: Pick<Task, 'agent_notes'>, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
 type PRResult = FieldResult | NonNullable<FieldResult['items']>[number];
 /** The newest usable watcher observation of one PR, else the newest recorded one. */
@@ -272,6 +272,9 @@ export class FieldAutomation {
   /** Readers only filter by their enabled watchers. Saved state is cleaned up by the
    * scheduler alone (durable): a reader with another configuration must not erase it. */
   private reconcile(durable = false): void {
+    // A new CLI process resolves the profile again. Never use its cursor or
+    // results with this cache if a symlink changed while the desktop was open.
+    this.notes.assertProfile();
     const { watchers, disabled } = this.configuration();
     const enabled = watchers.filter((watcher) => watcher.enabled && !watcher.problem);
     const disabledChanged = disabled.size !== this.disabled.size || [...disabled].some((name) => !this.disabled.has(name));
@@ -412,7 +415,7 @@ export class FieldAutomation {
             .run(due, watcher.id, task.id, status.field);
         }
       }
-      if (links.every(url => states.get(url) === 'merged')) await this.publishReview({ id: row.id, revision: row.updated_at, merged: links });
+      if (links.every(url => states.get(url) === 'merged')) await this.publishReview({ database: this.notes.database, id: row.id, revision: row.updated_at, merged: links });
     }
   }
   /** Scheduler-wide health, separate from task results and worker alerts. */

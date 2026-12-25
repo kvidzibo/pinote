@@ -138,8 +138,12 @@ test('desktop releases the saved report only after every linked GitHub PR merges
   assert.equal(task.waiting_for_prs, true);
   assert.equal(task.agent_report, null);
   const open = () => FieldAutomation.open({ noteCommand: note, publishReview: async params => {
-    const input = JSON.stringify({ protocol: 1, operation: 'pr_review', params });
-    const response = JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' }));
+    const publish = (database: string) => {
+      const input = JSON.stringify({ protocol: 1, operation: 'pr_review', params: { ...params, database } });
+      return JSON.parse(execFileSync(bridge, { input, encoding: 'utf8', stdio: ['pipe','pipe','pipe'] }));
+    };
+    assert.equal(publish(params.database + '.other').ok, false);
+    const response = publish(params.database);
     assert.equal(response.ok, true, JSON.stringify(response));
   } });
   let automation = await open();

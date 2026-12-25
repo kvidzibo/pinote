@@ -45,7 +45,7 @@ export function validManagerParams(value: unknown): value is Operations['manager
 const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable, assign: v => v === undefined || typeof v === 'boolean' },
-  pr_review: { id, revision, merged: v => Array.isArray(v) && v.length <= 128 && v.every(url => str(url, 2048)) },
+  pr_review: { id, revision, database: absolute, merged: v => Array.isArray(v) && v.length <= 128 && v.every(url => str(url, 2048)) },
   agent_action: { id, revision,
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },

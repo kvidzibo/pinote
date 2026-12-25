@@ -259,7 +259,7 @@ async function boot() {
       const started = await startFieldWatchers({
         log: event => log(`Pinote field watchers: ${event}`),
         publishReview: async params => {
-          if (readonly || state.warning || closing || exiting) return;
+          if (readonly || state.warning || closing || exiting || params.database !== database) return;
           const result = await backend.call('pr_review', params);
           if (!result.ok) log('Could not release a pending review; will recheck.');
         },

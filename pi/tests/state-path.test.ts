@@ -21,7 +21,15 @@ test('a symlink before .. cannot share another profile’s watcher cursor or mer
     await automation.close();
     return automation.path;
   };
-  const aliased = await cache(home + '/alias/..');
+  process.env.XDG_DATA_HOME = home + '/alias/..';
+  const automation = await FieldAutomation.open();
+  const aliased = automation.path;
+  try {
+    await automation.tick();
+    await rm(join(home, 'alias'));
+    await symlink(join(home, 'profile'), join(home, 'alias'));
+    await assert.rejects(automation.tick(), /Watcher database changed/);
+  } finally { await automation.close(); }
   assert.equal(aliased, await cache(join(home, 'profile')));
   assert.notEqual(aliased, await cache(home));
 });

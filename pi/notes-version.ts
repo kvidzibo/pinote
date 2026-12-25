@@ -39,11 +39,15 @@ export function profileDatabase() {
  * close() while idle: an open connection can block journal-mode changes. */
 export function notesVersion() {
   const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  const database = resolveAbsolutePath(profileDatabase(), bytes => utf8.decode(bytes));
+  const currentDatabase = () => resolveAbsolutePath(profileDatabase(), bytes => utf8.decode(bytes));
+  const database = currentDatabase();
   let db: DatabaseSync | undefined, inode: number | undefined, opened = 0;
   const close = () => { try { db?.close(); } catch { /* Already closed. */ } db = undefined; };
   return {
     database,
+    assertProfile() {
+      if (currentDatabase() !== database) throw new Error('Watcher database changed; restart Pinote.');
+    },
     read(): string | undefined {
       try {
         const current = statSync(database).ino;
