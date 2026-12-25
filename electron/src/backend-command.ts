@@ -2,10 +2,10 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-// 0.47.0 added delegation metadata to snapshots and revision-checked agent actions.
+// 0.50.0 owns schema 12, including the dispatch reservations cleared by human actions.
 export function supportsDelegation(version: unknown): boolean {
   const parts = typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version);
-  return !!parts && (+parts[1] > 0 || +parts[2] >= 47);
+  return !!parts && (+parts[1] > 0 || +parts[2] >= 50);
 }
 
 export function backendEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
