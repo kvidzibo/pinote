@@ -19,7 +19,8 @@ test('notification code-point limits, whitespace, markup escaping', () => {
   const body = render(notes);
   assert.ok(body.includes('🐦'.repeat(179)+'…'));
   assert.ok(!body.includes('11.'));
-  assert.ok(body.includes('2 more'));
+  assert.ok(body.includes('2 more; run pinote for the full list.'));
+  assert.ok(body.includes('pinote · pinote done ID · pinote rm ID'));
   assert.ok(render([{id:9223372036854775807n,text:"<b>O'Brien & friends</b>\u0085next\ufeff",state:'in_progress'}]).includes("9223372036854775807. [in progress] &lt;b&gt;O'Brien &amp; friends&lt;/b&gt; next\ufeff"));
   assert.ok(render([]).includes('No active reminders.'));
 });
