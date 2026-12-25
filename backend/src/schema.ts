@@ -78,6 +78,24 @@ export function migrateAgentTasks(db: import('node:sqlite').DatabaseSync) {
   `);
 }
 
+export function migrateDispatch(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    CREATE TABLE agent_limits (
+      singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+      max_parallel INTEGER NOT NULL CHECK (max_parallel>0)
+    );
+    INSERT INTO agent_limits VALUES (1,3);
+    CREATE TABLE agent_dispatches (
+      note_id INTEGER PRIMARY KEY REFERENCES notes(id),
+      launch_id TEXT NOT NULL UNIQUE,
+      revision TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('launching','launched','uncertain')),
+      pi_session_id TEXT UNIQUE
+    );
+    PRAGMA user_version=12;
+  `);
+}
+
 export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {
   // SCHEMA already includes migration 2.
   const steps = [version === 0 ? SCHEMA : MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];

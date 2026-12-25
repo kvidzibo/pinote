@@ -165,7 +165,7 @@ export default function pinote(pi: ExtensionAPI): void {
       file = ctx.sessionManager.getSessionFile();
       const branch = ctx.sessionManager.getBranch();
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
-      let launch: { task_id: number; updated_at: string; dispatch?: true } | undefined;
+      let launch: { task_id: number; updated_at: string; dispatch?: true; launch_id?: string } | undefined;
       let prompt: string | undefined, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
@@ -186,7 +186,7 @@ export default function pinote(pi: ExtensionAPI): void {
             prompt = editorText(parsed.prompt);
           }
           launchId = parsed.launch_id;
-          launch = { task_id: parsed.task_id, updated_at: parsed.updated_at, ...(parsed.dispatch ? { dispatch: true } : {}) };
+          launch = { task_id: parsed.task_id, updated_at: parsed.updated_at, ...(parsed.dispatch ? { dispatch: true, launch_id: parsed.launch_id } : {}) };
           carried = { scope: SCOPE, contextId: randomUUID(), state: { launch } };
         } catch {
           ctx.ui.notify('Pinote launch ignored: invalid request or nonempty/resumed session. Existing selection is unchanged.', 'warning');

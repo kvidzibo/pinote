@@ -51,7 +51,7 @@ test('images are stored once and pruned only when no task text or kept draft ref
   } finally { s.close(); }
   // Creating the optional images table does not advance the history schema.
   const raw = new DatabaseSync(path, { readOnly: true });
-  try { assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 11); } finally { raw.close(); }
+  try { assert.equal(raw.prepare('PRAGMA user_version').get()!.user_version, 12); } finally { raw.close(); }
 });
 
 test('bridge stores, reads and prunes images with strict parameters', async t => {

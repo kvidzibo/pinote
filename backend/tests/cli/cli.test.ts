@@ -22,6 +22,49 @@ function fixture(t: {after(fn:()=>void):void}) {
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
   return {root,bin,database,capture,cli,ok,env};
 }
+test('racing CLI dispatches reserve before Kitty, including an uncertain outcome', async t => {
+  const f = fixture(t);
+  const agent = (...args: string[]) => JSON.parse(f.ok('agent', ...args));
+  const tasks = ['first', 'second', 'third'].map(text => {
+    const added = agent('add', '--text', text, '--tag', 'project', '--folder', join(f.root, 'project'));
+    return agent('assign', String(added.id), '--expected-updated-at', added.updated_at);
+  });
+  writeFileSync(join(f.bin, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  writeFileSync(join(f.bin, 'kitty'), `#!/bin/sh
+if [ "$4" = launch ]; then
+  echo launch >> "$CAPTURE"
+  if [ "$FAIL" = yes ]; then exit 1; fi
+  echo 42
+fi
+`, { mode: 0o700 });
+  const env = { ...f.env, KITTY_LISTEN_ON: 'unix:@isolated', FAIL: 'yes' };
+  const dispatch = (index: number) => new Promise<number>((resolve, reject) => {
+    const task = tasks[index];
+    execFile(process.execPath, ['--experimental-strip-types', entry, 'kitty', String(task.id), '--dispatch', '--expected-updated-at', task.updated_at],
+      { env }, (error, stdout) => {
+        if (!stdout.includes('"outcome"')) reject(error ?? new Error(stdout));
+        else resolve(Number(error?.code ?? 0));
+      });
+  });
+  assert.equal(agent('executions').max_parallel, 3);
+  for (const n of ['0', '-1', '1.5', '9007199254740992']) assert.equal(f.cli('agent', 'executions', '--max-parallel', n).status, 2);
+  assert.equal(agent('executions', '--max-parallel', '2').occupied, 0);
+  assert.deepEqual((await Promise.all([dispatch(0), dispatch(0)])).sort(), [1, 3]);
+  env.FAIL = 'no';
+  assert.deepEqual((await Promise.all([dispatch(1), dispatch(2)])).sort(), [0, 1]);
+  const { tasks: snapshot, max_parallel, occupied } = agent('executions');
+  assert.deepEqual([max_parallel, occupied, snapshot[0].launch_state], [2, 2, 'uncertain']);
+  assert.equal(snapshot.filter((task: any) => task.launch_state === 'launched').length, 1);
+  assert.equal(await dispatch(0), 1);
+  assert.equal(readFileSync(f.capture, 'utf8').trim().split('\n').length, 2);
+  const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
+  assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
+  const released = agent(...release, snapshot[0].launch_id);
+  assert.notEqual(released.updated_at, tasks[0].updated_at);
+  assert.equal(agent('executions').occupied, 1);
+  assert.equal(await dispatch(0), 1, 'old revision cannot redispatch');
+});
+
 test('backup skips unchanged days and prunes only reviewed automatic copies', async t => {
   const f = fixture(t);
   f.ok('--no-notify', 'add', 'Keep me');
