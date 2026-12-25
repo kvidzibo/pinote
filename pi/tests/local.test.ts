@@ -10,7 +10,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Store } from '../../backend/src/store.ts';
-import { localSessions } from '../extension/local.ts';
+import { localSessions, observeShellSubmit } from '../extension/local.ts';
 import { LocalStore } from '../extension/local-store.ts';
 import type { PinoteSession } from '../extension/session.ts';
 
@@ -798,6 +798,27 @@ test('shell-only and overlapping manual commands wait for the private result jou
   }
 });
 
+test('cancelled or unlaunched private shells interrupt without blocking later turns', async t => {
+  const { dispatch } = reviews(t);
+  const w = await dispatch();
+  const submit = observeShellSubmit(async text => {
+    await w.emit('user_bash');
+    if (text !== '!missing') w.branch.push({ type: 'message',
+      message: { role: 'bashExecution', cancelled: text === '!cancel', output: 'private' } });
+  });
+  for (const command of ['!cancel', '!missing']) {
+    await submit(command);
+    const last = w.read().events.at(-1)!;
+    assert.deepEqual([last.outcome, last.text], ['interrupted', '']);
+    await w.emit('agent_start');
+    await w.settle();
+    assert.equal(w.read().events.at(-1)?.outcome, 'settled');
+  }
+  await submit('!missing');
+  await submit('!success');
+  assert.equal(w.read().events.at(-1)?.outcome, 'settled');
+});
+
 test('tree navigation and reload keep an outstanding shell result guard', async t => {
   const { database, dispatch, open } = reviews(t);
   const w = await dispatch();
@@ -882,7 +903,7 @@ test('activity survives simultaneous inbox and report gate contention', async t 
   await start;
   gate.exec('BEGIN EXCLUSIVE');
   await w.settle();
-  assert.equal(store.deferred(w.key)?.phase, 'settled');
+  assert.equal(store.deferred(w.key), 'settled');
   gate.exec('ROLLBACK');
   inbox.exec('ROLLBACK');
   await tick(); await tick();
@@ -998,6 +1019,22 @@ test('dead disconnected Pi releases exactly its own slot, retaining delivery and
   notes.reserveDispatch(id, rev(), randomUUID(), manager);
   store.finish({ launch_id: launch, worker_session: worker }, 'exited');
   assert.equal(notes.managerCounts().occupied, 1);
+  assert.deepEqual(store.notifications(manager), []);
+});
+
+test('retiring an already exited pre-upgrade worker clears its legacy PID', async t => {
+  const { database, dispatch, store, manager } = reviews(t);
+  const w = await dispatch();
+  store.finish(w.key, 'interrupted');
+  store.finish(w.key, 'exited');
+  const legacy = new DatabaseSync(database + '.local.db');
+  t.after(() => legacy.close());
+  legacy.prepare('UPDATE executions SET pid=? WHERE launch_id=?').run(process.pid, w.key.launch_id);
+  assert.equal(w.read().events.at(-1)?.outcome, 'exited');
+  w.complete();
+  store.reap(manager);
+  assert.equal(store.awaitingExit(manager), false);
+  assert.equal(legacy.prepare('SELECT pid FROM executions WHERE launch_id=?').get(w.key.launch_id)?.pid, null);
   assert.deepEqual(store.notifications(manager), []);
 });
 

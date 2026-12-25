@@ -29,7 +29,6 @@ type Notice = { event_id: string; launch_id: string; task_id: number; outcome: O
 type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
 export type Binding = { launch_id: string; worker_session: string };
 export type Activity = 'busy' | 'settled' | 'interrupted';
-export type ShellProgress = { since: number; count: number; ready?: Exclude<Activity, 'busy'> };
 
 // Read the authoritative review, not a manager's current lease or the most
 // recent execution for a task. Only human acceptance sets agent_accepted.
@@ -228,9 +227,12 @@ export class LocalStore {
   // Connected completion suppresses the normal shutdown notice. After a
   // disconnect, stop settlement signals but still account for the real exit.
   retire(launch: string) {
+    // Older workers left a PID behind even when they recorded their exit.
+    const awaiting = `status IN ('closed','detached','retired') AND pid IS NOT NULL AND NOT EXISTS
+      (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`;
     this.db.prepare(`UPDATE executions SET reply=NULL,
-      status=CASE WHEN status IN ('closed','detached','retired') AND pid IS NOT NULL THEN 'retired' ELSE 'closed' END,
-      pid=CASE WHEN status IN ('closed','detached','retired') THEN pid END WHERE launch_id=?`).run(launch);
+      status=CASE WHEN ${awaiting} THEN 'retired' ELSE 'closed' END,
+      pid=CASE WHEN ${awaiting} THEN pid END WHERE launch_id=?`).run(launch);
   }
 
   // A verified report can release the last dispatch before a manual tab
@@ -322,21 +324,17 @@ export class LocalStore {
     }
   }
 
-  defer(key: Binding, phase: Activity, shell?: ShellProgress) {
+  defer(key: Binding, phase: Activity) {
     const file = this.busyFile(key.launch_id), tmp = file + '.' + randomUUID();
-    const progress = shell && { since: shell.since, count: shell.count, ready: shell.ready };
-    writeFileSync(tmp, JSON.stringify({ phase, shell: progress }), { mode: 0o600, flag: 'wx' });
+    writeFileSync(tmp, phase, { mode: 0o600, flag: 'wx' });
     try { renameSync(tmp, file); }
     catch (error) { rmSync(tmp, { force: true }); throw error; }
   }
 
-  deferred(key: Binding): { phase: Activity; shell?: ShellProgress } | undefined {
+  deferred(key: Binding): Activity | undefined {
     if (!this.pendingActivity(key.launch_id)) return;
-    const { phase, shell } = JSON.parse(readFileSync(this.busyFile(key.launch_id), 'utf8'));
-    if (shell && Number.isSafeInteger(shell.since) && shell.since >= 0 && Number.isSafeInteger(shell.count) && shell.count > 0)
-      return { phase: 'busy', shell: { since: shell.since, count: shell.count,
-        ready: shell.ready === 'settled' || shell.ready === 'interrupted' ? shell.ready : undefined } };
-    return { phase: phase === 'settled' || phase === 'interrupted' ? phase : 'busy' };
+    const phase = readFileSync(this.busyFile(key.launch_id), 'utf8');
+    return phase === 'settled' || phase === 'interrupted' ? phase : 'busy';
   }
 
   // A lock refusal can precede even the first interruption. Record that
