@@ -1911,13 +1911,14 @@ function openReview(initial: Task, trigger: string): void {
     // report, its text selection, scroll position or focused controls.
     const run = active?.agentRuns?.[id];
     if (run) metrics.update(run);
-    const key = JSON.stringify([task, !!run, markdown, fieldRevision, readonly, busyTasks.has(id)]);
+    const workerCost = active?.workerCosts?.[id];
+    const key = JSON.stringify([task, !!run, { workerCost }, markdown, fieldRevision, readonly, busyTasks.has(id)]);
     const shown = previewTask(task);
     if (key !== rendered) {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
       header.replaceChildren(back, title, el('span', '#' + id), ...(run ? [metrics.row] : []), ...(task.tag ? [tagBadge(task.tag)] : []), move);
-      fillPreview(reportBody, shown, { markdown, fields: fieldDisplays(task),
+      fillPreview(reportBody, shown, { markdown, workerCost, fields: fieldDisplays(task),
         openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
         review: { sidebar, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
       reviewControls(bar, task);
@@ -2930,7 +2931,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
 let previewToken = 0;
 let openedPreview: { token: number; data: PreviewData; source: HTMLElement } | undefined;
 async function preview(task: Task, point: MenuPoint, source: HTMLElement): Promise<void> {
-  const entry = { token: ++previewToken, data: { task: previewTask(task), markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
+  const entry = { token: ++previewToken, data: { task: previewTask(task), workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
   // Formats changed in Pi since the last read reach the open preview.
   void loadFieldDefinitions();
   openedPreview = entry; renderSelected();
@@ -2949,7 +2950,7 @@ function updatePreview(): void {
   if (!entry) return;
   const task = active?.notes.find(t => t.id === entry.data.task.id);
   if (!task || !visible(task)) { openedPreview = undefined; void api.updatePreview(entry.token, null).catch(e => report(message(e))); return; }
-  const data = { ...entry.data, task: previewTask(task), markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
+  const data = { ...entry.data, task: previewTask(task), workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
   if (JSON.stringify(data) === JSON.stringify(entry.data)) return;
   entry.data = data;
   void api.updatePreview(entry.token, data).catch(e => report(message(e)));
@@ -4532,7 +4533,8 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     const notes = source.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
       && (!query || t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query)));
     const markdown = active?.config.markdownPreview !== false;
-    const nextKey = JSON.stringify([view, notes, [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
+    const workerCosts = (view === 'later' ? active : snapshot)?.workerCosts;
+    const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
     if (signature === nextKey) return; signature = nextKey;
     const top = list.scrollTop; list.replaceChildren();
     for (const task of notes) {
@@ -4551,7 +4553,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));

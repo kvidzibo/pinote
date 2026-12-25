@@ -227,7 +227,8 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const manager = owner.ctx.sessionManager.getSessionId();
   process.env.PI_SESSION_ID = manager;
   const rule = (await prompt(owner)).promptGuidelines.at(-1);
-  assert.match(rule, /30 words.*estimated worker cost in USD.*worker_cost_label.*usage unavailable/);
+  assert.match(rule, /Omit worker costs and usage notices from chat updates and completion reports.*30 words/);
+  assert.doesNotMatch(rule, /worker_cost_label|usage unavailable|CLI adds/i);
   assert.match(rule, /Preview:.*Verification:/);
   assert.match(rule, /pinote --version.*0\.60\.0\+.*--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
   assert.match(rule, /explicit human answer.*pinote agent reply.*--launch-id.*--reply-to.*--expected-updated-at/);
@@ -259,7 +260,7 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   assert.equal(response.events.at(-1).outcome, 'exited', 'opening the resumed Manager quit the test worker');
   const details = 'Preview: Open demo.\nVerification: Checked delivery, tests and review; no CI.';
   const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\n' + details);
-  assert.equal(report.agent_report, 'Fixed. Estimated worker cost: $0.12345 USD\n\n' + details);
+  assert.equal(report.agent_report, 'Fixed.\n\n' + details);
   const accepted = execFileSync(join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend'), [], {
     input: JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: task.id, revision: report.updated_at, action: 'accept' } }),
     encoding: 'utf8',

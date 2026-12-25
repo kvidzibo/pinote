@@ -85,14 +85,14 @@ function reviews(t: TestContext) {
   const { database, worker, manager, store } = setup_;
   const notes = new Store(database);
   t.after(() => notes.close());
-  async function dispatch(verify = async () => true, id = notes.add('Review', { assign: true })) {
+  async function dispatch(verify = async () => true, id = notes.add('Review', { assign: true }), stopReason = 'stop') {
     const w = worker(Number(id), { queueManager: true, verify });
     const { launch_id, worker_session } = w.key;
     const rev = () => notes.get(id).updated_at;
     notes.reserveDispatch(id, rev(), launch_id, manager);
     notes.agentAction(id, 'work', rev(), undefined, { piSessionId: worker_session, launchId: launch_id, boundManager: manager });
     w.branch.push({ type: 'message', message: { role: 'assistant', usage: { cost: { total: 0.125 } } } });
-    w.assistant('Result');
+    w.assistant('Result', stopReason);
     await w.settle();
     const complete = () => {
       notes.agentAction(id, 'complete', rev(), 'Report', { manager });
@@ -140,6 +140,16 @@ test('only accepted worker shuts down once across manager restart; response, his
   assert.deepEqual(notes.get(w.id).pi_sessions, [w.key.worker_session]);
   assert.equal(notes.get(w.id).agent_report, 'Report');
   assert.equal(notes.history(w.id).filter(e => e.action === 'done').length, 1);
+});
+
+test('private turns after the task is released do not change the completed worker estimate', async t => {
+  const { dispatch, notes, database } = reviews(t);
+  const w = await dispatch();
+  w.complete();
+  w.emit('input', { source: 'interactive', text: 'Another task' });
+  w.emit('agent_start');
+  await w.settle();
+  assert.equal(LocalStore.previewCosts(notes.connection, database, false)?.[String(w.id)], 0.125);
 });
 
 test('changes, replacement and manual Done after unassignment cannot close a prior launch', async t => {
@@ -1059,14 +1069,38 @@ test('never-attached and preempted launches wake the manager without retrying', 
   assert.equal(busy.read().events[0].outcome, 'interrupted');
 });
 
+for (const reason of ['aborted', 'error']) test(`takeover after a first ${reason} turn invalidates usage without a report`, async t => {
+  const { dispatch, database, notes, store, manager, tick } = reviews(t);
+  const w = await dispatch(undefined, undefined, reason);
+  const preview = () => LocalStore.previewCosts(notes.connection, database, false)?.[String(w.id)];
+  assert.equal(preview(), 0.125);
+  const lock = new DatabaseSync(database + '.local.db');
+  t.after(() => lock.close());
+  if (reason === 'error') lock.exec('BEGIN IMMEDIATE');
+  w.emit('input', { source: 'interactive', text: 'Take over' });
+  await w.emit('agent_start');
+  assert.equal(preview(), null);
+  await w.settle();
+  if (reason === 'error') lock.exec('ROLLBACK');
+  await tick();
+  assert.equal(store.pendingActivity(w.key.launch_id), false);
+  assert.equal(preview(), null);
+  const result = store.response(Number(w.id), manager, true)!;
+  assert.equal(result.estimated_worker_cost_usd, null);
+  assert.ok(!result.events.some(e => e.outcome === 'settled' || e.outcome === 'response'));
+});
+
 test('manual conflict resolution after a report wakes only the resumed owner on settlement without sharing the turn', async t => {
   const { dispatch, notes, database, store, manager, open, tick } = reviews(t);
   const w = await dispatch(), owner = open(manager), other = open(randomUUID());
   owner.local.listen(database, owner.ctx, store.startManager().token);
   other.local.listen(database, other.ctx);
   const delivery = w.read().events[0];
+  const preview = () => LocalStore.previewCosts(notes.connection, database, false)?.[String(w.id)];
+  assert.equal(preview(), 0.125);
   w.emit('input', { source: 'interactive', text: 'Resolve conflicts' });
   w.emit('agent_start');
+  assert.equal(preview(), null);
   await tick();
   assert.match(owner.branch[0].content, /"outcome":"interrupted"/);
   assert.equal(w.read().detached_busy, true);
@@ -1080,6 +1114,8 @@ test('manual conflict resolution after a report wakes only the resumed owner on 
   resumed.local.listen(database, resumed.ctx, store.startManager(manager).token);
   await tick(); await tick();
   assert.equal(resumed.branch.length, 2);
+  assert.equal(preview(), null);
+  assert.equal(store.workerCost(w.key.launch_id, manager), null);
   assert.match(resumed.branch[1].content, /"outcome":"settled"/);
   assert.deepEqual(other.branch, []);
   assert.deepEqual(w.read().events.map(e => [e.outcome, e.text]), [
@@ -1353,6 +1389,7 @@ test('takeover during inbox contention fences delivery and carries settlement ac
   w.emit('input', { source: 'interactive', text: 'manual' });
   lock.exec('ROLLBACK');
   assert.equal(store.inspect(w.key.launch_id, manager)?.worker_state, 'detached');
+  assert.equal(store.workerCost(w.key.launch_id, manager), null, 'pending takeover fences the old total');
   assert.equal(store.queue(Number(w.id), manager, 'working', 'stale'), undefined);
   lock.exec('BEGIN IMMEDIATE');
   w.emit('agent_start');

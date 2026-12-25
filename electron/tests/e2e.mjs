@@ -557,6 +557,78 @@ try {
     await row(review).waitFor({state:'detached'});
     assert.equal(task(review),undefined);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
+    // A sidecar settlement alone (no task edit) must refresh both open surfaces.
+    const workerStore = new Store(database), workerInbox = LocalStore.open(database, true);
+    const checkWorkerEstimate = async fullReview => {
+      const id = workerStore.add('Check worker estimate', { assign: true }), rev = () => workerStore.get(id).updated_at;
+      const target = row(Number(id));
+      const preview = fullReview ? null : await openPreview(() => target.getByRole('button',{name:'Preview full task'}).click());
+      const surface = fullReview ? details : preview.locator('#body');
+      const cost = surface.locator(fullReview ? '.review-report .worker-cost' : '.worker-cost');
+      const checkCost = async value => {
+        const label = 'Estimated worker cost: ' + value;
+        await cost.filter({ hasText: label }).waitFor();
+        assert.equal(await cost.innerText(), label);
+        assert.equal((await surface.innerText()).match(/Estimated worker cost:/g).length, 1);
+      };
+      if (preview) assert.equal(await cost.count(), 0);
+      for (const manager of ['original', 'replacement']) {
+        const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+        workerStore.reserveDispatch(id, rev(), key.launch_id, manager);
+        workerInbox.reserve(key.launch_id, Number(id), rev(), manager, true);
+        assert.ok(workerInbox.bind(key, Number(id), rev()));
+        workerStore.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+        const first = manager === 'original';
+        if (first && fullReview) {
+          await target.locator('.agent-status.working').waitFor();
+          await target.locator('.task-title').click();
+        }
+        await surface.getByText('Working', { exact: true }).waitFor();
+        await checkCost('usage unavailable.');
+        const revision = rev();
+        if (first) {
+          workerInbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
+          workerInbox.finish(key, 'response', 'Progress', rev(), 0.25);
+          await checkCost('$0.25 USD');
+          if (fullReview) {
+            await metrics.locator('.child-cost').filter({ hasText: '≈$0.125 USD' }).waitFor();
+            await page.screenshot({path:join(root,'worker-review-progress.png')});
+          }
+          assert.ok(workerInbox.beginWatcher(key));
+          await checkCost('usage unavailable.');
+        }
+        workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : null);
+        const expected = first ? '$0.75 USD' : 'usage unavailable.';
+        await checkCost(expected);
+        assert.equal(rev(), revision);
+        const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
+        workerInbox.settle(key.launch_id, true, () => workerStore.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
+        await surface.getByText('Agent complete', { exact: true }).waitFor();
+        await checkCost(expected);
+        if (first) {
+          if (fullReview) {
+            await accept.waitFor();
+            assert.equal(await metrics.locator('.child-cost').textContent(), '≈$0.125 USD');
+            await page.screenshot({path:join(root,'worker-review-complete.png')});
+            await back.click();
+            await target.locator('.task-title').click();
+            await accept.waitFor();
+            await checkCost(expected);
+          }
+          workerStore.agentAction(id, 'changes', rev(), 'Try again');
+          await surface.getByText('Assigned', { exact: true }).waitFor();
+          assert.equal(await cost.count(), 0);
+        }
+      }
+      if (fullReview) await back.click();
+      else await dismissPreview(preview);
+      workerStore.agentAction(id, 'accept', rev());
+      await target.waitFor({ state: 'detached' });
+    };
+    try {
+      await checkWorkerEstimate(true);
+      await checkWorkerEstimate(false);
+    } finally { workerInbox.close(); workerStore.close(); }
     // The unsharded run continues with other workflows on this same database.
     if (!handoffOnly && !part) {
       for (const id of [suggested,follow]) {
