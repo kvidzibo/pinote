@@ -421,7 +421,8 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           if (!note.tag || !folder) throw new NoteError('Start in Kitty requires a tag with a saved project folder.');
           const launch_id = randomUUID(), receipt = { task_id: note.id, launch_id };
           const manager = args.dispatch ? validatePiSession(checkedEnv('PI_SESSION_ID') || undefined) : null;
-          if (args.dispatch && !manager && checkedEnv('PINOTE_MANAGER_LEASE'))
+          const queueDispatch = !!args.dispatch && !!checkedEnv('PINOTE_MANAGER_LEASE');
+          if (queueDispatch && !manager)
             throw new NoteError('Queue dispatch requires Pi shell session variables (PI_SESSION_ID).');
           const local = manager ? LocalStore.open(paths.database, true) : undefined;
           try {
@@ -434,7 +435,9 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
             throw error;
           }
           try {
-            await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, { launch_id, dispatch: !!args.dispatch, dataHome: dirname(paths.data) });
+            await start_in_kitty(folder, note, tab_title(note), DEFAULT_START_PROMPT, ['pi'], true, undefined, {
+              launch_id, dispatch: !!args.dispatch, firstTab: queueDispatch, dataHome: dirname(paths.data),
+            });
           } catch (error) {
             // As in the desktop bridge, only NoteError guarantees no launch was attempted.
             if (error instanceof NoteError) {

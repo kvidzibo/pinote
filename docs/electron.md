@@ -381,7 +381,9 @@ in Kitty. This authorizes processing the assigned queue, including future
 assignments. Use Pi with shell session variables enabled and pi-note 0.88.0+.
 Backend 0.53.0+ puts its bundled `pinote` CLI on the manager's PATH; earlier
 versions need a matching CLI on PATH. Workers still need a tag with a saved
-project folder. Only one queue manager can be active per local profile.
+project folder. Starting or resuming the manager opens it as the first Kitty
+tab. Each new worker it launches goes to the front of the tab list, too.
+Only one queue manager can be active per local profile.
 
 By default Pinote launches ordinary Pi. To use a saved Pi Context preset,
 add `manager_preset = "Manager"` under `[gui]` in [config.toml](#configuration).

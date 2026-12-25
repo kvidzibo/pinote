@@ -34,7 +34,7 @@ test('racing CLI dispatches reserve before Kitty, including an uncertain outcome
   writeFileSync(join(f.bin, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
   writeFileSync(join(f.bin, 'kitty'), `#!/bin/sh
 if [ "$4" = launch ]; then
-  echo launch >> "$CAPTURE"
+  printf '%s\\n' "$@" >> "$CAPTURE"
   if [ "$FAIL" = yes ]; then exit 1; fi
   echo 42
 fi
@@ -58,7 +58,9 @@ fi
   assert.deepEqual([max_parallel, occupied, snapshot[0].launch_state], [2, 2, 'uncertain']);
   assert.equal(snapshot.filter((task: any) => task.launch_state === 'launched').length, 1);
   assert.equal(await dispatch(0), 1);
-  assert.equal(readFileSync(f.capture, 'utf8').trim().split('\n').length, 2);
+  const args = readFileSync(f.capture, 'utf8').split('\n');
+  assert.equal(args.filter(arg => arg === 'launch').length, 2);
+  assert.equal(args.includes('--location=first'), false, 'standalone dispatch has no manager');
   const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
   assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
   const released = agent(...release, snapshot[0].launch_id);
@@ -429,7 +431,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.54.1\n');
+  assert.equal(f.ok('--version'),'pinote 0.54.2\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);
