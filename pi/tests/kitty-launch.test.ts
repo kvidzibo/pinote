@@ -16,8 +16,9 @@ test('CLI dispatch claims one assigned revision and starts exactly one ordinary 
   // Exercise the bundled CLI's actual remote-control envelope, without launching a real terminal.
   const log = join(temp, 'launch');
   writeFileSync(join(temp, 'kitty'), `#!${process.execPath}
-if (process.argv[5] === 'launch') {
+if (process.argv[5] === 'kitten') {
   const args = process.argv.slice(6);
+  if (!args[0].endsWith('/dist/worker_tab.py') || !require('node:fs').existsSync(args[0])) process.exit(1);
   require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
   console.log('42');
 }`, { mode: 0o700 });

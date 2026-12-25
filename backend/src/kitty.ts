@@ -190,12 +190,17 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
   if (target) {
-    // Keep the active tab and pane throughout worker launch; never restore focus after the fact.
+    // Decide focus inside Kitty: a separate ls probe would race switches to another app.
+    const action = worker ? ['kitten', join(import.meta.dirname, 'worker_tab.py')] : ['launch'];
     let window: string;
-    try { window = await remote(kitty, target, 'launch', '--type=tab', ...(worker ? ['--keep-focus'] : []), ...(firstTab ? ['--location=first'] : []),
+    try { window = await remote(kitty, target, ...action, '--type=tab', ...(firstTab ? ['--location=first'] : []),
       `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
     catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
-    if (!worker) await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
+    if (worker) {
+      if (!/^[1-9]\d*$/.test(window)) throw new UncertainLaunch('Kitty did not confirm the worker pane.');
+      return;
+    }
+    await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
     return;
   }
   checkCancelled();
