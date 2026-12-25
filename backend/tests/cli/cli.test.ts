@@ -582,14 +582,16 @@ test('agent revisions, selection, prototype-safe fields, sessions and field pagi
   f.ok('agent','done','1','--expected-updated-at',task.updated_at);
   assert.equal(f.ok('agent','selected','--cwd',f.root),'null\n');
 });
-test('add --json returns one saved task even if desktop refresh and warning logging fail', t => {
+test('add --json returns only the saved task without refreshing unrelated notes', t => {
   const f = fixture(t);
-  mkdirSync(join(f.root, 'state/pinote/app.log'), { recursive: true }); // Cannot append, even as root.
-  writeFileSync(join(f.bin, 'dunstify'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
-  const result = f.cli('add', '--json', 'Saved once');
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /Notes saved, but desktop refresh failed/);
-  assert.deepEqual(JSON.parse(result.stdout), JSON.parse(f.ok('agent', 'get', '1')));
+  f.ok('add', '--json', 'Older task');
+  assert.ok(!existsSync(f.capture));
+  const db = new DatabaseSync(f.database);
+  try { db.exec("UPDATE notes SET pi_sessions='invalid' WHERE id=1"); } finally { db.close(); }
+  const task = JSON.parse(f.ok('add', '--json', 'Saved once'));
+  assert.equal(task.id, 2);
+  assert.deepEqual(task, JSON.parse(f.ok('agent', 'get', '2')));
+  assert.ok(!existsSync(f.capture));
 });
 test('bigint output is exact and save precedes notifier failure',t=>{
   const f=fixture(t); f.ok('--no-notify','seed');

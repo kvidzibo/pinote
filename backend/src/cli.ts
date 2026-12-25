@@ -320,7 +320,9 @@ function recordLaunch(store: Store, launch: string, outcome: 'launched' | 'uncer
 }
 type PreparedImport = { source: string; entries: markdown.Entry[] };
 const showsReminder = (args: Arguments) => args.command === 'show' && !args.json;
-const shouldNotify = (args: Arguments) => showsReminder(args) || MUTATIONS.has(args.command) && !args.no_notify;
+// Machine-readable creation returns only the committed task; don't read unrelated
+// tasks or attempt desktop delivery after emitting its JSON.
+const shouldNotify = (args: Arguments) => showsReminder(args) || MUTATIONS.has(args.command) && !args.no_notify && !args.json;
 const needsDisplayLock = (args: Arguments) => args.command === 'message' || args.command === 'kitty' || MUTATIONS.has(args.command) || showsReminder(args) || args.command === 'agent' && AGENT_MUTATIONS.has(args.agent_action!);
 async function execute(args: Arguments, paths: Paths, imported: PreparedImport | undefined): Promise<number> {
   const scheduled = args.command === 'schedule' ? parse_reminder_time(args.when!) : undefined;
@@ -473,12 +475,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           if (!(error instanceof notify.NotificationError)) throw error;
           if (args.command === 'show') { log('error', error.message); return 1; }
           // Without Dunst, macOS shows reminders only in the desktop window.
-          if (!(error.missing && process.platform === 'darwin')) {
-            // log writes the warning to the console first. A failed file append must
-            // not turn a committed save into a second (error) JSON response.
-            try { log('warning', `Notes saved, but desktop refresh failed: ${error.message}`); }
-            catch { /* The warning was already delivered. */ }
-          }
+          if (!(error.missing && process.platform === 'darwin')) log('warning', `Notes saved, but desktop refresh failed: ${error.message}`);
         }
       }
       return 0;
@@ -489,7 +486,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
-    add: 'add a note (also the default for text arguments)\n  [--json] text ...  note text; quote shell metacharacters',
+    add: 'add a note (also the default for text arguments)\n  [--json] text ...  note text; quote shell metacharacters\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress\n  id  positive note ID',
