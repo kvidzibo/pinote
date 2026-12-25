@@ -165,7 +165,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
   :is(.action-setting, .composer-check) input[type="checkbox"]:focus-visible { outline-offset: 2px; }
 }
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
-.task-content > .badge:has(.tag-progress) { flex-shrink: 0; max-width: max(80px, 24%); }
+/* Keep the original 58px for the tag plus the count's gap, padding and three digits. */
+.task-content > .badge:has(.tag-progress) { flex-shrink: 0; max-width: max(58px + 12px + 3ch, 24%); }
 .task-content > .task-title { min-width: 64px; }
 .task-content:has(.task-field) > .task-title { flex-basis: 0; }
 .task-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b0c5e4; }

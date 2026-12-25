@@ -526,10 +526,11 @@ try {
     assert.ok(await page.locator('#toolbar button').evaluateAll(nodes=>nodes.every(node=>{const r=node.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})),'Every compact toolbar control must fit');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),280);
     assert.ok(await page.locator('#pinned .badge').evaluate(badge=>{
-      const label=badge.querySelector('span'), count=badge.querySelector('.tag-progress'), original=count.textContent;
-      count.textContent='100';
-      const fits=label.textContent==='Work' && label.scrollWidth<=label.clientWidth && badge.scrollWidth<=badge.clientWidth;
-      count.textContent=original;
+      const label=badge.querySelector('span'), count=badge.querySelector('.tag-progress');
+      const name=label.textContent, original=count.textContent;
+      label.textContent='pinote'; count.textContent='100';
+      const fits=label.scrollWidth<=label.clientWidth && badge.scrollWidth<=badge.clientWidth;
+      label.textContent=name; count.textContent=original;
       return fits;
     }),'A short tag must fit beside a three-digit progress count in the compact layout');
     await page.screenshot({path:join(root,'task393-compact.png')});
