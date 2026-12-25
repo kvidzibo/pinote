@@ -16,7 +16,7 @@ import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, valid
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
 import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
-import { backendCommand, supportsActionProjects } from './backend-command.ts';
+import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
@@ -202,7 +202,7 @@ async function boot() {
   const hello = await backend.call('handshake', {});
   if (!hello.ok) throw new Error(hello.error.message);
   const identity = hello.result as { protocol?: unknown; database?: unknown; version?: unknown };
-  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsActionProjects(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.45.0+ with protocol 1.');
+  if (identity.protocol !== 1 || typeof identity.database !== 'string' || !isAbsolute(identity.database) || !supportsDelegation(identity.version)) throw new Error('Incompatible Pinote backend; install Pinote 0.46.0+ with protocol 1.');
   const database = identity.database;
   const hash = createHash('sha256').update(database).digest('hex').slice(0,32);
   dataDir = join(dirname(identity.database), 'electron');

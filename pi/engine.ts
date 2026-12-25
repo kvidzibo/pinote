@@ -34,9 +34,10 @@ const InputTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.tes
   .transform((value) => value.trim().normalize('NFC')).refine((value) => value !== '' && [...value].length <= 64, 'tag must be 1–64 characters').optional();
 const ProposalInput = z.object({ title: z.string(), description: z.string().optional(), tag: InputTag }).strict()
   .transform(({ title, description, ...rest }) => ({ ...rest, text: proposalText(title, description) }));
-const Proposal = NewProposal.extend({ id: z.string().uuid() });
+const PiSessionId = z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional();
+const Proposal = NewProposal.extend({ id: z.string().uuid(), creatorSession: PiSessionId });
 // Unknown keys, such as a former future-task suggestion, are dropped.
-const Context = z.object({ conversationId: z.string().min(1).max(256), piSessionId: z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional(), contextId: z.string().min(1).max(256).optional(), fieldReceipts: z.array(z.string().uuid()).max(4096).optional(), state: z.object({
+const Context = z.object({ conversationId: z.string().min(1).max(256), piSessionId: PiSessionId, contextId: z.string().min(1).max(256).optional(), fieldReceipts: z.array(z.string().uuid()).max(4096).optional(), state: z.object({
   // A saved suggestion of an existing task, which agents can no longer make, is ignored.
   proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128) }).strict().optional(),
@@ -83,7 +84,7 @@ function boundedState(state: State): State {
 // Absolute executables that already reported a supported version, by file
 // identity: a replaced CLI is checked again, and a failed check is not remembered.
 // A name resolved through PATH is checked on every call.
-const supported = new Set<string>();
+const supported = new Map<string, { agentCreate: boolean }>();
 async function executable(command: string): Promise<string | null> {
   if (!isAbsolute(command)) return null;
   try {
@@ -91,18 +92,26 @@ async function executable(command: string): Promise<string | null> {
     return [await fs.realpath(command), stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
   } catch { return null; } // Running it reports the actual error.
 }
-async function note(args: string[], signal: AbortSignal): Promise<string> {
+async function prepareNote(signal: AbortSignal) {
   signal.throwIfAborted();
   // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
   const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 };
   const command = noteCommand(), identity = await executable(command);
-  if (identity === null || !supported.has(identity)) {
+  let capabilities = identity === null ? undefined : supported.get(identity);
+  if (!capabilities) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
     if (!match || Number(match[1]) === 0 && Number(match[2]) < 25) throw new Error('Pinote requires note 0.25.0+');
-    if (identity !== null) supported.add(identity);
+    capabilities = { agentCreate: Number(match[1]) > 0 || Number(match[2]) >= 46 };
+    if (identity !== null) supported.set(identity, capabilities);
   }
-  return (await exec(command, ['--no-notify', ...args], options)).stdout;
+  return {
+    ...capabilities,
+    run: async (args: string[]) => (await exec(command, ['--no-notify', ...args], options)).stdout,
+  };
+}
+async function note(args: string[], signal: AbortSignal): Promise<string> {
+  return (await prepareNote(signal)).run(args);
 }
 async function selected(state: State, signal: AbortSignal): Promise<Task | null> {
   if (!state.selectedId) return null;
@@ -550,10 +559,13 @@ return {
   if (action === 'proposal:accept' || action === 'proposal:dismiss') {
     const proposal = before.state.proposal;
     if (!proposal || before.task) throw new Error('Suggestion no longer available');
+    const cli = action === 'proposal:accept' ? await prepareNote(signal) : null;
     await consume(proposal.id); // Fail closed before any task mutation; never replay uncertain creation.
     next.proposal = null;
-    if (action === 'proposal:accept') {
-      const task: Task = JSON.parse(await note(['agent', 'add', `--text=${proposal.text}`, ...(proposal.tag ? [`--tag=${proposal.tag}`] : [])], signal));
+    if (cli) {
+      // A fork may start a task proposed in a different session.
+      const creator = cli.agentCreate && proposal.creatorSession ? ['--pi-session-id', proposal.creatorSession] : [];
+      const task: Task = JSON.parse(await cli.run(['agent', cli.agentCreate ? 'create' : 'add', `--text=${proposal.text}`, ...(proposal.tag ? [`--tag=${proposal.tag}`] : []), ...creator]));
       await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
     }
   } else if (action.startsWith('screen:')) next.screen = action.slice(7) as State['screen'];
@@ -659,12 +671,12 @@ return {
   }),
   /** Agent tools and their internal reads. Throws on invalid input or a rejected write; only a rejected field revision is retried. */
   tool: (name: string, input: unknown, meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
-    const state = context(meta).state;
+    const caller = context(meta), state = caller.state;
     let result: unknown, outgoing: State | undefined;
     if (name === 'propose') {
       if (await selected(state, signal)) throw new Error('A task is already selected');
       const args = ProposalInput.parse(input);
-      outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID() } });
+      outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID(), creatorSession: caller.piSessionId } });
       if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);
       changed();
       result = { status: 'Proposal pending the user\'s decision: the user can accept or decline it in the UI. No task is created or selected until accepted. Continue working without asking again.' };
@@ -715,7 +727,6 @@ return {
           throw error;
         }
         result = Object.hasOwn(updated.agent_notes, args.field) ? updated.agent_notes[args.field] : null;
-        const caller = context(meta);
         options.fieldAutomation?.claim(task.id, caller.contextId ?? caller.conversationId, true);
         changed();
         break;

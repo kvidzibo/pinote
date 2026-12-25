@@ -27,7 +27,7 @@ function processRequest(data: Buffer | string, args: string[] = []) {
 }
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.45.3', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.46.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -131,6 +131,88 @@ test('all routes, canonical tags, revision acknowledgements, schedules and metad
   await call('transition', { ...target(id), action: 'restore', state: 'scheduled' }); assert.deepEqual(await call('completions', { ids: [Number(id)] }), []);
   assert.equal((await call('snapshot', { view: 'active' })).notes[0].reminder_event_at, scheduled.reminder_event_at);
 });
+test('delegation rejects malformed messages, worker actions and assignment overrides before opening a profile', async () => {
+  const task = { id: 1, revision: 'rev' };
+  for (const action of ['assign','unassign','requeue','accept','undo_accept']) {
+    assert.doesNotThrow(() => validate(request('agent_action', { ...task, action })));
+    assert.throws(() => validate(request('agent_action', { ...task, action, message: 'unexpected' })));
+  }
+  for (const action of ['reply','changes']) {
+    assert.doesNotThrow(() => validate(request('agent_action', { ...task, action, message: '🌱'.repeat(32768) })));
+    assert.throws(() => validate(request('agent_action', { ...task, action })));
+    for (const message of [false, null, '', ' \t', 'a\0b', '\ud800', 'x'.repeat(32769)]) assert.throws(() => validate(request('agent_action', { ...task, action, message })));
+  }
+  for (const action of ['work','needs_input','needs-input','complete','bad',['assign']]) {
+    assert.equal((await respond(request('agent_action', { ...task, action }), paths)).error.code, 'invalid');
+  }
+  for (const patch of [{ id: 0 }, { revision: '' }, { agent_status: 'working' }]) assert.throws(() => validate(request('agent_action', { ...task, action: 'assign', ...patch })));
+  for (const assign of [1, 'true', null]) assert.throws(() => validate(request('add', { text: 'task', tag: null, assign })));
+  assert.throws(() => validate(request('edit', { ...task, text: 'task', assign: true })));
+  assert.equal(existsSync(paths.data), false);
+});
+
+test('assigned tasks cannot bypass delegation through handoff or ordinary Start', async () => {
+  const { id } = await call('add', { text: 'task', tag: null, assign: true });
+  const first = target(id);
+  const run = { ...first, command: ['pi'], directory: root, handoff: true };
+  const task = (await call('snapshot', { view: 'active' })).notes[0];
+  assert.deepEqual([task.agent_status, task.state], ['assigned', 'active']);
+  for (const op of ['action_command','kitty']) {
+    const result = await respond(request(op, run), paths);
+    assert.equal(result.error.code, 'invalid');
+    assert.match(result.error.message, /Unassign/);
+  }
+  assert.equal((await call('action_command', { ...run, handoff: false })).launch, undefined);
+  assert.equal((await respond(request('transition', { ...first, state: 'active', action: 'start' }), paths)).ok, false);
+  assert.deepEqual(target(id), first);
+  await call('agent_action', { ...first, action: 'unassign' });
+  assert.equal((await respond(request('agent_action', { ...first, action: 'assign' }), paths)).error.code, 'conflict');
+  assert.ok((await call('action_command', { ...run, ...target(id) })).launch);
+});
+
+test('snapshots carry agent creation metadata independently of assignment', async () => {
+  const store = new Store(paths.database);
+  try {
+    const related = store.add('Original');
+    const created = store.add_note('Follow-up', { origin: { session: 'session-1', related } });
+    const snapshot = await call('snapshot', { view: 'active' });
+    const note = snapshot.notes.find((n: { id: bigint }) => n.id === created.id);
+    assert.deepEqual([note.agent_status, note.agent_origin, note.creator_session, note.related_task_id], [null, 'agent', 'session-1', related]);
+  } finally { store.close(); }
+});
+
+test('human actions return committed revisions including accept and undo, and expose only public task data', async () => {
+  const { id } = await call('add', { text: 'task', tag: null, assign: false });
+  const store = new Store(paths.database);
+  try {
+    const human = async (action: string, message?: string) => {
+      const revision = store.get(id).updated_at;
+      const result = await call('agent_action', { id: Number(id), revision, action, ...(message && { message }) });
+      assert.deepEqual(result, { id, changed: true, revision: store.get(id).updated_at });
+      assert.notEqual(result.revision, revision);
+    };
+    const snapshot = async (view = 'active') => (await call('snapshot', { view })).notes[0];
+    await human('assign');
+    store.agentAction(id, 'work', store.get(id).updated_at);
+    store.agentAction(id, 'needs_input', store.get(id).updated_at, 'Which one?');
+    assert.equal((await snapshot()).agent_report, 'Which one?');
+    await human('reply', 'The second.');
+    assert.equal((await snapshot()).agent_feedback, 'The second.');
+    await human('requeue');
+    assert.equal((await snapshot()).agent_status, 'assigned');
+    store.agentAction(id, 'work', store.get(id).updated_at);
+    store.agentAction(id, 'complete', store.get(id).updated_at, 'Finished.');
+    await human('accept');
+    const accepted = await snapshot('archive');
+    assert.equal(accepted.state, 'done');
+    assert.equal(Object.hasOwn(accepted, 'agent_accepted'), false);
+    await human('undo_accept');
+    assert.equal((await snapshot()).agent_status, 'complete');
+    await human('changes', 'One more.');
+    assert.equal((await snapshot()).agent_feedback, 'One more.');
+  } finally { store.close(); }
+});
+
 test('duplicate creates a fresh task with saved fields in a single add event, only from a current live revision', async () => {
   const { id } = await call('add', { text: '# Task\nDetails', tag: 'Work' });
   const stale = target(id);
@@ -334,6 +416,13 @@ test('snapshots match the reference for schema8 metadata, config and ordering', 
   for (const task of expected.active.result.notes) task.reminder_event_at = null;
   expected.scheduled.result.notes[0].reminder_event_at = '2026-11-22T00:28:57.236337+00:00';
   for (const view of ['active', 'archive', 'scheduled']) {
-    assert.deepEqual(JSON.parse(jsonStringify(await respond(request('snapshot', { view }), paths))), expected[view]);
+    const actual = JSON.parse(jsonStringify(await respond(request('snapshot', { view }), paths)));
+    for (const task of actual.result.notes) {
+      for (const key of ['agent_status','agent_report','agent_feedback','agent_origin','creator_session','related_task_id']) {
+        assert.equal(task[key], null);
+        delete task[key];
+      }
+    }
+    assert.deepEqual(actual, expected[view]);
   }
 });

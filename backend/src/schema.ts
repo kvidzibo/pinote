@@ -57,6 +57,27 @@ export const MIGRATION_8 = [
   "ALTER TABLE notes ADD COLUMN pi_sessions TEXT NOT NULL DEFAULT '[]'"
 ];
 
+// An incompatible, unreleased agent prototype used 10. Neither build should
+// mistake the other's database for its own.
+export function migrateAgentTasks(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    ALTER TABLE notes ADD COLUMN agent_status TEXT CHECK (
+      agent_status IS NULL OR
+      (agent_status='assigned' AND state='active') OR
+      (agent_status IN ('working','needs_input','complete') AND state='in_progress')
+    );
+    ALTER TABLE notes ADD COLUMN agent_report TEXT;
+    ALTER TABLE notes ADD COLUMN agent_feedback TEXT;
+    ALTER TABLE notes ADD COLUMN agent_accepted INTEGER NOT NULL DEFAULT 0
+      CHECK (agent_accepted=0 OR (agent_accepted=1 AND state='done'));
+    ALTER TABLE notes ADD COLUMN agent_origin TEXT CHECK (agent_origin='agent');
+    ALTER TABLE notes ADD COLUMN creator_session TEXT CHECK (creator_session IS NULL OR agent_origin IS NOT NULL);
+    ALTER TABLE notes ADD COLUMN related_task_id INTEGER REFERENCES notes(id)
+      CHECK (related_task_id IS NULL OR (agent_origin IS NOT NULL AND id<>related_task_id));
+    PRAGMA user_version=11;
+  `);
+}
+
 export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {
   // SCHEMA already includes migration 2.
   const steps = [version === 0 ? SCHEMA : MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];

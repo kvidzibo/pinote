@@ -159,7 +159,7 @@ test('recovery checkpoints a task whose event log was cleared',t=>{
  assert.ok(s.transition(id,'done'));
 });
 
-test('schema9 opens and ordinary polls without acquiring a SQLite write lock',t=>{
+test('current schema opens and ordinary polls without acquiring a SQLite write lock',t=>{
  const {store:s,path}=fixture(t); const holder=new DatabaseSync(path); t.after(()=>holder.close()); holder.exec('BEGIN IMMEDIATE');
  const reader=new Store(path,{timeout:0}); try { assert.deepEqual(reader.notes(),[]); assert.equal(reader.activate_due(),0); assert.deepEqual(reader.history(),[]); assert.throws(()=>reader.add('blocked'),/locked/); } finally {reader.close();holder.exec('ROLLBACK');}
  assert.equal(s.notes().length,0);
@@ -189,7 +189,13 @@ for(let version=0;version<=8;version++) test(`migration schema/data/sequence mat
  assert.deepEqual(snapshot(path),after);
  const s=new Store(path); try {
   const migrated=snapshot(path);
-  assert.equal(migrated.version,9);
+  assert.equal(migrated.version,11);
+  for(const n of migrated.data.notes) {
+   assert.equal(n.agent_accepted,0); delete n.agent_accepted;
+   for(const key of ['agent_status','agent_report','agent_feedback','agent_origin','creator_session','related_task_id']) {
+    assert.equal(n[key],null); delete n[key];
+   }
+  }
   migrated.data.events=s.connection.prepare('SELECT * FROM event_history ORDER BY id').all().map(r=>({...r}));
   assert.deepEqual(migrated.data,(after as typeof migrated).data);
   assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]); assert.equal(s.row('PRAGMA integrity_check')!.integrity_check,'ok');

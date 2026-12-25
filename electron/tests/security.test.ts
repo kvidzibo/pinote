@@ -15,6 +15,29 @@ test('Kitty autostart command settings enforce prefix limits', () => {
   for (const prefix of ['', 'a', '/ ', '/\n', '/'.repeat(11)]) assert.ok(!validKittyCommandPrefix(prefix));
 });
 
+test('delegation accepts only human actions with the appropriate message and a committed revision', () => {
+  const target = { id: 1, revision: 'rev' }, add = { text: 'do this', tag: null };
+  for (const assign of [true, false]) assert.ok(validParams('add', { ...add, assign }));
+  for (const assign of [null, 1, 'true']) assert.ok(!validParams('add', { ...add, assign }));
+  assert.ok(mutating('agent_action'));
+  for (const action of ['assign','unassign','requeue','accept','undo_accept']) {
+    assert.ok(validParams('agent_action', { ...target, action }));
+    assert.ok(!validParams('agent_action', { ...target, action, message: 'unexpected' }));
+  }
+  for (const action of ['reply','changes']) {
+    assert.ok(validParams('agent_action', { ...target, action, message: '🌱'.repeat(32768) }));
+    assert.ok(!validParams('agent_action', { ...target, action }));
+    for (const message of [1, null, '', ' \t', 'a\0b', '\ud800', 'a'.repeat(32769)]) assert.ok(!validParams('agent_action', { ...target, action, message }));
+  }
+  for (const action of ['work','needs_input','complete','unknown',['assign']]) assert.ok(!validParams('agent_action', { ...target, action }));
+  for (const patch of [{ id: 0 }, { revision: '' }, { agent_status: 'complete' }]) assert.ok(!validParams('agent_action', { ...target, action: 'assign', ...patch }));
+  const valid = (result: unknown) => validEnvelope('agent_action', { protocol: 1, ok: true, result });
+  assert.ok(valid({ ...target, changed: true }));
+  for (const result of [{ ...target, changed: false }, { id: 1, changed: true }, { revision: 'rev', changed: true }]) assert.ok(!valid(result));
+});
+
+const delegation = { agent_status: null, agent_report: null, agent_feedback: null, agent_origin: null, creator_session: null, related_task_id: null };
+
 test('privileged boundary rejects malformed commands, unsafe links and corrupt draft state', () => {
   assert.ok(validParams('edit', { id: 1, revision: 'rev', text: 'literal <script>☘</script>' }));
   assert.ok(!validParams('__proto__', {}));
@@ -35,7 +58,7 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     assert.ok(!validMenuRequest({ kind: 'task', x: 10, y: 20, inProgress, readOnly }));
   }
   for (const request of [null, {}, { kind: 'app', x: NaN, y: 0 }, { kind: 'app', x: -1, y: 0 }, { kind: 'app', x: 0.5, y: 0 }, { kind: 'app', x: 0, y: Infinity }, { kind: 'task', x: 0, y: 0 }, { kind: 'app', x: 0, y: 0, items: ['execute'] }, { kind: 'app', x: 0, y: 0, inProgress: false, readOnly: false }, { kind: 'task', x: 0, y: 0, inProgress: 'yes', readOnly: false }]) assert.ok(!validMenuRequest(request));
-  const task = { id: 1, text: 'Preview', tag: null, state: 'active', created_at: 'now', updated_at: 'rev', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
+  const task = { ...delegation, id: 1, text: 'Preview', tag: null, state: 'active', created_at: 'now', updated_at: 'rev', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
   const data = { task, markdown: true, unread: false };
   const request = { token: 1, data, point: { x: 0, y: 100 } };
   assert.ok(validPreviewData(data));
@@ -52,6 +75,22 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     notes: [{ ...task, pi_sessions }], tags: [],
     config: { maxVisibleNotes: 10, markdownPreview: true },
   } });
+  const checkTask = (note: object, expected: boolean) => {
+    const envelope = snapshot([]);
+    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes: [note] } }), expected);
+    assert.equal(validPreviewData({ ...data, task: note }), expected);
+  };
+  for (const key of Object.keys(delegation)) checkTask(Object.fromEntries(Object.entries(task).filter(([k]) => k !== key)), false);
+  checkTask({ ...task, agent_status: 'assigned' }, true);
+  checkTask({ ...task, agent_origin: 'agent', creator_session: 's-1', related_task_id: 2 }, true);
+  for (const agent_status of ['working','needs_input','complete']) {
+    checkTask({ ...task, state: 'in_progress', agent_status, agent_report: 'Line 1\nLine 2', agent_feedback: 'feedback' }, true);
+    checkTask({ ...task, agent_status }, false);
+  }
+  for (const patch of [{ agent_status: 'unknown' }, { state: 'done', agent_status: 'assigned' }, { agent_origin: 'human' },
+    { creator_session: 's-1' }, { related_task_id: 2 }, { agent_origin: 'agent', creator_session: '../bad' }, { agent_accepted: 1 },
+    ...[0, 1, '2', 2 ** 53].map(related_task_id => ({ agent_origin: 'agent', related_task_id })),
+    ...[false, ' ', 'a\0b', '\ud800', 'x'.repeat(32769)].flatMap(v => [{ agent_report: v }, { agent_feedback: v }])]) checkTask({ ...task, ...patch }, false);
   for (const pi_sessions of [[], ['abc-123', 'a.b_c'], ['a'.repeat(256)]]) {
     assert.ok(validPreviewData({ ...data, task: { ...task, pi_sessions } }));
     assert.ok(validEnvelope('snapshot', snapshot(pi_sessions)));
@@ -135,8 +174,8 @@ test('mutation acknowledgements accept optional bounded printable revisions', ()
 });
 
 // Formats saved before Preview, Export and Duplicate existed.
-const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate');
-const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'duplicate', 'export'] : [id]);
+const legacyIds = TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate');
+const migratedOrder = (ids: readonly string[]) => ids.flatMap(id => id === 'copy' ? ['copy', 'duplicate', 'export'] : id === 'start' ? ['start', 'delegate'] : [id]);
 const legacyShared = (): LegacyTaskActionSettings => ({ order: [...legacyIds].reverse(), hidden: ['kitty', 'done'], primary: 'start' });
 const legacyStates = (): LegacyPerStateTaskActionSettings => ({
   active: legacyShared(),
@@ -244,7 +283,7 @@ test('row fields are bounded, independently placed and styled, and never become 
 });
 
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
-  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','duplicate','export','start','done','archive','edit','schedule','tag','preview']);
+  assert.deepEqual(TASK_ACTION_IDS, ['kitty','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview']);
   assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
@@ -254,6 +293,10 @@ test('task action defaults and normalization migrate both legacy formats without
     assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'active' ? 'start' : state === 'in_progress' ? 'done' : 'unmark', 'task-tag', 'task-text', 'preview', 'actions'] });
   }
   assert.deepEqual(normalizeTaskActions(), defaults);
+  const previous = defaultTaskActions();
+  for (const state of TASK_ACTION_STATES) previous[state].order = previous[state].order.filter(id => id !== 'delegate');
+  assert.ok(validState({ ...initialState(), taskActions: previous }));
+  assert.deepEqual(normalizeTaskActions(previous), defaults);
   for (const primary of legacyIds) {
     const legacy: LegacyTaskActionSettings = { ...legacyShared(), primary };
     const migrated = normalizeTaskActions(legacy);
@@ -452,7 +495,7 @@ test('individual toolbar pickers inherit the old group position and visibility, 
   const kept = retainToolbarFields(changed, layout);
   assert.ok(validState({ ...initialState(), toolbar: kept }));
   assert.deepEqual(normalizeToolbar(kept, ['field:Model', 'field:Child']), layout);
-  assert.deepEqual(normalizeToolbar(undefined, ['field:Child']).order.slice(0, 4), ['tag', 'template', 'field:Child', 'space']);
+  assert.deepEqual(normalizeToolbar(undefined, ['field:Child']).order.slice(0, 4), ['tag', 'template', 'field:Child', 'assign']);
 });
 
 test('toolbar settings keep Settings shown and take items added since they were saved', () => {
@@ -463,7 +506,7 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'assign', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
   assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));

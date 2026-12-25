@@ -7,7 +7,7 @@ import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, R
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
-import { fillPreview, withFieldIcon } from './preview-content';
+import { agentLabels, fillPreview, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -29,6 +29,8 @@ const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
 new ResizeObserver(() => document.documentElement.style.setProperty('--notice-height', `${notice.hidden ? 0 : notice.getBoundingClientRect().height + 6}px`)).observe(notice);
 let state: UIState = initialState();
 let active: Snapshot | null = null;
+let expandedTask: number | undefined;
+let agentFilter = 'all', assignNext = false;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [], fieldRevision = 0;
@@ -68,7 +70,8 @@ window.addEventListener('focus', () => void api.agentFields().then(read => {
   // Only a change redraws: a redraw closes open task actions.
   if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) void loadFieldDefinitions();
 }, () => undefined));
-let readonly = false, closing = false, collapsed = false, polling = false, baseline = false, stateLoaded = false;
+let readonly = false, closing = false, collapsed = false, baseline = false, stateLoaded = false;
+let polling: Promise<void> | undefined;
 // While closing, finish requested Settings saves and pending autosaves before checking for unsaved tabs.
 let settingsForClose: { drain: () => Promise<void>; unsaved: Set<SettingsTab> } | undefined;
 let drainingSettings = false;
@@ -139,7 +142,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
+  const height = list + (checklist.querySelector('.agent-details') ? 200 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560
     : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -301,11 +304,15 @@ function laterEvent(task: Task): string | null {
 }
 function inLater(task: Task): boolean {
   const entry = state.later?.[task.id];
-  return task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
+  return !task.agent_status && task.state !== 'scheduled' && !!entry && entry.created === task.created_at && entry.event === laterEvent(task);
 }
-function listed(task: Task): boolean { return !inLater(task) && (isProgress(task) || matches(task)); }
+function matchesAgent(task: Task): boolean {
+  return agentFilter === 'all' || (agentFilter === 'agent' ? !!task.agent_status : agentFilter === (task.agent_status ?? 'unassigned'));
+}
+function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
 function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
 function visible(task: Task): boolean { return listed(task) && found(task); }
+function clearFilters(): void { agentFilter = 'all'; selectAll(); }
 function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
 function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   scrollToId = id;
@@ -315,8 +322,10 @@ function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   if (!saved) return;
   if (!found(saved)) closeFind(false);
   if (task ? !visible(task) : !matches(saved)) {
-    report('Saved task is hidden by the tag filter.');
-    notice.append(button('preview', 'Show task (select all tags)', () => { selectAll(); renderTasks(); if (!readonly || !state.warning) notice.hidden = true; }));
+    const status = task && !matchesAgent(task);
+    report(status ? 'Saved task is hidden by the agent filter.' : 'Saved task is hidden by the tag filter.');
+    notice.querySelector('span')!.dataset.hiddenTask = String(id);
+    notice.append(button('preview', status ? 'Show task (clear filters)' : 'Show task (select all tags)', () => { scrollToId = id; clearFilters(); if (!readonly || !state.warning) notice.hidden = true; }));
   }
 }
 function resizeComposer(): void {
@@ -340,15 +349,16 @@ async function addTask(): Promise<void> {
   const picked = composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value] as const]; });
   adding = true; renderToolbar();
   try {
-    const result = await call('add', { text, tag });
+    const result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
     if (!result) return;
+    assignNext = false;
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
     if (version === draftVersion) setComposerDraft(newComposerDraft());
     if (composerEditor.releaseImages()) void pruneImages();
     // Commit success is independent of the following read/cache operations.
     scrollToId = result.id;
-    await refresh();
+    await refreshAfterWrite();
     if (result.id !== undefined && picked.length) {
       // Checked against the definitions as saved now: an option removed elsewhere is not written.
       const saved = composerChoices(await loadFieldDefinitions());
@@ -555,6 +565,11 @@ function choiceMenu(field: FieldDefinition): void {
   menu.panel.append(list, el('p', 'Set on each new task. Right-click the picker to clear it.', 'tag-hint'));
   (list.querySelector<HTMLButtonElement>('.chosen') ?? list.querySelector('button'))?.focus();
 }
+const bot = { src: customIconUrl('bot') };
+const assignControl = button(bot, 'Assign next task to agent', () => {
+  assignNext = !assignNext; renderToolbar(); composer.focus();
+});
+assignControl.id = 'assign-agent';
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span'); filterControl.append(filterCount);
 async function toggleChecklist(): Promise<void> {
@@ -570,6 +585,7 @@ const menuControl = button('menu', 'Menu', openMenu); menuControl.setAttribute('
 const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
+  assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
@@ -628,6 +644,7 @@ function pickerHidden(name: string): boolean {
 function placeToolbar(): void {
   const focused = document.activeElement;
   const nodes = toolbarNodes(toolbarLayout(state.toolbar));
+  if (!nodes.includes(assignControl)) assignNext = false;
   if (finding) nodes.unshift(findField);
   toolbar.replaceChildren(...nodes);
   // Reloading field definitions also reattaches the unchanged toolbar buttons.
@@ -637,13 +654,18 @@ function placeToolbar(): void {
   fitWindow();
 }
 function renderToolbar(): void {
+  assignControl.disabled = readonly || adding;
+  assignControl.setAttribute('aria-pressed', String(assignNext));
   showTag(tagControl, tagLabel, creationTag);
   tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
+  const hiddenTask = notice.querySelector<HTMLElement>('[data-hidden-task]')?.dataset.hiddenTask;
+  if (hiddenTask && !readonly && !active?.notes.some(t => t.id === Number(hiddenTask) && !visible(t))) notice.hidden = true;
   const count = active?.notes.filter(visible).length ?? 0;
   filterCount.textContent = state.filters?.length === 1 && state.filters[0] === '' ? `# ${count}` : String(count);
   filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} visible tasks, including in-progress)`;
+  if (agentFilter !== 'all') filterControl.title += ' · ' + filterOptions[agentFilter];
   filterControl.setAttribute('aria-label', filterControl.title);
-  filterControl.classList.toggle('filter-active', state.filters !== null);
+  filterControl.classList.toggle('filter-active', state.filters !== null || agentFilter !== 'all');
   if (finding && active) findCount.textContent = findQuery ? `${count} of ${active.notes.filter(listed).length}` : '';
   collapseControl.title = collapsed ? 'Expand checklist' : 'Collapse checklist'; collapseControl.setAttribute('aria-label', collapseControl.title);
   collapseControl.querySelector('img')!.src = `icons/${icons[collapsed ? 'expand' : 'collapse']}-symbolic.svg`;
@@ -1353,13 +1375,22 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
   const title = el('span', at < 0 ? text : undefined, 'task-title');
   if (at >= 0) title.append(text.slice(0, at), el('mark', text.slice(at, at + findQuery.length)), text.slice(at + findQuery.length));
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
+  const expandable = !sample && !!(task.agent_status || task.agent_origin);
+  if (expandable) {
+    if (expandedTask === task.id) title.textContent = 'Task ' + task.id;
+    title.setAttribute('role', 'button');
+    title.setAttribute('aria-expanded', String(expandedTask === task.id));
+    title.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDetails(task); }
+    });
+  }
   if (!sample) title.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, title); });
   if (!sample) title.addEventListener('keydown', e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openTaskActions(task, title); } });
   if (!sample) title.addEventListener('mouseup', event => {
     if (event.button !== 0 || nativeMenuOpen) return;
     if (event.ctrlKey || event.metaKey) { selectionMode(true, task.id); return; }
     const selection = window.getSelection()?.toString();
-    if (!selection) { composer.focus(); return; }
+    if (!selection) { if (expandable) toggleDetails(task); else composer.focus(); return; }
     // A click inside a selection collapses it only after mouseup. Keep a real selection
     // focused so Ctrl+C copies the title text, not the draft's current line.
     setTimeout(() => {
@@ -1381,12 +1412,13 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     }
     else if (id === 'actions') node = menuButton();
     else {
+      if (unavailable(task, id)) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
-        : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
+        : task.agent_status ? action.label : `Task ${task.id}: ${action.label}; right-click ${mark ? 'delete' : isProgress(task) ? 'reset' : 'mark for deletion'}`;
       const b = button(id === 'preview' && unread(task) ? 'unread' : action.icon, label, event => { if (!sample) return runTaskAction(task, action.id, event); }, !sample && actionBlocked(task, action.id));
       b.classList.add('row-action'); if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
-      if (id !== 'preview') {
+      if (id !== 'preview' && !task.agent_status) {
         b.classList.add('checkbox');
         if (!mark) b.classList.add(isProgress(task) ? 'in-progress-check' : 'empty-check');
         if (id === (isProgress(task) ? 'done' : 'start') && !mark) {
@@ -1409,7 +1441,14 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (node === title && !sample) {
       // The row shows the first line only: say how many more the preview holds.
       const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
-      if (lines > 0) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
+      if (expandable) {
+        const label = task.agent_status ? agentLabels[task.agent_status] : 'Agent origin';
+        const badge = labelled(button(expandedTask === task.id ? 'collapse' : bot, label + ': task ' + task.id, () => toggleDetails(task)), label);
+        badge.classList.add('agent-status', task.agent_status ?? 'origin');
+        badge.setAttribute('aria-expanded', String(expandedTask === task.id));
+        content.append(badge);
+      }
+      if (lines > 0 && expandedTask !== task.id) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
     }
   }
   if (!preferences.row.includes('actions')) {
@@ -1561,6 +1600,9 @@ function syncSelection(): void {
   selectVisible.indeterminate = n > 0 && n < boxes.length;
   countSelected.textContent = n + ' selected';
   for (const b of Object.values(bulkButtons)) b.disabled = !n || readonly || bulkBusy;
+  const selected = active?.notes.filter(t => selectedTasks.has(t.id)) ?? [];
+  if (selected.some(t => t.agent_status)) bulkButtons.later.disabled = bulkButtons.done.disabled = bulkButtons.archive.disabled = true;
+  if (selected.some(t => t.agent_status === 'complete')) bulkButtons.edit.disabled = true;
   if ([...selectedTasks].some(id => busyTasks.has(id))) bulkButtons.later.disabled = true;
 }
 selectVisible.addEventListener('change', () => {
@@ -1591,6 +1633,7 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
       if (item) label.append(item);
     }
   }
+  if (task.agent_status) label.append(el('span', agentLabels[task.agent_status], 'agent-status ' + task.agent_status));
   return label;
 }
 
@@ -1728,16 +1771,97 @@ function bulkEdit(): void {
   update(); fitWindow();
 }
 
+const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...agentLabels };
+type ReviewAction = Operations['agent_action']['params']['action'];
+
+function toggleDetails(task: Task): void {
+  closeTaskActions(false);
+  expandedTask = expandedTask === task.id ? undefined : task.id;
+  if (expandedTask && unread(task)) { state.read[String(task.id)] = task.agent_event_id; saveSoon(); }
+  renderTasks();
+  const row = rowNodes.get(task.id);
+  row?.querySelector<HTMLElement>('.agent-status')?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'nearest' });
+}
+
+async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
+  if (busyTasks.has(task.id)) return false;
+  busyTasks.add(task.id);
+  try {
+    const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
+    if (!result) return false;
+    marked.delete(task.id);
+    if (expandedTask === task.id) expandedTask = undefined;
+    if (action === 'accept') offerUndo(task, 'done', result.revision);
+    await refreshAfterWrite();
+    if (action !== 'accept') showSaved(task.id);
+    return true;
+  } finally { busyTasks.delete(task.id); renderTasks(); }
+}
+async function delegate(task: Task): Promise<void> {
+  const unassign = !!task.agent_status;
+  const run = async () => { await reviewAction(task, unassign ? 'unassign' : 'assign'); };
+  if (!isProgress(task) && !task.agent_feedback) return run();
+  const label = unassign ? 'Unassign' : 'Assign to agent';
+  confirmAction(label + '?', unassign
+    ? 'Clear the agent report and feedback. The task stays ' + (isProgress(task) ? 'in progress.' : 'active.')
+    : 'Move this in-progress task back to the active list and queue it for an agent.', run, label);
+}
+
+function requeue(task: Task): void {
+  confirmAction('Reset to Assigned?', 'Clear the current report and feedback and queue this task again.', async () => { await reviewAction(task, 'requeue'); }, 'Reset');
+}
+
+function agentMessage(task: Task, action: 'reply' | 'changes'): void {
+  const changes = action === 'changes', title = changes ? 'Request changes' : 'Reply to agent';
+  const modal = layer(title, 'agent-message', task.id), text = el('textarea');
+  text.rows = 4; text.setAttribute('aria-label', changes ? 'Feedback' : 'Your answer');
+  modal.panel.append(el('p', compactTitle(task.text)), text);
+  const send = textButton(changes ? 'Return to queue' : 'Send reply', async () => {
+    send.disabled = true;
+    try { if (await reviewAction(task, action, text.value)) modal.close(); }
+    finally { update(); }
+  });
+  const update = () => { send.disabled = !text.value.trim() || readonly || busyTasks.has(task.id); };
+  text.addEventListener('input', update); update();
+  controls(modal.panel).append(textButton('Cancel', modal.close), send);
+  text.focus();
+}
+
+function agentDetails(task: Task): HTMLElement {
+  const details = el('section', undefined, 'agent-details');
+  const body = el('div', undefined, 'preview scroll agent-details-body');
+  fillPreview(body, previewTask(task), { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task),
+    openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
+  details.append(body);
+  const bar = controls(details);
+  const add = (icon: IconSource, label: string, run: () => unknown) => {
+    const control = labelled(button(icon, label, run, readonly || busyTasks.has(task.id)), label);
+    bar.append(control); return control;
+  };
+  if (task.agent_status === 'complete') {
+    add({ src: customIconUrl('message-square') }, 'Request changes', () => agentMessage(task, 'changes'));
+    add('done', 'Accept & mark Done', () => reviewAction(task, 'accept')).classList.add('primary');
+  } else {
+    add(bot, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
+    if (task.agent_status === 'needs_input') add({ src: customIconUrl('send') }, 'Reply to agent', () => agentMessage(task, 'reply')).classList.add('primary');
+    if (task.agent_status === 'working') add('reset', 'Reset to Assigned', () => requeue(task));
+  }
+  return details;
+}
+
 function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
   row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
+  if (expandedTask === task.id) row.append(agentDetails(task));
   return row;
 }
 function renderTasks(): void {
   if (!active) return;
   const opened = taskActions, settings = actionSettings(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
+  if (expandedTask !== undefined && (!bulkBar.hidden || !active.notes.some(t => t.id === expandedTask && (t.agent_status || t.agent_origin) && visible(t)))) expandedTask = undefined;
+  const rowKey = (task: Task) => JSON.stringify([task, expandedTask === task.id, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -1788,7 +1912,7 @@ function renderTasks(): void {
     const searched = findQuery && current.some(t => listed(t) && !found(t));
     const empty = el('div', !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
     if (searched) empty.append(labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
-    else if (current.length) empty.append(labelled(button('clear', 'Show all tasks', selectAll), 'Show all tasks'));
+    else if (current.length) empty.append(labelled(button('clear', 'Show all tasks', clearFilters), 'Show all tasks'));
     ordinary.append(empty);
   }
   checklist.classList.toggle('mixed', ordinaryRows.length > 0);
@@ -1813,7 +1937,7 @@ function leaveRow(id: number, row: HTMLElement, style: 'completed' | 'leaving'):
 // A task completed or archived in this window keeps its row for UNDO_MS, with Undo, before the row leaves.
 const UNDO_MS = 5000;
 const undoable = new Map<number, { undo: () => void; cancel: () => void }>();
-function offerUndo(task: Task, action: 'done' | 'rm'): void {
+function offerUndo(task: Task, action: 'done' | 'rm', revision: string): void {
   const row = rowNodes.get(task.id);
   // Multi-select has asked first, and a hidden list has no row to keep.
   if (!row || exiting.has(task.id) || collapsed || document.hidden || !bulkBar.hidden) { if (action === 'done') animateDone(task.id); return; }
@@ -1826,23 +1950,23 @@ function offerUndo(task: Task, action: 'done' | 'rm'): void {
   const undo = labelled(button('undo', `Undo: restore task ${task.id}`, async () => {
     clearTimeout(timer); undo.disabled = true;
     // A failure has been reported: the row leaves, and the archive still holds the task.
-    if (!await restoreArchived(task)) leave();
+    if (!await restoreArchived(task, revision, done)) leave();
   }), 'Undo');
   content.append(state, ...(task.tag ? [tagBadge(task.tag)] : []), el('span', compactTitle(task.text), 'task-title'), undo);
-  row.className = `task-row undoable${done ? '' : ' removed'}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
+  row.className = `task-row undoable${done ? '' : ' removed'}${task.agent_status ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
-async function restoreArchived(task: Task): Promise<boolean> {
-  const archive = await call('snapshot', { view: 'archive' }), archived = archive?.notes.find(t => t.id === task.id);
-  if (!archived) { if (archive) report(`Task ${task.id} is no longer in the archive.`); return false; }
-  if (!await changeState(archived, 'restore')) return false;
-  // A restored task is not started: one that was in progress starts again. Its revision is read here,
-  // since a refresh already under way may hold a snapshot from before the restore.
-  if (isProgress(task)) {
-    const restored = (await call('snapshot', { view: 'active' }))?.notes.find(t => t.id === task.id);
-    if (restored && !isProgress(restored)) await changeState(restored, 'start');
+async function restoreArchived(task: Task, revision: string, done: boolean): Promise<boolean> {
+  // Never undo a later completion that happened between two polls.
+  const id = task.id;
+  if (task.agent_status === 'complete') {
+    if (!await call('agent_action', { id, revision, action: 'undo_accept' })) return false;
+  } else {
+    const restored = await call('transition', { id, revision, state: done ? 'done' : 'removed', action: 'restore' });
+    if (!restored) return false;
+    if (isProgress(task) && restored.revision) await call('transition', { id, revision: restored.revision, state: 'active', action: 'start' });
   }
-  await refresh();
+  await refreshAfterWrite();
   return true;
 }
 function animateDone(id: number): void {
@@ -1858,7 +1982,7 @@ type Transition = 'start' | 'reset' | 'done' | 'rm' | 'restore';
 async function changeState(task: Task, action: Transition): Promise<boolean> {
   const result = await call('transition', { ...target(task), action, state: task.state });
   if (!result) return false;
-  if ((action === 'done' || action === 'rm') && result.changed) offerUndo(task, action);
+  if ((action === 'done' || action === 'rm') && result.changed && result.revision) offerUndo(task, action, result.revision);
   marked.delete(task.id);
   return true;
 }
@@ -1877,7 +2001,7 @@ function closeTaskActions(restoreFocus = true): void {
   taskActions = undefined;
   const row = rowNodes.get(opened.task.id);
   row?.querySelector('.task-actions')?.remove(); row?.classList.remove('acting');
-  for (const opener of row?.querySelectorAll('[aria-expanded]') ?? []) opener.removeAttribute('aria-expanded');
+  for (const opener of row?.querySelectorAll('[data-row-element="actions"], [data-overflow-menu]') ?? []) opener.removeAttribute('aria-expanded');
   renderSelected(); fitWindow();
   if (restoreFocus && !closing) {
     const source = opened.source.isConnected && !opened.source.hidden ? opened.source : row?.querySelector<HTMLElement>('.task-title') ?? composer;
@@ -1894,7 +2018,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   const settings = actionSettings()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
-    if (limited && !actionForTag(limited, task.tag) || settings.hidden.includes(id) && !row.querySelector<HTMLElement>(`.row-action[data-row-element="${id}"]`)?.hidden) continue;
+    if (unavailable(task, id) || limited && !actionForTag(limited, task.tag) || settings.hidden.includes(id) && !row.querySelector<HTMLElement>(`.row-action[data-row-element="${id}"]`)?.hidden) continue;
     const action = taskAction(task, id);
     const b = button(action.icon, action.label, event => runTaskAction(task, action.id, event), actionBlocked(task, action.id));
     if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
@@ -1930,7 +2054,8 @@ function actionsVersion(): number {
 }
 /** The custom action placed as `id`; for `kitty`, Start in Kitty as saved or as shipped. */
 const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
-const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: Icon; label: string }> = {
+const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
+  delegate: { icon: bot, label: 'Assign to agent' },
   copy: { icon: 'copy', label: 'Copy note' }, duplicate: { icon: 'duplicate', label: 'Duplicate task' },
   export: { icon: 'export', label: 'Export to Markdown…' },
   start: { icon: 'start', label: 'Start' }, done: { icon: 'done', label: 'Complete' },
@@ -1948,7 +2073,15 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
+  if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
+  if (id === 'delegate' && task.agent_status) return { id, icon: bot, label: 'Unassign' };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
+}
+function unavailable(task: Task, id: TaskActionId): boolean {
+  if (!task.agent_status) return false;
+  const custom = customAction(id);
+  return id === 'start' && !isProgress(task) || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && task.agent_status === 'complete'
+    || !!(custom?.start || custom?.handoff);
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
   return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
@@ -2125,7 +2258,7 @@ function configureTaskActions(modal: Pane): void {
   function drawPreview(focus?: TaskRowElementId): void {
     const visible = (id: TaskRowElementId) => !isLayoutField(id) || rowFields.has(id);
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [] };
+    const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
@@ -2483,9 +2616,11 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
       break;
     }
     case 'export': await exportNote(task); break;
+    case 'delegate': await delegate(task); break;
     case 'preview': await preview(task, point, source); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
-    case 'start': case 'reset': case 'done': await transition(task, action); break;
+    case 'reset': if (task.agent_status) requeue(task); else await transition(task, action); break;
+    case 'start': case 'done': await transition(task, action); break;
     case 'archive': await transition(task, 'rm'); break;
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
@@ -2583,6 +2718,7 @@ api.onPreviewClosed((token, editRequested) => {
   }
 });
 async function edit(task: Task, afterClose?: () => void): Promise<void> {
+  if (task.agent_status === 'complete') { report('Return this task for changes or unassign it before editing.'); return; }
   // A detached editor still owns its pending save; never open a second writer.
   if (closedEdits.has(task.id)) {
     await closedEdits.get(task.id);
@@ -3171,9 +3307,19 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
   }
   menu.update = draw;
   if (mode === 'filter') {
+    const status = el('select'); status.id = 'agent-filter';
+    for (const [key, label] of Object.entries(filterOptions)) status.append(new Option(label, key));
+    status.value = agentFilter;
+    status.addEventListener('change', () => {
+      agentFilter = status.value;
+      if (!readonly && notice.querySelector('[data-hidden-task]')) notice.hidden = true;
+      renderTasks(); renderToolbar();
+    });
+    const field = el('label', 'Agent status', 'agent-filter'); field.append(status);
+    menu.panel.insertBefore(field, search);
     const bar = controls(menu.panel); bar.classList.add('filter-footer');
     bar.append(labelled(button('all', 'Select all tags', () => { selectAll(); draw(); }), 'All'),
-      labelled(button('clear', 'Clear selection (in-progress only)', () => { state.filters = []; saveSoon(); renderTasks(); renderToolbar(); draw(); }), 'None'), el('p', 'In-progress tasks always show'));
+      labelled(button('clear', 'Clear selection (in-progress only)', () => { state.filters = []; saveSoon(); renderTasks(); renderToolbar(); draw(); }), 'None'), el('p', 'Tags only filter tasks not started'));
   }
   search.addEventListener('input', draw);
   search.addEventListener('keydown', e => {
@@ -4165,9 +4311,17 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
   modal.update = () => { void track(update()); };
   void track(update());
 }
-async function refresh(): Promise<void> {
-  if (polling || closing) return;
-  polling = true;
+// Filter recovery and Undo need a snapshot taken after the committed write,
+// not a still-running poll from before it.
+async function refreshAfterWrite(): Promise<void> {
+  if (polling) { editEpoch++; await polling; }
+  await refresh();
+}
+function refresh(): Promise<void> {
+  if (closing) return Promise.resolve();
+  return polling ??= poll();
+}
+async function poll(): Promise<void> {
   const epoch = editEpoch;
   try {
     const next = await call('snapshot', { view: 'active' }); if (!next || epoch !== editEpoch) return;
@@ -4200,7 +4354,7 @@ async function refresh(): Promise<void> {
     renderTasks(); renderToolbar();
     if (!scrollReady) { restoreScroll(); scrollReady = true; }
     for (const modal of [...layers]) modal.update?.();
-  } finally { polling = false; }
+  } finally { polling = undefined; }
 }
 openImagesOnClick(hash => api.viewImage(hash), error => report(ipcMessage(error)));
 document.addEventListener('keydown', e => {
@@ -4213,6 +4367,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
+  if (expandedTask !== undefined) { const task = active?.notes.find(t => t.id === expandedTask); if (task) toggleDetails(task); return; }
   if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }

@@ -83,8 +83,21 @@ function fieldChips(items: string[], display: FieldDisplay | undefined, options:
   }
   return list;
 }
+export const agentLabels = { assigned: 'Assigned', working: 'Working', needs_input: 'Needs input', complete: 'Agent complete' };
+
 export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOptions): void {
   parent.replaceChildren(); markdownDOM(task.text, parent, options);
+  if (task.agent_status || task.agent_origin || task.agent_report || task.agent_feedback) {
+    const review = el('section', undefined, 'agent-review');
+    if (task.agent_status && !parent.classList.contains('agent-details-body')) review.append(el('h3', agentLabels[task.agent_status]));
+    if (task.agent_report) review.append(el('h3', task.agent_status === 'needs_input' ? 'Agent question' : 'Agent summary'), el('p', task.agent_report));
+    if (task.agent_feedback) review.append(el('h3', 'Your feedback'), el('p', task.agent_feedback));
+    if (task.agent_origin) {
+      review.append(el('h3', 'Created by agent'), el('p', task.creator_session ? 'Pi session: ' + task.creator_session : 'Session unknown'));
+      if (task.related_task_id) review.append(el('p', 'Related task: #' + task.related_task_id));
+    }
+    if (review.childNodes.length) parent.append(review);
+  }
   if (Object.keys(task.agent_notes).length || task.agent_event_id > 0) {
     const agent = el('section', undefined, 'agent'); agent.append(el('h3', 'Agent'));
     if (!Object.keys(task.agent_notes).length) agent.append(el('p', 'Agent fields were removed.'));

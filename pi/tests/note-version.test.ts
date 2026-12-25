@@ -41,6 +41,58 @@ console.log(args[0] === '--version' ? ${reported} : '[]');
   assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n'), ['--version', '--no-notify agent tags', '--version', '--no-notify agent tags']);
 });
 
+test('proposal acceptance checks compatibility before consumption and never retries uncertain creation', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-proposal-'));
+  const env = process.env;
+  process.env = { ...env, PINOTE_NOTE_COMMAND: 'note', PATH: `${dir}:${env.PATH}`, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
+  t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
+  const log = join(dir, 'log');
+  await writeFile(join(dir, 'note'), `#!${process.execPath}
+const fs = require('node:fs'), args = process.argv.slice(2);
+const log = ${JSON.stringify(log)};
+if (args[0] === '--version') {
+  if (process.env.FAIL_AFTER_LIST && fs.existsSync(log)) process.exit(1);
+  console.log('pinote ' + process.env.TEST_VERSION);
+} else if (args[1] === 'list') {
+  fs.appendFileSync(log, '');
+  console.log('[]');
+} else {
+  if (['add', 'create'].includes(args[2])) {
+    fs.appendFileSync(log, args.slice(2).join(' ') + '\\n');
+    if (process.env.FAIL_CREATE) process.exit(2);
+  }
+  console.log(JSON.stringify({ id: 1, text: 'Work', state: 'in_progress', updated_at: 'now', agent_notes: {}, 'pi-sessions': [] }));
+}
+`, { mode: 0o700 });
+  const client = connectEngine();
+  t.after(() => client.close());
+  const meta = { 'native-ui/context': { conversationId: 'fork', piSessionId: 'starter', state: {} } };
+  const read = async () => JSON.parse(await client.readView(meta));
+  const accept = (revision: string) => client.act({ revision, action: 'proposal:accept', _meta: meta });
+  for (const version of ['0.45.9', '0.46.0', '1.0.0']) {
+    process.env.TEST_VERSION = version;
+    const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Work' },
+      _meta: { 'native-ui/context': { conversationId: 'original', piSessionId: 'creator' } } });
+    meta['native-ui/context'].state = proposed.state!;
+    if (version === '0.46.0') delete (proposed.state!.proposal as any).creatorSession; // Legacy state.
+    const { revision } = await read();
+    await rm(log);
+    if (version === '1.0.0') {
+      process.env.FAIL_AFTER_LIST = '1';
+      await assert.rejects(accept(revision), /--version/);
+      delete process.env.FAIL_AFTER_LIST;
+      assert.ok((await read()).state.proposal);
+      process.env.FAIL_CREATE = '1';
+      await assert.rejects(accept(revision), /create/);
+      assert.equal((await read()).state.proposal, null);
+      assert.equal(await readFile(log, 'utf8'), 'create --text=Work --pi-session-id creator\n');
+    } else {
+      assert.equal((await accept(revision)).view.state.selectedId, 1);
+      assert.equal(await readFile(log, 'utf8'), version === '0.45.9' ? 'add --text=Work\n' : 'create --text=Work\n');
+    }
+  }
+});
+
 test('a note without image support reports that and keeps working', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-version-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

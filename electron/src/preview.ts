@@ -17,6 +17,7 @@ function draw(data: PreviewData): void {
   document.getElementById('title')!.textContent = `Task ${data.task.id}`;
   panel.setAttribute('aria-label', `Task ${data.task.id}`);
   document.getElementById('close')!.setAttribute('aria-label', `Close Task ${data.task.id}`);
+  (document.getElementById('edit') as HTMLButtonElement).disabled = data.task.agent_status === 'complete';
   fillPreview(body, data.task, { markdown: data.markdown, fields: data.fields, openLink: url => { void api.openLink(url).catch(report); } });
   body.scrollTop = scroll;
 }
@@ -24,7 +25,7 @@ for (const action of ['copy', 'edit', 'close'] as const) document.getElementById
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') { event.preventDefault(); void api.action('close').catch(report); }
   if (event.key !== 'Tab') return;
-  const focusable = Array.from(panel.querySelectorAll<HTMLElement>('button, a[href]'));
+  const focusable = Array.from(panel.querySelectorAll<HTMLElement>('button:enabled, a[href]'));
   const first = focusable[0], last = focusable[focusable.length - 1];
   if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) { event.preventDefault(); last?.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }

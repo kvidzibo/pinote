@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.45.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.46.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -366,6 +366,32 @@ the same button in the task editor exports the text as edited, saved or not.
   Markdown file.
 - Export works in a read-only window too.
 
+### Agent tasks
+
+Use **Assign to agent** in the task's Actions menu, or toggle the bot beside
+the composer to assign just the next task you add. Assignment queues work;
+it doesn't start Pi. Assigning an in-progress task asks before moving it
+back to the active list. The [worker commands](usage.md#agent-created-and-delegated-tasks)
+report progress. They cannot sign off.
+
+- **Assigned** waits in the active list. **Working**, **Needs input** and
+  **Agent complete** stay in progress. In the filter, **Agent status** applies
+  to both lists. It resets on restart.
+- Select the status or title to expand one task. **Escape** collapses it.
+  **Reply to agent** returns a question to Working. **Reset to Assigned**
+  queues work afresh. **Unassign** clears the report and feedback without
+  changing active/in-progress state or stopping a running process.
+- **Agent complete** keeps the report, text and handoff fields available for
+  review. **Request changes** replaces any prior feedback and returns the task
+  to Assigned. **Accept & mark Done** completes the task and triggers normal
+  completion handlers, including any enabled worktree cleanup. **Undo** returns
+  the task to review, **not** files removed by a handler. Restoring from
+  Archive instead reopens the task as active and unassigned.
+- Unassign before using ordinary Start, completion, archival, duplication,
+  handoff or Later. You can still use Preview. Origin is independent: a task
+  created by an agent shows its creator session and related task number when
+  known. Accepting a Pi suggestion retains the usual start and selection.
+
 ### Task actions
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
@@ -555,7 +581,7 @@ Electron only.
   In the filter, **All** and **None** check or clear every tag.
   A highlighted funnel means a filter is active. It shows `#` when only the
   no-tag option is selected. The number always counts all visible tasks,
-  including in-progress tasks, which stay visible regardless of filters.
+  including in-progress tasks, which bypass the tag filter.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   default Kitty folder, creates tags, and deletes them after confirmation
   (keeping tasks and history). The confirmation can also move the tag's

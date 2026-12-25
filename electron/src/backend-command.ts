@@ -2,10 +2,10 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-// 0.45.0 added committed Start revisions and the tag/folder checks on action requests.
-export function supportsActionProjects(version: unknown): boolean {
+// 0.46.0 added delegation metadata to snapshots and revision-checked agent actions.
+export function supportsDelegation(version: unknown): boolean {
   const parts = typeof version === 'string' && /^(\d+)\.(\d+)\.\d+$/.exec(version);
-  return !!parts && (+parts[1] > 0 || +parts[2] >= 45);
+  return !!parts && (+parts[1] > 0 || +parts[2] >= 46);
 }
 
 export function backendEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
