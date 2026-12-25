@@ -23,13 +23,15 @@ const resumeSummary = (index) => `Batch deadline reached; next check starts with
 export async function checkPRBatch(event, requests, check, errorResult) {
     const signal = AbortSignal.timeout(25_000);
     const items = new Array(requests.length);
-    const resume = event.previousResult?.items?.find((item, index) =>
-        item.state === 'error' && event.previousResult.summary === resumeSummary(index));
+    const resume = event.previousResult?.items?.find((_, index) => event.previousResult.summary === resumeSummary(index));
     const start = Math.max(0, requests.findIndex((request) => request.url === resume?.url));
     function unavailable(url, deferred) {
         const previous = event.previousResult?.items?.find((item) => item.url === url);
-        // A deadline isn't a new observation. Keep confirmation evidence, but don't
-        // present a stale state or make a retained failure notification actionable.
+        // A merge is final. Large batches may never fit in one pass: a deadline
+        // must not erase a confirmed merge for this exact URL. Closed can reopen.
+        if (deferred && previous?.state === 'merged')
+            return previous;
+        // Don't present a stale state or make a retained failure notification actionable.
         return { url, ...errorResult(),
             ...(deferred && previous?.summary ? { summary: previous.summary } : {}),
             ...(previous?.notification ? { notification: previous.notification } : {}) };

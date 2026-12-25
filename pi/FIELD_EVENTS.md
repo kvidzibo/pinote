@@ -240,6 +240,7 @@ must be executable (`chmod u+x`).
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
   entries retry without repeating alerts. If the deadline cuts later checks
   short or leaves them queued, the next batch starts with the first affected PR.
+  A deadline preserves confirmed merges for the same URLs across passes.
 - To see how often GitHub is polled, follow `github-requests.log` beside
   `watchers.log` in `$XDG_STATE_HOME/pinote/field-events/<database-path-hash>/`
   (by default under `~/.local/state`).

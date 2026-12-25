@@ -231,6 +231,32 @@ test('PRs resume at the first unqueried URL across repeated deadlines without re
   }
 });
 
+test('a slow batch accumulates exact merge confirmations across deadlines, never closed or open states', async t => {
+  const requests = Array.from({ length: 64 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
+  let deadline: AbortController;
+  t.mock.method(AbortSignal, 'timeout', () => (deadline = new AbortController()).signal);
+  async function batch(previousResult?: FieldResult) {
+    let checked = 0;
+    return checkPRBatch({ previousResult }, requests, async () => {
+      if (++checked === 32) deadline.abort();
+      return { state: 'merged' };
+    }, () => ({ state: 'error' }));
+  }
+  const first = FieldResult.parse(JSON.parse(JSON.stringify(await batch())));
+  assert.equal(first.items?.filter(item => item.state === 'merged').length, 32);
+  const second = await batch(first);
+  assert.equal(second.items?.filter(item => item.state === 'merged').length, 64);
+  assert.equal(second.recheckAfterSeconds, undefined);
+
+  first.items![0].state = 'closed';
+  first.items![1].state = 'passing';
+  first.items![2].url = 'https://github.com/other/repo/pull/3';
+  const mixed = await batch(first);
+  assert.deepEqual(mixed.items?.slice(0, 4).map(item => item.state), ['error', 'error', 'error', 'merged']);
+  assert.equal(mixed.recheckAfterSeconds, 60);
+  assert.ok((await batch(mixed)).items?.every(item => item.state === 'merged'));
+});
+
 test('a deadline interrupting the last wave gives it a full check on retry even with no queued PRs', async (t) => {
   const requests = Array.from({ length: 12 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
   let deadline: AbortController;
