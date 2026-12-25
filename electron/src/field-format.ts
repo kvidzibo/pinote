@@ -1,6 +1,6 @@
 import { withoutDiff } from '../../pi/field-values.ts';
 
-/** Only Pi has diff stats. Remove the placeholder before substituting saved values. */
+/** The review adds watcher counts separately. Strip placeholders before substituting saved values. */
 export function previewChipText(format: string, item: string, parts: Record<string, string | undefined>): string {
   const plain = withoutDiff(format);
   if (format && !plain) return item;

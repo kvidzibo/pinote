@@ -1,6 +1,7 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { FieldAutomation } from './field-events.ts';
+import { FieldAutomation, prDisplay } from './field-events.ts';
+import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
 import { defaultFieldInstructions, disabledFieldNames, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
 import { fieldType } from './field-values.ts';
@@ -12,7 +13,7 @@ export const settingsPath = () => join(getAgentDir(), 'pi-note.json');
 /** Run the field-watcher scheduler for as long as the hosting process (the desktop) lives.
  * Pi sessions only read the results it saves. Failure details go to watchers.log beside the
  * watcher state, where Pi points to them; no task text, values or tokens are logged. */
-export async function startFieldWatchers(options: { log?: (event: string) => void } = {}): Promise<{ logPath: string; close(): Promise<void> }> {
+export async function startFieldWatchers(options: { log?: (event: string) => void } = {}) {
   let logPath = '', changes = '';
   const automation = await FieldAutomation.open({
     // Pi sessions watch this file, not the database: lease renewals must not refresh them.
@@ -26,7 +27,17 @@ export async function startFieldWatchers(options: { log?: (event: string) => voi
   });
   logPath = join(dirname(automation.path), 'watchers.log'); changes = automation.changes;
   automation.start();
-  return { logPath, close: () => automation.close() };
+  return {
+    logPath,
+    close: () => automation.close(),
+    reviewPRs(id: number, prs: string, legacy: string) {
+      const urls = new Set([prs, legacy].flatMap((value) => parsePullRequests(value).map(({ url }) => url)));
+      if (!urls.size) return [];
+      // Keep field text exact for matching the stored jobs, even though display URLs are canonicalized.
+      const statuses = automation.statuses({ id, agent_notes: { PRs: prs, PR: legacy } });
+      return [...urls].map((url) => ({ url, ...prDisplay(statuses, url) }));
+    },
+  };
 }
 
 /** The desktop's Watchers settings. An unsaved bundled script is hidden when a saved entry is a copy of it (same

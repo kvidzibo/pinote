@@ -21,7 +21,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, ReviewPR, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -37,7 +37,8 @@ let state = initialState();
 let durableState = state;
 let dataDir = ''; let logFile = ''; let readonly = false;
 let uncertain = false; let closing = false; let exiting = false; let exporting = false;
-let watchers: Promise<{ close(): Promise<void> } | undefined> | undefined;
+type WatcherHost = typeof import('../../pi/watcher-host.ts');
+let watchers: Promise<Awaited<ReturnType<WatcherHost['startFieldWatchers']>> | undefined> | undefined;
 let watchersStop: Promise<void> | undefined; let watchersStopped = false;
 // Folders picked in this session or saved as the tag base folder; only these can become it.
 const approvedFolders = new Set<string>();
@@ -254,10 +255,10 @@ async function boot() {
   // Field watchers run exactly as long as this desktop; Pi sessions read their saved results.
   watchers = (async () => {
     try {
-      const { startFieldWatchers } = await watcherHost();
-      const started = await startFieldWatchers({ log: (event: string) => log(`Pinote field watchers: ${event}`) }) as { close(): Promise<void> };
+      const { startFieldWatchers } = await watcherHost() as WatcherHost;
+      const started = await startFieldWatchers({ log: event => log(`Pinote field watchers: ${event}`) });
       log('Pinote field watchers started');
-      return { close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
+      return { ...started, close: async () => { await started.close(); log('Pinote field watchers stopped'); } };
     } catch { log('Pinote field watchers did not start; check the watcher state directory. The desktop remains usable.'); }
   })();
   const styleNonce = randomUUID();
@@ -748,6 +749,15 @@ async function boot() {
       const expanded = await backend.call('action_command', { ...params, ...await actionFieldMask(command as string[]) });
       if (!expanded.ok) throw new Error(expanded.error.message);
       return { command: (expanded.result as Operations['action_command']['result']).command, directory };
+    },
+    'review-prs': async (_event, id: unknown, prs: unknown, legacy: unknown): Promise<ReviewPR[]> => {
+      // Saved agent fields together fit in 32 KiB. Pass only their joined text, not a renderer-supplied task.
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 ||
+        typeof prs !== 'string' || typeof legacy !== 'string' || prs.length + legacy.length > 32768) throw new Error('Invalid PR review request');
+      const host = await watchers;
+      if (watchersStop || !host) return [];
+      try { return host.reviewPRs(id, prs, legacy); }
+      catch { throw new Error('Cannot read PR watcher results.'); }
     },
     'watcher-settings': async () => (await watcherHost()).watcherSettings(),
     'choose-watcher': async () => {
