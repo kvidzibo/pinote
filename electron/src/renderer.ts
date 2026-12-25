@@ -1204,12 +1204,16 @@ function configurePhone(modal: Pane): void {
   toggle.addEventListener('change', () => { void track(apply(toggle.checked, false)); });
   live.addEventListener('change', () => { void track(apply(live.checked, false, true)); });
   const how = el('ul', undefined, 'settings-list');
-  for (const text of ['Sends selected tasks and their images as independent copies between this computer and a paired phone on the same network.',
-    'Open Pinote on the phone to receive them. Edits and deletions stay local.',
-    'Pinote always starts with the link off; the phone stays paired.',
-    'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.']) how.append(el('li', text));
+  const access = el('li', 'Anyone on the local network with the pairing code can send and receive selected tasks and images, and see your tag and personal Pi prompt names (not folders or templates).');
+  const liveAccess = el('p', 'Anyone with the pairing code can run Pi with your permissions in configured tag folders, read live output, send prompts and stop active turns. The link stays on without an idle timeout. Turning this off ends sharing, not Pi.', 'tag-hint');
+  access.id = 'phone-access'; toggle.setAttribute('aria-describedby', access.id);
+  liveAccess.id = 'phone-live-access'; live.setAttribute('aria-describedby', liveAccess.id);
+  how.append(access,
+    el('li', 'Open Pinote on the phone to receive copies. Edits and deletions stay local.'),
+    el('li', 'The link starts off. Send to Phone turns it on. The phone stays paired between sessions.'),
+    el('li', 'Everything sent is encrypted with the pairing key; nothing is accepted or revealed without it.'));
   modal.panel.append(settingSection('Phone link', settingRow('Allow connection', toggle, shown),
-    settingRow('Live tasks', live, 'Let the phone start Pi in Kitty, see output, send prompts and stop active turns. Turning this off ends sharing, not Pi.'), row, pairing), settingSection('How it works', how));
+    settingRow('Live tasks', live, liveAccess), row, pairing), settingSection('How it works', how));
   // Reread with every refresh while the tab shows: the addresses in the code change with the network.
   let loading = false, seen = '';
   const load = () => {

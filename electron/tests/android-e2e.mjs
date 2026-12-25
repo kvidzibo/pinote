@@ -56,7 +56,6 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Phone',exact:true}).click();
   const pane = page.locator('#settings-pane-phone'), toggle = pane.getByRole('checkbox',{name:'Allow a paired phone to connect',exact:true});
   await toggle.and(page.locator(':enabled')).waitFor();
-  await app.evaluate(({dialog}) => { dialog.showMessageBox = async () => ({ response:1, checkboxChecked:false }); });
   await toggle.click();
   await pane.getByText(/:\d+$|^Port \d+$/).waitFor();
   if (live) await live(page, dataDir, '/sdcard/Android/media/io.github.kvidzibo.pinote');

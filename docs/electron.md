@@ -701,8 +701,8 @@ Pi tabs get Pinote's `PATH`, because Kitty opened from the Dock lacks `node`.
 ## Phone link
 
 Pair in **Settings → Phone**. To send, **Ctrl/Cmd+click** a task title or use
-**Menu → Select tasks…**, check the tasks and choose **Phone**. Allow the
-connection if asked, then open Pinote on the phone. Keep the dialog open
+**Menu → Select tasks…**, check the tasks and choose **Phone**. This turns
+on the link if it’s off. Open Pinote on the phone and keep the dialog open
 until delivery is confirmed. The link starts off each time you launch Electron.
 
 While the link is on, paired phones can request tag and personal Pi prompt

@@ -542,7 +542,7 @@ async function boot() {
       }
       return new Promise<boolean>((finish, reject) => { outbox = { delivery: { batch: delivery.batch, tasks: selected, hashes: [...photos.keys()] }, photos, finish, reject }; });
     },
-    // The separate native confirmation lasts only for this link and pairing.
+    // Live access lasts only for this link and pairing.
     'set-live-tasks': async (_event, enabled: unknown) => {
       if (typeof enabled !== 'boolean' || phoneSaving || closing || exiting) throw new Error('Phone link unavailable.');
       if (!enabled) { stopLive(); return phoneStatus(); }
@@ -551,10 +551,6 @@ async function boot() {
       phoneSaving = true;
       try {
         const paired = phone.key, stops = phoneStops;
-        const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Let this phone run Pi on this computer?',
-          detail: 'Anyone with the pairing code can start Pi in any configured tag folder, read live conversations and tool previews, stop active turns, and send instructions with your Pi permissions. Only allow a trusted phone. The link will stay on without the idle timeout until switched off or Pinote quits.',
-          buttons: ['Cancel', 'Allow live tasks'], defaultId: 0, cancelId: 0 });
-        if (result.response !== 1) return phoneStatus();
         const store = await LiveStore.open(database);
         if (stops !== phoneStops || !phoneOn || closing || exiting) { store.close(); return phoneStatus(); }
         const grant: LiveTasks = new LiveTasks(store, paired, (op, params) => {
@@ -573,12 +569,6 @@ async function boot() {
       if (!phoneOn && (!enabled || renew)) return phoneStatus();
       phoneSaving = true;
       try {
-        if (enabled && !phoneOn) {
-          const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Allow a paired phone to connect?',
-            detail: 'Pinote will accept connections from the local network until you switch this off, the phone sends nothing for 10 minutes, or Pinote closes. Anyone with the pairing code can send and receive selected tasks and attached images, and see your tag and personal Pi prompt names (not folders or templates).',
-            buttons: ['Cancel', 'Allow'], defaultId: 0, cancelId: 0 });
-          if (result.response !== 1) return phoneStatus();
-        }
         if (!enabled) { await stopPhone(); return phoneStatus(); }
         const stops = phoneStops, original = phone, fresh = renew || !original, key = fresh ? newPhoneKey() : original!.key, tried = new Set([original?.port]);
         // A new code moves to another port; one that turns out to be in use is replaced, a few times.
@@ -591,7 +581,7 @@ async function boot() {
           // An existing pairing is switched on without writing anything.
           if (fresh) try { await savePhone(); }
           catch { phone = previous; throw new Error('Cannot save phone link settings.'); }
-          // The idle time may have ended meanwhile: the link then stays off until it is switched on and confirmed again.
+          // The idle time may have ended meanwhile: the link then stays off until it is switched on again.
           if (stops !== phoneStops) return phoneStatus();
           phoneOn = true;
           if (phoneServer && phoneServer.port !== port) { const server = phoneServer; phoneServer = undefined; await server.close(); log('Phone link stopped'); }

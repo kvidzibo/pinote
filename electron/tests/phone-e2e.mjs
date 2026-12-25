@@ -1,4 +1,4 @@
-// Phone link in the running desktop: the opt-in confirmation, pairing, and a phone transferring selected tasks, with the report that follows.
+// Phone link in the running desktop: pairing, live task access, and a phone transferring selected tasks, with the report that follows.
 // The phone below implements docs/phone-link.md on its own, as a phone client must.
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -52,39 +52,31 @@ const launch = async () => {
 const openPhone = async page => {
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Phone',exact:true}).click();
   const pane = page.locator('#settings-pane-phone');
-  const toggle = pane.getByRole('checkbox',{name:'Allow a paired phone to connect',exact:true});
+  const toggle = pane.getByRole('checkbox',{name:'Allow a paired phone to connect',exact:true,description:/pairing code can send and receive selected tasks/});
   // Enabled once the saved status has arrived.
   await toggle.and(page.locator(':enabled')).waitFor();
   return { pane, toggle };
 };
-// Every switch-on is confirmed, and reuses the saved pairing.
+// Enabling the link needs no native dialog, including when reusing a saved pairing.
 const switchOn = async (page, opened) => {
   opened ??= await openPhone(page);
   assert.equal(await opened.toggle.isChecked(), false);
   await answer(app, 1);
-  const asked = () => app.evaluate(() => globalThis.__phoneDialogs.filter(message => message === 'Allow a paired phone to connect?').length), before = await asked();
   await opened.toggle.click();
   await opened.pane.getByText(/:\d+$|^Port \d+$/).waitFor();
-  assert.equal(await asked(), before + 1);
+  assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), []);
   return opened;
 };
 let app, passed = false; const errors = [];
-const answer = (app, response) => app.evaluate(({dialog},response)=>{globalThis.__phoneDialogs ??= []; dialog.showMessageBox=async(_window,options)=>{globalThis.__phoneDialogs.push(options.message); return {response,checkboxChecked:false};};},response);
+const answer = (app, response) => app.evaluate(({dialog},response)=>{globalThis.__phoneDialogs = []; dialog.showMessageBox=async(_window,options)=>{globalThis.__phoneDialogs.push(options.message); return {response,checkboxChecked:false};};},response);
 
 try {
   let page = await launch();
-  let { pane, toggle } = await openPhone(page);
+  const opened = await openPhone(page);
   // Off until allowed: nothing is saved and nothing listens.
   await assert.rejects(stat(phoneFile));
-  assert.equal(await toggle.isChecked(), false);
-  assert.ok(await pane.locator('.phone-code').isHidden());
-  await answer(app, 0); await toggle.click();
-  await page.waitForFunction(() => globalThis.document.querySelector('#settings-pane-phone input').disabled === false);
-  assert.equal(await toggle.isChecked(), false);
-  await assert.rejects(stat(phoneFile));
-  await answer(app, 1); await toggle.click();
-  await pane.getByText(/:\d+$|^Port \d+$/).waitFor();
-  assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), ['Allow a paired phone to connect?', 'Allow a paired phone to connect?']);
+  assert.ok(await opened.pane.locator('.phone-code').isHidden());
+  const { pane, toggle } = await switchOn(page, opened);
   assert.equal(await toggle.isChecked(), true);
   let pairing = await saved();
   assert.deepEqual(Object.keys(pairing).sort(), ['key','port']); assert.equal((await stat(phoneFile)).mode & 0o777, 0o600);
@@ -113,15 +105,13 @@ try {
   assert.deepEqual(capped.prompts.slice(0,2), ['check','extra']);
   assert.ok(!capped.prompts.includes('review'));
 
-  // Pairing alone cannot run Pi. Only a second, native consent enables it.
-  const live = pane.getByRole('checkbox', {name:'Allow live tasks'});
+  // Pairing alone cannot run Pi. The separate Live tasks switch grants access immediately.
+  const live = pane.getByRole('checkbox', {name:'Allow live tasks',description:/pairing code can run Pi with your permissions/});
   const action = {op:'live',run:'2955e788-a81b-4a7e-9889-ed40b79beab2',after:0};
   assert.match((await phone(pairing,action)).error, /Enable Live tasks/);
-  await answer(app, 0); await live.click();
-  await live.and(page.locator(':enabled:not(:checked)')).waitFor();
-  assert.equal((await page.evaluate(() => window.pinote.phoneLink())).live, false);
-  await answer(app, 1); await live.click();
-  await live.and(page.locator(':enabled:checked')).waitFor();
+  assert.equal(await live.isChecked(), false);
+  await live.click(); await live.and(page.locator(':enabled:checked')).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), []);
   assert.match((await phone(pairing,action)).error, /Unknown live task/);
   await live.click(); await live.and(page.locator(':enabled:not(:checked)')).waitFor();
   assert.match((await phone(pairing,action)).error, /Enable Live tasks/);
@@ -216,7 +206,7 @@ if (operation !== 'kitty') {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog',{name:'Discard changes?'}).getByRole('button',{name:'Confirm',exact:true}).click();
   const again = await openPhone(page);
-  // Off and on again in the same session is confirmed again.
+  // Off and on again in the same session.
   await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(poll());
   await switchOn(page, again);
@@ -225,7 +215,7 @@ if (operation !== 'kitty') {
   await again.toggle.and(page.locator(':not(:checked)')).waitFor();
   await assert.rejects(poll());
   await app.evaluate(() => { Date.now = globalThis.__realNow; });
-  // Sending with the link off asks for the same native confirmation.
+  // Sending with the link off starts it without a native dialog.
   await answer(app, 1);
   await page.keyboard.press('Escape');
   await page.locator('.task-row',{hasText:'On the computer'}).locator('.task-title').click({modifiers:['Control']});
@@ -233,6 +223,7 @@ if (operation !== 'kitty') {
   await page.screenshot({path:join(root,'phone-selection.png')});
   await page.getByRole('button',{name:'Send to Phone'}).click();
   await page.getByText('Open Pinote on your phone to connect.').waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), []);
   await page.screenshot({path:join(root,'phone-waiting.png')});
   const queued = await poll();
   assert.deepEqual(queued.delivery.tasks.map(t => t.text),['On the computer','Collect the parcel']);

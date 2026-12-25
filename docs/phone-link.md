@@ -15,7 +15,7 @@ the updated sender asks you to update it rather than dropping attachments.
 The phone side is [Pinote for Android](android.md).
 
 1. Open **Settings → Phone** in the Electron window and turn on **Allow
-   connection**. Pinote asks for confirmation before it opens the port.
+   connection**. Pinote starts listening on the local network.
 2. In the app on the phone, open **Tasks → More → Pair with computer** and scan
    the QR code. The code holds this computer's local addresses, the port and
    the pairing key. This is needed once: the phone stays paired while the link
@@ -25,7 +25,7 @@ The phone side is [Pinote for Android](android.md).
    and keeps the selection. The PC lists the new tasks and any new tags,
    which have no folder until you choose one.
 4. **PC → phone:** Ctrl/Cmd+click a title, select tasks and click **Phone**.
-   Allow the connection if prompted. Open Pinote on the phone and leave
+   This turns on the link if it’s off. Open Pinote on the phone and leave
    both apps open until the PC confirms delivery. No incoming phone port
    or background service is needed.
 5. The link switches off when you turn it off, when Electron closes or
@@ -68,8 +68,8 @@ run Pi or transfer tasks.
    `pi` is on Electron's PATH, Kitty works and Pi can start in the project's
    folder without interactive setup. The folder must be assigned to an existing
    desktop tag. No folder or command supplied by Android is run.
-2. Pair normally. On the PC enable **Settings → Phone → Live tasks** and
-   confirm the separate warning. **Anyone with the pairing code can now run Pi
+2. Pair normally. On the PC, turn on **Settings → Phone → Live tasks**.
+   **Anyone with the pairing code can now run Pi
    with your permissions in any configured project, read live output, send
    prompts and interrupt active turns.** Trust the phone and everyone with the code. This permission keeps
    the listener open until disabled or Electron quits. It is off at startup.
