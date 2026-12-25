@@ -135,6 +135,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.deepEqual(calls.map(call => call[3]), ['ls', 'launch', 'focus-window']);
   assert.ok(calls[1].includes('--cwd=' + project));
   assert.ok(calls[1].includes('--tab-title=[Project] Review this'));
+  assert.ok(!calls[1].includes('--keep-focus'));
   const handoff = (args: string[]) => JSON.parse(args.find(a => a.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.deepEqual(handoff(calls[1]), { task_id: 1, updated_at: tagged.updated_at, launch_id: receipt.launch_id, prompt: 'is task clear?' });
   assert.equal(store(s => s.get(task.id)).state, 'active', 'Kitty alone is not a task start');
@@ -275,8 +276,7 @@ test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD
     assert.ok(tools.calls()[1].includes(`--cwd=${sibling}`));
   } finally { rmdirSync(target); }
 });
-test('new Kitty windows mark only manager dispatches, from first title to fixed tab title', async () => {
-  const tools = fakeTools();
+function dispatchStandaloneAndManaged() {
   for (const manager of [false, true]) {
     if (manager) process.env.PI_SESSION_ID = 'manager';
     else delete process.env.PI_SESSION_ID;
@@ -287,10 +287,26 @@ test('new Kitty windows mark only manager dispatches, from first title to fixed 
       'kitty', String(task.id), '--dispatch', '--expected-updated-at', assigned.updated_at], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
   }
-  await sleep(300); // The fake Kitty window and remote control log independently.
+}
+test('only manager dispatches keep the active Kitty tab and pane focused', () => {
+  const tools = fakeTools();
+  process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  dispatchStandaloneAndManaged();
   const calls = tools.calls();
+  assert.deepEqual(calls.map(args => args[3]), ['ls', 'launch', 'focus-window', 'ls', 'launch']);
+  assert.ok(!calls[1].includes('--keep-focus'));
+  assert.deepEqual(calls[2].slice(3), ['focus-window', '--match=id:42']);
+  assert.ok(calls[4].includes('--keep-focus'));
+  assert.ok(calls[4].includes('--tab-title=🤖 [Project] Review this task with a very l'));
+});
+test('new Kitty windows start minimized and marked only for manager dispatches', async () => {
+  const tools = fakeTools();
+  dispatchStandaloneAndManaged();
+  await sleep(300); // The fake Kitty window and remote control log independently.
+  const calls = tools.calls(), windows = calls.filter(args => args[0] === '--session=none');
   const titles = ['[Project] Review this task with a very l', '🤖 [Project] Review this task with a very l'];
-  assert.deepEqual(calls.filter(args => args[0] === '--session=none').map(args => args.find((arg: string) => arg.startsWith('--title='))), titles.map(title => '--title=' + title));
+  assert.deepEqual(windows.map(args => args.includes('--start-as=minimized')), [false, true]);
+  assert.deepEqual(windows.map(args => args.find((arg: string) => arg.startsWith('--title='))), titles.map(title => '--title=' + title));
   assert.deepEqual(calls.filter(args => args[3] === 'set-tab-title').map(args => args.at(-1)), titles);
 });
 test('Kitty new-window argv and unavailable tool/directory validation', async () => {

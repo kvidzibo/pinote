@@ -169,7 +169,7 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // Runs an action's expanded command in a Kitty tab; the task is handed over only when it asks. A program named without
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: boolean; dataHome: string }): Promise<void> {
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; dataHome: string }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
@@ -179,20 +179,21 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   // Existing Kitty instances need not share the dispatcher's profile.
   const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
-  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), launch);
+  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), launch, cli?.dispatch === 'manager');
 }
 
-async function launchInKitty(kitty: string, folder: string, title: string, run: string[], launch = '') {
+async function launchInKitty(kitty: string, folder: string, title: string, run: string[], launch = '', worker = false) {
+  if (worker) title = `🤖 ${title}`; // Keep the launch mark outside the formatted title's length limit.
   const handoff = !!launch;
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
   const path = checkedEnv('PATH'), env = macos() && path ? [`--env=PATH=${path}`] : [];
   let target = await address(kitty);
   if (target) {
-    // The tab is named as it opens and focused if it is still there: a command that has already ended closed it.
+    // Keep the active tab and pane throughout worker launch; never restore focus after the fact.
     let window: string;
-    try { window = await remote(kitty, target, 'launch', '--type=tab', `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
+    try { window = await remote(kitty, target, 'launch', '--type=tab', ...(worker ? ['--keep-focus'] : []), `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
     catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
-    await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
+    if (!worker) await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
     return;
   }
   checkCancelled();
@@ -202,7 +203,7 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
     if (!directory) throw new NoteError('Start in Kitty on macOS needs TMPDIR to be a private directory owned by you.');
     socket = join(directory, 'mykitty-');
   }
-  const child = spawn(kitty, ['--session=none', `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true });
+  const child = spawn(kitty, ['--session=none', ...(worker ? ['--start-as=minimized'] : []), `--listen-on=unix:${socket}{kitty_pid}`, '--override=allow_remote_control=socket-only', `--directory=${folder}`, `--title=${title}`, ...(handoff ? ['/usr/bin/env', `PINOTE_LAUNCH_TASK=${launch}`] : []), ...run], { stdio: 'ignore', detached: true });
   let failed: NodeJS.ErrnoException | undefined; child.on('error', error => { failed = error; }); child.unref();
   target = `unix:${socket}${child.pid}`;
   const deadline = performance.now() + 5000; let last = '';
