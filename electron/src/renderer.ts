@@ -1446,6 +1446,17 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
+    else if (id === 'agent-status') {
+      if (!expandable && !sample) continue;
+      node = agentBadge(task, !sample);
+    }
+    else if (id === 'more-lines') {
+      if (expandedTask === task.id) continue;
+      const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
+      if (lines < 1) continue;
+      node = el('span', `+${lines}`, 'more-lines');
+      node.title = `${lines} more line${lines === 1 ? '' : 's'}`;
+    }
     else if (id === 'task-tag' || isLayoutField(id)) {
       const label = taskRowLabel(task, id, preferences, sample);
       if (!label) continue;
@@ -1479,12 +1490,6 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     node.dataset.rowElement = id;
     if (sample) node.tabIndex = -1;
     content.append(node);
-    if (node === title && !sample) {
-      // The row shows the first line only: say how many more the preview holds.
-      const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
-      if (expandable) content.append(agentBadge(task, true));
-      if (lines > 0 && expandedTask !== task.id) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
-    }
   }
   if (!preferences.row.includes('actions')) {
     const overflow = menuButton(); overflow.dataset.overflowMenu = ''; overflow.hidden = true;
@@ -1666,12 +1671,12 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
   label.append(box);
   for (const id of preferences.row) {
     if (id === 'task-text') label.append(el('span', compactTitle(task.text), 'task-title'));
+    else if (id === 'agent-status' && (task.agent_status || task.agent_origin)) label.append(agentBadge(task, false));
     else if (id === 'task-tag' || isLayoutField(id)) {
       const item = taskRowLabel(task, id, preferences);
       if (item) label.append(item);
     }
   }
-  if (task.agent_status || task.agent_origin) label.append(agentBadge(task, false));
   return label;
 }
 
@@ -2289,6 +2294,7 @@ function configureTaskActions(modal: Pane): void {
   modal.panel.append(page);
   const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
     : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
+    : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Extra line count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
   const name = (id: TaskRowElementId) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
@@ -2330,7 +2336,7 @@ function configureTaskActions(modal: Pane): void {
   function drawPreview(focus?: TaskRowElementId): void {
     const visible = (id: TaskRowElementId) => !isLayoutField(id) || rowFields.has(id);
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\nAnother line', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
