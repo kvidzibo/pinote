@@ -451,8 +451,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
-    but movable. Fields enabled with **Show in task list** start after the
-    title. Move each one independently, just like the tag.
+    but movable. You can also move the agent badge and the **+N** extra
+    line count independently. The preview shows both; actual tasks show
+    only the indicators that apply. Fields enabled with **Show in task list**
+    start after the title and its indicators. Move each one independently.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
     for the tag and each field. Assign a field icon in **Fields** to use icon
     styles. Hover over an icon in the task list to see the tag or field value.

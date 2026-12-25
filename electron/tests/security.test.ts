@@ -272,6 +272,7 @@ test('task row validation requires unique tag and text and allows optional reord
     for (const row of [['task-text', 'task-tag'], ['actions', 'preview', 'task-text', 'copy', 'task-tag'], [...taskActionIds(key), 'actions', 'task-tag', 'task-text']]) assert.ok(accepts(row));
     for (const row of [null, undefined, 'task-tag', [], ['task-tag'], ['task-text'],
       ['task-tag', 'task-text', 'task-tag'], ['task-tag', 'task-text', 'task-text'],
+      ['task-tag', 'task-text', 'agent-status', 'agent-status'], ['task-tag', 'task-text', 'more-lines', 'more-lines'],
       ['task-tag', 'task-text', 'preview', 'preview'], ['task-tag', 'task-text', 'actions', 'actions'],
       ['task-tag', 'task-text', 'unknown'], ['task-tag', 'task-text', ...Array(1)],
       Object.assign(Array(3), { 0: 'task-tag', 2: 'task-text' }),
@@ -279,11 +280,28 @@ test('task row validation requires unique tag and text and allows optional reord
   }
 });
 
+test('row indicators migrate next to the title and keep independent positions outside the menu', () => {
+  const settings = defaultTaskActions();
+  settings.active.row = ['task-text', 'field:Notes', 'preview', 'task-tag'];
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings).active.row,
+    ['task-text', 'agent-status', 'more-lines', 'field:Notes', 'preview', 'task-tag']);
+  settings.active.row = ['more-lines', 'task-tag', 'task-text', 'preview', 'agent-status'];
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.in_progress.row, settings.active.row);
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  for (const id of ['agent-status', 'more-lines']) {
+    const active = { ...settings.active, order: [...settings.active.order, id] };
+    assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active } }));
+  }
+});
+
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
-  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'field:Notes', 'field:Child', 'preview', 'actions']);
-  active.row = ['field:Child', 'start', 'task-text', 'field:Notes', 'task-tag'];
+  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'field:Child', 'preview', 'actions']);
+  active.row = ['field:Child', 'start', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag'];
   active.styles = { 'field:Child': 'icon', 'field:Notes': 'text', 'task-tag': 'both' };
   const accepts = (patch: object) => validState({ ...initialState(), taskActions: { ...settings, active: { ...active, ...patch } } });
   assert.ok(accepts({}));
@@ -296,9 +314,9 @@ test('row fields are bounded, independently placed and styled, and never become 
   assert.ok(!accepts({ hidden: ['field:Child'] }));
   assert.deepEqual(normalizeTaskActions(settings), settings, 'Inactive slots survive without field definitions');
   const updated = normalizeTaskActions(settings, [], ['field:Child', 'field:New']);
-  assert.deepEqual(updated.active.row, ['field:Child', 'field:New', 'start', 'task-text', 'field:Notes', 'task-tag']);
+  assert.deepEqual(updated.active.row, ['field:Child', 'field:New', 'start', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
   applyTaskActions(updated, 'active');
-  assert.deepEqual(updated.in_progress.row, ['field:Child', 'field:New', 'done', 'task-text', 'field:Notes', 'task-tag']);
+  assert.deepEqual(updated.in_progress.row, ['field:Child', 'field:New', 'done', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
   assert.deepEqual(updated.in_progress.styles, active.styles);
   assert.notStrictEqual(updated.in_progress.styles, updated.active.styles);
   assert.notStrictEqual(updated.active.styles, active.styles);
@@ -312,7 +330,7 @@ test('task action defaults and normalization migrate both legacy formats without
     const ids = migratedOrder([...legacyIds, ...(state === 'marked' ? ['unmark'] : []), 'preview']);
     assert.deepEqual(taskActionIds(state), ids);
     assert.notStrictEqual(taskActionIds(state), taskActionIds(state));
-    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'active' ? 'start' : state === 'in_progress' ? 'done' : 'unmark', 'task-tag', 'task-text', 'preview', 'actions'] });
+    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'active' ? 'start' : state === 'in_progress' ? 'done' : 'unmark', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions'] });
   }
   assert.deepEqual(normalizeTaskActions(), defaults);
   const previous = defaultTaskActions();
@@ -325,14 +343,14 @@ test('task action defaults and normalization migrate both legacy formats without
     for (const state of TASK_ACTION_STATES) {
       assert.deepEqual(migrated[state].order, migratedOrder([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
       assert.deepEqual(migrated[state].hidden, legacy.hidden);
-      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'preview', 'actions']);
+      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions']);
     }
     assert.ok(validState({ ...initialState(), taskActions: migrated }));
   }
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
-    assert.deepEqual(migrated[state], { order: migratedOrder([...old[state].order, 'preview']), hidden: old[state].hidden, row: [old[state].primary, 'task-tag', 'task-text', 'preview', 'actions'] });
+    assert.deepEqual(migrated[state], { order: migratedOrder([...old[state].order, 'preview']), hidden: old[state].hidden, row: [old[state].primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions'] });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
   old.in_progress.primary = 'start';
@@ -341,7 +359,7 @@ test('task action defaults and normalization migrate both legacy formats without
   assert.equal(normalizeTaskActions(old).marked.row[0], 'unmark');
   defaults.active.order.reverse();
   defaults.in_progress.hidden.push('copy');
-  defaults.marked.row = ['task-text', 'edit', 'task-tag'];
+  defaults.marked.row = ['task-text', 'edit', 'more-lines', 'task-tag', 'agent-status'];
   assert.deepEqual(normalizeTaskActions(defaults), defaults);
   const before = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) before[state].order = before[state].order.filter(id => id !== 'duplicate').reverse();
