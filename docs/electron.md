@@ -431,8 +431,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   total, including follow-ups, not the Manager's work or earlier workers.
   The estimate is unavailable during a turn, when usage is missing, or
   after a manual takeover of the active task. Private turns aren't tracked.
-  Don't add Pi Child usage to this total. With pi-note 0.102.0+ and backend
-  0.66.0+, Manager chat and reports omit cost and usage notices. Summaries
+  Don't add Pi Child usage to this total. With pi-note 0.103.0+ and backend
+  0.67.0+, Manager chat and reports omit cost and usage notices. Summaries
   stay within 30 words; preview steps and verification appear separately.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means
@@ -446,6 +446,17 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Back** or **Escape** returns to the list. Wide windows show the report and
   task on the left, saved fields and Pi sessions on the right. In narrower
   windows they stack. Use the copy buttons for paths and session IDs.
+- With backend 0.66.0+, the review clock runs from pickup until **Agent
+  complete**, including time waiting for answers or PR merges. Asking for
+  changes starts a fresh clock on the next pickup. Older reports without a
+  recorded finish time don't show the row.
+- For workers launched with pi-note 0.102.0+, the feather and robot count
+  accepted Light and Standard Pi Child tasks for this launch. Their combined
+  USD cost is separate from the worker estimate in the summary. Prices arrive
+  when a worker turn settles: **—** means unavailable, **≥** a partial sum.
+  The Pi Review bubble shows **—** before review, **R2** during round two,
+  and **×2 ✓** for a clean result after two runs. Hover for the outcome or
+  cost details. **?** means review information is unavailable.
 - Review colours each saved PR link like Pi’s bottom bar: green for passing,
   amber for pending, red for failed checks or conflicts, blue for merged and
   neutral for closed or unavailable. The enabled PR watcher supplies added and

@@ -1,5 +1,6 @@
 import type { FieldOption, FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { ExportNote } from './export.ts';
+import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 export type { FieldOption, FieldType, FieldValue };
 export const PROTOCOL = 1;
@@ -14,7 +15,8 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
-export type Snapshot = { notes: Task[]; tags: Tag[]; workerCosts?: Record<string, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
+export type Snapshot = { notes: Task[]; tags: Tag[]; agentRuns?: Record<number, AgentRun>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
 // Saved actions include the original tag and configured folder; directory may be a native pick.

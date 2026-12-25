@@ -416,13 +416,38 @@ try {
     assert.equal(task(follow).agent_feedback,'Linux');
     assert.equal(task(follow).agent_status,'working');
 
-    cli(['agent','work',String(review),'--expected-updated-at',task(review).updated_at,'--pi-session-id',sessions[0]]);
+    const database = call('handshake',{}).database;
+    const { Store } = await import('../../backend/src/store.ts');
+    const { LocalStore } = await import('../../pi/extension/local-store.ts');
+    const store = new Store(database), inbox = LocalStore.open(database,true);
+    const key = { launch_id: randomUUID(), worker_session: sessions[0] };
+    const revision = task(review).updated_at;
+    store.reserveDispatch(BigInt(review),revision,key.launch_id);
+    store.close();
+    inbox.reserve(key.launch_id,review,revision,'');
+    assert.ok(inbox.bind(key,review,revision));
+    cli(['agent','work',String(review),'--expected-updated-at',revision,'--pi-session-id',sessions[0],'--launch-id',key.launch_id]);
+    inbox.recordUsage(key,{light:2,standard:0,cost:null,partial:true,review:'none',rounds:0});
+    await filter('working');
+    await row(review).locator('.task-title').click();
+    const metrics = details.locator('.review-metrics');
+    await metrics.getByRole('img',{name:'Review not started'}).waitFor();
+    assert.equal(await metrics.locator('.child-cost').textContent(),'— USD');
+    const clock = metrics.locator('.run-time.live');
+    const initialTime = await clock.textContent();
+    inbox.recordUsage(key,{light:5,standard:2,cost:0.3896,partial:true,review:'running',rounds:2});
+    await metrics.getByRole('img',{name:'Review in progress · Round 2'}).waitFor();
+    await clock.filter({hasNotText:initialTime}).waitFor();
+    assert.equal(await metrics.locator('.child-cost').textContent(),'≥$0.389 USD');
+    await back.click();
+    inbox.recordUsage(key,{light:6,standard:2,cost:0.4178,partial:false,review:'clean',rounds:2});
+    inbox.finish(key,'response','Verified',revision);
+    inbox.close();
     const worktree = '/tmp/pinote-review';
     cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
       JSON.stringify({PRs:['- '+reviewPR,forgejoPR],Next:'Review the release branch',Worktrees:[worktree]})]);
     worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
       forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example'));
-    await filter('working');
     await checkBadge(review,'Working','orbit');
     await row(review).locator('.agent-status').click();
     // FieldAutomation backs off for 30s after a failed read. Allow one retry
@@ -453,6 +478,10 @@ try {
       await details.filter({hasText:'Patch verified on Linux'}).waitFor();
     };
     await expand();
+    await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
+    const duration = await metrics.locator('.run-time.final').textContent();
+    assert.match(duration,/^\d+:\d\d:\d\d$/);
+    assert.deepEqual(await metrics.locator('span').allTextContents(),[duration,'6','2','≈$0.418 USD','×2']);
     assert.equal(await draft.isVisible(),false);
     assert.equal(await row(review).isVisible(),false);
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
@@ -478,6 +507,8 @@ try {
       assert.equal(sidebar.x > report.x,width>=720);
       const shown = await accept.boundingBox();
       assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
+      assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
+      if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
       await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
     }
     // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
@@ -493,6 +524,7 @@ try {
     await back.click();
     await row(review).locator('.task-title').click();
     await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
+    assert.equal(await metrics.locator('.run-time.final').textContent(),duration);
     await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
     await writeFile(settingsPath,config);
     assert.equal(await row(follow).count(),0);
@@ -558,9 +590,13 @@ try {
         await checkCost('usage unavailable.');
         const revision = rev();
         if (first) {
+          inbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
           inbox.finish(key, 'response', 'Progress', rev(), 0.25);
           await checkCost('$0.25 USD');
-          if (fullReview) await page.screenshot({path:join(root,'worker-review-progress.png')});
+          if (fullReview) {
+            await metrics.locator('.child-cost').filter({ hasText: '≈$0.125 USD' }).waitFor();
+            await page.screenshot({path:join(root,'worker-review-progress.png')});
+          }
           assert.ok(inbox.beginWatcher(key));
           await checkCost('usage unavailable.');
         }
@@ -575,6 +611,7 @@ try {
         if (first) {
           if (fullReview) {
             await accept.waitFor();
+            assert.equal(await metrics.locator('.child-cost').textContent(), '≈$0.125 USD');
             await page.screenshot({path:join(root,'worker-review-complete.png')});
             await back.click();
             await target.locator('.task-title').click();

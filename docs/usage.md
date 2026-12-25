@@ -318,7 +318,7 @@ For Electron's queue Manager only (backend 0.55.0+, pi-note 0.91.0+),
 `pinote response ID --json` includes `estimated_worker_cost_usd` (or
 `null`) and `worker_cost_label` for the current launch. The estimate
 already includes follow-ups. Don't add earlier results or the Manager's
-own usage. With backend 0.66.0+ and pi-note 0.102.0+, omit cost and usage
+own usage. With backend 0.67.0+ and pi-note 0.103.0+, omit cost and usage
 notices from chat and completion reports. For `agent complete --message`,
 give a one-line summary of at most 30 words, then a separate `Preview:`
 section and any `Verification:` evidence. The estimate appears in the

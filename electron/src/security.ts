@@ -1,6 +1,7 @@
 import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
+import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { MenuRequest, Operation, Operations, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
@@ -243,7 +244,19 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'snapshot') {
     if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
       !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
-    return Array.isArray(result.notes) && result.notes.every(validTask) && Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
+    if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;
+    if (result.agentRuns !== undefined) {
+      if (!record(result.agentRuns)) return false;
+      const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));
+      for (const [key, run] of Object.entries(result.agentRuns)) {
+        const status = statuses.get(key);
+        if (!exact(run, ['started','finished','usage']) || !count(run.started) ||
+            !(status === 'complete' ? count(run.finished) && Number(run.finished) >= Number(run.started)
+              : (status === 'working' || status === 'needs_input') && run.finished === null) ||
+            run.usage !== null && !validWorkerUsage(run.usage)) return false;
+      }
+    }
+    return Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
   }
   if (typeof result.changed !== 'boolean' || (result.id !== undefined && !id(result.id)) || (result.tag !== undefined && !str(result.tag,256))) return false;
   if (Object.hasOwn(result, 'revision') && !revision(result.revision)) return false;

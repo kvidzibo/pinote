@@ -113,7 +113,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.66.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.67.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -308,6 +308,46 @@ for (const status of ['working','needs_input']) test(`desktop force complete rel
   assert.equal(local.response(Number(id), 'manager')!.status, 'closed');
   assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
   assert.equal((await force()).error.code, 'invalid');
+});
+
+test('review metrics follow the current launch, not edits, historical sessions or acceptance', async t => {
+  const store = new Store(paths.database);
+  const local = LocalStore.open(paths.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const id = store.add('Measure the build', { assign: true });
+  const rev = () => store.get(id).updated_at;
+  const run = async () => (await call('snapshot', { view: 'active' })).agentRuns?.[String(id)];
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id);
+  local.reserve(key.launch_id, Number(id), rev(), '');
+  assert.ok(local.bind(key, Number(id), rev()));
+  assert.equal(await run(), undefined);
+  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session });
+  const started = Date.parse(rev());
+  const usage = { light: 5, standard: 2, cost: 0.3896, partial: true, review: 'running', rounds: 2 } as const;
+  local.recordUsage({ ...key, worker_session: 'other' }, usage);
+  assert.deepEqual(await run(), { started, finished: null, usage: null });
+  local.recordUsage(key, usage);
+  assert.deepEqual(await run(), { started, finished: null, usage });
+  const final = { ...usage, light: 6, cost: 0.4178, partial: false, review: 'clean' } as const;
+  local.recordUsage(key, final);
+  local.finish(key, 'response', 'Done', rev());
+  store.agentAction(id, 'complete', rev(), 'Submitted');
+  const finished = Date.parse(rev());
+  const expected = { started, finished, usage: final };
+  assert.deepEqual(await run(), expected);
+  store.agentAction(id, 'accept', rev(), undefined, { desktop: true });
+  store.agentAction(id, 'undo_accept', rev());
+  assert.deepEqual(await run(), expected);
+  store.agentAction(id, 'changes', rev(), 'Retry');
+  assert.equal(await run(), undefined);
+  store.agentAction(id, 'work', rev());
+  const second = Date.parse(rev());
+  store.agentAction(id, 'needs_input', rev(), 'Which target?');
+  assert.deepEqual(await run(), { started: second, finished: null, usage: null });
+  store.agentAction(id, 'reply', rev(), 'Linux');
+  store.agentAction(id, 'complete', rev(), 'New report');
+  assert.deepEqual(await run(), { started: second, finished: Date.parse(rev()), usage: null });
 });
 
 test('snapshots carry agent creation metadata independently of assignment', async () => {

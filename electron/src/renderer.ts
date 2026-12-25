@@ -3,7 +3,7 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
-import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -1827,6 +1827,45 @@ function bulkEdit(): void {
 const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...agentLabels };
 type ReviewAction = Operations['agent_action']['params']['action'];
 
+function reviewMetrics() {
+  const row = el('div', undefined, 'review-metrics');
+  const metric = (name: string) => {
+    const node = el('span', undefined, name);
+    node.setAttribute('role', 'img');
+    row.append(node);
+    return (value: string, description: string, state = '') => {
+      if (node.title === description) return;
+      node.textContent = value;
+      node.title = description;
+      node.setAttribute('aria-label', description);
+      node.className = state ? name + ' ' + state : name;
+    };
+  };
+  const clock = metric('run-time'), light = metric('light'), standard = metric('standard');
+  const price = metric('child-cost'), review = metric('review-round');
+  function update(run: AgentRun) {
+    const { started, finished, usage } = run;
+    const seconds = Math.max(0, Math.floor(((finished ?? Date.now()) - started) / 1000));
+    const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(n => String(n).padStart(2, '0')).join(':');
+    clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
+    light(String(usage?.light ?? '—'), 'Pi Child · Light: ' + (usage?.light ?? 'unavailable'));
+    standard(String(usage?.standard ?? '—'), 'Pi Child · Standard: ' + (usage?.standard ?? 'unavailable'));
+    const cost = usage?.cost;
+    // A partial subtotal is a lower bound: never round it up.
+    const amount = cost == null ? '—' : usage?.partial ? '≥$' + (Math.floor(cost * 1000) / 1000).toFixed(3) : '≈$' + cost.toFixed(3);
+    price(amount + ' USD', 'Pi Child · ' + (cost == null ? 'Cost unavailable' :
+      (usage?.partial ? 'Partial cost: ' : 'Estimated total: ') + '$' + cost + ' USD'));
+    if (!usage) return review('?', 'Pi Review unavailable');
+    const { review: state, rounds } = usage;
+    if (state === 'none') return review('—', 'Review not started');
+    if (state === 'running') return review('R' + rounds, 'Review in progress · Round ' + rounds, state);
+    const result = { clean: 'clean', changes_required: 'changes required', incomplete: 'incomplete', failed: 'failed', cancelled: 'cancelled' };
+    review('×' + rounds, `Review ${result[state]} · ${rounds} round${rounds === 1 ? '' : 's'}`, state);
+  }
+  return { row, update };
+}
+
 function openReview(initial: Task, trigger: string): void {
   const id = initial.id;
   closeTaskActions(false);
@@ -1836,6 +1875,7 @@ function openReview(initial: Task, trigger: string): void {
   const header = page.panel.querySelector('header')!, title = el('h2');
   const move = moveControl.cloneNode(true) as HTMLElement;
   const back = button('back', 'Back to tasks', () => page.close());
+  const metrics = reviewMetrics();
   const content = el('div', undefined, 'review-content preview');
   const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside');
   content.append(reportBody, sidebar);
@@ -1867,13 +1907,17 @@ function openReview(initial: Task, trigger: string): void {
       return;
     }
     const markdown = active?.config.markdownPreview !== false;
+    // The regular snapshot tick advances the clock without replacing the
+    // report, its text selection, scroll position or focused controls.
+    const run = active?.agentRuns?.[id];
+    if (run) metrics.update(run);
     const workerCost = active?.workerCosts?.[id];
-    const key = JSON.stringify([task, { workerCost }, markdown, fieldRevision, readonly, busyTasks.has(id)]);
+    const key = JSON.stringify([task, !!run, { workerCost }, markdown, fieldRevision, readonly, busyTasks.has(id)]);
     const shown = previewTask(task);
     if (key !== rendered) {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
-      header.replaceChildren(back, title, el('span', '#' + id), ...(task.tag ? [tagBadge(task.tag)] : []), move);
+      header.replaceChildren(back, title, el('span', '#' + id), ...(run ? [metrics.row] : []), ...(task.tag ? [tagBadge(task.tag)] : []), move);
       fillPreview(reportBody, shown, { markdown, workerCost, fields: fieldDisplays(task),
         openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
         review: { sidebar, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
