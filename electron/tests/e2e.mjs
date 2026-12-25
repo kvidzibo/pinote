@@ -424,8 +424,12 @@ try {
     await filter('working');
     await checkBadge(review,'Working','orbit');
     await row(review).locator('.agent-status').click();
-    await details.locator('aside li[data-color=warning]').getByText('Pending').waitFor({timeout:15000});
-    await details.locator('aside li[data-color=success]').getByText('Passing').waitFor({timeout:15000});
+    // FieldAutomation backs off for 30s after a failed read. Allow one retry
+    // plus the usual 15s for both providers to publish their initial results.
+    await Promise.all([
+      details.locator('aside li[data-color=warning]').getByText('Pending').waitFor({timeout:45000}),
+      details.locator('aside li[data-color=success]').getByText('Passing').waitFor({timeout:45000}),
+    ]);
     assert.equal(task(review).agent_report,null);
     assert.equal(await details.getByText('Patch verified on Linux.',{exact:false}).count(),0);
     assert.equal(await details.getByRole('button',{name:'Accept & mark Done'}).count(),0);

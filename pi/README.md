@@ -293,12 +293,34 @@ no Git commands, but an enabled watcher such as
 
 ### Agent tools and context
 
-The agent sees one of two tool sets, swapped when the selection changes:
+The selected task arrives automatically, independently of tools. With Pi's
+built-in Bash on Linux or macOS, pi-note 0.99.0+ supplies one session CLI
+command prefix instead of declaring up to four routine tools. The agent
+appends one of these commands:
+
+| Command | Direct tool without local Bash |
+| --- | --- |
+| `tags` | `pinote_list_tags` |
+| `follow-up ID TITLE [DESCRIPTION [TAG]]` | `pinote_create_follow_up` |
+| `pr ID URL` | `pinote_add_prs` |
+| `worktree ID ROOT` | `pinote_add_worktrees` |
+
+The prefix runs the packaged Node client through a private Unix socket in
+a temporary directory. Pi closes it when the session stops. Commands require
+the matching Pi session ID during a run. Writes also require the current
+task ID and use the same checks and queue as the direct tools. Do not reuse
+another session's command or substitute a directory-wide selection. If a
+reply is lost, check the task before retrying. If the socket cannot be
+created, Pi keeps the direct tools. If a run starts without a selection and
+you select a task mid-run, Pi offers the direct tools until the next run
+can include the task commands in its prompt.
+
+The available actions follow the selection:
 
 - **No task selected:** **`pinote_propose`** proposes a new task (a
   single-line `title` of 1–60 characters, optional `description` and a saved
   `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
-  **`pinote_list_tags`** lists saved tags on demand. A tagged proposal must
+  **`tags`** lists saved tags on demand. A tagged proposal must
   match a saved tag at the time of the proposal, without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
   With note 0.47.0+, accepted suggestions are marked as agent-created.
@@ -309,17 +331,19 @@ The agent sees one of two tool sets, swapped when the selection changes:
   Assigning a task to an agent in Electron makes it unavailable for ordinary
   Pi selection and completion, including if it was already selected. It does
   not stop Pi.
-- **Task selected:** **`pinote_create_follow_up`** creates a user-approved
+- **Task selected:** **`follow-up`** creates a user-approved
   follow-up without switching tasks. It takes the same title, description and
-  optional saved tag as a proposal. **`pinote_list_tags`** is available here
+  optional saved tag as a proposal. **`tags`** is available here
   too. The new task is active and unassigned.
   Electron shows **Related task: #…** in its preview. The link comes from the
   selected task shown to the agent, not the working directory or session
   history. Requires note 0.54.0+ so the parent and exact saved tag can be
   checked in the same transaction as creation. Older versions won't create a task.
   Pi also offers **`pinote_get_image`** while the task text or launch
-  command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design), and one tool per enabled
-  [field](#field-types) with **Agent instructions**:
+  command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design).
+  Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**
+  use `pr` and `worktree`. Other enabled [fields](#field-types) with instructions
+  keep their tools:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
   replaces text, chooses an option or checks a checkbox. `<name>` is the field name in lowercase, with other
   characters replaced by `_`. A field without instructions gets no tool, so
@@ -331,10 +355,9 @@ The agent sees one of two tool sets, swapped when the selection changes:
   context message the model has seen: if the selection changed since, it is
   refused until the model has the new context message.
 
-Field tools and instructions are read at session start; changes
-apply to new, resumed or reloaded sessions. Each field's instructions become a
-rule for its tool. A tool keeps the field type it was registered with: after a
-type change, its writes are refused until Pi reloads.
+Field commands, tools and instructions are read at session start; changes
+apply to new, resumed or reloaded sessions. After a type change, writes are
+refused until Pi reloads.
 
 **Disable field globally** (`footer.fields[].disabled: true` in `pi-note.json`)
 hides a field from Pi’s footer (even in an explicit layout), task preview, agent
@@ -385,8 +408,8 @@ reuse a cached task.
 Open **Settings → Fields → Worktrees / PRs** and turn **Enabled** on; both presets
 start disabled. **Add field** creates a definition, not a task value.
 
-Each enabled field's **Agent instructions** become the rule for its tool; a
-field needs them to get a tool. Worktrees appends each worktree root, PRs
+Each enabled field's **Agent instructions** become the rule for its command or tool.
+Worktrees appends each worktree root, PRs
 appends each created PR URL.
 This is model guidance, not a guaranteed hook. It creates no worktrees or PRs and
 authorizes nothing beyond the user's request.
