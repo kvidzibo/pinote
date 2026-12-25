@@ -109,6 +109,7 @@ export function jsonStringify(value: unknown): string {
 }
 export class BusyError extends Error {}
 const cancellation = new AbortController();
+export const cancellationSignal = cancellation.signal;
 const sharedCancellation = !isMainThread && workerData?.pinoteCancellation instanceof SharedArrayBuffer
   ? new Int32Array(workerData.pinoteCancellation) : undefined;
 const abort = (code: number) => { cancellation.abort(); process.exitCode = code; };

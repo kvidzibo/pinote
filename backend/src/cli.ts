@@ -10,7 +10,7 @@ import { parse_reminder_time, local_reminder_time } from './reminders.ts';
 import { VERSION, decodeIdentity, discoverPaths, configureLogging, log, jsonStringify, withDisplayLock, checkCancelled, realpathUtf8, resolvePath, expandHome, checkProfileIdentity, checkedEnv, InputEncodingError, type Paths } from './runtime.ts';
 import * as markdown from './markdown.ts';
 import { validImageHash } from './images.ts';
-import { readPreview, type Preview } from './preview.ts';
+import type { Preview } from './preview.ts';
 import { Backups } from './backups.ts';
 import * as notify from './notify.ts';
 
@@ -234,7 +234,6 @@ function validateCommand(args: Arguments): void {
   }
   if (args.tag !== undefined) explicitTag(args.tag);
   if (args.agent_text !== undefined) validate_text(args.agent_text);
-  if (args.preview !== undefined) args.attachment = readPreview(args.preview, args.alt);
   if (args.message !== undefined) validate_text(args.message);
   if (args.agent_action === 'update') validateAgentPatch(parseAgentFields(args.set_json), args.remove);
 }
@@ -589,6 +588,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let imported: PreparedImport | undefined;
   try {
     validateCommand(args);
+    if (args.preview !== undefined) {
+      const { readPreview } = await import('./preview.ts');
+      args.attachment = await readPreview(args.preview, args.alt);
+    }
     if (args.command === 'import') {
       const source = realpathUtf8(expandHome(args.path!));
       const entries = validateImportEntries(markdown.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(source)).replace(/\r\n?/g, '\n')));

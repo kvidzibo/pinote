@@ -187,7 +187,7 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const rule = (await prompt(owner)).promptGuidelines.at(-1);
   assert.match(rule, /30 words.*estimated worker cost in USD.*worker_cost_label.*usage unavailable/);
   assert.match(rule, /Preview:.*Verification:/);
-  assert.match(rule, /--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV/);
+  assert.match(rule, /pinote --version.*0\.59\.0\+.*--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
   const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
     { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
   delete process.env.PI_SESSION_ID;

@@ -1,21 +1,26 @@
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import MarkdownIt, { type Token } from 'markdown-it';
 import { PNG } from 'pngjs';
 import { NoteError, validate_text } from './compat.ts';
 import { parsePreview } from './preview-markdown.ts';
 import { imageInfo, MAX_IMAGE_BYTES } from './images.ts';
-import { expandHome, findExecutable } from './runtime.ts';
+import { cancellationSignal, checkCancelled, expandHome, findExecutable } from './runtime.ts';
 
 export type Preview = { bytes: Uint8Array; attach(text: string, hash: string): string };
 
 function attach(text: string, hash: string, alt: string): string {
   const markdown = new MarkdownIt();
   const src = `pinote:sha256-${hash}`;
-  if (text.includes(src)) {
-    const { heading, body } = parsePreview(markdown, text);
-    const sameImage = (token: Token) => token.type === 'image' && token.attrGet('src') === src;
-    if (heading?.some(sameImage) || body.some(t => t.type === 'inline' && t.children?.some(sameImage))) return text;
+  const { heading, body } = parsePreview(markdown, text);
+  const sameImage = (token: Token) => token.type === 'image' && token.attrGet('src') === src;
+  if (heading?.some(sameImage) || body.some(t => t.type === 'inline' && t.children?.some(sameImage))) {
+    // A new literal reference would also enable the encoded image in Electron.
+    // Don't rewrite the user's Markdown or store bytes pruning would discard.
+    if (!text.includes(src)) throw new NoteError(`This image already has an encoded URL. Use the literal URL ${src} before attaching it.`);
+    return text;
   }
 
   const reference = `![${alt}](${src})`;
@@ -43,7 +48,7 @@ function readSource(path: string): Buffer {
   } finally { closeSync(fd); }
 }
 
-export function readPreview(path: string, alt = 'Preview'): Preview {
+export async function readPreview(path: string, alt = 'Preview'): Promise<Preview> {
   alt = alt.trim();
   if (!alt || /[\[\]\\\p{Cc}\p{Zl}\p{Zp}]/u.test(alt))
     throw new NoteError('Use a single-line preview label without brackets or backslashes.');
@@ -52,11 +57,16 @@ export function readPreview(path: string, alt = 'Preview'): Preview {
     // No file base URI for external resources. Bound the viewport, output and runtime.
     const renderer = findExecutable('rsvg-convert');
     if (!renderer) throw new NoteError('SVG previews require rsvg-convert on PATH. Alternatively, supply a PNG.');
-    const result = spawnSync(renderer, ['--keep-aspect-ratio', '--width', '2048', '--height', '2048'],
-      { input: bytes, maxBuffer: MAX_IMAGE_BYTES, timeout: 15000, killSignal: 'SIGKILL' });
-    if (result.error || result.status !== 0)
+    checkCancelled();
+    const render = promisify(execFile)(renderer, ['--keep-aspect-ratio', '--width', '2048', '--height', '2048'],
+      { encoding: 'buffer', maxBuffer: MAX_IMAGE_BYTES, timeout: 15000, killSignal: 'SIGKILL', signal: cancellationSignal });
+    try {
+      const [result] = await Promise.all([render, pipeline([bytes], render.child.stdin!)]);
+      bytes = result.stdout;
+    } catch {
+      checkCancelled();
       throw new NoteError('Could not render SVG. Check rsvg-convert or supply a PNG up to 4 MiB.');
-    bytes = result.stdout;
+    }
   }
   if (imageInfo(bytes).mime !== 'image/png') throw new NoteError('Expected a PNG or a self-contained .svg preview.');
   // Check the pixel data after enforcing the store's byte and dimension limits.

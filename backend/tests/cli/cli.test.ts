@@ -841,6 +841,30 @@ test('only visible Markdown images count as duplicates and unfinished fences sta
   const existing = JSON.parse(f.ok('agent', 'create', '--text', titled));
   assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(existing.id), '--preview', file,
     '--expected-updated-at', existing.updated_at)), existing);
+  const encoded = JSON.parse(f.ok('agent', 'create', '--text', example.replace(':', '&#58;')));
+  const result = f.cli('agent', 'attach', String(encoded.id), '--preview', file, '--expected-updated-at', encoded.updated_at);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /encoded URL/);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', String(encoded.id))), encoded);
+});
+test('cancelling an SVG preview stops its renderer without saving a task', async t => {
+  const f = fixture(t), file = join(f.root, 'option.svg');
+  writeFileSync(file, '<svg/>');
+  writeFileSync(join(f.bin, 'rsvg-convert'), '#!/bin/sh\necho $$ > "$CAPTURE"\nexec sleep 30\n', { mode: 0o700 });
+  const child = spawn(process.execPath, ['--experimental-strip-types', entry, 'agent', 'create', '--text=Design', '--preview', file],
+    { env:f.env, stdio:'ignore' });
+  const closed = new Promise<number|null>((resolve,reject) => { child.once('close',resolve); child.once('error',reject); });
+  try {
+    const deadline = Date.now() + 10000;
+    while (!existsSync(f.capture) && child.exitCode === null && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(existsSync(f.capture), 'renderer started');
+    const started = Date.now();
+    child.kill('SIGTERM');
+    assert.equal(await closed, 143);
+    assert.ok(Date.now() - started < 5000, 'does not wait for the 15 second timeout');
+    assert.throws(() => process.kill(Number(readFileSync(f.capture, 'utf8')), 0), { code:'ESRCH' });
+    assert.equal(existsSync(f.database), false);
+  } finally { child.kill('SIGKILL'); }
 });
 test('invalid previews and text overflow leave no partial writes', t => {
   const f = fixture(t), file = join(f.root, 'image.png');
