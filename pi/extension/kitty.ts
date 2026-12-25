@@ -75,7 +75,7 @@ export async function paneCloser(exec: Exec): Promise<(() => void) | undefined> 
 /** Best-effort Kitty tab control for one Pi pane. Failures never affect task state. */
 export class KittyPane {
   private exec: Exec;
-  private workerTab?: number;
+  private workerTab?: number | 'pending';
   /** The last requested task; the task and PR state this pane holds, and the values Kitty last acknowledged (undefined: unknown). */
   private task?: number | null;
   private wanted?: string;
@@ -98,24 +98,32 @@ export class KittyPane {
       if (self) return !own || self.foreground_processes?.some((process_) => process_.pid === process.pid) ? tab : undefined;
     }
   }
-  /** Record the task so a later Pi in the tab can continue it. Only explicit selections supply a new title. */
-  async claim(taskId: number, signal: AbortSignal, { dispatch, title }: { dispatch?: boolean; title?: string }): Promise<string | undefined> {
+  /** Record the launch independently of task pickup. Retry a failed lookup on the next claim. */
+  async rememberDispatch(signal: AbortSignal): Promise<void> {
+    this.workerTab = 'pending';
+    await this.claim(undefined, signal);
+  }
+  /** Only explicit selections supply a new title. An origin alone never authorizes task pickup. */
+  async claim(taskId: number | undefined, signal: AbortSignal, title?: string): Promise<string | undefined> {
     const target = pane(), records = tabRecords();
     if (!target) return;
-    const lookup = records || dispatch || this.workerTab !== undefined;
+    const lookup = records || this.workerTab !== undefined;
     const tab = lookup ? await this.tab(target, signal, true).catch(() => undefined) : undefined;
     const id = typeof tab?.id === 'number' && Number.isSafeInteger(tab.id) ? tab.id : undefined;
+    const warning = () => signal.aborted ? undefined : 'Pinote task selected, but the Kitty tab could not be renamed.';
+    // Never overwrite a possible worker title when we couldn't establish which tab the pane is in.
+    if (lookup && id === undefined) return title ? warning() : undefined;
     const file = records && id !== undefined ? join(records.dir, `${records.prefix}${id}`) : undefined;
-    // A manager dispatch (not a standalone dispatch) opens with the mark. Keep it with that tab across
-    // task changes and Pi reloads, not with a moving pane or the lifetime of the manager connection.
-    if (tab?.title?.startsWith('🤖 ') && (dispatch || file && tabRecord(file)?.worker)) this.workerTab = id;
-    const worker = id !== undefined && id === this.workerTab;
+    // Only manager dispatches start marked. Remember the tab, not the moving pane or the manager connection.
+    if (this.workerTab === 'pending') this.workerTab = tab?.title?.startsWith('🤖 ') ? id : undefined;
+    // Kitty can reuse a PID and tab ID. Don't apply a stale record to an unmarked tab.
+    const worker = id !== undefined && (id === this.workerTab || tab?.title?.startsWith('🤖') && file && tabRecord(file)?.worker);
     if (title) {
       const name = worker && !title.startsWith('🤖') ? `🤖 ${title}` : title;
       try { await this.kitty(target.socket, ['set-tab-title', `--match=window_id:${target.window}`, '--', name], signal); }
-      catch { return signal.aborted ? undefined : 'Pinote task selected, but the Kitty tab could not be renamed.'; }
+      catch { return warning(); }
     }
-    if (!records || !file) return;
+    if (!records || !file || taskId === undefined && !worker) return;
     try {
       mkdirSync(records.dir, { recursive: true, mode: 0o700 });
       // A later Kitty can reuse a process ID and its tab IDs: drop records of Kitty instances that have exited.
@@ -123,7 +131,8 @@ export class KittyPane {
         try { process.kill(Number(name.split('-')[0]), 0); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') rmSync(join(records.dir, name), { force: true }); }
       }
-      writeFileSync(file, `${taskId}\n${database()}${worker ? '\nworker' : ''}`); // IDs repeat across databases.
+      if (taskId === undefined) writeFileSync(file, '\n\nworker', { flag: 'wx' });
+      else writeFileSync(file, `${taskId}\n${database()}${worker ? '\nworker' : ''}`); // IDs repeat across databases.
     } catch { /* The tab only loses its automatic pickup. */ }
   }
   /** The task this pane's tab belongs to, unless another pane in the tab holds it: one agent per task. */
@@ -207,6 +216,6 @@ export class KittyPane {
     } catch {
       return signal.aborted ? undefined : 'Pinote task selected, but this pane could not be moved to its own Kitty tab.';
     }
-    return this.claim(taskId, signal, { title: name });
+    return this.claim(taskId, signal, name);
   }
 }

@@ -45,8 +45,9 @@ if (process.argv[5] === 'launch') {
   mkdirSync(join(temp, 'run'), { mode: 0o700 });
   Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated', KITTY_PID: String(process.pid), XDG_RUNTIME_DIR: join(temp, 'run') });
   delete process.env.SSH_CONNECTION; delete process.env.SSH_TTY;
-  let tab = 5;
+  let tab = 5, failLookup = false;
   setExec(async (_command, args) => {
+    if (failLookup && args[3] === 'ls') return { code: 1, stdout: '', stderr: 'timeout' };
     if (args[3] === 'set-tab-title') title = args.at(-1)!;
     const windows = [{ id: 42, foreground_processes: [{ pid: process.pid }] }];
     return { code: 0, stderr: '', stdout: args[3] === 'ls' ? JSON.stringify([{ tabs: [{ id: tab, title, windows }] }]) : '' };
@@ -119,9 +120,23 @@ if (process.argv[5] === 'launch') {
   try { inbox.prepare('UPDATE executions SET started=0 WHERE launch_id=?').run(delayed.launch_id); }
   finally { inbox.close(); }
   assert.equal(cli('response', id).status, 'closed');
+  tab++; title = '🤖 [Project] Late worker'; failLookup = true;
   const expired = await open({ dispatch: true, task_id: late.id, updated_at: revision, launch_id: delayed.launch_id });
   assert.equal(turns(expired.entries), 0);
   assert.equal(cli('agent', 'get', id).agent_status, 'assigned');
+  failLookup = false;
+  // A new conversation in the same pane leaves the launch-only task list.
+  expired.entries.length = 0;
+  await expired.handlers.get('session_start')!({ reason: 'new' }, expired.ctx);
+  await expired.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'A failed launch handoff and initial lookup do not lose the mark');
+  await expired.choose('Clear');
+  const another = cli('add', '--json', '--', 'Different selection');
+  failLookup = true;
+  await expired.choose(another.text);
+  assert.equal(expired.selection().selectedId, another.id);
+  assert.equal(title, '🤖 Follow up manually', 'An uncertain tab lookup skips the rename rather than stripping the mark');
+  failLookup = false;
   assert.equal(cli('agent', 'release', id, '--launch-id', delayed.launch_id, '--expected-updated-at', revision).agent_status, 'assigned');
 });
 
