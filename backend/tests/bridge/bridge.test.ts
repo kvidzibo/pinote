@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { decode, validate, respond, MAX_REQUEST } from '../../src/bridge.ts';
 import { Store } from '../../src/store.ts';
+import { LocalStore } from '../../../pi/extension/local-store.ts';
 import { discoverPaths, withDisplayLock, jsonStringify, type Paths } from '../../src/runtime.ts';
 let root: string, paths: Paths, saved: NodeJS.ProcessEnv;
 beforeEach(() => {
@@ -25,6 +26,38 @@ function processRequest(data: Buffer | string, args: string[] = []) {
   const [node, ...flags] = bridgeCommand;
   return spawnSync(node, [...flags, ...args], { input: data, env: process.env, encoding: 'utf8', timeout: 10000 });
 }
+test('merged PRs wait for a resumed worker and preserve its final response', async t => {
+  const store = new Store(paths.database);
+  const id = store.add('Wait for merge', { assign: true });
+  const local = LocalStore.open(paths.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const key = { launch_id: 'launch', worker_session: 'worker' }, manager = 'manager';
+  const rev = () => store.get(id).updated_at;
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+  const merged = ['https://github.com/org/repo/pull/353'];
+  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
+  local.finish(key, 'response', 'First response', rev());
+  store.agentAction(id, 'complete', rev(), 'Saved report', { manager });
+  const params = { ...target(id), database: paths.database, merged };
+  assert.ok(local.beginWatcher(key));
+  const blocked = await respond(request('pr_review', params), paths);
+  assert.equal(blocked.error.code, 'busy');
+  assert.equal(store.get(id).agent_report, null);
+  assert.equal(store.get(id).worker_launch_id, key.launch_id);
+  local.finish(key, 'response', 'Follow-up', rev());
+  assert.equal((await respond(request('pr_review', { ...params, merged: [] }), paths)).ok, false);
+  assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'idle');
+  await call('pr_review', params);
+  assert.equal(store.get(id).agent_report, 'Saved report');
+  const result = local.response(Number(id), manager)!;
+  assert.equal(result.status, 'closed');
+  assert.deepEqual(result.events.map(event => event.text), ['First response', 'Follow-up']);
+  assert.equal(local.beginWatcher(key), false);
+});
+
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
   assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.59.0', protocol: 1, database: paths.database } });

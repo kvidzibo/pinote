@@ -570,6 +570,22 @@ test('two executions: only settled text wakes the owning idle manager, once acro
   assert.equal(a.read().events.at(-1)?.outcome, 'error');
 });
 
+test('a watcher reserves the idle worker until its follow-up response settles', async t => {
+  const { worker } = setup(t);
+  const w = worker(1);
+  w.assistant('Initial report');
+  await w.settle();
+  assert.equal(w.local.beginWatcher(1), true);
+  assert.equal(w.local.beginWatcher(1), false);
+  assert.equal(w.read().status, 'running');
+  w.emit('agent_start');
+  w.assistant('Checked failure');
+  await w.settle();
+  const result = w.read();
+  assert.equal(result.status, 'idle');
+  assert.equal(result.events.at(-1)?.text, 'Checked failure');
+});
+
 test('a worker can receive its own dispatch notices, including after manual takeover', async t => {
   const { store, worker, database, tick } = setup(t);
   const w = worker(1);

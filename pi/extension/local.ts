@@ -295,6 +295,13 @@ export function localSessions(pi: ExtensionAPI) {
       stop(outcome);
       managed = false;
     },
+    beginWatcher(task: number) {
+      if (!worker) return true;
+      if (worker.task !== task || worker.startup || worker.pending || worker.running || !idle(worker.ctx)) return false;
+      if (!worker.store.beginWatcher(worker.key)) return false;
+      worker.pending = Date.now();
+      return true;
+    },
     begin(turnStarted = false) {
       if (turnStarted || worker && !idle(worker.ctx)) { review = undefined; stop(); return false; }
       if (!worker) return !managed;

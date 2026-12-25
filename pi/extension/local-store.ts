@@ -191,6 +191,24 @@ export class LocalStore {
     this.db.prepare("UPDATE executions SET status='closed',reply=NULL WHERE launch_id=?").run(launch);
   }
 
+  // Serialize publication with every way an idle worker can resume. A failed
+  // revision/merge check must leave the worker eligible for its next turn.
+  publishReview<T>(launch: string, publish: () => T) {
+    const owner = this.db.prepare('SELECT manager_session FROM executions WHERE launch_id=?').get(launch);
+    if (owner) this.reap(String(owner.manager_session));
+    return this.write(() => {
+      if (this.db.prepare("SELECT 1 FROM executions WHERE launch_id=? AND status NOT IN ('idle','closed')").get(launch)) return;
+      const review = publish();
+      this.retire(launch);
+      return review;
+    });
+  }
+
+  beginWatcher(key: Binding) {
+    return !!this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=? AND worker_session=? AND status='idle'")
+      .run(key.launch_id, key.worker_session).changes;
+  }
+
   bind(key: Binding, task: number, revision: string) {
     if (!this.db.prepare('SELECT 1 FROM executions WHERE launch_id=?').get(key.launch_id)) return;
     return !!this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'

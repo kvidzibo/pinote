@@ -253,16 +253,18 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       let changed: boolean;
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
       if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
-      if (op === 'agent_action' || op === 'pr_review') {
-        const note = op === 'pr_review'
-          ? store.agentAction(id!, 'publish_review', p.revision, undefined, { merged: p.merged })
-          : store.agentAction(id!, p.action, p.revision, p.message);
-        if (op === 'pr_review' && note.review_launch_id) {
-          try {
-            const local = LocalStore.open(p.database, false);
-            try { local?.retire(note.review_launch_id); } finally { local?.close(); }
-          } catch { log('warning', 'Could not retire the completed task’s worker inbox.'); }
-        }
+      if (op === 'pr_review') {
+        const publish = () => store.agentAction(id!, 'publish_review', p.revision, undefined, { merged: p.merged });
+        const launch = store.get(id!).worker_launch_id;
+        const local = launch ? LocalStore.open(p.database) : undefined;
+        try {
+          const note = local && launch ? local.publishReview(launch, publish) : publish();
+          if (!note) throw new BridgeError('busy', 'The worker is still active.');
+          return { changed: true, ...target, revision: note.updated_at };
+        } finally { local?.close(); }
+      }
+      if (op === 'agent_action') {
+        const note = store.agentAction(id!, p.action, p.revision, p.message);
         return { changed: true, ...target, revision: note.updated_at };
       }
       if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision) };
