@@ -17,7 +17,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], duplicate: ['id', 'revision'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
 const MAX_PHONE_TASKS = 20000;
 const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'text', 'tag', 'state']) && safe_id(v.id) && wellFormed(v.text) &&
   (v.tag === null || wellFormed(v.tag)) && ['open', 'in_progress', 'done'].includes(v.state);
@@ -93,6 +93,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (!exact(p, allowed)) invalid();
   for (const [key, v] of Object.entries(p)) {
     if (key === 'id') { if (!safe_id(v)) invalid(); }
+    else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
@@ -243,13 +244,26 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   // As in the window, nothing is written while the configuration does not load.
   if (op === 'phone_transfer') GuiConfig.load();
   return withDisplayLock(paths, false, async () => {
-    const store = new Store(paths.database, { timeout: 0.1 });
+    // A queued watcher request must still belong to this exact profile.
+    if (op === 'pr_review' && p.database !== resolvePath(paths.database)) conflict();
+    const store = new Store(op === 'pr_review' ? p.database : paths.database, { timeout: 0.1 });
     try {
       const id = Object.hasOwn(p, 'id') ? BigInt(p.id) : undefined;
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision, autosave: p.autosave };
       let changed: boolean;
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
       if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
+      if (op === 'pr_review') {
+        const launch = store.get(id!).worker_launch_id;
+        const local = launch ? LocalStore.open(p.database) : undefined;
+        const publish = () => store.agentAction(id!, 'publish_review', p.revision, undefined,
+          { merged: p.merged, launchId: launch, inbox: local });
+        try {
+          const note = local && launch ? local.publishReview(launch, publish) : publish();
+          if (!note) throw new BridgeError('busy', 'The worker is still active.');
+          return { changed: true, ...target, revision: note.updated_at };
+        } finally { local?.close(); }
+      }
       if (op === 'agent_action') {
         const note = store.agentAction(id!, p.action, p.revision, p.message);
         return { changed: true, ...target, revision: note.updated_at };

@@ -135,6 +135,17 @@ export function migrateCompletionKind(db: import('node:sqlite').DatabaseSync) {
   db.exec('PRAGMA user_version=15');
 }
 
+// Keep the report out of every task view until the watcher confirms all merges.
+export function migratePendingReviews(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    CREATE TABLE pending_reviews (
+      note_id INTEGER PRIMARY KEY REFERENCES notes(id),
+      report TEXT
+    );
+    PRAGMA user_version=16;
+  `);
+}
+
 export function migrateToEight(db: import('node:sqlite').DatabaseSync, version: number) {
   // SCHEMA already includes migration 2.
   const steps = [version === 0 ? SCHEMA : MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];

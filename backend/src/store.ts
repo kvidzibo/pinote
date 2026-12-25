@@ -2,8 +2,9 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
 import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
+import { reviewLinks } from '../../pi/pull-requests.js';
 import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind } from './schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
@@ -18,6 +19,7 @@ const reviewing = 'Return this task for changes or unassign it before editing.';
 export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[];
   worker_launch_id?:string;
   review_launch_id?:string;
+  waiting_for_prs?:boolean;
   agent_status:AgentStatus; agent_report:string|null; agent_feedback:string|null;
   agent_origin:'agent'|null; creator_session:string|null; related_task_id:Id|null;
 }
@@ -58,19 +60,20 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==15n) {
+      if(this.row('PRAGMA user_version')!.user_version!==16n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===15) return;
-          if(version<0||version===10||version>15) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===16) return;
+          if(version<0||version===10||version>16) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
           if(version<9) migrateHistory(this.connection);
           if(version<11) migrateAgentTasks(this.connection);
           if(version<12) migrateDispatch(this.connection);
           if(version<13) migrateQueue(this.connection);
           if(version<14) migrateReviews(this.connection);
-          migrateCompletionKind(this.connection);
+          if(version<15) migrateCompletionKind(this.connection);
+          migratePendingReviews(this.connection);
         });
       }
       this.append=eventWriter(this.connection);
@@ -222,6 +225,7 @@ export class Store {
     this.flushPending(id);
     this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_status=?,agent_report=?,agent_feedback=?,agent_accepted=? WHERE id=?`,
       target,when,remind_at,review?.status??null,review?.report??null,review?.feedback??null,Number(!!review?.accepted),id);
+    if(r.agent_status==='working') this.run('DELETE FROM pending_reviews WHERE note_id=?',id);
     // Keep the binding through acceptance and its undo, but never through
     // changes, unassignment, or an ordinary restore from the archive.
     if((r.agent_status==='complete'||r.agent_accepted)&&!review?.accepted&&review?.status!=='complete')
@@ -269,10 +273,15 @@ export class Store {
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+(max_parallel<?),max_parallel=?',maxParallel,maxParallel);
       }
       const tasks=this.query(`SELECT n.id,n.updated_at,n.agent_status,n.agent_report,n.agent_feedback,
+        EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=n.id) AS waiting_for_prs,
         d.launch_id,d.manager_session,d.revision AS launch_revision,d.pi_session_id,d.reply_revision,
         CASE WHEN d.pi_session_id IS NULL THEN d.outcome ELSE 'attached' END AS launch_state
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id
         WHERE n.agent_status IS NOT NULL ORDER BY n.id`);
+      for(const task of tasks) {
+        if(task.waiting_for_prs) task.waiting_for_prs=true;
+        else delete task.waiting_for_prs;
+      }
       const {occupied,max_parallel}=this.capacity();
       return {max_parallel,occupied,tasks};
     });
@@ -300,8 +309,8 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;worker?:string;inbox?:LocalStore}={}):Note {
-    const {launchId,manager}=owner;
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;merged?:string[];worker?:string;inbox?:LocalStore}={}):Note {
+    const {launchId,manager,merged}=owner;
     const session=validatePiSession(owner.piSessionId);
     if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
     return this.transaction(()=>{
@@ -343,9 +352,27 @@ export class Store {
           break;
         }
         case 'needs_input':
-        case 'complete':
-          if(status!=='working'||action==='needs_input'&&!text) throw invalid();
+          if(status!=='working'||!text) throw invalid();
           change(null,'in_progress',{status:action,report:text,feedback}); break;
+        case 'complete':
+        case 'publish_review': {
+          if(status!=='working') throw invalid();
+          const links=reviewLinks(JSON.parse(r.agent_notes));
+          let summary=text;
+          if(action==='publish_review') {
+            // Only the desktop watcher can release a previously submitted report.
+            const pending=this.row('SELECT report FROM pending_reviews WHERE note_id=?',id);
+            if(!pending||!merged||!links||!links.every(url=>merged.includes(url))) throw invalid();
+            summary=pending.report;
+            action='complete';
+          } else if(!links||links.length) {
+            change(null,'in_progress',{status:'working',feedback});
+            this.run('INSERT INTO pending_reviews(note_id,report) VALUES (?,?)',id,text);
+            this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
+            return this.get(id);
+          }
+          change(null,'in_progress',{status:'complete',report:summary,feedback}); break;
+        }
         case 'reply':
           if(status!=='needs_input'||!text) throw invalid();
           if(manager!==undefined&&(!dispatch||dispatch.manager_session!==manager||dispatch.launch_id!==launchId||
@@ -436,12 +463,15 @@ export class Store {
   get(note_id:Id):Note {
     const row=this.row(`SELECT notes.*,
       (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
+      EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting_for_prs,
       (SELECT launch_id FROM agent_reviews WHERE note_id=notes.id AND notes.agent_status='complete') AS review_launch_id,
       COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id
       FROM notes WHERE id=?`,note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`);
     if(!row.worker_launch_id) delete row.worker_launch_id;
     if(!row.review_launch_id) delete row.review_launch_id;
+    if(row.waiting_for_prs) row.waiting_for_prs=true;
+    else delete row.waiting_for_prs;
     return noteFromRow(row);
   }
   // Read the task and its project in one SQLite snapshot, including for untagged tasks.

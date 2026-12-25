@@ -61,10 +61,20 @@ fi
   const args = readFileSync(f.capture, 'utf8').split('\n');
   assert.equal(args.filter(arg => arg === 'launch').length, 2);
   assert.equal(args.includes('--location=first'), false, 'standalone dispatch has no manager');
+  const activity = LocalStore.open(f.database)!;
+  t.after(() => activity.close());
+  assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'starting');
   const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
   assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
+  const future = Date.now() + 180_000;
+  const clock = t.mock.method(Date, 'now', () => future);
+  activity.reap('');
+  clock.mock.restore();
+  assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'closed');
+  assert.deepEqual(activity.notifications(''), [], 'Standalone timeouts have no manager to notify');
   const released = agent(...release, snapshot[0].launch_id);
   assert.notEqual(released.updated_at, tasks[0].updated_at);
+  assert.equal(activity.inspect(snapshot[0].launch_id, ''), undefined);
   assert.equal(agent('executions').occupied, 1);
   assert.equal(await dispatch(0), 1, 'old revision cannot redispatch');
 });
@@ -282,6 +292,43 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
   assert.equal(store.managerCounts().occupied, 0);
   assert.equal(store.get(id).agent_status, 'complete');
+});
+
+test('a saved PR report cannot publish across new private work without fresh verification', t => {
+  const f = fixture(t), manager = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  f.env.PI_SESSION_ID = manager;
+  const id = store.add('PR delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  const merged = ['https://github.com/org/repo/pull/353'];
+  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
+  local.finish(key, 'response', 'PR opened', rev());
+  const save = (message: string) => JSON.parse(f.ok('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', message));
+  const publish = () => local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
+    { merged, launchId: key.launch_id, inbox: local }));
+  assert.equal(save('Original').waiting_for_prs, true);
+  assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'idle');
+  local.finish(key, 'interrupted');
+  assert.equal(publish(), undefined);
+  const verified = 'Resolved conflicts.\nPreview: demo\nVerification: tested and reviewed, CI green.';
+  for (let i = 0; i < 2; i++) {
+    local.detached(key, 'busy');
+    assert.equal(publish(), undefined);
+    local.detached(key, 'settled');
+    local.response(Number(id), manager);
+    assert.equal(publish(), undefined, 'reading the settlement is not verification');
+    assert.equal(save(verified).waiting_for_prs, true);
+  }
+  assert.equal(publish()?.agent_report, verified);
+  assert.equal(store.get(id).agent_status, 'complete');
+  assert.equal(store.get(id).state, 'in_progress');
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
 });
 
 test('Manager counts use the same reservation snapshot when an exited dispatch is reconciled', t => {
@@ -683,7 +730,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.59.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.60.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

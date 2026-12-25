@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.58.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.59.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -448,6 +448,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
   changing active/in-progress state or stopping a running process.
+- For tasks with linked PRs, **Working** continues until every current link
+  in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
+  [field watchers](#field-watchers). Open, closed without merge and unavailable
+  PRs keep the report private and the worker slot reserved. Correct any
+  unrecognized entries to one supported PR link per line. Electron checks
+  again on restart. Pinote never merges a PR or accepts a report automatically.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task
   to Assigned. **Accept & mark Done** completes the task and triggers normal

@@ -206,7 +206,7 @@ properties are rejected.
 | `display` | `strikethrough` boolean; `color`: `accent`, `muted`, `text`, `warning`, `error`, `success` |
 | `notification` | Stable `key` (1–256 characters) and `message` (1–1,000); changes create a fresh alert |
 | `recheckAfterSeconds` | Integer 10–86,400; omitted/null stops successful checks |
-| `items` | Up to 64 URL-keyed results; each has `url` (max 2,048) plus the properties above except nested `items` |
+| `items` | Up to 64 URL-keyed results (256 for bundled PR watchers); each has `url` (max 2,048) plus the properties above except nested `items` |
 
 - A result replaces the previous result, not the field value. Omitting
   `notification` clears the current alert.
@@ -224,19 +224,25 @@ properties are rejected.
 ### GitHub PR
 
 [`watchers/github-pr.mjs`](watchers/github-pr.mjs) handles `PRs` and legacy `PR`.
-It needs authenticated `gh` and Node 22.19+ on the **desktop's** `PATH`. Keep it in
+It needs authenticated `gh` and Node 22.19+ on the **desktop's** `PATH`.
+GitHub lookups use `github.com` even when `GH_HOST` points elsewhere. Keep it in
 its package directory so its shared parser stays available; a customized copy
 must be executable (`chmod u+x`).
 
 - `PRs` accepts one GitHub or Forgejo PR URL or Markdown link per line (optional
-  `- ` bullets), up to 64 distinct links; invalid lines are ignored. See
-  [footer colours](README.md#multiple-prs). Legacy `PR` accepts one.
+  `- ` bullets). The bundled PR watchers check all entries (up to 256 per
+  field, with a 512 KiB output limit), including legacy `PR` entries. The
+  [footer](README.md#multiple-prs) displays at most 64 distinct links.
+  Invalid entries ignored by the watcher still block an agent report until corrected.
 - Checks repeat at the **Check interval (seconds)** parameter (`interval`,
   default 60, limited to 10–86,400) until every entry is closed or merged.
-  Merging never completes the task.
+  Exception for both PR watchers: when an agent report is waiting for merges,
+  closed PRs are rechecked in case they reopen. Only `merged` for every linked
+  PR releases the report for human review. Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
   entries retry without repeating alerts. If the deadline cuts later checks
   short or leaves them queued, the next batch starts with the first affected PR.
+  A deadline preserves confirmed merges for the same URLs across passes.
 - To see how often GitHub is polled, follow `github-requests.log` beside
   `watchers.log` in `$XDG_STATE_HOME/pinote/field-events/<database-path-hash>/`
   (by default under `~/.local/state`).
@@ -284,7 +290,8 @@ be enabled.
 Status rules:
 
 - Checks use the head commit's latest commit statuses, including Forgejo Actions
-  jobs. Failures alert the owning worker; merged and closed PRs stop polling.
+  jobs. Failures alert the owning worker; merged and closed PRs stop polling
+  unless a report is waiting on a closed PR.
 - A mergeable PR without statuses is passing where Actions are disabled. Where
   enabled, it is pending while a run is queued or running or the runs API is
   unavailable, and passing after two consecutive checks find no run.
@@ -360,7 +367,7 @@ a minute.
 **Execution.**
 
 - Up to four watchers run at once; each runs one invocation at a time, with its
-  time limit and a combined 64 KiB stdout/stderr limit.
+  time limit and a combined 64 KiB stdout/stderr limit (512 KiB for bundled PR watchers).
 - A timeout or cancellation sends SIGTERM to the process group, then SIGKILL 3
   seconds later. Scripts must not detach child processes.
 - Invalid output, nonzero exit, timeout or `state: "error"` keep the last good

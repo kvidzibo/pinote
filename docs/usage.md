@@ -189,6 +189,16 @@ Review and accept or request changes in Electron. In the original worker's
 [Pi footer](../pi/README.md#footer), you can also accept a report or confirm
 early completion. The manager and worker do not get an acceptance tool.
 
+Without linked PRs, `complete` returns the report for review immediately.
+With links in `PRs` or legacy `PR`, it saves the report privately. The task
+stays `working` and `in_progress`, with `waiting_for_prs: true` in `agent get`
+and `agent executions`. Keep Electron open with the corresponding
+[PR watchers](../pi/README.md#field-watchers) enabled. Only a confirmed merge
+for every current link releases the saved report. Open, closed without merge,
+unavailable and unwatched PRs all block review. Unrecognized entries also
+block review: use one [supported PR link](../pi/README.md#multiple-prs) per line.
+No need to resubmit after a restart. Unassigning, requeuing or asking a new question discards the pending report.
+
 `list --json` adds `agent_status` only when delegated and `agent_origin` only
 when agent-created. `show ID --json` and `agent get ID` return the same detail,
 including all six metadata fields for agent-created or delegated tasks, with
@@ -200,7 +210,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.59.0+, pi-note 0.95.0+ and Electron 0.102.0+ together.
+Use pinote 0.60.0+, pi-note 0.96.0+ and Electron 0.103.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets
@@ -233,8 +243,8 @@ Preview: open the demo and select Settings.'
 
 - The default limit is **3**. A dispatch reserves one slot before contacting
   Kitty. Waiting launches, working tasks (including manual work) and
-  `needs_input` count. Lowering the limit doesn't stop workers. Agent complete
-  frees the slot without marking the task Done. Related tasks start unassigned.
+  `needs_input` count. Lowering the limit doesn't stop workers. Returning the report
+  for review frees the slot without marking the task Done. Related tasks start unassigned.
 - Resume the **same Pi manager session**. `agent executions` shows the
   assigned queue and the current launch and worker for each delegated task.
   A non-null `launch_id` is already reserved even if still listed as assigned.
@@ -332,6 +342,9 @@ pinote message 3 'Please use the existing branch.'
   sending its contents. A new turn makes the worker busy again. Wait for
   notifications, not a user watching the tab or a polling loop. An interrupted
   turn is not a settlement. Actual process exit is a separate notification.
+  If a takeover or exit supersedes a report saved while waiting for PRs,
+  merges alone cannot send it for human review. Reverify and resubmit the
+  report against the new settlement or exit.
   After disconnect, read the settlement or exit and independently check
   the current launch, final delivery (including PR head and conflicts),
   tests, review and available CI evidence. Below `Preview:` in the completion
@@ -516,10 +529,10 @@ and key files; inspect staged files before publishing anything else.
 Back up `notes.db` first, then update every installation that opens the database
 (Electron and the CLI used by Pi) together, and restart Electron.
 
-- Schema 15 requires CLI 0.58.0+ and Electron 0.100.0+. Older clients cannot open the upgraded database.
+- Schema 16 requires CLI 0.59.0+ and Electron 0.102.0+. Older clients cannot open the upgraded database.
 - Since 0.28.0 the write lock no longer uses `flock` and does not exclude older
   versions; do not mix them.
-- The first database open upgrades schemas 1–9 and 11–14 to **15** atomically, keeping note
+- The first database open upgrades schemas 1–9 and 11–15 to **16** atomically, keeping note
   IDs, timestamps, tags, reminders, history, and import markers. Tasks from
   schema 1 or 2 start untagged. Schema 11 keeps existing assignments and
   counts ongoing tasks toward the limit. Schema 12 keeps dispatches and does
@@ -539,7 +552,7 @@ Back up `notes.db` first, then update every installation that opens the database
   CLI and agent writes still record each change immediately.
 
 `pinote-gui` and the Python `note` CLI are no longer provided. An installed Python
-`note` cannot open schema 15. Before upgrading the database, run
+`note` cannot open schema 16. Before upgrading the database, run
 `npm install -g ./backend` after building, then check that `pinote` and `note`
 both resolve to the Node CLI. Electron does not read GTK's unsaved input or edit drafts
 (`gui-draft.txt`, `gui-edit-drafts/` beside `notes.db`); save unfinished edits

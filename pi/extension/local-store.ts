@@ -93,6 +93,8 @@ export class LocalStore {
         manager TEXT NOT NULL, task_id INTEGER NOT NULL, revision TEXT NOT NULL, outcome TEXT NOT NULL,
         event_id TEXT UNIQUE NOT NULL, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0,
         folder TEXT, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(manager,task_id));
+      CREATE TABLE IF NOT EXISTS verified_reports (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, event_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS worker_processes (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, identity TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS last_messages (
@@ -230,15 +232,22 @@ export class LocalStore {
       // repeated retry loop for this same assignment and project folder.
       this.db.prepare(`UPDATE wakes SET failed=1 WHERE outcome='assigned' AND (task_id,revision) IN
         (SELECT task_id,revision FROM executions WHERE launch_id=? AND status='starting')`).run(launch);
-      this.db.prepare("DELETE FROM executions WHERE launch_id=? AND status='starting'").run(launch);
+      // Reaping may already have closed an unattached standalone launch.
+      this.db.prepare(`DELETE FROM executions WHERE launch_id=? AND (status='starting'
+        OR (manager_session='' AND worker_session IS NULL AND status='closed'))`).run(launch);
     });
   }
 
   // Serialize inspection and retirement with turn starts and takeover.
-  settle<T>(launch: string, complete: boolean, apply: () => T) {
+  settle<T extends { waiting_for_prs?: boolean }>(launch: string, complete: boolean, apply: () => T) {
     return this.write(() => {
       const result = apply();
-      if (complete) this.retire(launch);
+      if (complete && result.waiting_for_prs) {
+        // Keep the reservation live. A fresh private turn or exit invalidates
+        // the saved report even if the Manager has read the newer event.
+        this.db.prepare(`INSERT OR REPLACE INTO verified_reports
+          SELECT launch_id,event_id FROM responses WHERE launch_id=? ORDER BY seq DESC LIMIT 1`).run(launch);
+      } else if (complete) this.retire(launch);
       return result;
     });
   }
@@ -247,7 +256,7 @@ export class LocalStore {
   // disconnect, stop settlement signals but still account for the real exit.
   retire(launch: string) {
     // Older workers left a PID behind even when they recorded their exit.
-    const awaiting = `status IN ('closed','detached','retired') AND pid IS NOT NULL AND NOT EXISTS
+    const awaiting = `manager_session<>'' AND status IN ('closed','detached','retired') AND pid IS NOT NULL AND NOT EXISTS
       (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`;
     this.db.prepare(`UPDATE executions SET reply=NULL,
       status=CASE WHEN ${awaiting} THEN 'retired' ELSE 'closed' END,
@@ -271,6 +280,28 @@ export class LocalStore {
     if (row?.identity && row.identity !== processIdentity(process.pid)) return;
     if (row && (['closed','detached','retired'].includes(row.status) || this.pendingActivity(row.launch_id)))
       return { launch_id: row.launch_id, worker_session: worker, task_id: row.task_id };
+  }
+
+  // Serialize publication with every way an idle worker can resume. A failed
+  // revision/merge check must leave the worker eligible for its next turn.
+  publishReview<T>(launch: string, publish: () => T) {
+    const owner = this.db.prepare('SELECT manager_session FROM executions WHERE launch_id=?').get(launch);
+    if (owner) this.reap(String(owner.manager_session));
+    return this.write(() => {
+      if (this.pendingActivity(launch) || this.db.prepare(`SELECT 1 FROM executions e WHERE launch_id=? AND (
+          status NOT IN ('idle','closed') OR (status='closed' AND manager_session<>'' AND NOT EXISTS (
+            SELECT 1 FROM verified_reports v WHERE v.launch_id=e.launch_id AND v.event_id=(
+              SELECT event_id FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1))))`).get(launch)) return;
+      const review = publish();
+      this.retire(launch);
+      return review;
+    });
+  }
+
+  beginWatcher(key: Binding) {
+    if (this.pendingActivity(key.launch_id)) return false;
+    return !!this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=? AND worker_session=? AND status='idle'")
+      .run(key.launch_id, key.worker_session).changes;
   }
 
   bind(key: Binding, task: number, revision: string) {
@@ -308,11 +339,12 @@ export class LocalStore {
           (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`
         : closing ? "status IN ('running','idle','queued')" : "status='running'";
       const changed = this.db.prepare(`UPDATE executions SET status=?,revision=coalesce(?,revision),reply=NULL
-        ${exit ? ',pid=NULL' : ''} WHERE launch_id=? AND worker_session=? AND ${guard}`)
-        .run(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
-      if (changed.changes) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
+        ${exit ? ',pid=NULL' : ''} WHERE launch_id=? AND worker_session=? AND ${guard} RETURNING manager_session`)
+        .get(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
+      // An empty owner tracks standalone activity only. Never save its replies.
+      if (changed?.manager_session) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
         VALUES(?,?,?,?,?)`).run(randomUUID(), key.launch_id, outcome, text, Date.now());
-      return changed.changes;
+      return !!changed;
     }, outcome === 'interrupted' || outcome === 'error' && revision === undefined);
     if (recorded && outcome === 'exited') rmSync(this.busyFile(key.launch_id), { force: true });
   }
@@ -367,8 +399,8 @@ export class LocalStore {
   // transition once, before any subsequent settlement or confirmed exit.
   private recoverDisconnect(key: Binding, pid?: number) {
     if (this.db.prepare(`UPDATE executions SET status='closed',reply=NULL
-        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','running','queued')`)
-        .run(key.launch_id, key.worker_session, pid ?? null).changes)
+        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','running','queued') RETURNING manager_session`)
+        .get(key.launch_id, key.worker_session, pid ?? null)?.manager_session)
       this.db.prepare("INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'interrupted','',?)")
         .run(randomUUID(), key.launch_id, Date.now());
   }
@@ -383,10 +415,11 @@ export class LocalStore {
         if (pending) this.recoverDisconnect(key, process.pid);
         const change = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
           AND pid=? AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
-          AND EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response')`);
+          AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))
+          RETURNING manager_session`);
         // A whole turn can finish before the busy write gets the lock.
-        if (pending || phase === 'busy') change.run('detached', key.launch_id, key.worker_session, process.pid, 'closed');
-        if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, process.pid, 'detached').changes)
+        if (pending || phase === 'busy') change.get('detached', key.launch_id, key.worker_session, process.pid, 'closed');
+        if (phase !== 'busy' && change.get('closed', key.launch_id, key.worker_session, process.pid, 'detached')?.manager_session)
           this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
             VALUES(?,?,?,'',?)`).run(randomUUID(), key.launch_id, phase, Date.now());
       }, true);
@@ -407,7 +440,7 @@ export class LocalStore {
     for (const { launch_id } of this.db.prepare(`SELECT launch_id FROM executions
       WHERE manager_session=? AND status='starting' AND started<?`).all(manager, cutoff)) {
       this.write(() => {
-        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes)
+        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes && manager)
           this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'error','',?)`)
             .run(randomUUID(), launch_id, Date.now());
       });
@@ -449,7 +482,7 @@ export class LocalStore {
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
     try {
       notes.exec('BEGIN');
-      if (![13, 14, 15].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
+      if (![13, 14, 15, 16].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
       if (token) {
         const counts = notes.prepare(capacitySQL).get()!;
         const released = LocalStore.releasedSlots(notes, database, this);

@@ -520,4 +520,7 @@ test('the tab PR status ignores newer observations without a PR state', () => {
   const full: any = { id: 1, agent_notes: { PRs: passing.join('\n'), PR: url } };
   const batch = { watcherId: 'pr', field: 'PRs', value: full.agent_notes.PRs, result: { state: 'multiple', items: passing.map((item) => ({ url: item, state: 'passing' })) }, checkedAt: '2026-01-01T00:00:00Z', stale: false };
   assert.equal(prStatus({ task: full, fieldStatuses: [batch, { ...failed, field: 'PR' }] }), 'failing', 'A full PRs field never hides the legacy PR');
+  const value = [...passing, url].join('\n');
+  const extended = { ...batch, value, result: { ...batch.result, items: [...batch.result.items, { url, state: 'failed' }] } };
+  assert.equal(prStatus({ task: { ...full, agent_notes: { PRs: value } }, fieldStatuses: [extended] }), 'failing');
 });

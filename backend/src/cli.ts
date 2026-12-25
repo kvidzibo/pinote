@@ -208,7 +208,7 @@ export function agent_task(note: Note | null): unknown {
   const task = { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
   const { agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id } = note;
   if (!agent_status && !agent_origin && !agent_report && !agent_feedback) return task;
-  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id, review_launch_id: note.review_launch_id };
+  return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id, review_launch_id: note.review_launch_id, waiting_for_prs: note.waiting_for_prs };
 }
 function explicitTag(value: string): string {
   const tag = validate_tag(value);
@@ -295,7 +295,7 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
     const settling = action === 'complete' || action === 'needs-input';
     const launch = settling ? store.get(args.id!).worker_launch_id : args.launch_id;
     const queueReport = action === 'complete' && !!checkedEnv('PINOTE_MANAGER_LEASE');
-    const local = queueReport || (launch && (manager || action === 'work')) ? LocalStore.open(database) : undefined;
+    const local = queueReport || launch ? LocalStore.open(database) : undefined;
     try {
       if (action !== 'work') checkManager(local, manager);
       const boundManager = action === 'work' && launch && args.pi_session_id ? local?.boundManager(launch, args.pi_session_id) : undefined;
@@ -468,7 +468,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               const note = store.get(args.id!);
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
-              const result = note.agent_status === 'working' && note.worker_launch_id &&
+              const result = note.agent_status === 'working' && !note.waiting_for_prs && note.worker_launch_id &&
                 local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
                   replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
@@ -490,11 +490,12 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           const queueDispatch = !!args.dispatch && !!checkedEnv('PINOTE_MANAGER_LEASE');
           if (queueDispatch && !manager)
             throw new NoteError('Queue dispatch requires Pi shell session variables (PI_SESSION_ID).');
-          const local = manager ? LocalStore.open(paths.database, true) : undefined;
+          const local = args.dispatch ? LocalStore.open(paths.database, true) : undefined;
           try {
             if (manager) checkManager(local, manager);
             if (args.dispatch) store.reserveDispatch(note.id, note.updated_at, launch_id, manager);
-            if (manager) local!.reserve(launch_id, Number(note.id), note.updated_at, manager, queueDispatch);
+            // Standalone workers also reserve their turns, but have no manager inbox.
+            local?.reserve(launch_id, Number(note.id), note.updated_at, manager ?? '', queueDispatch);
           } catch (error) {
             local?.close();
             if (args.dispatch) store.finishDispatch(launch_id, 'failed');
@@ -622,6 +623,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   try {
     checkCancelled();
     const paths = discoverPaths(); checkProfileIdentity(paths);
+    if (args.command === 'task-events' || args.command === 'field-events' || args.agent_action === 'get') {
+      // The desktop owns a cache for one database. Verify inside the child as
+      // well: the profile alias could switch and switch back during this read.
+      const expected = checkedEnv('PINOTE_WATCHER_DATABASE');
+      if (expected) {
+        if (resolvePath(paths.database) !== expected) throw new NoteError('Watcher database changed; restart Pinote.');
+        paths.database = expected;
+      }
+    }
     if (shouldNotify(args) || args.command === 'kitty') checkedEnv('PATH');
     configureLogging(paths, { stderr: jsonOutput });
     loggingReady = true;

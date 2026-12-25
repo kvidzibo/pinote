@@ -48,13 +48,13 @@ function setup(t: TestContext) {
     };
     return { local, state, ctx, emit, sent, branch };
   }
-  function worker(task: number, { startupBusy = false, queueManager = false, verify }: {
-    startupBusy?: boolean; queueManager?: boolean; verify?: () => Promise<boolean>;
+  function worker(task: number, { startupBusy = false, queueManager = false, standalone = false, verify }: {
+    startupBusy?: boolean; queueManager?: boolean; standalone?: boolean; verify?: () => Promise<boolean>;
   } = {}) {
     const client = open(randomUUID()), { local, state, ctx, emit } = client;
     state.task = task;
     const key = { launch_id: randomUUID(), worker_session: state.sessionId };
-    store.reserve(key.launch_id, task, 'assigned', manager, queueManager);
+    store.reserve(key.launch_id, task, 'assigned', standalone ? '' : manager, queueManager);
     const session = {
       signal: new AbortController().signal,
       get view() { return state.disconnected ? undefined : { state: { selectedId: state.task } }; },
@@ -577,6 +577,65 @@ test('two executions: only settled text wakes the owning idle manager, once acro
   assert.equal(a.read().events.at(-1)?.outcome, 'error');
 });
 
+test('a watcher reserves the idle worker until its follow-up response settles', async t => {
+  const { worker } = setup(t);
+  const w = worker(1);
+  w.assistant('Initial report');
+  await w.settle();
+  assert.equal(w.local.beginWatcher(1, true), true);
+  assert.equal(w.local.beginWatcher(1, true), false);
+  assert.equal(w.read().status, 'running');
+  w.emit('agent_start');
+  w.assistant('Checked failure');
+  await w.settle();
+  const result = w.read();
+  assert.equal(result.status, 'idle');
+  assert.equal(result.events.at(-1)?.text, 'Checked failure');
+});
+
+test('standalone dispatch protects watcher turns without creating a manager reply', async t => {
+  const { worker, store } = setup(t);
+  const w = worker(1, { standalone: true });
+  const publish = () => store.publishReview(w.key.launch_id, () => 'published');
+  assert.equal(publish(), undefined);
+  w.assistant('Private standalone work');
+  await w.settle();
+  assert.equal(w.local.beginWatcher(1, true), true);
+  w.emit('agent_start');
+  assert.equal(publish(), undefined);
+  w.assistant('Private follow-up');
+  await w.settle();
+  assert.equal(publish(), 'published');
+  assert.deepEqual(store.response(1, '')!.events, []);
+  assert.equal(w.local.beginWatcher(1, true), false);
+  w.local.stop();
+  assert.equal(w.local.beginWatcher(1, true), 'notify');
+  assert.equal(w.local.beginWatcher(2, false), true);
+});
+
+test('manual takeover of a standalone worker delays PR publication without creating messages', async t => {
+  const { worker, store } = setup(t);
+  const w = worker(1, { standalone: true });
+  w.assistant('private');
+  await w.settle();
+  w.emit('agent_start');
+  const publish = () => store.publishReview(w.key.launch_id, () => 'published');
+  assert.equal(publish(), undefined);
+  await w.settle();
+  assert.equal(publish(), 'published');
+  w.local.stop('exited');
+  assert.deepEqual(store.response(1, '')!.events, []);
+});
+
+test('standalone launches from older CLIs start without activity reservations', t => {
+  const { open, database, store } = setup(t);
+  const client = open('legacy-worker');
+  client.local.bind(database, {} as PinoteSession, client.ctx, 1, 'assigned', 'legacy-launch');
+  assert.equal(client.local.begin(), true);
+  assert.equal(client.local.beginWatcher(1, true), 'notify');
+  assert.equal(store.inspect('legacy-launch', ''), undefined);
+});
+
 test('a worker can receive its own dispatch notices, including after manual takeover', async t => {
   const { store, worker, database, tick } = setup(t);
   const w = worker(1);
@@ -890,7 +949,10 @@ test('a contended inbox fences old settlements and retries only the latest priva
   lock.exec('ROLLBACK');
   // Manager inspection inside the completion transaction must fail closed
   // even before the worker has had a chance to retry the busy write.
-  assert.equal(store.settle(w.key.launch_id, false, () => inspect().worker_state), 'detached');
+  store.settle(w.key.launch_id, false, () => {
+    assert.equal(inspect().worker_state, 'detached');
+    return { waiting_for_prs: false };
+  });
   assert.equal(w.read().detached_busy, true);
   await tick();
   lock.exec('BEGIN IMMEDIATE');
