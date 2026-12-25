@@ -523,45 +523,73 @@ try {
     await row(review).waitFor({state:'detached'});
     assert.equal(task(review),undefined);
     assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
-    // A sidecar settlement alone (no task edit) must refresh the open preview.
+    // A sidecar settlement alone (no task edit) must refresh both open surfaces.
     const { database } = call('handshake', {});
     const store = new Store(database), inbox = LocalStore.open(database, true);
-    try {
+    const checkWorkerEstimate = async fullReview => {
       const id = store.add('Check worker estimate', { assign: true }), rev = () => store.get(id).updated_at;
-      const preview = await openPreview(() => row(Number(id)).getByRole('button',{name:'Preview full task'}).click());
-      const cost = preview.locator('.worker-cost');
-      assert.equal(await cost.count(), 0);
+      const target = row(Number(id));
+      const preview = fullReview ? null : await openPreview(() => target.getByRole('button',{name:'Preview full task'}).click());
+      const surface = fullReview ? details : preview.locator('#body');
+      const cost = surface.locator(fullReview ? '.review-report .worker-cost' : '.worker-cost');
+      const checkCost = async value => {
+        const label = 'Estimated worker cost: ' + value;
+        await cost.filter({ hasText: label }).waitFor();
+        assert.equal(await cost.innerText(), label);
+        assert.equal((await surface.innerText()).match(/Estimated worker cost:/g).length, 1);
+      };
+      if (preview) assert.equal(await cost.count(), 0);
       for (const manager of ['original', 'replacement']) {
         const key = { launch_id: randomUUID(), worker_session: randomUUID() };
         store.reserveDispatch(id, rev(), key.launch_id, manager);
         inbox.reserve(key.launch_id, Number(id), rev(), manager, true);
         assert.ok(inbox.bind(key, Number(id), rev()));
         store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
-        await preview.getByText('Working', { exact: true }).waitFor();
-        await cost.filter({ hasText: 'usage unavailable' }).waitFor();
         const first = manager === 'original';
+        if (first && fullReview) {
+          await target.locator('.agent-status.working').waitFor();
+          await target.locator('.task-title').click();
+        }
+        await surface.getByText('Working', { exact: true }).waitFor();
+        await checkCost('usage unavailable.');
+        const revision = rev();
         if (first) {
           inbox.finish(key, 'response', 'Progress', rev(), 0.25);
-          await cost.filter({ hasText: '$0.25 USD' }).waitFor();
+          await checkCost('$0.25 USD');
+          if (fullReview) await page.screenshot({path:join(root,'worker-review-progress.png')});
           assert.ok(inbox.beginWatcher(key));
-          await cost.filter({ hasText: 'usage unavailable' }).waitFor();
+          await checkCost('usage unavailable.');
         }
         inbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : null);
-        if (first) await cost.filter({ hasText: '$0.75 USD' }).waitFor();
+        const expected = first ? '$0.75 USD' : 'usage unavailable.';
+        await checkCost(expected);
+        assert.equal(rev(), revision);
         const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
         inbox.settle(key.launch_id, true, () => store.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
-        await preview.getByText('Agent complete', { exact: true }).waitFor();
-        assert.equal(await cost.textContent(), 'Estimated worker cost: ' + (first ? '$0.75 USD' : 'usage unavailable.'));
-        assert.equal((await preview.locator('#body').textContent()).match(/Estimated worker cost:/g).length, 1);
+        await surface.getByText('Agent complete', { exact: true }).waitFor();
+        await checkCost(expected);
         if (first) {
+          if (fullReview) {
+            await accept.waitFor();
+            await page.screenshot({path:join(root,'worker-review-complete.png')});
+            await back.click();
+            await target.locator('.task-title').click();
+            await accept.waitFor();
+            await checkCost(expected);
+          }
           store.agentAction(id, 'changes', rev(), 'Try again');
-          await preview.getByText('Assigned', { exact: true }).waitFor();
+          await surface.getByText('Assigned', { exact: true }).waitFor();
           assert.equal(await cost.count(), 0);
         }
       }
-      await dismissPreview(preview);
+      if (fullReview) await back.click();
+      else await dismissPreview(preview);
       store.agentAction(id, 'accept', rev());
-      await row(Number(id)).waitFor({ state: 'detached' });
+      await target.waitFor({ state: 'detached' });
+    };
+    try {
+      await checkWorkerEstimate(true);
+      await checkWorkerEstimate(false);
     } finally { inbox.close(); store.close(); }
     // The unsharded run continues with other workflows on this same database.
     if (!handoffOnly && !part) {
