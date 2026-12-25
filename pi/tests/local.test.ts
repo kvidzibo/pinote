@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Store } from '../../backend/src/store.ts';
@@ -23,7 +24,7 @@ function setup(t: TestContext) {
     store.close();
     rmSync(root, { recursive: true, force: true });
   });
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const tick = async () => { t.mock.timers.tick(1000); await new Promise(resolve => setImmediate(resolve)); };
   function open(sessionId: string, branch: any[] = []) {
     const handlers = new Map<string, Function>(), sent: unknown[] = [];
@@ -753,6 +754,47 @@ test('detached settlement waits for reconnect and deferred watcher turns; manual
   w.state.disconnected = false;
   w.local.check();
   assert.equal(w.read().detached_busy, true, 'another task cannot settle the disconnected work');
+});
+
+test('a contended inbox fences old settlements and retries only the latest private activity', async t => {
+  const { database, dispatch, store, manager, tick } = reviews(t);
+  const w = await dispatch();
+  const lock = new DatabaseSync(database + '.local.db');
+  t.after(() => lock.close());
+  const inspect = () => store.inspect(w.key.launch_id, manager)!;
+  w.emit('input', { source: 'interactive', text: 'take over' });
+  w.emit('agent_start');
+  await w.settle();
+  const first = w.read().events.at(-1)!;
+  assert.equal(first.outcome, 'settled');
+  lock.exec('BEGIN IMMEDIATE');
+  w.emit('agent_start');
+  lock.exec('ROLLBACK');
+  // Manager inspection inside the completion transaction must fail closed
+  // even before the worker has had a chance to retry the busy write.
+  assert.equal(store.settle(w.key.launch_id, false, () => inspect().worker_state), 'detached');
+  assert.equal(w.read().detached_busy, true);
+  await tick();
+  lock.exec('BEGIN IMMEDIATE');
+  await w.settle();
+  lock.exec('ROLLBACK');
+  assert.equal(inspect().worker_state, 'detached');
+  assert.deepEqual(store.notifications(manager), []);
+  await tick(); await tick();
+  assert.deepEqual(store.notifications(manager).map(n => n.outcome), ['settled']);
+  assert.notEqual(w.read().events.at(-1)!.event_id, first.event_id);
+  // A complete turn fits inside the lock, but a later turn supersedes
+  // its pending settlement before the retry. Only the last one can wake.
+  lock.exec('BEGIN IMMEDIATE');
+  w.emit('agent_start');
+  await w.settle();
+  w.emit('agent_start');
+  lock.exec('ROLLBACK');
+  await tick();
+  assert.equal(inspect().worker_state, 'detached');
+  assert.deepEqual(store.notifications(manager), []);
+  await w.settle();
+  assert.deepEqual(store.notifications(manager).map(n => n.outcome), ['settled']);
 });
 
 test('reload restores only lifecycle events; graceful quit records exit before PID reaping', async t => {

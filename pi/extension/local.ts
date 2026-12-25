@@ -51,7 +51,7 @@ export function localSessions(pi: ExtensionAPI) {
   // binding to signal when a same-task manual turn stops changing the work.
   type Settlement = 'settled' | 'interrupted';
   let detached: (Pick<Worker, 'key' | 'session' | 'ctx' | 'task' | 'store'> & {
-    exitOnly?: boolean; afterWatchers?: Settlement; afterReconnect?: Settlement;
+    exitOnly?: boolean; afterWatchers?: Settlement; afterReconnect?: Settlement; retry?: ReturnType<typeof setTimeout>;
   }) | undefined;
   let worker: Worker | undefined, listener: LocalStore | undefined;
   let timer: ReturnType<typeof setInterval> | undefined, listenerTimer: ReturnType<typeof setInterval> | undefined;
@@ -78,6 +78,7 @@ export function localSessions(pi: ExtensionAPI) {
   function activity(phase: 'busy' | Settlement) {
     if (!detached || detached.exitOnly) return;
     const { ctx, session, task, key, store } = detached;
+    clearTimeout(detached.retry);
     detached.afterWatchers = detached.afterReconnect = undefined;
     if (ctx.sessionManager.getSessionId() !== key.worker_session || session.view && session.view.state.selectedId !== task) {
       detached.exitOnly = true;
@@ -86,8 +87,11 @@ export function localSessions(pi: ExtensionAPI) {
     // Revoke an old settlement immediately, but don't publish a new one
     // until Pinote has reconnected and confirmed the same selection.
     if (!session.view && phase !== 'busy') { detached.afterReconnect = phase; return; }
-    try { store.detached(key, phase); }
-    catch { ctx.ui.notify('Pinote could not record worker activity.', 'warning'); }
+    try {
+      // Retry only a definite lock refusal. A newer phase supersedes the
+      // retry, and the next turn must never publish an old settlement.
+      if (!store.detached(key, phase)) detached.retry = setTimeout(() => activity(phase), 250).unref();
+    } catch { ctx.ui.notify('Pinote could not record worker activity.', 'warning'); }
   }
 
   function check() {
@@ -355,7 +359,7 @@ export function localSessions(pi: ExtensionAPI) {
       try {
         if (outcome === 'exited' && detached) detached.store.finish(detached.key, 'exited');
       } catch { /* The Manager reaps missed shutdowns by PID. */ }
-      finally { detached?.store.close(); detached = undefined; }
+      finally { clearTimeout(detached?.retry); detached?.store.close(); detached = undefined; }
       managed = false;
     },
     begin(turnStarted = false) {

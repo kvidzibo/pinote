@@ -1,9 +1,10 @@
 // Private to the local CLI and Pi. Never put responses in task fields, phone
 // transcripts or launch requests. The one-shot Kitty launch ID names an execution.
 import { randomUUID } from 'node:crypto';
-import { closeSync, lstatSync, openSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, realpathSync, rmSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 
+const BUSY_MS = 2000;
 const START_MS = 120_000;
 const HEARTBEAT_MS = 15_000;
 
@@ -47,9 +48,11 @@ export function workerReview(database: string, task: number, key: Binding) {
 
 export class LocalStore {
   private db: DatabaseSync;
-  private constructor(db: DatabaseSync) {
+  private readonly path: string;
+  private constructor(db: DatabaseSync, path: string) {
     this.db = db;
-    db.exec(`PRAGMA busy_timeout=2000;
+    this.path = path;
+    db.exec(`PRAGMA busy_timeout=${BUSY_MS};
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS executions (
         seq INTEGER PRIMARY KEY, launch_id TEXT UNIQUE NOT NULL, task_id INTEGER NOT NULL, manager_session TEXT NOT NULL,
@@ -107,7 +110,7 @@ export class LocalStore {
     const path = LocalStore.path(database, create);
     if (!path) return;
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path);
-    try { return new LocalStore(db); } catch (error) { db.close(); throw error; }
+    try { return new LocalStore(db, path); } catch (error) { db.close(); throw error; }
   }
 
   close() { this.db.close(); }
@@ -255,7 +258,7 @@ export class LocalStore {
   // One result per running turn. Closing a session is a separate event even
   // if its last response is unread. Never let an exit replace the response.
   finish(key: Binding, outcome: Outcome, text = '', revision?: string, cost: number | null = null) {
-    this.write(() => {
+    const recorded = this.write(() => {
       // Replace the whole-session snapshot, never add it to a prior turn.
       // A lost running turn invalidates the estimate; an idle exit preserves it.
       this.db.prepare(`UPDATE worker_costs SET usd=? WHERE launch_id=(
@@ -273,21 +276,42 @@ export class LocalStore {
         .run(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
       if (changed.changes) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
         VALUES(?,?,?,?,?)`).run(randomUUID(), key.launch_id, outcome, text, Date.now());
+      return changed.changes;
     });
+    if (recorded && outcome === 'exited') rmSync(this.busyFile(key.launch_id), { force: true });
+  }
+
+  // A contended writer cannot revoke an earlier settlement in SQLite yet.
+  // This empty, launch-specific fence blocks completion until it can.
+  private busyFile(launch: string) {
+    return this.path + '.' + encodeURIComponent(launch) + '.busy';
   }
 
   // Activity after takeover is metadata only. Never reopen the inbox, read
   // manual turns or confuse a quiet session with a successful delivery.
   detached(key: Binding, phase: 'busy' | 'settled' | 'interrupted') {
-    return this.write(() => {
-      const busy = phase === 'busy';
-      const changed = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
-        AND pid=? AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
-        AND EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response')`)
-        .run(busy ? 'detached' : 'closed', key.launch_id, key.worker_session, process.pid, busy ? 'closed' : 'detached');
-      if (changed.changes && !busy) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
-        VALUES(?,?,?,'',?)`).run(randomUUID(), key.launch_id, phase, Date.now());
-    });
+    const file = this.busyFile(key.launch_id);
+    const pending = existsSync(file);
+    // Never hold up manual input behind a Manager waiting on the notes lock.
+    this.db.exec('PRAGMA busy_timeout=0');
+    try {
+      this.write(() => {
+        const change = this.db.prepare(`UPDATE executions SET status=? WHERE launch_id=? AND worker_session=?
+          AND pid=? AND status=? AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)
+          AND EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response')`);
+        // A whole turn can finish before the busy write gets the lock.
+        if (pending || phase === 'busy') change.run('detached', key.launch_id, key.worker_session, process.pid, 'closed');
+        if (phase !== 'busy' && change.run('closed', key.launch_id, key.worker_session, process.pid, 'detached').changes)
+          this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
+            VALUES(?,?,?,'',?)`).run(randomUUID(), key.launch_id, phase, Date.now());
+      });
+    } catch (error) {
+      if ((error as { errcode?: number }).errcode !== 5) throw error;
+      if (!pending && phase === 'busy') closeSync(openSync(file, 'wx', 0o600));
+      return false;
+    } finally { this.db.exec(`PRAGMA busy_timeout=${BUSY_MS}`); }
+    if (pending) rmSync(file, { force: true });
+    return true;
   }
 
   // A PID is only evidence of death, never permission to address a session.
@@ -316,10 +340,12 @@ export class LocalStore {
 
   // A manager may inspect a run without reading or acknowledging its response.
   inspect(launch: string, manager: string) {
-    return this.db.prepare(`SELECT status AS worker_state, reply_to,
+    const row = this.db.prepare(`SELECT status AS worker_state, reply_to,
       (SELECT outcome FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1) AS last_outcome,
       (SELECT count(*) FROM responses r WHERE r.launch_id=e.launch_id AND seen=0) AS unread
       FROM executions e WHERE launch_id=? AND manager_session=?`).get(launch, manager);
+    if (row?.worker_state === 'closed' && row.last_outcome !== 'exited' && existsSync(this.busyFile(launch))) row.worker_state = 'detached';
+    return row;
   }
 
   notifications(manager: string) {
@@ -421,7 +447,8 @@ export class LocalStore {
         .get(task, manager) as Execution | undefined;
       if (!run) return;
       const { launch_id, worker_session } = run;
-      const status = run.status === 'retired' ? 'closed' : run.status;
+      const status = run.status === 'retired' ? 'closed'
+        : run.status === 'closed' && existsSync(this.busyFile(launch_id)) ? 'detached' : run.status;
       // Keep the actual report readable through disconnect, settlement and exit.
       // Unread events from an older launch remain individually identified.
       const events = this.db.prepare(`SELECT event_id,launch_id,worker_session,outcome,text,at FROM responses r
