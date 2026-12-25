@@ -4,13 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, lstatSync, openSync, realpathSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 
-type Outcome = 'response' | 'error' | 'interrupted' | 'exited';
+const START_MS = 120_000;
+export type Outcome = 'response' | 'error' | 'interrupted' | 'exited';
 type Execution = {
   launch_id: string; task_id: number; manager_session: string; worker_session: string | null;
-  status: 'starting' | 'running' | 'idle' | 'queued' | 'closed'; revision: string; pid: number;
+  status: 'starting' | 'running' | 'idle' | 'queued' | 'closed'; revision: string;
 };
 type Notice = { event_id: string; launch_id: string; task_id: number; outcome: Outcome };
-type Event = Omit<Notice, 'task_id'> & { worker_session: string; text: string; at: number };
+type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
 export type Binding = { launch_id: string; worker_session: string };
 
 export class LocalStore {
@@ -21,7 +22,7 @@ export class LocalStore {
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS executions (
         seq INTEGER PRIMARY KEY, launch_id TEXT UNIQUE NOT NULL, task_id INTEGER NOT NULL, manager_session TEXT NOT NULL,
-        worker_session TEXT, pid INTEGER, revision TEXT NOT NULL, status TEXT NOT NULL,
+        worker_session TEXT, pid INTEGER, revision TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL,
         reply TEXT, reply_to TEXT);
       CREATE INDEX IF NOT EXISTS owners ON executions(manager_session,status);
       CREATE INDEX IF NOT EXISTS tasks ON executions(task_id);
@@ -54,8 +55,8 @@ export class LocalStore {
   }
 
   reserve(launch: string, task: number, revision: string, manager: string) {
-    this.db.prepare(`INSERT INTO executions(launch_id,task_id,revision,manager_session,status)
-      VALUES(?,?,?,?,'starting')`).run(launch, task, revision, manager);
+    this.db.prepare(`INSERT INTO executions(launch_id,task_id,revision,manager_session,status,started)
+      VALUES(?,?,?,?,'starting',?)`).run(launch, task, revision, manager, Date.now());
   }
 
   cancel(launch: string) {
@@ -63,9 +64,10 @@ export class LocalStore {
   }
 
   bind(key: Binding, task: number, revision: string) {
+    if (!this.db.prepare('SELECT 1 FROM executions WHERE launch_id=?').get(key.launch_id)) return;
     return !!this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
-      WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>?`)
-      .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session).changes;
+      WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
+      .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
   }
 
   // One result per running turn. Closing a session is a separate event even
@@ -83,6 +85,17 @@ export class LocalStore {
 
   // A PID is only evidence of death, never permission to address a session.
   reap(manager: string) {
+    // A failed handoff (including a process that never loaded the extension)
+    // has no PID. Report a timeout, not proof of exit or permission to retry.
+    const cutoff = Date.now() - START_MS;
+    for (const { launch_id } of this.db.prepare(`SELECT launch_id FROM executions
+      WHERE manager_session=? AND status='starting' AND started<?`).all(manager, cutoff)) {
+      this.write(() => {
+        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes)
+          this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'error','',?)`)
+            .run(randomUUID(), launch_id, Date.now());
+      });
+    }
     for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid FROM executions
       WHERE manager_session=? AND status IN ('running','idle','queued')`).all(manager)) {
       try { process.kill(Number(row.pid), 0); }

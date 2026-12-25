@@ -233,7 +233,9 @@ pinote message 3 'Please use the existing branch.'
   acknowledges unread events, including those from earlier launches by this
   manager. The latest result and subsequent disconnect remain readable.
   Deduplicate by `event_id`. Outcomes: `response`, `error`, `interrupted`,
-  `exited`. Only final assistant text is recorded. No result changes task status.
+  `exited`. A launch still unattached after two minutes reports `error`
+  with no worker session. This does **not** prove that Kitty failed to launch.
+  Only final assistant text is recorded. No result changes task status.
 - Read the current response before sending one plain-text reply. A
   `queued` receipt names the event in `reply_to`; it does not confirm that
   Pi started the turn. The worker rechecks the task revision, session and

@@ -31,7 +31,7 @@ function setup(t: TestContext) {
       sendMessage: (message: any, options: unknown) => branch.push({ type: 'custom_message', ...message, options }),
     } as unknown as ExtensionAPI);
     clients.push(local);
-    const state = { sessionId, idle: true, draft: '', revision: 'working', task: 0 };
+    const state = { sessionId, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
     const ctx = {
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft },
       sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch },
@@ -39,18 +39,18 @@ function setup(t: TestContext) {
     const emit = (name: string, data: unknown = {}) => handlers.get(name)!(data, ctx);
     return { local, state, ctx, emit, sent, branch };
   }
-  function worker(task: number) {
+  function worker(task: number, startupBusy = false) {
     const client = open(randomUUID()), { local, state, ctx, emit } = client;
     state.task = task;
     const key = { launch_id: randomUUID(), worker_session: state.sessionId };
     store.reserve(key.launch_id, task, 'assigned', manager);
     const session = {
       get view() { return { state: { selectedId: state.task } }; },
-      tool: async () => ({ id: state.task, updated_at: state.revision, agent_status: 'working' }),
+      tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status }),
     } as unknown as PinoteSession;
     local.bind(database, session, ctx, task, 'assigned', key.launch_id);
-    assert.ok(local.begin());
-    emit('agent_start');
+    assert.equal(local.begin(startupBusy), !startupBusy);
+    if (!startupBusy) emit('agent_start');
     const assistant = (text: string, stopReason = 'stop') => emit('message_end', {
       message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'secret' }, { type: 'text', text }], stopReason },
     });
@@ -128,7 +128,7 @@ test('manual takeover, task or session changes fence even queued replies', async
     assert.equal(store.queue(id, manager, 'stale', 'old'), undefined);
     assert.ok(store.queue(id, manager, 'working', 'pending'));
     if (change === 'input') w.emit('input', { source: 'interactive', text: 'mine now' });
-    if (change === 'selection') w.state.task++;
+    if (change === 'selection') w.state.task = id + 1;
     if (change === 'revision') w.state.revision = 'edited';
     if (change === 'draft') w.state.draft = 'editing';
     if (change === 'session') w.state.sessionId = randomUUID();
@@ -156,6 +156,39 @@ test('interruption and exit are distinct from a response; shutdown keeps unread 
   other.local.stop('exited');
   other.local.stop('exited');
   assert.deepEqual(other.read().events.map(e => [e.outcome, e.text]), [['response', 'done'], ['exited', '']]);
+});
+
+test('status changes do not discard final text; clearing a selection does not share the next turn', async t => {
+  const { worker } = setup(t);
+  for (const [i, status] of ['needs_input', 'complete', 'working'].entries()) {
+    const w = worker(i + 1);
+    w.state.status = status;
+    if (status !== 'needs_input') w.state.task = null;
+    w.local.check();
+    w.assistant('Final text');
+    await w.settle();
+    const result = w.read();
+    assert.equal(result.status, status === 'needs_input' ? 'idle' : 'closed');
+    assert.deepEqual(result.events.map(e => [e.outcome, e.text]),
+      status === 'working' ? [['interrupted', '']] : [['response', 'Final text']]);
+  }
+});
+
+test('never-attached and preempted launches wake the manager without retrying', async t => {
+  const { worker, store, manager, open, database, tick } = setup(t);
+  const launch = randomUUID(), m = open(manager), now = Date.now();
+  t.mock.method(Date, 'now', () => now - 121_000);
+  store.reserve(launch, 1, 'assigned', manager);
+  t.mock.restoreAll();
+  const busy = worker(2, true);
+  m.local.listen(database, m.ctx);
+  await tick(); await tick();
+  assert.equal(m.branch.length, 1);
+  assert.equal(store.bind({ launch_id: launch, worker_session: 'late' }, 1, 'assigned'), false);
+  const missed = store.response(1, manager)!;
+  assert.equal(missed.status, 'closed');
+  assert.deepEqual(missed.events.map(e => [e.outcome, e.worker_session]), [['error', null]]);
+  assert.equal(busy.read().events[0].outcome, 'interrupted');
 });
 
 test('a dead worker is reaped once without depending on Pi shutdown or task history', t => {

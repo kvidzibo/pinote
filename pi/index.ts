@@ -300,7 +300,7 @@ export default function pinote(pi: ExtensionAPI): void {
       } else if (run === 'context') {
         // A user or watcher may have started (even finished) a turn during
         // startup. Never queue a promptless follow-up after an assistant reply.
-        if (turnStarted || !ctx.isIdle() || !local.begin()) return;
+        if (!local.begin(turnStarted || !ctx.isIdle())) return;
         // The snapshot is already in history. Start a run without duplicating it;
         // before_agent_start still refreshes the task before the first request.
         pi.sendMessage({ customType: AUTOSTART, content: '', display: false }, { triggerTurn: true, deliverAs: 'followUp' });
