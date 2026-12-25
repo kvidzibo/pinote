@@ -312,6 +312,7 @@ try {
     };
     await expand();
     assert.equal(await row(review).locator('.agent-status').getAttribute('aria-expanded'),'true');
+    assert.equal(await row(review).getByRole('button',{name:'Mark Done',exact:true}).count(),0);
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
     const shown = await accept.boundingBox(), editor = await draft.boundingBox();
     assert.ok(shown.y > 0 && shown.y + shown.height <= editor.y && editor.y + editor.height <= 360,'Review actions and composer both fit');
@@ -333,15 +334,39 @@ try {
     await filter('assigned');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
     assert.equal(task(review).agent_feedback,'Also verify macOS');
+    const archived = id => call('snapshot',{view:'archive'}).notes.find(n => n.id === id);
+    const markDone = id => row(id).locator('.agent-details').getByRole('button',{name:'Mark Done',exact:true}).click();
+    await row(review).locator('.agent-status').click();
+    await markDone(review);
+    await undo.waitFor(); // No worker or reservation: no prompt.
+    assert.equal(archived(review).agent_feedback,'Also verify macOS');
     await filter('all');
-    // The unsharded run continues with other workflows on this same database.
+
+    const waiting = call('add',{text:'Waiting on a decision',tag:null,assign:true}).id;
+    worker(waiting,'work');
+    worker(waiting,'needs-input','Which project?');
+    for (const id of [follow,waiting]) {
+      const before = task(id), executions = cli(['agent','executions']);
+      const prompt = page.getByRole('dialog',{name:`Mark task #${id} Done?`});
+      await selectTaskAction(page,id,'Mark Done');
+      await prompt.getByText(/won’t stop Pi.*still change files/).waitFor();
+      await prompt.getByRole('button',{name:'Cancel'}).click();
+      assert.deepEqual(task(id),before);
+      assert.deepEqual(cli(['agent','executions']),executions);
+      await row(id).locator('.agent-status').click();
+      await markDone(id);
+      await prompt.getByRole('button',{name:'Mark Done',exact:true}).click();
+      await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).waitFor();
+      const done = archived(id);
+      assert.deepEqual([done.state,done.agent_status,done.agent_report,done.agent_feedback],['done',null,before.agent_report,before.agent_feedback]);
+      assert.equal(cli(['agent','executions']).occupied,executions.occupied-1);
+    }
+    // Agent origin alone must still use ordinary completion.
+    await selectTaskAction(page,suggested,'Complete');
+    await row(suggested).getByRole('button',{name:`Undo: restore task ${suggested}`}).waitFor();
+    assert.equal(archived(suggested).state,'done');
     if (!handoffOnly && !part) {
-      for (const id of [suggested,follow,review]) {
-        const note = task(id);
-        const revision = note.agent_status ? call('agent_action',{id,revision:note.updated_at,action:'unassign'}).revision : note.updated_at;
-        call('transition',{id,revision,state:note.state,action:'rm'});
-      }
-      for (const id of [suggested,follow,review]) await row(id).waitFor({state:'detached'});
+      for (const id of [suggested,follow,review,waiting]) await row(id).waitFor({state:'detached'});
     }
   };
   await page.locator('.task-row').first().waitFor();

@@ -416,13 +416,22 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
   changing active/in-progress state or stopping a running process.
+- **Mark Done** finishes **Assigned**, **Working** or **Needs input** tasks
+  directly from the expanded task or its actions. If a worker has a slot
+  (including a reserved launch), Pinote asks first. Cancel leaves the task
+  and worker alone. Confirming frees the slot for the Manager and disconnects
+  the worker from the task. It does **not** stop Pi or prevent file changes.
+  Normal completion handlers run, including any enabled worktree cleanup.
+  The archived task keeps its report, feedback, fields and session references.
+  Undo reopens it unassigned, without reconnecting the worker. If you use an
+  external backend, **Mark Done** requires Pinote 0.55.0+.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task
   to Assigned. **Accept & mark Done** completes the task and triggers normal
   completion handlers, including any enabled worktree cleanup. **Undo** returns
   the task to review, **not** files removed by a handler. Restoring from
   Archive instead reopens the task as active and unassigned.
-- Unassign before using ordinary Start, completion, archival, duplication,
+- Unassign before using ordinary Start, archival, duplication,
   handoff or Later. You can still use Preview. Origin is independent: a task
   created by an agent shows its creator session and related task number when
   known. Accepting a Pi suggestion retains the usual start and selection.

@@ -272,6 +272,27 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
+  private releaseExecution(id:Id,status:AgentStatus) {
+    const reserved=this.run('DELETE FROM agent_dispatches WHERE note_id=?',id).changes;
+    // A slot can be filled and freed while the manager is busy or offline.
+    if(reserved||status==='working'||status==='needs_input')
+      this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
+  }
+  markManagedDone(id:Id,revision:string,confirmed:boolean) {
+    return this.transaction(()=>{
+      const task=this.get(id);
+      if(task.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
+      const status=task.agent_status;
+      if(!status||status==='complete') throw new NoteError('This action is not available for the current agent status.');
+      // A reservation can appear without a new task revision. Decide whether
+      // to prompt under the same lock as the completion, not from a snapshot.
+      const dispatch=this.row('SELECT launch_id FROM agent_dispatches WHERE note_id=?',id);
+      if(!confirmed&&(dispatch||status!=='assigned')) return null;
+      const updated=this.changeState(id,'done',task.state,'done',null,{status:null,report:task.agent_report,feedback:task.agent_feedback});
+      this.releaseExecution(id,status);
+      return {revision:updated,launchId:dispatch?.launch_id as string|undefined};
+    });
+  }
   agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string}={}):Note {
     const {launchId,manager}=owner;
     const session=validatePiSession(owner.piSessionId);
@@ -296,7 +317,7 @@ export class Store {
           if(!status) throw invalid();
           change(null,r.state,{status:null}); break;
         case 'release':
-          if(status!=='assigned'||!launchId||!this.run('DELETE FROM agent_dispatches WHERE note_id=? AND launch_id=? AND pi_session_id IS NULL',id,launchId).changes)
+          if(status!=='assigned'||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==null)
             throw new NoteError('This launch is no longer awaiting pickup.');
           // Fence even a delayed handoff using the old revision.
           change(null,'active',{status:'assigned',feedback}); break;
@@ -337,10 +358,7 @@ export class Store {
           change('restore','in_progress',{status:'complete',report,feedback}); break;
         default: throw invalid();
       }
-      if(['unassign','requeue','complete'].includes(action)) this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
-      // A slot can be filled and freed while the manager is busy or offline.
-      if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete'].includes(action))
-        this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
+      if(['release','unassign','requeue','complete'].includes(action)) this.releaseExecution(id,status);
       return this.get(id);
     });
   }

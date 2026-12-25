@@ -120,6 +120,37 @@ test('an incompatible prototype database is refused before any migration',t=>{
   db.close();
 });
 
+test('manual Done preserves history and handoff and cannot be undone as an acceptance',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const parent=s.add('Parent'), {id}=s.add_note('Task',{tag:'Project',origin:{session:'creator',related:parent}});
+  const rev=()=>s.get(id).updated_at;
+  const run=(action:string,message?:string)=>s.agentAction(id,action,rev(),message);
+  assert.throws(()=>s.markManagedDone(id,rev(),true),NoteError);
+  run('assign');
+  s.agentAction(id,'work',rev(),undefined,{piSessionId:'first'});
+  run('complete','Draft');
+  assert.throws(()=>s.markManagedDone(id,rev(),true),NoteError);
+  run('changes','Check again');
+  s.agentAction(id,'work',rev(),undefined,{piSessionId:'second'});
+  run('needs_input','Which OS?');
+  const stale=rev();
+  assert.equal(s.markManagedDone(id,stale,false),null);
+  s.update_agent(id,{Worktrees:'/tmp/example'},[],{expected_updated_at:stale,autosave:true});
+  assert.throws(()=>s.markManagedDone(id,stale,true),/changed/);
+  const before=s.get(id), history=s.history(id), cursor=s.task_events().cursor;
+  const done=s.markManagedDone(id,rev(),true)!;
+  assert.deepEqual(s.get(id),{...before,state:'done',agent_status:null,updated_at:done.revision});
+  assert.deepEqual(s.get(id).pi_sessions,['first','second']);
+  assert.deepEqual(s.history(id).slice(0,history.length),history);
+  assert.deepEqual(s.history(id).slice(history.length).map(e=>e.action),['agent','done']);
+  assert.equal(s.completion_events(cursor).events.length,1);
+  assert.deepEqual(s.task_events(cursor).events.filter(e=>e.event==='completed').map(e=>e.fields),[{Worktrees:'/tmp/example'}]);
+  assert.equal(s.executions().occupied,0n);
+  assert.throws(()=>run('undo_accept'),NoteError);
+  assert.throws(()=>s.markManagedDone(id,rev(),true),NoteError);
+  assert.ok(s.transition(parent,'done'));
+});
+
 test('a stale ordinary Undo cannot restore a later acceptance',t=>{
   const s=new Store(fixture(t)); t.after(()=>s.close());
   const id=s.add('task'), old=s.transition_with_revision(id,'done')!;

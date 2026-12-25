@@ -406,7 +406,7 @@ test('invalid agent creation and worker options fail before opening the database
     ['create', '--text=x', '--follow-up-to=1', '--cwd', f.root],
     ['create', '--text=x', '--follow-up-to=1', '--tag=Docs', '--folder', f.root],
     ['create', '--text=x', '--related-task-id=0'], ['create', '--text=x', '--related-task-id=9007199254740992'],
-    ['accept', '1', revision], ['work', '1'],
+    ['accept', '1', revision], ['mark_done', '1', revision], ['confirm_done', '1', revision], ['work', '1'],
     ['work', '9007199254740992', revision], ['work', '1', revision, '--message=x'], ['needs-input', '1', revision],
     ['complete', '1', '--expected-updated-at='], ['complete', '1', revision, '--cwd', f.root],
   ]) assert.equal(f.cli('agent', ...args).status, 2, args.join(' '));
@@ -431,7 +431,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.54.2\n');
+  assert.equal(f.ok('--version'),'pinote 0.55.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

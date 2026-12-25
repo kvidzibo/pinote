@@ -20,7 +20,7 @@ test('delegation accepts only human actions with the appropriate message and a c
   for (const assign of [true, false]) assert.ok(validParams('add', { ...add, assign }));
   for (const assign of [null, 1, 'true']) assert.ok(!validParams('add', { ...add, assign }));
   assert.ok(mutating('agent_action'));
-  for (const action of ['assign','unassign','requeue','accept','undo_accept']) {
+  for (const action of ['assign','unassign','requeue','mark_done','confirm_done','accept','undo_accept']) {
     assert.ok(validParams('agent_action', { ...target, action }));
     assert.ok(!validParams('agent_action', { ...target, action, message: 'unexpected' }));
   }
@@ -33,6 +33,9 @@ test('delegation accepts only human actions with the appropriate message and a c
   for (const patch of [{ id: 0 }, { revision: '' }, { agent_status: 'complete' }]) assert.ok(!validParams('agent_action', { ...target, action: 'assign', ...patch }));
   const valid = (result: unknown) => validEnvelope('agent_action', { protocol: 1, ok: true, result });
   assert.ok(valid({ ...target, changed: true }));
+  assert.ok(valid({ id: 1, changed: false, confirmationRequired: true }));
+  assert.ok(!valid({ ...target, changed: true, confirmationRequired: true }));
+  assert.ok(!valid({ id: 1, changed: false, confirmationRequired: 'true' }));
   for (const result of [{ ...target, changed: false }, { id: 1, changed: true }, { revision: 'rev', changed: true }]) assert.ok(!valid(result));
 });
 

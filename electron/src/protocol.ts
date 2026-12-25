@@ -29,7 +29,10 @@ export type Operations = {
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
   add: { params: { text: string; tag: string | null; assign?: boolean }; result: Mutation };
-  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
+  agent_action: {
+    params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'mark_done' | 'confirm_done' | 'accept' | 'undo_accept'; message?: string };
+    result: (Target & { changed: true }) | { changed: false; id: number; confirmationRequired: true };
+  };
   duplicate: { params: Target; result: Mutation & { id: number } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };

@@ -127,6 +127,67 @@ function reserve(session: string) {
   });
 }
 
+for (const stage of ['assigned', 'working', 'needs_input']) {
+  test(`manual Done from ${stage} retires the launch and wakes the Manager for waiting work`, async t => {
+    const store = new Store(paths.database); t.after(() => store.close());
+    const local = LocalStore.open(paths.database, true)!; t.after(() => local.close());
+    const session = randomUUID(), { token } = local.startManager();
+    assert.ok(local.connectManager(token, session));
+    store.executions(1);
+    const id = store.add('First', { assign: true }), next = store.add('Next', { assign: true });
+    const notices = () => local.queueNotices(paths.database, session, token);
+    for (const notice of notices()) local.notified(session, notice.event_id);
+    assert.deepEqual(notices(), []);
+
+    const launchId = randomUUID(), piSessionId = randomUUID(), assigned = store.get(id);
+    const binding = { launch_id: launchId, worker_session: piSessionId };
+    const owner = { launchId, piSessionId, boundManager: session };
+    store.reserveDispatch(id, assigned.updated_at, launchId, session);
+    local.reserve(launchId, Number(id), assigned.updated_at, session);
+    if (stage !== 'assigned') {
+      assert.ok(local.bind(binding, Number(id), assigned.updated_at));
+      const work = store.agentAction(id, 'work', assigned.updated_at, undefined, owner);
+      if (stage === 'needs_input') {
+        local.finish(binding, 'response', 'Which OS?', work.updated_at);
+        store.agentAction(id, 'needs_input', work.updated_at, 'Which OS?', { manager: session });
+      }
+    }
+    const before = store.get(id), worker = local.inspect(launchId, session), executions = store.executions();
+    const human = (action: string) => respond({ protocol: 1, operation: 'agent_action',
+      params: { id: Number(id), revision: before.updated_at, action } }, paths);
+    assert.throws(() => store.reserveDispatch(next, store.get(next).updated_at, randomUUID(), session), /limit/);
+    assert.throws(() => store.transition(id, 'done', { expected_updated_at: before.updated_at }), /Unassign/);
+    assert.equal((await human('accept')).error.code, 'invalid');
+    assert.deepEqual((await human('mark_done')).result, { changed: false, id, confirmationRequired: true });
+    // Cancel requires no second request and does not even change the revision.
+    assert.deepEqual(store.get(id), before);
+    assert.deepEqual(local.inspect(launchId, session), worker);
+    assert.deepEqual(store.executions(), executions);
+    assert.deepEqual(notices(), []);
+
+    const result = await human('confirm_done');
+    const done = store.get(id);
+    assert.deepEqual(result.result, { changed: true, id, revision: done.updated_at });
+    assert.equal(done.state, 'done');
+    assert.equal(done.worker_launch_id, undefined);
+    assert.equal(local.inspect(launchId, session)?.worker_state, 'closed');
+    assert.equal(store.hasManagerDispatch(session), false);
+    assert.deepEqual(await manager('status'), status('running', 0, 1));
+    assert.deepEqual(notices().map(n => n.task_id), [Number(next)]);
+    store.reserveDispatch(next, store.get(next).updated_at, randomUUID(), session);
+
+    assert.equal((await human('confirm_done')).error.code, 'conflict');
+    assert.throws(() => store.agentAction(id, 'work', assigned.updated_at, undefined, owner), /changed/);
+    assert.throws(() => store.agentAction(id, 'complete', before.updated_at, 'Late', { manager: session }), /changed/);
+    assert.throws(() => store.agentAction(id, 'needs_input', done.updated_at, 'Late?', { manager: session }), /status/);
+    store.finishDispatch(launchId, 'failed');
+    local.finish(binding, 'response', 'Late', before.updated_at);
+    assert.equal(local.inspect(launchId, session)?.worker_state, 'closed');
+    assert.deepEqual(store.get(id), done);
+    assert.equal(store.executions().occupied, 1n);
+  });
+}
+
 test('a disconnected manager starts fresh with only queued assignments', async () => {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
   assert.deepEqual(await manager('start'), status('starting'));

@@ -1833,11 +1833,18 @@ async function reviewAction(task: Task, action: ReviewAction, message?: string):
   try {
     const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
     if (!result) return false;
+    if (!result.changed) {
+      if (action === 'mark_done') confirmAction(`Mark task #${task.id} Done?`,
+        'This releases the worker’s slot and disconnects it from the task. Pinote won’t stop Pi. A running worker can still change files.',
+        async () => { await reviewAction(task, 'confirm_done'); }, 'Mark Done');
+      return false;
+    }
     marked.delete(task.id);
     if (expandedTask === task.id) expandedTask = undefined;
-    if (action === 'accept') offerUndo(task, 'done', result.revision);
+    const done = action === 'accept' || action === 'mark_done' || action === 'confirm_done';
+    if (done) offerUndo(task, 'done', result.revision);
     await refreshAfterWrite();
-    if (action !== 'accept') showSaved(task.id);
+    if (!done) showSaved(task.id);
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }
@@ -1889,6 +1896,7 @@ function agentDetails(task: Task): HTMLElement {
     add(bot, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
     if (task.agent_status === 'needs_input') add({ src: customIconUrl('send') }, 'Reply to agent', () => agentMessage(task, 'reply')).classList.add('primary');
     if (task.agent_status === 'working') add('reset', 'Reset to Assigned', () => requeue(task));
+    if (task.agent_status) add('done', 'Mark Done', () => reviewAction(task, 'mark_done'));
   }
   return details;
 }
@@ -2151,13 +2159,14 @@ function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSou
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
   if (id === 'delegate' && task.agent_status) return { id, icon: bot, label: 'Unassign' };
+  if (id === 'done' && task.agent_status) return { id, icon: 'done', label: 'Mark Done' };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
   if (!task.agent_status) return false;
   const custom = customAction(id);
-  return id === 'start' && !isProgress(task) || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && task.agent_status === 'complete'
+  return id === 'start' && !isProgress(task) || ['duplicate', 'archive', 'schedule'].includes(id) || (id === 'edit' || id === 'done') && task.agent_status === 'complete'
     || !!(custom?.start || custom?.handoff);
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
@@ -2699,7 +2708,8 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'preview': await preview(task, point, source); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
     case 'reset': if (task.agent_status) requeue(task); else await transition(task, action); break;
-    case 'start': case 'done': await transition(task, action); break;
+    case 'start': await transition(task, action); break;
+    case 'done': if (task.agent_status) await reviewAction(task, 'mark_done'); else await transition(task, action); break;
     case 'archive': await transition(task, 'rm'); break;
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;

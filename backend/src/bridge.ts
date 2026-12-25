@@ -81,7 +81,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'add' && Object.hasOwn(p, 'assign')) allowed = [...allowed, 'assign'];
   if (op === 'agent_action') {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
-    else if (!['assign', 'unassign', 'requeue', 'accept', 'undo_accept'].includes(p.action)) invalid();
+    else if (!['assign', 'unassign', 'requeue', 'mark_done', 'confirm_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command') {
@@ -251,6 +251,19 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
       if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
       if (op === 'agent_action') {
+        if (p.action === 'mark_done' || p.action === 'confirm_done') {
+          const done = store.markManagedDone(id!, p.revision, p.action === 'confirm_done');
+          if (!done) return { changed: false, ...target, confirmationRequired: true };
+          // The task and dispatch are already fenced. Retire the private inbox
+          // too, without turning a local cleanup failure into a failed write.
+          if (done.launchId) {
+            try {
+              const local = LocalStore.open(paths.database);
+              try { local?.retire(done.launchId); } finally { local?.close(); }
+            } catch { log('warning', 'Could not retire the completed task’s worker inbox.'); }
+          }
+          return { changed: true, ...target, revision: done.revision };
+        }
         const note = store.agentAction(id!, p.action, p.revision, p.message);
         return { changed: true, ...target, revision: note.updated_at };
       }

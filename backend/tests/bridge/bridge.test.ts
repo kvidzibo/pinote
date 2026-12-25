@@ -27,7 +27,7 @@ function processRequest(data: Buffer | string, args: string[] = []) {
 }
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.54.2', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.55.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -133,7 +133,7 @@ test('all routes, canonical tags, revision acknowledgements, schedules and metad
 });
 test('delegation rejects malformed messages, worker actions and assignment overrides before opening a profile', async () => {
   const task = { id: 1, revision: 'rev' };
-  for (const action of ['assign','unassign','requeue','accept','undo_accept']) {
+  for (const action of ['assign','unassign','requeue','mark_done','confirm_done','accept','undo_accept']) {
     assert.doesNotThrow(() => validate(request('agent_action', { ...task, action })));
     assert.throws(() => validate(request('agent_action', { ...task, action, message: 'unexpected' })));
   }
