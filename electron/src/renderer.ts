@@ -1925,7 +1925,7 @@ function updateTagProgress(row: HTMLElement, name: string, progress: number): vo
 function renderTasks(): void {
   if (!active) return;
   const tagCounts = checklistTagCounts();
-  const opened = taskActions, settings = actionSettings(), version = actionsVersion();
+  const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   if (expandedTask !== undefined && (!bulkBar.hidden || !active.notes.some(t => t.id === expandedTask && (t.agent_status || t.agent_origin) && visible(t)))) expandedTask = undefined;
   const rowKey = (task: Task) => JSON.stringify([task, expandedTask === task.id, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
   let restoreActionFocus: number | undefined;
@@ -2082,7 +2082,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   const overflow = new Map<HTMLElement, HTMLButtonElement>();
   const bar = el('div', undefined, 'task-actions');
   bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
-  const settings = actionSettings()[taskActionState(task)];
+  const settings = checklistActions()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
     if (unavailable(task, id) || limited && !actionForTag(limited, task.tag)) continue;
@@ -2130,6 +2130,14 @@ type TaskAction = TaskActionId | 'reset';
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
 const actionSettings = (settings = state.taskActions) => normalizeTaskActions(settings, state.customActions, [...rowFields.keys()]);
+function checklistActions() {
+  const settings = actionSettings();
+  // Start is not configurable on the manager tab. Its inherited placement must neither
+  // put Reset to Assigned in the row nor hide it from the menu once work starts.
+  settings.assigned.row = settings.assigned.row.filter(id => id !== 'start');
+  settings.assigned.hidden = settings.assigned.hidden.filter(id => id !== 'start');
+  return settings;
+}
 // Row keys carry a number for the action settings in use, not the settings: commands can be long.
 let actionsSeen = '', actionsCount = 0;
 function actionsVersion(): number {
@@ -2150,7 +2158,7 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
-  return marked.has(task.id) ? 'marked' : task.agent_status === 'assigned' ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
+  return marked.has(task.id) ? 'marked' : task.agent_status ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
 }
 const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', assigned: 'Assigned to manager', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
@@ -2352,11 +2360,9 @@ function configureTaskActions(modal: Pane): void {
       styles.append(label);
     }
   }
-  // Keep the status slot movable even when the origin-only robot is hidden.
+  // Marked rows take priority over assignment, so keep their status slot movable.
   function previewStatus(): Task['agent_status'] {
-    if (selected === 'assigned') return 'assigned';
-    if (selected === 'active' || !draft[selected].hideAgentOrigin) return null;
-    return selected === 'in_progress' ? 'working' : 'assigned';
+    return selected === 'assigned' || (selected === 'marked' && draft.marked.hideAgentOrigin) ? 'assigned' : null;
   }
   const visible = (id: TaskRowElementId) => {
     if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
