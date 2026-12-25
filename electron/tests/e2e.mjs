@@ -199,11 +199,18 @@ try {
     await draft.waitFor();
     await openSettingsTab(page,'actions');
     const pane = page.locator('#settings-pane-actions');
+    // Inherit a row-only Start. It must not move Reset to Assigned out of the menu.
+    const startMenu = pane.getByRole('checkbox',{name:'Show Start in menu',exact:true});
+    await startMenu.uncheck();
+    await pane.getByRole('button',{name:'Apply to all states…',exact:true}).click();
+    await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply',exact:true}).click();
+    await startMenu.check();
     await pane.getByRole('tab',{name:'Assigned to manager',exact:true}).click();
     await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
     await pane.getByRole('checkbox',{name:'Show Copy note in row'}).check();
     await pane.getByRole('checkbox',{name:'Show Edit text… in menu'}).uncheck();
     await pane.getByRole('tab',{name:'In progress',exact:true}).click();
+    await pane.getByRole('checkbox',{name:'Show Reset progress in menu'}).check();
     await pane.getByRole('checkbox',{name:'Show Edit text… in row'}).check();
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     await resize(360);
@@ -343,6 +350,7 @@ try {
     await filter('needs_input');
     await checkBadge(follow,'Needs input','message-square','Reply');
     await checkManagerRow(follow);
+    await checkManagerMenu(follow,true);
     await row(follow).locator('.agent-status').click();
     await row(follow).locator('.agent-details').filter({hasText:'Which build target?'}).waitFor();
     await row(follow).locator('.task-title').click();
@@ -361,6 +369,7 @@ try {
     await filter('complete');
     await checkBadge(review,'Agent complete','eye','Review');
     await checkManagerRow(review);
+    await checkManagerMenu(review,true);
     await resize(420);
     const details = row(review).locator('.agent-details');
     const expand = async () => {

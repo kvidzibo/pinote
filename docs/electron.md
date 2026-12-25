@@ -472,7 +472,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   as a copy of **Not started** and applies while queued, working, waiting for
   input or awaiting review. Unassigning a task returns it to **Not started**
   or **In progress** according to its progress. **Start** never appears in
-  a managed row. After work starts, the menu can offer **Reset to Assigned**.
+  a managed row. After work starts, the menu offers **Reset to Assigned**.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row

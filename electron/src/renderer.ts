@@ -1469,8 +1469,6 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     }
     else if (id === 'actions') node = menuButton();
     else {
-      // The manager layout retains a Start slot for Apply to all, not an inline Reset to Assigned.
-      if (id === 'start' && task.agent_status) continue;
       if (!sample && unavailable(task, id)) continue;
       const action = taskAction(task, id);
       const label = id === 'preview' ? (unread(task) ? 'Unread agent update — click to view.' : 'Preview full task')
@@ -1927,7 +1925,7 @@ function updateTagProgress(row: HTMLElement, name: string, progress: number): vo
 function renderTasks(): void {
   if (!active) return;
   const tagCounts = checklistTagCounts();
-  const opened = taskActions, settings = actionSettings(), version = actionsVersion();
+  const opened = taskActions, settings = checklistActions(), version = actionsVersion();
   if (expandedTask !== undefined && (!bulkBar.hidden || !active.notes.some(t => t.id === expandedTask && (t.agent_status || t.agent_origin) && visible(t)))) expandedTask = undefined;
   const rowKey = (task: Task) => JSON.stringify([task, expandedTask === task.id, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
   let restoreActionFocus: number | undefined;
@@ -2084,7 +2082,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   const overflow = new Map<HTMLElement, HTMLButtonElement>();
   const bar = el('div', undefined, 'task-actions');
   bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
-  const settings = actionSettings()[taskActionState(task)];
+  const settings = checklistActions()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
     if (unavailable(task, id) || limited && !actionForTag(limited, task.tag)) continue;
@@ -2132,6 +2130,14 @@ type TaskAction = TaskActionId | 'reset';
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
 const actionSettings = (settings = state.taskActions) => normalizeTaskActions(settings, state.customActions, [...rowFields.keys()]);
+function checklistActions() {
+  const settings = actionSettings();
+  // Start is not configurable on the manager tab. Its inherited placement must neither
+  // put Reset to Assigned in the row nor hide it from the menu once work starts.
+  settings.assigned.row = settings.assigned.row.filter(id => id !== 'start');
+  settings.assigned.hidden = settings.assigned.hidden.filter(id => id !== 'start');
+  return settings;
+}
 // Row keys carry a number for the action settings in use, not the settings: commands can be long.
 let actionsSeen = '', actionsCount = 0;
 function actionsVersion(): number {
