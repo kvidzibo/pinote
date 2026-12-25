@@ -110,18 +110,18 @@ export class KittyPane {
     const lookup = records || this.workerTab !== undefined;
     const tab = lookup ? await this.tab(target, signal, true).catch(() => undefined) : undefined;
     const id = typeof tab?.id === 'number' && Number.isSafeInteger(tab.id) ? tab.id : undefined;
-    const warning = () => signal.aborted ? undefined : 'Pinote task selected, but the Kitty tab could not be renamed.';
-    // Never overwrite a possible worker title when we couldn't establish which tab the pane is in.
-    if (lookup && id === undefined) return title ? warning() : undefined;
     const file = records && id !== undefined ? join(records.dir, `${records.prefix}${id}`) : undefined;
     // Only manager dispatches start marked. Remember the tab, not the moving pane or the manager connection.
-    if (this.workerTab === 'pending') this.workerTab = tab?.title?.startsWith('🤖 ') ? id : undefined;
+    if (this.workerTab === 'pending' && id !== undefined) this.workerTab = tab?.title?.startsWith('🤖 ') ? id : undefined;
     // Kitty can reuse a PID and tab ID. Don't apply a stale record to an unmarked tab.
     const worker = id !== undefined && (id === this.workerTab || tab?.title?.startsWith('🤖') && file && tabRecord(file)?.worker);
     if (title) {
       const name = worker && !title.startsWith('🤖') ? `🤖 ${title}` : title;
-      try { await this.kitty(target.socket, ['set-tab-title', `--match=window_id:${target.window}`, '--', name], signal); }
-      catch { return warning(); }
+      // Ownership is required for pickup, not renaming. If ls failed or a multiplexer owns the pane,
+      // let Kitty rename an ordinary tab but never overwrite a possible worker mark.
+      const guard = lookup && id === undefined ? ' and not title:^🤖' : '';
+      try { await this.kitty(target.socket, ['set-tab-title', `--match=window_id:${target.window}${guard}`, '--', name], signal); }
+      catch { return signal.aborted ? undefined : 'Pinote task selected, but the Kitty tab could not be renamed.'; }
     }
     if (!records || !file || taskId === undefined && !worker) return;
     try {

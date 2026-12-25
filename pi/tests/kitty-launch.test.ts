@@ -48,7 +48,10 @@ if (process.argv[5] === 'launch') {
   let tab = 5, failLookup = false;
   setExec(async (_command, args) => {
     if (failLookup && args[3] === 'ls') return { code: 1, stdout: '', stderr: 'timeout' };
-    if (args[3] === 'set-tab-title') title = args.at(-1)!;
+    if (args[3] === 'set-tab-title') {
+      if (args[4] === '--match=window_id:42 and not title:^🤖' && title.startsWith('🤖')) return { code: 1, stdout: '', stderr: 'no match' };
+      title = args.at(-1)!;
+    }
     const windows = [{ id: 42, foreground_processes: [{ pid: process.pid }] }];
     return { code: 0, stderr: '', stdout: args[3] === 'ls' ? JSON.stringify([{ tabs: [{ id: tab, title, windows }] }]) : '' };
   });

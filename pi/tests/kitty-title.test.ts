@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getKeybindings } from '@earendil-works/pi-tui';
 import { PinoteUI } from '../extension/ui.ts';
+import { KittyPane } from '../extension/kitty.ts';
 import type { NativeView } from '../extension/protocol.ts';
 
 test('only acknowledged task acceptance renames the originating Kitty tab, best effort', async () => {
@@ -78,6 +79,29 @@ test('only acknowledged task acceptance renames the originating Kitty tab, best 
     rmSync(agent, { recursive: true, force: true });
     for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
     Object.assign(process.env, original);
+  }
+});
+
+test('ordinary tab renames do not require foreground ownership or a successful Kitty lookup', async t => {
+  const original = { ...process.env };
+  const dir = mkdtempSync(join(tmpdir(), 'pinote-kitty-ordinary-'));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+    Object.assign(process.env, original);
+  });
+  Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated', KITTY_PID: String(process.pid), XDG_RUNTIME_DIR: dir,
+    PI_CODING_AGENT_DIR: dir, SSH_CONNECTION: '', SSH_TTY: '' });
+  for (const fail of [false, true]) {
+    const calls: string[][] = [];
+    const pane = new KittyPane(async (_command, args) => {
+      calls.push(args.slice(3));
+      const stdout = JSON.stringify([{ tabs: [{ id: 7, title: 'ordinary', windows: [{ id: 42, foreground_processes: [{ pid: 1 }] }] }] }]);
+      return { code: fail && args[3] === 'ls' ? 1 : 0, stdout, stderr: '', killed: false };
+    });
+    assert.equal(await pane.select(3, '[tag] Selected', false, new AbortController().signal), undefined);
+    assert.deepEqual(calls, [['ls'], ['set-tab-title', '--match=window_id:42 and not title:^🤖', '--', '[tag] Selected']]);
+    assert.equal(existsSync(join(dir, 'pinote/kitty-tabs')), false);
   }
 });
 
