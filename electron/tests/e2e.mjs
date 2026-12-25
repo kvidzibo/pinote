@@ -424,7 +424,8 @@ try {
     await filter('working');
     await checkBadge(review,'Working','orbit');
     await row(review).locator('.agent-status').click();
-    // Allow one 30s scheduler retry if field-event intake fails during the queue edits.
+    // FieldAutomation backs off for 30s after a failed read. Allow one retry
+    // plus the usual 15s for both providers to publish their initial results.
     await Promise.all([
       details.locator('aside li[data-color=warning]').getByText('Pending').waitFor({timeout:45000}),
       details.locator('aside li[data-color=success]').getByText('Passing').waitFor({timeout:45000}),

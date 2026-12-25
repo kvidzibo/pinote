@@ -434,7 +434,7 @@ test('managed footer double-click confirms early completion but accepts a review
     assert.equal(icon().style?.color, 'accent');
     const narrow = footer.render(11)[0];
     assert.equal(visibleWidth(narrow), 11);
-    assert.match(narrow, /^📌 ⚙  Ma/);
+    assert.match(narrow, /^📌 🖧  Ma/);
     if (kind === 'forced') {
       await doubleClick();
       assert.equal(prompts, 1);
@@ -606,7 +606,7 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   const icons: string[] = JSON.parse(readFileSync(new URL('../fonts/icons.json', import.meta.url), 'utf8'));
   const pinned = String.fromCodePoint(0x100100 + icons.indexOf('pinned-note'));
   assert.deepEqual(footer.render(80), [`${pinned}  Task`]);
-  current.footer.splice(1, 0, { managed: 'Working', text: '⚙  ', style: { color: 'accent' } });
+  current.footer.splice(1, 0, { managed: 'Working', text: '🖧  ', style: { color: 'accent' } });
   const network = String.fromCodePoint(0x100100 + icons.indexOf('network'));
   assert.deepEqual(footer.render(80), [`${pinned}  ${network}  Task`]);
   footer.handleMouse({ type: 'move', x: 3, y: 0 } as any);
@@ -796,7 +796,7 @@ function isolatedAgentDir(t: { after(fn: () => unknown): void }, config?: unknow
 }
 
 /** The extension against a mocked session: `selected` and `task` stand for storage, `messages` for the model context. */
-async function extensionHarness(t: any, config: unknown) {
+async function extensionHarness(t: any, config: unknown, builtinBash = false) {
   isolatedAgentDir(t, config);
   const state = { selected: null as number | null, available: true, failContext: false, idle: true, deferAppend: false, notices: undefined as unknown[] | undefined,
     task: { id: 7, text: 'Task <b> & more', tag: 'job', state: 'in_progress', fields: { PRs: ['https://example.com/pull/1'] } } as any, checks: undefined as unknown };
@@ -820,6 +820,7 @@ async function extensionHarness(t: any, config: unknown) {
     events: { on() { return () => {}; } },
     appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
     getActiveTools: () => [...active], setActiveTools: (names: string[]) => { active = [...names]; },
+    getAllTools: () => builtinBash ? [{ name: 'bash', sourceInfo: { source: 'builtin' } }] : [],
     // Pi appends at once when idle; during a run, at the end of the current turn (flush).
     sendMessage: (message: any, options: any) => { sent.push({ message, options, active: [...active] }); if (!state.deferAppend) append(message); },
     on: (name: string, handler: (...args: any[]) => any) => {
@@ -857,6 +858,25 @@ test('custom and forced prompts keep the offer policy when a task is deselected 
     const rule = prompt === 'customPrompt' ? options.sections.pinote_task_offers : options.forceSystemPrompt;
     assert.match(String(rule), /While no Pinote task is selected: Do not offer Pinote tasks.*explicitly/);
   }
+});
+
+test('selecting a task mid-run keeps write tools until the prompt explains the commands', { skip: process.platform === 'win32' }, async t => {
+  const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true }];
+  const h = await extensionHarness(t, { footer: { fields } }, true);
+  await h.emit('session_start', { reason: 'startup' });
+  const prompt = async () => {
+    const systemPromptOptions = { promptGuidelines: [] as string[] };
+    await h.emit('before_agent_start', { systemPromptOptions });
+    return systemPromptOptions.promptGuidelines.join('\n');
+  };
+  assert.doesNotMatch(await prompt(), /follow-up ID/);
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_propose']);
+  h.state.idle = false;
+  await h.select(7);
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_add_worktrees']);
+  h.state.idle = true;
+  assert.match(await prompt(), /follow-up ID.*pr ID VALUE.*worktree ID VALUE/);
+  assert.deepEqual(h.active(), ['read', 'bash']);
 });
 
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {

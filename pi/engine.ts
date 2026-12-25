@@ -23,7 +23,7 @@ const CONTEXT = 'native-ui/context';
 const exec = promisify(execFile);
 const noteCommand = () => process.env.PINOTE_NOTE_COMMAND || 'note';
 export const database = profileDatabase;
-const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'external-link'].map((name) => [name, readFileSync(new URL(`./icons/${name}.txt`, import.meta.url), 'utf8').trim()]));
+const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'network', 'external-link'].map((name) => [name, readFileSync(new URL(`./icons/${name}.txt`, import.meta.url), 'utf8').trim()]));
 /** The Pinote Icons font draws the desktop's field icons from U+100100, in the order listed. */
 const glyphIcons: string[] = JSON.parse(readFileSync(new URL('./fonts/icons.json', import.meta.url), 'utf8'));
 const fieldGlyph = (icon?: string) => { const index = icon ? glyphIcons.indexOf(icon) : -1; return index < 0 ? undefined : String.fromCodePoint(0x100100 + index); };
@@ -160,7 +160,7 @@ async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, s
     if (code === 1 && stdout) {
       const { outcome } = JSON.parse(stdout);
       if (outcome === 'parent_changed') return stale;
-      if (outcome === 'tag_changed') return { error: 'No task created. Use a saved tag from pinote_list_tags or omit tag.' };
+      if (outcome === 'tag_changed') return { error: 'No task created. Use a saved tag or omit tag.' };
     }
     throw error;
   }
@@ -440,7 +440,8 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   if (task?.agent_status) {
     const [managed, color] = task.agent_status === 'complete' ? ['Ready for review', 'success'] as const :
       task.agent_status === 'needs_input' ? ['Needs input', 'warning'] as const : ['Working', 'accent'] as const;
-    footer.push({ text: '⚙  ', managed, width: 3, ...(features.footerStyles && { style: { color } }) });
+    // Kitty expands the network symbol into the first blank; keep a second before the title.
+    footer.push({ text: `${icons.network}  `, managed, width: 3, ...(features.footerStyles && { style: { color } }) });
   }
   if (features.footerNativeActions) {
     if (task) footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', ...(canFinish ? { doubleAction: managedAction } : features.footerDoubleActions && !task.agent_status ? { doubleAction: 'done' } : {}), width: config.config.titleWidth });
