@@ -466,11 +466,12 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
           const queueDispatch = !!args.dispatch && !!checkedEnv('PINOTE_MANAGER_LEASE');
           if (queueDispatch && !manager)
             throw new NoteError('Queue dispatch requires Pi shell session variables (PI_SESSION_ID).');
-          const local = manager ? LocalStore.open(paths.database, true) : undefined;
+          const local = args.dispatch ? LocalStore.open(paths.database, true) : undefined;
           try {
             if (manager) checkManager(local, manager);
             if (args.dispatch) store.reserveDispatch(note.id, note.updated_at, launch_id, manager);
-            if (manager) local!.reserve(launch_id, Number(note.id), note.updated_at, manager, queueDispatch);
+            // Standalone workers also reserve their turns, but have no manager inbox.
+            local?.reserve(launch_id, Number(note.id), note.updated_at, manager ?? '', queueDispatch);
           } catch (error) {
             local?.close();
             if (args.dispatch) store.finishDispatch(launch_id, 'failed');

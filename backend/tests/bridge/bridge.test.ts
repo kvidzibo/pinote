@@ -26,15 +26,15 @@ function processRequest(data: Buffer | string, args: string[] = []) {
   const [node, ...flags] = bridgeCommand;
   return spawnSync(node, [...flags, ...args], { input: data, env: process.env, encoding: 'utf8', timeout: 10000 });
 }
-test('merged PRs wait for a resumed worker and preserve its final response', async t => {
+for (const managed of [true, false]) test(`merged PRs wait for a resumed ${managed ? 'managed' : 'standalone'} worker`, async t => {
   const store = new Store(paths.database);
   const id = store.add('Wait for merge', { assign: true });
   const local = LocalStore.open(paths.database, true)!;
   t.after(() => { local.close(); store.close(); });
-  const key = { launch_id: 'launch', worker_session: 'worker' }, manager = 'manager';
+  const key = { launch_id: 'launch', worker_session: 'worker' }, manager = managed ? 'manager' : undefined;
   const rev = () => store.get(id).updated_at;
   store.reserveDispatch(id, rev(), key.launch_id, manager);
-  local.reserve(key.launch_id, Number(id), rev(), manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager ?? '');
   assert.ok(local.bind(key, Number(id), rev()));
   store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
   const merged = ['https://github.com/org/repo/pull/353'];
@@ -49,12 +49,12 @@ test('merged PRs wait for a resumed worker and preserve its final response', asy
   assert.equal(store.get(id).worker_launch_id, key.launch_id);
   local.finish(key, 'response', 'Follow-up', rev());
   assert.equal((await respond(request('pr_review', { ...params, merged: [] }), paths)).ok, false);
-  assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'idle');
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
   await call('pr_review', params);
   assert.equal(store.get(id).agent_report, 'Saved report');
-  const result = local.response(Number(id), manager)!;
+  const result = local.response(Number(id), manager ?? '')!;
   assert.equal(result.status, 'closed');
-  assert.deepEqual(result.events.map(event => event.text), ['First response', 'Follow-up']);
+  assert.deepEqual(result.events.map(event => event.text), managed ? ['First response', 'Follow-up'] : []);
   assert.equal(local.beginWatcher(key), false);
 });
 

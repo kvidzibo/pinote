@@ -210,7 +210,6 @@ export class LocalStore {
   }
 
   bind(key: Binding, task: number, revision: string) {
-    if (!this.db.prepare('SELECT 1 FROM executions WHERE launch_id=?').get(key.launch_id)) return;
     return !!this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
       WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
       .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
@@ -232,9 +231,10 @@ export class LocalStore {
         .run(cost, key.launch_id, key.worker_session);
       const closing = revision === undefined;
       const changed = this.db.prepare(`UPDATE executions SET status=?,revision=coalesce(?,revision),reply=NULL
-        WHERE launch_id=? AND worker_session=? AND ${closing ? "status<>'closed'" : "status='running'"}`)
-        .run(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
-      if (changed.changes) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
+        WHERE launch_id=? AND worker_session=? AND ${closing ? "status<>'closed'" : "status='running'"} RETURNING manager_session`)
+        .get(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
+      // An empty owner tracks standalone activity only. Never save its replies.
+      if (changed?.manager_session) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
         VALUES(?,?,?,?,?)`).run(randomUUID(), key.launch_id, outcome, text, Date.now());
     });
   }

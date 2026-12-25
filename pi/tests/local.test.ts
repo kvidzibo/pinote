@@ -41,13 +41,13 @@ function setup(t: TestContext) {
     const emit = (name: string, data: unknown = {}) => handlers.get(name)!(data, ctx);
     return { local, state, ctx, emit, sent, branch };
   }
-  function worker(task: number, { startupBusy = false, queueManager = false, verify }: {
-    startupBusy?: boolean; queueManager?: boolean; verify?: () => Promise<boolean>;
+  function worker(task: number, { startupBusy = false, queueManager = false, standalone = false, verify }: {
+    startupBusy?: boolean; queueManager?: boolean; standalone?: boolean; verify?: () => Promise<boolean>;
   } = {}) {
     const client = open(randomUUID()), { local, state, ctx, emit } = client;
     state.task = task;
     const key = { launch_id: randomUUID(), worker_session: state.sessionId };
-    store.reserve(key.launch_id, task, 'assigned', manager, queueManager);
+    store.reserve(key.launch_id, task, 'assigned', standalone ? '' : manager, queueManager);
     const session = {
       signal: new AbortController().signal,
       get view() { return state.disconnected ? undefined : { state: { selectedId: state.task } }; },
@@ -575,8 +575,8 @@ test('a watcher reserves the idle worker until its follow-up response settles', 
   const w = worker(1);
   w.assistant('Initial report');
   await w.settle();
-  assert.equal(w.local.beginWatcher(1), true);
-  assert.equal(w.local.beginWatcher(1), false);
+  assert.equal(w.local.beginWatcher(1, true), true);
+  assert.equal(w.local.beginWatcher(1, true), false);
   assert.equal(w.read().status, 'running');
   w.emit('agent_start');
   w.assistant('Checked failure');
@@ -584,6 +584,26 @@ test('a watcher reserves the idle worker until its follow-up response settles', 
   const result = w.read();
   assert.equal(result.status, 'idle');
   assert.equal(result.events.at(-1)?.text, 'Checked failure');
+});
+
+test('standalone dispatch protects watcher turns without creating a manager reply', async t => {
+  const { worker, store } = setup(t);
+  const w = worker(1, { standalone: true });
+  const publish = () => store.publishReview(w.key.launch_id, () => 'published');
+  assert.equal(publish(), undefined);
+  w.assistant('Private standalone work');
+  await w.settle();
+  assert.equal(w.local.beginWatcher(1, true), true);
+  w.emit('agent_start');
+  assert.equal(publish(), undefined);
+  w.assistant('Private follow-up');
+  await w.settle();
+  assert.equal(publish(), 'published');
+  assert.deepEqual(store.response(1, '')!.events, []);
+  assert.equal(w.local.beginWatcher(1, true), false);
+  w.local.stop();
+  assert.equal(w.local.beginWatcher(1, true), false);
+  assert.equal(w.local.beginWatcher(2, false), true);
 });
 
 test('a worker can receive its own dispatch notices, including after manual takeover', async t => {

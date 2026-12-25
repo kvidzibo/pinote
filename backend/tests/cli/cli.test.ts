@@ -61,6 +61,9 @@ fi
   const args = readFileSync(f.capture, 'utf8').split('\n');
   assert.equal(args.filter(arg => arg === 'launch').length, 2);
   assert.equal(args.includes('--location=first'), false, 'standalone dispatch has no manager');
+  const activity = LocalStore.open(f.database)!;
+  try { assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'starting'); }
+  finally { activity.close(); }
   const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
   assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
   const released = agent(...release, snapshot[0].launch_id);

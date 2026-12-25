@@ -207,11 +207,9 @@ export function localSessions(pi: ExtensionAPI) {
     const key = { launch_id: launch, worker_session: ctx.sessionManager.getSessionId() };
     if (verify) review = { task, key, session, verify };
     const store = LocalStore.open(database);
-    if (!store) return; // Standalone CLI dispatch without a Pi manager.
+    if (!store) throw new Error('Local dispatch is unavailable');
     try {
-      const bound = store.bind(key, task, revision);
-      if (bound === undefined) return; // No manager for this dispatch.
-      if (!bound) throw new Error('Local dispatch expired or already attached');
+      if (!store.bind(key, task, revision)) throw new Error('Local dispatch expired or already attached');
       managed = true;
       const w = worker = { store, key, session, ctx, task, trackCost: store.tracksCost(launch), startup: Date.now() };
       timer = setInterval(() => void tick(w), 500).unref();
@@ -295,8 +293,8 @@ export function localSessions(pi: ExtensionAPI) {
       stop(outcome);
       managed = false;
     },
-    beginWatcher(task: number) {
-      if (!worker) return true;
+    beginWatcher(task: number, dispatched: boolean) {
+      if (!worker) return !dispatched;
       if (worker.task !== task || worker.startup || worker.pending || worker.running || !idle(worker.ctx)) return false;
       if (!worker.store.beginWatcher(worker.key)) return false;
       worker.pending = Date.now();
