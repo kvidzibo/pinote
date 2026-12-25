@@ -304,7 +304,8 @@ last tabs. Settings reopens on the tab used last.
   handle, or press **↑** / **↓** on it, to change the order; choice options and
   the bar order move the same way. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
-  line counts in Pi's footer. Desktop preview links omit `<diff>`.
+  line counts in Pi's footer. Agent review shows available counts automatically;
+  the separate floating preview omits them.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Checked boxes show only their label (or field name if unlabeled).
   For other fields, hover to see the field name and full value.
@@ -428,8 +429,16 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   means **Agent complete**. These three stay in progress. A robot alone
   marks an agent-created task with no current assignment. Hover for the full
   status. The **Agent status** filter applies to both lists and resets on restart.
-- Select the status or title to expand one task. **Escape** collapses it.
-  **Reply to agent** returns a question to Working. **Reset to Assigned**
+- Select the status or title to open agent review in the full Pinote window.
+  **Back** or **Escape** returns to the list. Wide windows show the report and
+  task on the left, saved fields and Pi sessions on the right. In narrower
+  windows they stack. Use the copy buttons for paths and session IDs.
+- Review colours each saved PR link like Pi’s bottom bar: green for passing,
+  amber for pending, red for failed checks or conflicts, blue for merged and
+  neutral for closed or unavailable. The enabled PR watcher supplies added and
+  deleted line counts (for example, `+128 −43`); stale or missing checks show
+  no counts.
+- **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
   changing active/in-progress state or stopping a running process.
 - **Agent complete** keeps the report, text and handoff fields available for
@@ -481,7 +490,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     title and its indicators. Move each one independently.
   - Uncheck **Agent origin** under the preview to hide the robot for that
     state, including during multi-select. You can still click the task title
-    to expand its details. Agent status badges stay visible. The **Assigned
+    to open its review. Agent status badges stay visible. The **Assigned
     to manager** tab has no origin checkbox. Its preview clock marks where
     the current status badge appears.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**

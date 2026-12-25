@@ -13,7 +13,7 @@ import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
 import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
 import { proposalText } from './proposal.ts';
-import type { FieldAutomation, FieldResult, FieldStatus } from './field-events.ts';
+import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
 import { parsePR } from './pr-url.js';
@@ -247,18 +247,6 @@ function footerFeatures(meta: Record<string, unknown> | undefined) {
     footerDoubleActions: z.object({ footerDoubleActions: z.literal(true) }).safeParse(meta?.['native-ui/features']).success,
   };
 }
-type PRResult = FieldResult | NonNullable<FieldResult['items']>[number];
-/** The newest usable watcher observation of one PR, else the newest recorded one. */
-function prObservation(data: Pick<Snapshot, 'fieldStatuses'>, url: string, usable = (result: PRResult) => result.state !== 'error'): { status?: FieldStatus; result?: PRResult } {
-  const candidates = ['PRs', 'PR'].flatMap((name) => data.fieldStatuses.filter((item) => item.field === name))
-    .filter((item) => parsePullRequests(item.value).some((entry) => entry.url === url))
-    .sort((a, b) => (b.checkedAt ?? '').localeCompare(a.checkedAt ?? ''));
-  const observation = (status: FieldStatus) => status.result.items
-    ? status.result.items.find((item) => item.url === url)
-    : parsePullRequests(status.value).length === 1 ? status.result : undefined;
-  const status = candidates.find((item) => !item.stale && observation(item) && usable(observation(item)!)) ?? candidates[0];
-  return { status, result: status && observation(status) };
-}
 const PR_STATUSES = { failed: 'failing', conflict: 'failing', pending: 'pending', passing: 'passing', merged: 'merged' } as const;
 const PR_STATUS_ORDER = ['failing', 'pending', 'passing', 'merged', 'unknown', 'closed'] as const;
 /** The selected task's most urgent PR state. A PR without a current one (unchecked, stale or failed check) is unknown. */
@@ -268,7 +256,7 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   const urls = new Set(['PRs', 'PR'].flatMap((name) => parsePullRequests(fieldTexts(data.task!.agent_notes)[name]).map((pr) => pr.url)));
   const states = new Set([...urls].map((url) => {
     // Only a PR state (including closed) supersedes an older one; other watchers' summaries do not.
-    const { status, result } = prObservation(data, url, (item) => item.state === 'closed' || Object.hasOwn(PR_STATUSES, item.state ?? ''));
+    const { status, result } = prObservation(data.fieldStatuses, url, (item) => item.state === 'closed' || Object.hasOwn(PR_STATUSES, item.state ?? ''));
     if (!status || status.stale) return 'unknown';
     if (result?.state === 'closed') return 'closed';
     return Object.hasOwn(PR_STATUSES, result?.state ?? '') ? PR_STATUSES[result!.state as keyof typeof PR_STATUSES] : 'unknown';
@@ -297,15 +285,13 @@ function fieldContent(field: FooterField, raw: string | undefined, label: string
 function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, field: FooterField, label: string,
     width: number, slots: number, features: { fieldEvents?: boolean; footerNativeActions?: boolean }, remainder: ReturnType<typeof fieldContent>) {
   const plainFormat = withoutDiff(field.format);
-  const colors = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
   function render(expanded: boolean) {
     const items: FooterItem[] = [];
     let room = width;
     for (const pr of prs) {
       if (room <= 0 || items.length >= slots) return expanded ? undefined : { items, room };
-      const { status, result } = prObservation(data, pr.url);
-      const color = status?.stale ? 'muted' : colors[result?.state as keyof typeof colors] ?? result?.display?.color ?? 'muted';
-      const diff = expanded && !status?.stale && result?.state !== 'error' ? result?.diff : undefined;
+      const display = prDisplay(data.fieldStatuses, pr.url);
+      const color = display.color, diff = expanded ? display.diff : undefined;
       if (!diff && !plainFormat && field.format) continue;
       const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
       const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
