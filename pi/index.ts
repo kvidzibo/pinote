@@ -2,7 +2,8 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { randomUUID } from 'node:crypto';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
-import { CONTEXT, RULES, fieldTools, latestContext, proposalGuidance, registerTools } from './extension/tools.ts';
+import { sessionCli } from './extension/session-cli.ts';
+import { CONTEXT, RULES, latestContext, proposalGuidance, registerTools } from './extension/tools.ts';
 import { footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
@@ -40,7 +41,7 @@ export default function pinote(pi: ExtensionAPI): void {
   // Image references can come from the visible task text or the command arguments.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
   const ours = new Set<string>();
-  let toolFields = new Map<string, string>();
+  let cli: string | undefined;
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
@@ -54,19 +55,23 @@ export default function pinote(pi: ExtensionAPI): void {
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
   /** A selection change swaps the whole set. For an unchanged selection, enforce agent visibility
    * without restoring tools the user switched off. */
-  let applied: { id: number | null; image: boolean } | undefined;
+  let applied: { id: number | null; image: boolean; shell: boolean } | undefined;
   const applyTools = () => {
     if (!tools || shownSelection === undefined) return;
     const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
-    const same = applied?.id === id, imageTool = tools.image;
+    const same = applied?.id === id, shell = !!cli && active.includes('bash');
+    const { toolFields, routine, image: imageTool } = tools;
     let hidden: Set<string>;
     try { hidden = hiddenFields(); }
     catch { hidden = new Set(toolFields.values()); }
     const allowed = (name: string) => !hidden.has(toolFields.get(name) ?? '');
-    const kept = active.filter((name) => same ? allowed(name) && (name !== imageTool || image && applied!.image) : !ours.has(name));
-    const next = [...kept, ...(same ? [] : id === null ? tools.unselected : tools.selected.filter(allowed)),
-      ...(image && (!same || !applied!.image) ? [imageTool] : [])];
-    applied = { id, image };
+    // Switching bash on/off changes just the commands with direct fallbacks.
+    const swap = (name: string) => !same ? ours.has(name) : applied?.shell !== shell && routine.has(name);
+    const kept = active.filter(name => !swap(name) && allowed(name) && (name !== imageTool || image && applied?.image));
+    const offered = id === null ? tools.unselected : tools.selected;
+    const next = [...kept, ...offered.filter(name => swap(name) && allowed(name) && !(shell && routine.has(name))),
+      ...(image && (!same || !applied?.image) ? [imageTool] : [])];
+    applied = { id, image, shell };
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
   };
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
@@ -112,7 +117,6 @@ export default function pinote(pi: ExtensionAPI): void {
   const register = (ctx: ExtensionContext) => {
     let fields: ReturnType<typeof footerCatalog> = [];
     try { fields = footerCatalog(readFooterDocument().config); } catch { /* Invalid settings: no field tools. */ }
-    toolFields = new Map(fieldTools(fields).tools.map(({ name, field }) => [name, field.name]));
     tools = registerTools(pi, getSession, fields);
     for (const name of [...tools.unselected, tools.image, ...tools.selected]) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
@@ -293,6 +297,7 @@ export default function pinote(pi: ExtensionAPI): void {
       ctx.ui.notify(error instanceof PinoteFailure ? error.message : 'Pinote unavailable or launch task changed: check the note CLI and task revision. Use /pinote to select manually; launch requests are never retried.', 'warning');
     }
     if (registering) register(ctx);
+    cli = session && tools ? await sessionCli(pi, ctx, session, tools.commands).catch(() => undefined) : undefined;
     // Before the startup card, which resources_discover appends.
     ready = true; await selectionChanged(ctx);
     local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
@@ -390,6 +395,18 @@ export default function pinote(pi: ExtensionAPI): void {
     const options = event.systemPromptOptions;
     const proposal = `While no Pinote task is selected: ${await proposalGuidance(pi, ctx, settings)}`;
     const rules = [...RULES, proposal];
+    if (cli && pi.getActiveTools().includes('bash')) {
+      const usage = ['tags (saved tags)'];
+      if (shownSelection != null) {
+        usage.push('follow-up ID TITLE [DESCRIPTION [TAG]] only with explicit user approval (active task ID, single-line title ≤60, total ≤4000)');
+        let hidden: Set<string> | undefined;
+        try { hidden = hiddenFields(); } catch { /* Do not advertise fields without settings. */ }
+        for (const field of tools?.commands ?? []) if (hidden && !hidden.has(field.field)) usage.push(`${field.command} ID VALUE: ${field.instructions}`);
+      }
+      const guide = `Pinote: ${cli} COMMAND. ${usage.join('; ')}`;
+      rules.push(guide);
+      if (options.customPrompt) (options.sections ??= {}).pinote_cli = guide;
+    }
     const managerRule = local.managerRule;
     if (managerRule) rules.push(managerRule);
     (options.promptGuidelines ??= []).push(...rules);

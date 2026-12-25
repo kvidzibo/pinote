@@ -160,7 +160,7 @@ async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, s
     if (code === 1 && stdout) {
       const { outcome } = JSON.parse(stdout);
       if (outcome === 'parent_changed') return stale;
-      if (outcome === 'tag_changed') return { error: 'No task created. Use a saved tag from pinote_list_tags or omit tag.' };
+      if (outcome === 'tag_changed') return { error: 'No task created. Use a saved tag or omit tag.' };
     }
     throw error;
   }
