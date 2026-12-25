@@ -253,7 +253,10 @@ export class FieldAutomation {
     catch (error) { db.close(); throw error; }
   }
   private async note(args: string[]): Promise<unknown> {
-    const { stdout } = await exec(this.noteCommand, ['--no-notify', ...args], { signal: this.lifetime.signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024 });
+    const { stdout } = await exec(this.noteCommand, ['--no-notify', ...args], {
+      env: { ...process.env, PINOTE_WATCHER_DATABASE: this.notes.database },
+      signal: this.lifetime.signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024,
+    });
     return JSON.parse(stdout);
   }
   private leased(): boolean {
@@ -573,6 +576,7 @@ export class FieldAutomation {
           this.taskEventsFailed = false;
         } catch (error) {
           if (this.lifetime.signal.aborted) throw error;
+          this.notes.assertProfile();
           // A passing failure keeps the cursor, so changes made meanwhile still run. History that no longer
           // reaches it (a replaced database) starts again from the tail rather than replaying.
           if (/Invalid task event cursor|Cursor is ahead/.test(`${(error as Error).message} ${(error as { stderr?: unknown }).stderr ?? ''}`)) { this.taskCursors.clear(); this.taskBacklog.clear(); this.taskQueue = []; }

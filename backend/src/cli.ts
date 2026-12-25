@@ -598,6 +598,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   try {
     checkCancelled();
     const paths = discoverPaths(); checkProfileIdentity(paths);
+    if (args.command === 'task-events' || args.command === 'field-events' || args.agent_action === 'get') {
+      // The desktop owns a cache for one database. Verify inside the child as
+      // well: the profile alias could switch and switch back during this read.
+      const expected = checkedEnv('PINOTE_WATCHER_DATABASE');
+      if (expected) {
+        if (resolvePath(paths.database) !== expected) throw new NoteError('Watcher database changed; restart Pinote.');
+        paths.database = expected;
+      }
+    }
     if (shouldNotify(args) || args.command === 'kitty') checkedEnv('PATH');
     configureLogging(paths, { stderr: jsonOutput });
     loggingReady = true;

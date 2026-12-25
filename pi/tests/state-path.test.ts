@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -32,6 +32,25 @@ test('a symlink before .. cannot share another profile’s watcher cursor or mer
   } finally { await automation.close(); }
   assert.equal(aliased, await cache(join(home, 'profile')));
   assert.notEqual(aliased, await cache(home));
+});
+
+test('a watcher subprocess resolving another profile cannot supply an event cursor', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'pinote-watch-retarget-'));
+  const env = process.env;
+  process.env = { ...env, XDG_DATA_HOME: home, XDG_STATE_HOME: home, PI_CODING_AGENT_DIR: home };
+  t.after(async () => { process.env = env; await rm(home, { recursive: true, force: true }); });
+  // Only the child sees the other profile; the parent sees no change before or after the call.
+  const command = join(home, 'note'), watcher = join(home, 'watcher');
+  const note = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  await writeFile(command, `#!/bin/sh
+export XDG_DATA_HOME="$XDG_DATA_HOME/other"
+exec "${note}" "$@"
+`, { mode: 0o700 });
+  await writeFile(watcher, '#!/bin/sh\necho "{}"\n', { mode: 0o700 });
+  await writeFile(join(home, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path: watcher, enabled: true }] }));
+  const automation = await FieldAutomation.open({ noteCommand: command });
+  try { await assert.rejects(automation.tick(), /Watcher database changed/); }
+  finally { await automation.close(); }
 });
 
 for (const relative of [true, false]) test(`watchers and proposal receipts share state across projects with ${relative ? 'relative' : 'absolute'} XDG_STATE_HOME`, async () => {
