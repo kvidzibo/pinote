@@ -55,29 +55,36 @@ export function localSessions(pi: ExtensionAPI) {
 
   async function checkReview(r: Review, database: string, ctx: ExtensionContext) {
     if (!r.settled || r.verifying) return;
-    const owns = (released: boolean) => {
-      const selected = r.session.view?.state.selectedId;
-      return review === r && ctx.sessionManager.getSessionId() === r.key.worker_session &&
-        (selected === r.task || released && selected === null) && !r.session.signal.aborted && idle(ctx);
+    const accepted = () => {
+      if (review !== r) return false;
+      if (ctx.sessionManager.getSessionId() !== r.key.worker_session || r.session.signal.aborted || !idle(ctx)) {
+        review = undefined;
+        return false;
+      }
+      // A disconnected view is not a selection change. Wait for reconnect.
+      if (!r.session.view) return false;
+      const selected = r.session.view.state.selectedId;
+      const state = workerReview(database, r.task, r.key);
+      if (!state || selected !== r.task && !(selected === null && state !== 'active')) {
+        review = undefined;
+        return false;
+      }
+      return state === 'accepted';
     };
     try {
-      const state = workerReview(database, r.task, r.key);
-      if (!state || !owns(state !== 'active')) {
-        review = undefined;
-        return;
-      }
-      if (state !== 'accepted') return;
+      if (!accepted()) return;
       r.verifying = true;
       // Input, session changes and Undo can all race the Kitty round trip.
-      if (await r.verify() && owns(true) && workerReview(database, r.task, r.key) === 'accepted') {
-        review = undefined;
-        ctx.shutdown();
-      }
+      const owned = await r.verify();
+      if (review !== r) return;
+      if (!owned) { review = undefined; return; }
+      if (!accepted()) return;
+      review = undefined;
+      ctx.shutdown();
     } catch (error) {
+      // A concurrent notes write can block either read. Reverify on the next tick.
       if ((error as { errcode?: number }).errcode !== 5 && review === r) review = undefined;
-    } finally {
-      if (r.verifying && review === r) review = undefined;
-    }
+    } finally { r.verifying = false; }
   }
 
   async function current(w: Worker) {

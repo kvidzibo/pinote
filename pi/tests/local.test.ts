@@ -32,7 +32,7 @@ function setup(t: TestContext) {
       sendMessage: (message: any, options: unknown) => branch.push({ type: 'custom_message', ...message, options }),
     } as unknown as ExtensionAPI);
     clients.push(local);
-    const state = { sessionId, shutdowns: 0, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
+    const state = { sessionId, shutdowns: 0, disconnected: false, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
     const ctx = {
       shutdown: () => { state.shutdowns++; state.sessionId = ''; },
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
@@ -48,7 +48,7 @@ function setup(t: TestContext) {
     store.reserve(key.launch_id, task, 'assigned', manager);
     const session = {
       signal: new AbortController().signal,
-      get view() { return { state: { selectedId: state.task } }; },
+      get view() { return state.disconnected ? undefined : { state: { selectedId: state.task } }; },
       tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status }),
     } as unknown as PinoteSession;
     local.bind(database, session, ctx, task, 'assigned', key.launch_id, verify);
@@ -152,6 +152,28 @@ test('missing or stale worker, user takeover and failed cleanup leave acceptance
     assert.equal(w.state.shutdowns, 0, reason);
     assert.equal(notes.get(w.id).state, 'done');
   }
+});
+
+test('a reconnect or busy final read defers exit until both worker and Kitty can be reverified', async t => {
+  const { dispatch, notes, tick } = reviews(t);
+  let checks = 0;
+  const w = await dispatch(async () => {
+    if (++checks === 1) notes.connection.exec('BEGIN EXCLUSIVE');
+    return true;
+  });
+  w.complete();
+  w.state.disconnected = true;
+  w.accept();
+  await tick();
+  assert.equal(checks, 0);
+  w.state.disconnected = false;
+  await tick();
+  assert.equal(checks, 1);
+  assert.equal(w.state.shutdowns, 0);
+  notes.connection.exec('ROLLBACK');
+  await tick(); await tick();
+  assert.equal(checks, 2);
+  assert.equal(w.state.shutdowns, 1);
 });
 
 test('recheck after Kitty verification: Undo or takeover in flight cancels shutdown', async t => {
