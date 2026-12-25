@@ -135,6 +135,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.deepEqual(calls.map(call => call[3]), ['ls', 'launch', 'focus-window']);
   assert.ok(calls[1].includes('--cwd=' + project));
   assert.ok(calls[1].includes('--tab-title=[Project] Review this'));
+  assert.equal(calls[1].some((arg: string) => arg.startsWith('--location=')), false);
   const handoff = (args: string[]) => JSON.parse(args.find(a => a.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.deepEqual(handoff(calls[1]), { task_id: 1, updated_at: tagged.updated_at, launch_id: receipt.launch_id, prompt: 'is task clear?' });
   assert.equal(store(s => s.get(task.id)).state, 'active', 'Kitty alone is not a task start');
@@ -164,6 +165,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.deepEqual(tools.calls().slice(3).map(call => call[3]), ['ls', 'ls', 'launch']);
   assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
   assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
+  assert.ok(tools.calls().at(-1).includes('--location=first'));
   assert.deepEqual(store(s => s.get(task.id)), assigned);
   store(s => { s.agentAction(task.id, 'unassign', assigned.updated_at); s.transition(task.id, 'done'); });
   assert.match(launch(1).error, /restore/);
