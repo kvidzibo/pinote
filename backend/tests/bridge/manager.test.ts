@@ -148,30 +148,114 @@ test('a disconnected manager starts fresh with only queued assignments', async (
   } finally { local.close(); }
 });
 
-for (const disconnect of ['interrupted', 'error'] as const)
-test(`a worker exit after ${disconnect} remains deliverable after the last report and Manager restart`, async () => {
+function pastWorker(local: LocalStore, session: string, task: number) {
+  const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+  local.reserve(key.launch_id, task, 'assigned', session);
+  assert.ok(local.bind(key, task, 'assigned'));
+  local.finish(key, 'response', 'Report', 'working');
+  local.finish(key, 'interrupted');
+  local.detached(key, 'busy');
+  local.detached(key, 'settled');
+  local.response(task, session);
+  local.retire(key.launch_id);
+  return key;
+}
+
+for (const queued of [false, true])
+test(`old exits with an ${queued ? 'unreserved assignment' : 'empty queue'} start a fresh Manager across restarts`, async () => {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
   await manager('start');
   const local = LocalStore.open(paths.database)!, session = randomUUID();
-  const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+  try {
+    const token = managerState().token!;
+    assert.ok(local.connectManager(token, session));
+    const tasks = [1399, 1417, 1424, 1428];
+    const keys = tasks.map(id => pastWorker(local, session, id));
+    for (const key of keys) local.finish(key, 'exited');
+    assert.deepEqual(await manager('status'), status('running'));
+    assert.deepEqual(local.notifications(session).map(event => event.task_id), tasks);
+    local.disconnectManager(token, false);
+    if (queued) withStore(store => store.add('new assignment', { assign: true }));
+    // Start must reconcile even if no toolbar status was requested first.
+    if (!queued) {
+      assert.deepEqual(bridgeProcess('status'), status('stopped'));
+      assert.deepEqual(local.notifications(session), []);
+      assert.deepEqual(bridgeProcess('status'), status('stopped'));
+    }
+    assert.deepEqual(bridgeProcess('start'), status('starting'));
+    assert.equal(managerState().session, null);
+    assert.equal(calls().filter(args => args[3] === 'launch').at(-1)!.at(-1), `:${join(bin, 'pi')}`);
+    assert.deepEqual(local.notifications(session), []);
+    for (const key of keys) assert.equal(local.inspect(key.launch_id, session)?.last_outcome, 'exited');
+    assert.ok(local.connectManager(managerState().token!, randomUUID()));
+  } finally { local.close(); }
+});
+
+test('a late retired exit stays quiet across stop and replacement without releasing the new reservation', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  await manager('start');
+  const local = LocalStore.open(paths.database)!, session = randomUUID(), replacement = randomUUID();
   try {
     assert.ok(local.connectManager(managerState().token!, session));
-    local.reserve(key.launch_id, 1, 'assigned', session);
-    assert.ok(local.bind(key, 1, 'assigned'));
-    local.finish(key, 'response', 'Report', 'working');
-    local.finish(key, disconnect);
-    local.detached(key, 'busy');
-    local.detached(key, 'settled');
-    local.response(1, session);
-    local.retire(key.launch_id);
-    assert.deepEqual(await manager('stop'), status('disconnected'));
-    local.finish(key, 'exited');
-    assert.deepEqual(await manager('start'), status('starting'));
-    assert.equal(managerState().session, session);
-    const [exit] = local.notifications(session);
-    assert.equal(exit.outcome, 'exited');
-    local.notified(session, exit.event_id);
+    const { id, launchId } = reserve(session);
+    const old = { launch_id: launchId, worker_session: randomUUID() };
+    local.reserve(launchId, Number(id), 'assigned', session);
+    assert.ok(local.bind(old, Number(id), 'assigned'));
+    withStore(store => {
+      store.agentAction(id, 'work', store.get(id).updated_at, undefined, { launchId, piSessionId: old.worker_session, boundManager: session });
+      store.agentAction(id, 'complete', store.get(id).updated_at, 'Done', { manager: session });
+    });
+    local.finish(old, 'error');
+    local.retire(launchId);
     assert.deepEqual(await manager('stop'), status('stopped'));
+    assert.equal(local.inspect(launchId, session)?.last_outcome, 'error');
+    assert.deepEqual(bridgeProcess('start'), status('starting'));
+    assert.ok(local.connectManager(managerState().token!, replacement));
+    const next = randomUUID();
+    withStore(store => {
+      store.agentAction(id, 'changes', store.get(id).updated_at, 'Follow up');
+      store.reserveDispatch(id, store.get(id).updated_at, next, replacement);
+    });
+    local.finish(old, 'exited');
+    local.finish(old, 'exited');
+    assert.deepEqual(local.notifications(session).map(e => e.outcome), ['error']);
+    assert.equal(local.inspect(launchId, session)?.unread, 2);
+    assert.deepEqual(local.response(Number(id), session)?.events.map(e => e.outcome), ['error', 'exited']);
+    assert.deepEqual(bridgeProcess('stop'), status('disconnected', 1));
+    assert.deepEqual(bridgeProcess('start'), status('starting', 1));
+    assert.equal(managerState().session, replacement);
+    assert.equal(withStore(store => store.get(id).agent_status), 'assigned');
+  } finally { local.close(); }
+});
+
+test('mixed queue keeps current exits and other events, even when the old launch was for the same task', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  await manager('start');
+  const local = LocalStore.open(paths.database)!, session = randomUUID(), other = randomUUID();
+  try {
+    const token = managerState().token!;
+    assert.ok(local.connectManager(token, session));
+    const { id, launchId } = reserve(session);
+    local.finish(pastWorker(local, other, 42), 'exited');
+    local.finish(pastWorker(local, session, Number(id)), 'exited');
+    const key = { launch_id: launchId, worker_session: randomUUID() };
+    local.reserve(launchId, Number(id), 'assigned', session);
+    assert.ok(local.bind(key, Number(id), 'assigned'));
+    withStore(store => {
+      store.agentAction(id, 'work', store.get(id).updated_at, undefined, { launchId, piSessionId: key.worker_session, boundManager: session });
+      store.add('unreserved', { assign: true });
+    });
+    local.finish(key, 'interrupted', 'Paused', 'working');
+    assert.deepEqual(await manager('stop'), status('disconnected', 1));
+    assert.deepEqual(local.notifications(session).map(e => e.outcome), ['interrupted']);
+    local.finish(key, 'exited');
+    assert.deepEqual(bridgeProcess('status'), status('disconnected'));
+    assert.deepEqual(bridgeProcess('start'), status('starting'));
+    assert.equal(managerState().session, session);
+    assert.deepEqual(calls().filter(args => args[3] === 'launch').at(-1)!.slice(-2), [':--session-id', `:${session}`]);
+    assert.deepEqual(local.notifications(session).map(e => e.outcome), ['interrupted', 'exited']);
+    assert.deepEqual(local.notifications(other).map(e => e.outcome), ['exited']);
+    assert.equal(withStore(store => store.get(id).agent_status), 'working');
   } finally { local.close(); }
 });
 

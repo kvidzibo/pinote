@@ -270,10 +270,6 @@ export class Store {
       return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
     } finally { this.connection.exec('ROLLBACK'); }
   }
-  hasManagerDispatch(session:string) {
-    // A reserved launch needs its owner too, even before the worker attaches.
-    return !!this.row('SELECT 1 FROM agent_dispatches WHERE manager_session=? LIMIT 1',session);
-  }
   private requireCapacity() {
     const {occupied,max_parallel}=this.capacity();
     if(occupied>=max_parallel) throw new NoteError('Parallel task limit reached. Check pinote agent executions.');
