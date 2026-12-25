@@ -44,6 +44,8 @@ try {
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft[aria-readonly="false"]').waitFor();
+  // The draft can be editable while icons are still loading. Reloading then aborts boot's loadURL().
+  await page.waitForLoadState('load');
   // `hold(key)` keeps the next call of a write or read (an IPC channel, or a backend operation) waiting until `release()`,
   // which also drops holds not used.
   await app.evaluate(({ipcMain}) => {
