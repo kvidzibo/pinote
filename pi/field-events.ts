@@ -46,6 +46,29 @@ export type FieldNotice = { id: string; taskId: number; field: string; message: 
 type Task = { id: number; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
 export type PublishReview = (params: { id: number; revision: string; merged: string[] }) => Promise<void>;
 const noteText = (task: Pick<Task, 'agent_notes'>, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
+type PRResult = FieldResult | NonNullable<FieldResult['items']>[number];
+/** The newest usable watcher observation of one PR, else the newest recorded one. */
+export function prObservation(fieldStatuses: readonly FieldStatus[], url: string, usable = (result: PRResult) => result.state !== 'error'): { status?: FieldStatus; result?: PRResult } {
+  const candidates = ['PRs', 'PR'].flatMap((name) => fieldStatuses.filter((item) => item.field === name))
+    .filter((item) => parsePullRequests(item.value).some((entry) => entry.url === url))
+    .sort((a, b) => (b.checkedAt ?? '').localeCompare(a.checkedAt ?? ''));
+  const observation = (status: FieldStatus) => status.result.items
+    ? status.result.items.find((item) => item.url === url)
+    : parsePullRequests(status.value).length === 1 ? status.result : undefined;
+  const status = candidates.find((item) => !item.stale && observation(item) && usable(observation(item)!)) ?? candidates[0];
+  return { status, result: status && observation(status) };
+}
+const PR_COLORS = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
+/** Display data only; don't expose watcher results or show counts for unavailable checks. */
+export function prDisplay(fieldStatuses: readonly FieldStatus[], url: string) {
+  const { status, result } = prObservation(fieldStatuses, url);
+  const state = status?.stale ? 'stale' : result?.state;
+  const color = status?.stale ? 'muted' : state && Object.hasOwn(PR_COLORS, state)
+    ? PR_COLORS[state as keyof typeof PR_COLORS] : result?.display?.color ?? 'muted';
+  const diff = !status?.stale && state !== 'error' ? result?.diff : undefined;
+  return { color, ...(state !== undefined ? { state } : {}), ...(diff ? { diff: { additions: diff.additions, deletions: diff.deletions } } : {}) };
+}
+
 type Row = { job: string };
 type PRNoticeRow = { url: string; notification_key: string; id: string; message: string };
 // By name, not install location: the desktop's bundled copy and a package checkout are the same watcher.
@@ -685,6 +708,7 @@ export class FieldAutomation {
     }
     if (unboundGitHub(watcher, job)) {
       delete job.result;
+      delete job.checkedAt;
       job.githubHost = 'github.com';
     }
     const run = await this.invoke(watcher, {

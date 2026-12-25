@@ -148,7 +148,7 @@ type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: 
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
-/** Assigned keeps the Start slot for Apply to all, but cannot show Start while queued. */
+/** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
 const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
   active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active) },
@@ -402,6 +402,7 @@ export type FieldSettings = { raw: string | null; footer: FooterSettings };
 export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined'> & { bar?: string[]; fields?: Omit<FieldDefinition, 'saved'>[] };
 /** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
 export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'options' | 'icon'>;
+export type ReviewPR = { url: string; state?: string; color: 'success' | 'warning' | 'error' | 'muted' | 'accent' | 'text'; diff?: { additions: number; deletions: number } };
 export type PreviewData = { task: Task; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
 export type PreviewRequest = { token: number; data: PreviewData; point: MenuPoint };
 export type PreviewApi = {
@@ -425,6 +426,8 @@ export type PinoteApi = BackendApi & {
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;
+  /** Saved watcher display data matching the current PRs and legacy PR text. */
+  reviewPRs(id: number, prs: string, legacy: string): Promise<ReviewPR[]>;
   openPreview(request: PreviewRequest): Promise<boolean>;
   updatePreview(token: number, data: PreviewData | null): Promise<void>;
   onPreviewClosed(callback: (token: number, edit: boolean) => void): void;

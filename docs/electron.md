@@ -304,7 +304,8 @@ last tabs. Settings reopens on the tab used last.
   handle, or press **↑** / **↓** on it, to change the order; choice options and
   the bar order move the same way. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
-  line counts in Pi's footer. Desktop preview links omit `<diff>`.
+  line counts in Pi's footer. Agent review shows available counts automatically;
+  the separate floating preview omits them.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Checked boxes show only their label (or field name if unlabeled).
   For other fields, hover to see the field name and full value.
@@ -428,8 +429,16 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   means **Agent complete**. These three stay in progress. A robot alone
   marks an agent-created task with no current assignment. Hover for the full
   status. The **Agent status** filter applies to both lists and resets on restart.
-- Select the status or title to expand one task. **Escape** collapses it.
-  **Reply to agent** returns a question to Working. **Reset to Assigned**
+- Select the status or title to open agent review in the full Pinote window.
+  **Back** or **Escape** returns to the list. Wide windows show the report and
+  task on the left, saved fields and Pi sessions on the right. In narrower
+  windows they stack. Use the copy buttons for paths and session IDs.
+- Review colours each saved PR link like Pi’s bottom bar: green for passing,
+  amber for pending, red for failed checks or conflicts, blue for merged and
+  neutral for closed or unavailable. The enabled PR watcher supplies added and
+  deleted line counts (for example, `+128 −43`); stale or missing checks show
+  no counts.
+- **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
   changing active/in-progress state or stopping a running process.
 - For tasks with linked PRs, **Working** continues until every current link
@@ -474,9 +483,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   disappear, the first two after their [Undo](#controls) row.
 - **Settings → Actions** configures the row and the action menu separately
   for **Not started**, **Assigned to manager**, **In progress** and
-  **Marked for deletion** tasks. Queued tasks start with a copy of your
-  **Not started** layout. Once a worker starts a task it uses **In progress**.
-  Unavailable actions such as **Start** are omitted while queued.
+  **Marked for deletion** tasks. The **Assigned to manager** layout starts
+  as a copy of **Not started** and applies while queued, working, waiting for
+  input or awaiting review. Unassigning a task returns it to **Not started**
+  or **In progress** according to its progress. **Start** never appears in
+  a managed row. After work starts, the menu offers **Reset to Assigned**.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
@@ -485,8 +496,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     title and its indicators. Move each one independently.
   - Uncheck **Agent origin** under the preview to hide the robot for that
     state, including during multi-select. You can still click the task title
-    to expand its details. Agent status badges stay visible. The **Assigned
-    to manager** tab has no origin checkbox because it always shows the clock.
+    to open its review. Agent status badges stay visible. The **Assigned
+    to manager** tab has no origin checkbox. Its preview clock marks where
+    the current status badge appears.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
     for the tag and each field. Assign a field icon in **Fields** to use icon
     styles. Hover over an icon in the task list to see the tag or field value.

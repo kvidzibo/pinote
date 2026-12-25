@@ -457,31 +457,15 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .agent-status.needs_input { --agent-icon: url(icons/lucide-message-square.svg); background: #50402d; color: #ffd399; }
 .agent-status.complete { --agent-icon: url(icons/lucide-eye.svg); background: #234740; color: #a0efda; }
 .agent-status:is(.needs_input, .complete)::before { width: 14px; height: 14px; }
-.agent-status[aria-expanded=true] { border-color: currentColor; }
 .task-title[role=button] { cursor: pointer; }
-.task-row:has(.agent-details) { flex-direction: column; align-items: stretch; gap: 0; border-color: #718096; background: #283141; }
-.task-row:has(.agent-details)::after { display: none; }
-.task-row:has(.agent-details) > .task-content { flex: none; min-height: 31px; background: #303c4e; }
-.task-row:has(.agent-details) > .task-actions { flex: none; order: 1; }
-#checklist:has(.agent-details) { container-type: size; }
-#checklist.mixed:has(.pinned .agent-details) .pinned { max-height: calc(100% - 37px); }
-#checklist:has(#ordinary .agent-details) .pinned:not([hidden]) { max-height: 34px; }
-.agent-details { display: flex; flex-direction: column; max-height: clamp(126px, 100cqh - 72px, 520px); padding: 4px 7px 5px 12px; }
-.agent-details .controls { padding-top: 4px; border-top: 1px solid #4b5563; }
-.agent-details .controls button { border-color: #59687c; padding-inline: 7px; }
-.agent-details .preview { line-height: 1.4; }
-.agent-details .preview :is(h1, h2, h3, p, ul, ol) { margin: 2px 0; }
-.agent-details .preview h1 { font-size: 13px; }
 .agent-review { margin-top: 5px; padding-top: 2px; border-top: 1px solid #4b5563; }
 .agent-review h3 { color: #a0efda; }
 .agent-review p { white-space: pre-wrap; }
 @media (min-width: 620px) {
-  .task-row:has(.agent-details) .task-content > .task-title, .accepted .task-title { flex: 0 1 auto; }
-  .agent-details { max-width: 95ch; }
+  .accepted .task-title { flex: 0 1 auto; }
 }
 @media (max-width: 370px) {
   .agent-status { padding-inline: 2px; margin-inline: 0; }
-  .agent-details .controls img { display: none; }
 }
 .preview-window > .panel { border: 0; border-radius: 0; }
 .preview-window header .controls { flex-wrap: nowrap; }
@@ -569,6 +553,75 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .preview .field-chips { padding-left: 0; }
 .field-chips li { max-width: 100%; background: #2b3a52; border-radius: 10px; padding: 1px 8px; overflow-wrap: anywhere; }
 .preview .field-chips a { text-decoration: none; }
+
+/* Agent review replaces the checklist without losing its scroll position or draft. */
+body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
+.overlay.review-page { padding: var(--notice-height, 0px) 0 0; background: #232832; }
+.review-page > .panel { height: 100%; gap: 0; padding: 0; overflow: hidden; border-color: #4b5563; background: #283141; box-shadow: none; }
+.review-page header { gap: 12px; padding: 9px 12px; background: #1e2531; border-bottom: 1px solid #445166; color: #b2bfd3; }
+.review-page header h2 { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #f3f5f8; user-select: text; }
+.review-page header > span:first-of-type { margin-right: auto; }
+.review-page header button:first-child { background: #303b4e; border-color: #59697f; min-width: 34px; min-height: 32px; }
+.review-page header button:first-child:hover { background: #40516b; }
+.review-page header button:first-child img { width: 21px; height: 21px; }
+.review-content { flex: 1; overflow: auto; font-size: 13px; }
+.review-content > * { padding: 15px 22px; min-width: 0; }
+.review-content aside { background: #222b3a; border-top: 1px solid #445166; }
+.review-content aside:empty { display: none; }
+.review-content :is(.agent-review, .agent) { margin: 0; padding: 0; border: none; }
+.review-content .agent-review h3 { margin: 0 0 7px; font-size: 14px; }
+.review-content .agent-review h3:not(:first-child), .agent-review + .review-task, .review-content .agent > h4:not(:first-child), .review-content .agent + .sessions { border-top: 1px solid #445166; padding-top: 12px; margin-top: 14px; }
+.review-content :is(.agent h4, .sessions h3, .agent-review .creator) { margin: 0 0 6px; color: #b2bfd3; font-size: 12px; }
+.review-content :is(.agent-review h3, .sessions h3, .pulls, .worktrees)::before, .review-content [data-pr] a::after {
+  content: ''; display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -3px;
+  background: currentColor; mask: var(--review-icon, url(icons/lucide-file-text.svg)) center/contain no-repeat;
+}
+.review-content .creator { --review-icon: url(icons/lucide-bot.svg); }
+.review-content .sessions { --review-icon: url(icons/lucide-square-terminal.svg); }
+.review-content .pulls { --review-icon: url(icons/lucide-git-pull-request.svg); }
+.review-content .worktrees { --review-icon: url(icons/lucide-folder-open.svg); }
+.review-content .field-chips li { border-radius: 5px; padding: 3px 8px; background: #303c50; }
+.review-content :is(.field-chips li, .sessions pre, .creator + p):has(button) { display: flex; width: 100%; align-items: center; gap: 6px; margin: 0; padding: 0; background: none; }
+.review-content button { margin-left: auto; color: #b2bfd3; }
+.review-content [data-pr] { color: #b2bfd3; }
+.review-content [data-pr] a { color: inherit; }
+.review-content [data-color=success], .review-content .added { color: #83df9f; }
+.review-content [data-color=error], .review-content .removed { color: #ff9196; }
+.review-content [data-color=warning] { color: #ffcc79; }
+.review-content [data-color=accent] { color: #89b4fa; }
+.review-content [data-color=text] { color: #f3f5f8; }
+.review-content [data-pr] a::after { --review-icon: url(icons/lucide-external-link.svg); width: 13px; height: 13px; margin: 0 0 0 8px; vertical-align: -2px; }
+.review-content [data-pr] a:hover { text-decoration: underline; }
+.review-content [data-pr] > :first-child { font-weight: bold; }
+.pr-diff, .pr-state { margin-left: 3px; }
+.pr-diff { font-weight: normal; }
+.pr-diff em { white-space: nowrap; }
+.pr-state { font-size: 12px; }
+.review-page .controls { flex-wrap: nowrap; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid #445166; background: #242d3c; }
+.review-page .agent-status { margin: 0 auto 0 0; font-size: 12px; padding: 5px 9px; }
+.review-page .controls button { min-height: 32px; }
+.review-page .controls button.labelled.primary { color: #122e2c; font-weight: bold; background: #94e6cf; border-color: #94e6cf; }
+.review-page .controls button.labelled.primary:hover { background: #b8f1df; }
+.review-page .controls button.primary img { filter: brightness(.2); }
+@media (min-width: 720px) {
+  .review-content:has(aside:not(:empty)) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(315px, 40%, 520px); grid-template-rows: minmax(0, 1fr); }
+  .review-content > * { overflow: auto; }
+  .review-content aside { border: 0; border-left: 1px solid #445166; }
+}
+@media (max-width: 575px) {
+  .review-content > * { padding: 10px 12px; }
+  .review-page header, .review-page .controls { padding: 6px; gap: 5px; }
+  .review-page header h2 { font-size: 13px; }
+  .review-page .agent-status { font-size: 0; padding: 5px; gap: 0; }
+  .review-page .controls button.labelled { padding-inline: 6px; }
+}
+@media (max-width: 390px) {
+  .review-page .controls button:first-of-type span { display: none; }
+  .review-page header .badge { display: none; }
+}
+@media (max-height: 190px) {
+  .review-page header, .review-page .controls { padding-block: 1px; }
+}
 .fields .tag-choice .field-kind { margin-left: auto; color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .fields textarea { width: 100%; resize: vertical; }
 .field-display-options { border-top: 1px solid #414b5b; padding-top: 10px; }
