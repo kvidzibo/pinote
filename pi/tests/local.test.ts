@@ -1503,3 +1503,132 @@ test('a dead worker is reaped once without depending on Pi shutdown or task hist
   store.reap(manager);
   assert.deepEqual(store.response(1, manager)!.events.map(e => [e.worker_session, e.outcome]), [['actual', 'exited']]);
 });
+
+test('worker counts only accepted children and picks up final prices after settlement closes the inbox', async t => {
+  const { database, worker, tick } = setup(t);
+  const w = worker(1);
+  const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: 1n }]).get(1n);
+  const child = (taskId: number, tier: string, isError = false) => w.emit('tool_execution_end', {
+    type: 'tool_execution_end', toolName: 'pi_child', isError, result: { details: { taskId, tier } },
+  });
+  const stats = (id: string, ...tasks: { taskId: number; cost?: number; partial?: boolean }[]) =>
+    w.branch.push({ type: 'custom', customType: 'pi-child-stats', id, data: { tasks } });
+  assert.deepEqual(usage(), { light: 0, standard: 0, cost: 0, partial: false, review: 'none', rounds: 0 });
+  stats('history', { taskId: 1, cost: 10 });
+  child(2, 'light'); child(2, 'light'); child(3, 'standard'); child(4, 'standard', true);
+  w.emit('tool_execution_end', { type: 'tool_execution_end', toolName: 'pi_child_wait', result: { details: { taskId: 5, tier: 'standard' } } });
+  assert.deepEqual(usage(), { light: 1, standard: 1, cost: null, partial: true, review: 'none', rounds: 0 });
+  w.branch.push({ type: 'message', id: 'answer', message: { role: 'assistant' } });
+  w.state.status = 'complete'; w.state.task = null;
+  w.assistant('Finished');
+  await w.settle();
+  assert.equal(w.read().status, 'closed');
+  await tick(); // The later extension may itself be waiting for accounting.
+  assert.equal(usage()?.cost, null);
+  stats('settled', { taskId: 2, cost: 0.125, partial: true }, { taskId: 3 }, { taskId: 4, cost: 10 });
+  stats('repeated', { taskId: 2, cost: 0.125, partial: true });
+  await tick();
+  assert.deepEqual(usage(), { light: 1, standard: 1, cost: 0.125, partial: true, review: 'none', rounds: 0 });
+  assert.deepEqual(w.read().events.map(e => e.outcome), ['response']);
+});
+
+test('worker review progress, verdicts and retries survive reload without replaying pi-review entries', async t => {
+  const { database, dispatch, open, tick } = reviews(t);
+  const w = await dispatch();
+  const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: w.id }]).get(w.id);
+  assert.equal(w.local.beginWatcher(Number(w.id), true), true);
+  w.emit('agent_start');
+  const details = { status: 'completed', outcome: 'changes_required', round: 7 };
+  const review = (client: typeof w | ReturnType<typeof open>, toolCallId: string) => ({
+    start: () => client.emit('tool_execution_start', { type: 'tool_execution_start', toolName: 'review', toolCallId }),
+    update: (round: number) => client.emit('tool_execution_update', {
+      type: 'tool_execution_update', toolName: 'review', toolCallId, partialResult: { details: { status: 'running', round } },
+    }),
+    end: (details: unknown, isError = false) => client.emit('tool_execution_end', {
+      type: 'tool_execution_end', toolName: 'review', toolCallId, result: { details }, isError,
+    }),
+  });
+  const rejected = review(w, 'bad-base');
+  rejected.start(); rejected.end({}, true);
+  assert.equal(usage()?.review, 'none');
+  assert.equal(usage()?.rounds, 0);
+  const first = review(w, 'first');
+  first.start();
+  assert.equal(usage()?.review, 'none');
+  first.update(1);
+  assert.equal(usage()?.review, 'running');
+  assert.equal(usage()?.rounds, 1);
+  first.update(7); first.update(7); // Reviewer model fallback still uses the same attempt.
+  assert.equal(usage()?.rounds, 7);
+  w.branch.push({ type: 'custom', id: 'persisted-review', customType: 'pi-review', data: { parentId: w.key.worker_session, attempt: 7, result: details } });
+  first.end(details); first.end(details);
+  w.emit('tool_execution_end', { type: 'tool_execution_end', toolName: 'pi_child', result: { details: { taskId: 1, tier: 'standard' } } });
+  w.branch.push({ type: 'message', id: 'answer', message: { role: 'assistant' } });
+  w.assistant('Fixing findings');
+  await w.settle();
+  const firstUsage = { light: 0, standard: 1, cost: null, partial: true, review: 'changes_required', rounds: 1 };
+  assert.deepEqual(usage(), firstUsage);
+  w.local.stop('interrupted', true);
+  const tab = open(w.key.worker_session, w.branch);
+  tab.local.restore(database, w.session, tab.ctx);
+  tab.local.check();
+  assert.deepEqual(usage(), firstUsage);
+  tab.branch.push({ type: 'custom', id: 'child-stats', customType: 'pi-child-stats', data: { tasks: [{ taskId: 1, cost: 0 }] } });
+  await tick();
+  const priced = { ...firstUsage, cost: 0, partial: false };
+  assert.deepEqual(usage(), priced);
+  assert.equal(tab.local.beginWatcher(Number(w.id), true), true);
+  tab.emit('agent_start');
+  const retry = review(tab, 'retry');
+  retry.start(); retry.update(8);
+  retry.end({ status: 'cancelled', outcome: 'failed', round: 8 }, true);
+  assert.deepEqual(usage(), { ...priced, review: 'cancelled', rounds: 2 });
+  tab.emit('agent_start'); // A model retry before settlement is still in the bound turn.
+  const last = review(tab, 'last');
+  last.start(); last.update(9);
+  last.end({ status: 'completed', outcome: 'incomplete', round: 9 });
+  assert.deepEqual(usage(), { ...priced, review: 'incomplete', rounds: 3 });
+  const failed = review(tab, 'failed-after-start');
+  failed.start(); failed.update(10); failed.end({}, true);
+  assert.deepEqual(usage(), { ...priced, review: 'failed', rounds: 4 });
+  const clean = review(tab, 'clean');
+  clean.start(); clean.end({ status: 'completed', outcome: 'clean', round: 11 });
+  const empty = review(tab, 'empty-range');
+  empty.start(); empty.end({}, true);
+  assert.deepEqual(usage(), { ...priced, review: 'clean', rounds: 5 });
+});
+
+test('contended telemetry retries without affecting the worker and never collects private turns', async t => {
+  const { database, worker, tick } = setup(t);
+  const w = worker(1);
+  const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: 1n }]).get(1n);
+  const record = LocalStore.prototype.recordUsage;
+  let locked = true;
+  t.mock.method(LocalStore.prototype, 'recordUsage', function(this: LocalStore, ...args: Parameters<typeof record>) {
+    if (locked) throw Object.assign(new Error('busy'), { errcode: 5 });
+    return record.apply(this, args);
+  });
+  const child = (taskId: number) => w.emit('tool_execution_end', {
+    type: 'tool_execution_end', toolName: 'pi_child', result: { details: { taskId, tier: 'light' } },
+  });
+  child(1);
+  assert.equal(w.read().status, 'running');
+  assert.equal(usage()?.light, 0);
+  w.branch.push({ type: 'message', id: 'answer', message: { role: 'assistant' } });
+  w.assistant('Worker response');
+  await w.settle();
+  assert.equal(w.read().status, 'idle');
+  locked = false;
+  await tick();
+  assert.deepEqual(usage(), { light: 1, standard: 0, cost: null, partial: true, review: 'none', rounds: 0 });
+  w.emit('input', { source: 'interactive', text: 'Private' });
+  w.emit('agent_start');
+  w.branch.push({ type: 'message', id: 'private-prompt', message: { role: 'user' } });
+  child(2);
+  w.emit('tool_execution_start', { type: 'tool_execution_start', toolName: 'review', toolCallId: 'private-review' });
+  w.branch.push({ type: 'custom', customType: 'pi-child-stats', id: 'private-stats', data: { tasks: [{ taskId: 1, cost: 10 }, { taskId: 2, cost: 10 }] } });
+  await w.settle();
+  await tick();
+  assert.deepEqual(usage(), { light: 1, standard: 0, cost: null, partial: true, review: 'none', rounds: 0 });
+  assert.deepEqual(w.read().events.map(e => e.outcome), ['response', 'interrupted', 'settled']);
+});

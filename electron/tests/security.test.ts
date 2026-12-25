@@ -107,6 +107,20 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   };
   for (const key of Object.keys(delegation)) checkTask(Object.fromEntries(Object.entries(task).filter(([k]) => k !== key)), false);
   checkTask({ ...task, agent_status: 'assigned' }, true);
+  const usage = { light: 2, standard: 0, cost: 0.043, partial: false, review: 'none', rounds: 0 };
+  const checkRun = (patch: object, expected: boolean, agent_status = 'working') => {
+    const envelope = snapshot([]);
+    const notes = [{ ...task, state: 'in_progress', agent_status }];
+    const agentRuns = { [task.id]: { started: 100, finished: null, usage, ...patch } };
+    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes, agentRuns } }), expected);
+  };
+  checkRun({}, true);
+  checkRun({ finished: 220 }, true, 'complete');
+  checkRun({}, false, 'complete');
+  for (const patch of [{ started: NaN }, { finished: 150 }, { launch_id: 'secret' }]) checkRun(patch, false);
+  for (const patch of [{ light: -1 }, { standard: 1.5 }, { cost: Infinity }, { review: 'bad' }, { rounds: 2 }, { prompt: 'private' }]) {
+    checkRun({ usage: { ...usage, ...patch } }, false);
+  }
   checkTask({ ...task, agent_origin: 'agent', creator_session: 's-1', related_task_id: 2 }, true);
   for (const agent_status of ['working','needs_input','complete']) {
     checkTask({ ...task, state: 'in_progress', agent_status, agent_report: 'Line 1\nLine 2', agent_feedback: 'feedback' }, true);

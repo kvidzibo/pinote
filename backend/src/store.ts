@@ -398,7 +398,15 @@ export class Store {
             this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
             return this.get(id);
           }
-          change(null,'in_progress',{status:'complete',report:summary,feedback}); break;
+          const finished=change(null,'in_progress',{status:'complete',report:summary,feedback});
+          // Completion is status-only, not a watcher event. Retain its exact
+          // time through retagging and undo, keyed to this pickup, not the task.
+          this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_finishes (
+            start_id INTEGER PRIMARY KEY REFERENCES events(id), finished TEXT NOT NULL
+          )`);
+          this.run(`INSERT INTO agent_finishes SELECT id,? FROM events
+            WHERE note_id=? AND action='start' ORDER BY id DESC LIMIT 1`,finished,id);
+          break;
         }
         case 'reply':
           if(status!=='needs_input'||!text) throw invalid();
