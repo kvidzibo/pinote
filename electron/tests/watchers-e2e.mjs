@@ -41,7 +41,7 @@ await chmod(custom,0o755);
 await writeFile(join(root,'deploy-status.params.json'), JSON.stringify({ name:'Deploy status', fieldEvents:['changed'], params:[
   {key:'environment',label:'Environment',type:'select',options:['staging','production'],required:true},
   {key:'timeout',label:'Timeout seconds',type:'number',default:30}, {key:'recovery',label:'Notify on recovery',type:'boolean',default:true}] }));
-const withField = (text, fields) => { const task = note('agent','add',`--text=${text}`); return note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify(fields)); };
+const withField = (text, fields) => { const task = note('add','--json','--',text); return note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify(fields)); };
 const before = withField('Completed before the watcher was enabled',{Worktrees:worktree});
 note('agent','done',String(before.id),'--expected-updated-at',before.updated_at);
 

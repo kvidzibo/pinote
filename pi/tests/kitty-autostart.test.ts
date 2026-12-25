@@ -11,7 +11,7 @@ function launchFixture(t: TestContext) {
   const session = kittySession(t);
   const { cli, temp } = session;
   const request = (text: string) => {
-    const task = cli('agent', 'add', '--text=' + text);
+    const task = cli('add', '--json', '--', text);
     cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
     return { task_id: task.id, updated_at: cli('agent', 'get', String(task.id)).updated_at, prompt: 'is task clear?' };
   };

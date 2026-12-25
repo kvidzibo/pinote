@@ -13,7 +13,7 @@ test('Pi claims a desktop launch exactly once through a notes.db file symlink', 
   for (const dir of [profile, target]) mkdirSync(join(dir, 'electron'), { recursive: true });
   symlinkSync('../../actual/notes.db', join(profile, 'notes.db'));
   const text = '# Linked task';
-  const task = cli('agent', 'add', '--text=' + text);
+  const task = cli('add', '--json', '--', text);
   cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
   const revision = cli('agent', 'get', String(task.id)).updated_at;
   const store = await LiveStore.open(join(target, 'notes.db'));
@@ -44,7 +44,7 @@ test('first use follows links before .. even when notes.db does not exist yet', 
 test('live startup consumes one handoff, publishes visible output only, and waits for idle before a reply', async t => {
   const { cli, open, temp } = kittySession(t);
   const text = '# Check reminders';
-  const task = cli('agent', 'add', '--text=' + text);
+  const task = cli('add', '--json', '--', text);
   cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
   const revision = cli('agent', 'get', String(task.id)).updated_at;
   const path = join(temp, 'data/pinote');

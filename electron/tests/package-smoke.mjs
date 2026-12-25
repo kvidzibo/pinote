@@ -44,7 +44,7 @@ try {
   await new Promise(r=>setTimeout(r,650));
   await access(join(packaged,'resources/pinote-backend/service/watchers/github-pr.mjs'),constants.X_OK);
   const note=(...args)=>{const p=run(env.PINOTE_NOTE_COMMAND,['--no-notify',...args]); assert.equal(p.status,0,p.stderr); return JSON.parse(p.stdout);};
-  const watchedTask=note('agent','add','--text=Packaged watcher task');
+  const watchedTask=note('add','--json','--','Packaged watcher task');
   note('agent','update',String(watchedTask.id),'--expected-updated-at',watchedTask.updated_at,'--set-json',JSON.stringify({Build:'queued'}));
   await wait(()=>readFile(watched,'utf8').then(input=>JSON.parse(input).value==='queued',()=>false));
   const tree=JSON.parse(run('i3-msg',['-s',socket,'-t','get_tree']).stdout);

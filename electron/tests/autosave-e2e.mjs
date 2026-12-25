@@ -30,12 +30,12 @@ const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,50)); } assert.fail(text); };
 // A field stored by name only: the file written by a save normalises it differently from the draft.
 await writeFile(settingsFile, JSON.stringify({ footer:{ fields:[{name:'Notes'},{name:'Links',type:'list'}] } }));
-const task = note('agent','add','--text=Autosave task');
+const task = note('add','--json','--','Autosave task');
 const current = () => note('agent','get',String(task.id));
 // A second task with a recovered draft: its editor opens paused.
-const paused = note('agent','add','--text=Paused task');
+const paused = note('add','--json','--','Paused task');
 // A third whose draft holds text for a field that is now a list: left alone, it keeps that text.
-const untouched = note('agent','add','--text=Untouched task'), untouchedDraft = {text:'Untouched task edited',revision:untouched.updated_at,fields:{Links:'First line\n\n    indented code'}};
+const untouched = note('add','--json','--','Untouched task'), untouchedDraft = {text:'Untouched task edited',revision:untouched.updated_at,fields:{Links:'First line\n\n    indented code'}};
 await writeFile(join(stateDir,'state.json'),JSON.stringify({draft:'',filters:[''],read:{},warning:'',edits:{[paused.id]:{text:'Paused task edited',revision:paused.updated_at},[untouched.id]:untouchedDraft}}));
 
 let app, passed = false; const errors = [];

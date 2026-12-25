@@ -91,7 +91,7 @@ function boundedState(state: State): State {
 // Absolute executables that already reported a supported version, by file
 // identity: a replaced CLI is checked again, and a failed check is not remembered.
 // A name resolved through PATH is checked on every call.
-const supported = new Map<string, { agentCreate: boolean }>();
+const supported = new Set<string>();
 async function executable(command: string): Promise<string | null> {
   if (!isAbsolute(command)) return null;
   try {
@@ -99,19 +99,24 @@ async function executable(command: string): Promise<string | null> {
     return [await fs.realpath(command), stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
   } catch { return null; } // Running it reports the actual error.
 }
-async function prepareNote(signal: AbortSignal) {
+async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
   signal.throwIfAborted();
   // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
   // A parent shell's Pi session is not the creator of this conversation's suggestions.
   const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PI_SESSION_ID: undefined } };
   const command = noteCommand(), identity = await executable(command);
-  let capabilities = identity === null ? undefined : supported.get(identity);
-  if (!capabilities) {
+  // The same wrapper can point to a rebuilt CLI. Check its creation commands
+  // before writing rather than retrying a possibly successful creation.
+  let capabilities;
+  if (forCreation || identity === null || !supported.has(identity)) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
     const match = /^pinote (\d+)\.(\d+)\.(\d+)$/.exec(version);
     if (!match || Number(match[1]) === 0 && Number(match[2]) < 25) throw new Error('Pinote requires note 0.25.0+');
-    capabilities = { agentCreate: Number(match[1]) > 0 || Number(match[2]) >= 47 };
-    if (identity !== null) supported.set(identity, capabilities);
+    if (identity !== null) supported.add(identity);
+    if (forCreation) {
+      const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
+      capabilities = { agentCreate: supports(47), addJson: supports(52) };
+    }
   }
   return {
     ...capabilities,
@@ -638,7 +643,7 @@ return {
   if (action === 'proposal:accept' || action === 'proposal:dismiss') {
     const proposal = before.state.proposal;
     if (!proposal || before.task) throw new Error('Suggestion no longer available');
-    const cli = action === 'proposal:accept' ? await prepareNote(signal) : null;
+    const cli = action === 'proposal:accept' ? await prepareNote(signal, { forCreation: true }) : null;
     await consume(proposal.id); // Fail closed before any task mutation; never replay uncertain creation.
     next.proposal = null;
     if (cli) {
@@ -680,9 +685,12 @@ return {
         ...(typeof feedback === 'string' && feedback ? { reviewFeedbackHash: reviewFeedbackHash(feedback) } : {}) };
     }
   } else if (action === 'add') {
+    const text = z.string().min(1).parse(value);
+    const cli = await prepareNote(signal, { forCreation: true });
     if (next.proposal) await consume(next.proposal.id);
     next.proposal = null;
-    const task: Task = JSON.parse(await note(['agent', 'add', `--text=${z.string().min(1).parse(value)}`], signal));
+    // The user typed this task. Before 0.52, only the legacy agent command returned its revision.
+    const task: Task = JSON.parse(await cli.run(cli.addJson ? ['add', '--json', '--', text] : ['agent', 'add', `--text=${text}`]));
     await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
   } else if (action === 'done') {
     await note(['agent', 'done', String(before.task!.id), '--expected-updated-at', before.task!.updated_at], signal);

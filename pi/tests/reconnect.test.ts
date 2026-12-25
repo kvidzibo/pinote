@@ -41,7 +41,7 @@ test('two sessions automatically recover from an unavailable CLI without replayi
     };
   };
   try {
-    const tasks = await Promise.all(['First isolated task', 'Second isolated task'].map(text => cli('agent', 'add', '--text', text)));
+    const tasks = await Promise.all(['First isolated task', 'Second isolated task'].map(text => cli('add', '--json', '--', text)));
     const piIds = ['12345678-1234-4234-8234-123456789012', '12345678-1234-4234-8234-123456789013'];
     for (let i = 0; i < tasks.length; i++) {
       const session = new PinoteSession(() => {}, factory);

@@ -22,7 +22,7 @@ if (process.argv[5] === 'launch') {
   console.log('42');
 }`, { mode: 0o700 });
   writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
-  const task = cli('agent', 'add', '--text=Review this\n/audit', '--tag=Project', '--folder', join(temp, 'project'));
+  const task = cli('agent', 'create', '--text=Review this\n/audit', '--tag=Project', '--folder', join(temp, 'project'));
   const assigned = cli('agent', 'assign', String(task.id), '--expected-updated-at', task.updated_at);
   const receipt = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', String(task.id), '--dispatch', '--expected-updated-at', assigned.updated_at],
     { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
@@ -86,7 +86,7 @@ if (process.argv[5] === 'launch') {
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
 
   // A queued Kitty tab might load Pi after the manager has reported a timeout.
-  const late = cli('agent', 'add', '--text=Late worker', '--tag=Project');
+  const late = cli('agent', 'create', '--text=Late worker', '--tag=Project');
   const id = String(late.id), revision = cli('agent', 'assign', id, '--expected-updated-at', late.updated_at).updated_at;
   const delayed = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', revision],
     { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
@@ -105,8 +105,8 @@ test('replacement workers get only the claimed Request changes feedback in their
   delete process.env.PI_SESSION_ID;
   writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });
   writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
-  const task = cli('agent', 'add', '--text=Original task\n\nKeep the original scope.', '--tag=Project', '--folder', join(temp, 'project'));
-  const unrelated = cli('agent', 'add', '--text=Unrelated task');
+  const task = cli('agent', 'create', '--text=Original task\n\nKeep the original scope.', '--tag=Project', '--folder', join(temp, 'project'));
+  const unrelated = cli('add', '--json', '--', 'Unrelated task');
   const id = String(task.id);
   const revision = () => cli('agent', 'get', id).updated_at;
   const action = (name: string, message?: string) => cli('agent', name, id, '--expected-updated-at', revision(), ...(message ? ['--message', message] : []));
@@ -175,7 +175,7 @@ test('replacement workers get only the claimed Request changes feedback in their
 
 test('GUI launch consent selects exactly one revision, persists, and never replaces or replays', async (t) => {
   const { cli, open, clients, temp, setExec } = kittySession(t);
-  const task = cli('agent', 'add', '--text=Kitty launch target\n\n- A **Markdown** detail beyond the title.\n\n```python\nif ready:\n\tprocess()\n```');
+  const task = cli('add', '--json', '--', 'Kitty launch target\n\n- A **Markdown** detail beyond the title.\n\n```python\nif ready:\n\tprocess()\n```');
   const request = { task_id: task.id, updated_at: task.updated_at, prompt: 'is task clear?' };
   const stale = await open({ ...request, updated_at: 'stale-revision' });
   assert.ok(stale.notices.length);
@@ -247,7 +247,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
     assert.deepEqual(invalid.editor.writes, []);
   }
   // A task ending with "?" starts with the separate autostart prompt after the context and the card.
-  const question = cli('agent', 'add', '--text=# How hard would it be\n- to start at once?\n');
+  const question = cli('add', '--json', '--', '# How hard would it be\n- to start at once?\n');
   const asked = await open({ task_id: question.id, updated_at: question.updated_at, prompt: 'is task clear?' });
   assert.deepEqual(asked.editor.writes, []);
   assert.deepEqual(asked.sent, ['? after pinote-startup-task']);
@@ -257,7 +257,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   const unprompted = await open({ ...ask, prompt: undefined });
   assert.equal(unprompted.selection().selectedId, question.id);
   assert.deepEqual(unprompted.sent, [], 'A selection-only handoff never starts a run');
-  const other = cli('agent', 'add', '--text=Do not replace the resumed selection');
+  const other = cli('add', '--json', '--', 'Do not replace the resumed selection');
   const resumed = await open({ task_id: other.id, updated_at: other.updated_at }, [...launched.entries], 'resume');
   assert.equal(resumed.selection().selectedId, task.id);
   assert.deepEqual(resumed.editor.writes, []);
@@ -267,7 +267,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   await retained.choose('Clear');
   assert.deepEqual((await open(undefined, [], 'new')).cards(), []);
   // By default, acknowledged completion exits Pi, so Kitty closes a launched tab.
-  const closingTask = cli('agent', 'add', '--text=Close dedicated Kitty tab');
+  const closingTask = cli('add', '--json', '--', 'Close dedicated Kitty tab');
   const dedicated = await open({ task_id: closingTask.id, updated_at: closingTask.updated_at });
   dedicated.setIdle(false);
   await dedicated.choose('Complete');
@@ -283,7 +283,7 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   assert.equal(dedicated.selection().selectedId, null);
 
   // The setting applies to every Pi session, launched or not.
-  const next = cli('agent', 'add', '--text=Normal Pi completion exits too');
+  const next = cli('add', '--json', '--', 'Normal Pi completion exits too');
   const normal = await open(undefined);
   await normal.choose('Normal Pi completion exits too');
   await normal.choose('Complete');
@@ -291,14 +291,14 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   assert.equal(cli('agent', 'get', String(next.id)).state, 'done');
 
   writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ onTaskComplete: 'keep-open' }));
-  const keptTask = cli('agent', 'add', '--text=Launched Pi stays open');
+  const keptTask = cli('add', '--json', '--', 'Launched Pi stays open');
   const kept = await open({ task_id: keptTask.id, updated_at: keptTask.updated_at });
   await kept.choose('Complete');
   assert.equal(kept.shutdowns, 0);
   assert.equal(cli('agent', 'get', String(keptTask.id)).state, 'done');
 
   // A Kitty tab keeps the task it was opened for: a new conversation there continues it, one agent per task.
-  const tabTask = cli('agent', 'add', '--text=Continue in this Kitty tab');
+  const tabTask = cli('add', '--json', '--', 'Continue in this Kitty tab');
   let holder: string | undefined;
   mkdirSync(join(temp, 'run'), { mode: 0o700 });
   Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:/tmp/isolated-kitty-test', KITTY_PID: String(process.pid), XDG_RUNTIME_DIR: join(temp, 'run') });

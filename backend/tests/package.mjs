@@ -15,14 +15,18 @@ try {
   const bin=join(root,'bin');mkdirSync(bin);
   symlinkSync(process.execPath,join(bin,'node'));
   const env={...process.env,HOME:root,PATH:bin,XDG_DATA_HOME:join(root,'data'),XDG_STATE_HOME:join(root,'state')};
-  delete env.NODE_OPTIONS;delete env.NODE_PATH;
+  delete env.NODE_OPTIONS;delete env.NODE_PATH;delete env.PI_SESSION_ID;
   delete env.TZDIR;
   assert.equal(spawnSync('date',['--version'],{env}).error?.code,'ENOENT');
   const pinote=join(root,'install/node_modules/.bin/pinote');
   const note=join(root,'install/node_modules/.bin/note');
   const cli=(...args)=>JSON.parse(run(pinote,['--no-notify',...args],{env,cwd:root}));
   assert.equal(run(note,['--version'],{env,cwd:root}),run(pinote,['--version'],{env,cwd:root}));
-  let task=cli('agent','add','--text','Packaged CLI task','--tag','Work');
+  let task=cli('agent','create','--text','Packaged CLI task','--tag','Work','--cwd',root);
+  assert.equal(task.agent_origin,'agent');
+  assert.equal(task.creator_session,null);
+  assert.equal(task.state,'in_progress');
+  assert.deepEqual(cli('agent','selected','--cwd',root),task);
   assert.deepEqual(JSON.parse(run(note,['agent','get',String(task.id)],{env,cwd:root})),task);
   task=cli('agent','start',String(task.id),'--expected-updated-at',task.updated_at,'--pi-session-id','package-session');
   task=cli('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json','{"Next":"Verify packaged workflow"}');
@@ -30,6 +34,7 @@ try {
   const bridge=join(root,'install/node_modules/.bin/pinote-electron-backend');
   const response=JSON.parse(run(bridge,[],{env,cwd:root,input:JSON.stringify({protocol:1,operation:'snapshot',params:{view:'active'}})}));
   assert.equal(response.ok,true);assert.equal(response.result.notes[0].agent_notes.Next,'Verify packaged workflow');
+  assert.equal(response.result.notes[0].agent_origin,'agent');
   cli('agent','done',String(task.id),'--expected-updated-at',task.updated_at);
   assert.equal(cli('events','--after','0').events[0].task_id,task.id);
   // Japan has no daylight saving; Node's bundled time zone data needs no system date program.
