@@ -364,10 +364,11 @@ async function addTask(): Promise<void> {
   // What the pickers show at submission.
   const picked = composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value] as const]; });
   adding = true; renderToolbar();
+  const priorNotice = notice.firstChild;
+  let result: Mutation | null = null;
   try {
-    const result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
+    result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
     if (!result) return;
-    handleManagerWake(result);
     assignNext = false;
     // From what was sent: the list may not hold the task yet when a refresh was already under way.
     if (!found({ text, tag })) closeFind(false);
@@ -386,6 +387,7 @@ async function addTask(): Promise<void> {
     showSaved(result.id);
   } finally {
     adding = false; renderToolbar();
+    handleManagerWake(result?.managerWake, priorNotice);
     // A field write can finish between Space down and up on the next task's picker.
     if (!layers.length && !closing && !toolbar.contains(document.activeElement)) composerEditor.view.focus();
   }
@@ -1823,25 +1825,32 @@ function toggleDetails(task: Task): void {
   row?.scrollIntoView({ block: 'nearest' });
 }
 
-function handleManagerWake({ managerWake }: Mutation) {
-  if (!managerWake) return;
+function handleManagerWake(wake: Mutation['managerWake'], priorNotice: ChildNode | null) {
+  if (!wake) return;
   void manager.refresh();
-  if (managerWake === 'failed') report('Task assigned, but the queue manager could not reconnect. Start it from the toolbar.');
-  if (managerWake === 'uncertain') report('Task assigned. The queue manager may have opened. Check Kitty before retrying.');
+  if (wake === 'started') return;
+  const warning = wake === 'failed'
+    ? 'Task assigned, but the queue manager could not reconnect. Start it from the toolbar.'
+    : 'Task assigned. The queue manager may have opened. Check Kitty before retrying.';
+  // Keep any filter or field-write notice and its recovery controls.
+  const current = notice.querySelector('span');
+  if (notice.hidden || !current || current === priorNotice) report(warning);
+  else { current.prepend(warning + '\n'); fitWindow(); }
 }
 
 async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
   if (busyTasks.has(task.id)) return false;
   busyTasks.add(task.id);
   try {
+    const priorNotice = notice.firstChild;
     const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
     if (!result) return false;
-    handleManagerWake(result);
     marked.delete(task.id);
     if (expandedTask === task.id) expandedTask = undefined;
     if (action === 'accept') offerUndo(task, 'done', result.revision);
     await refreshAfterWrite();
     if (action !== 'accept') showSaved(task.id);
+    handleManagerWake(result.managerWake, priorNotice);
     return true;
   } finally { busyTasks.delete(task.id); renderTasks(); }
 }

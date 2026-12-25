@@ -36,6 +36,7 @@ switch (operation) {
       remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [],
       agent_status: 'working', agent_report: null, agent_feedback: null, agent_origin: null, creator_session: null, related_task_id: null };
     const notes = JSON.parse(fs.readFileSync(file, 'utf8')).occupied ? [task] : [];
+    if (fs.existsSync(path.join(root, 'assigned'))) notes.push({ ...task, id: 2, state: 'active', agent_status: 'assigned' });
     success({ notes, tags: [], config: { maxVisibleNotes: 10, markdownPreview: false } }); break;
   }
   case 'image_prune': success({ changed: false, removed: [] }); break;
@@ -44,7 +45,8 @@ switch (operation) {
     const current = JSON.parse(fs.readFileSync(file, 'utf8'));
     current.state = 'starting';
     fs.writeFileSync(file, JSON.stringify(current));
-    success({ changed: true, id: 2, managerWake: 'started' }); break;
+    fs.writeFileSync(path.join(root, 'assigned'), '');
+    success({ changed: true, id: 2, managerWake: 'uncertain' }); break;
   }
   case 'manager': {
     assert.deepEqual(Object.keys(params), ['action']);
@@ -150,10 +152,16 @@ try {
   // sending a second Start from Electron.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(568, 380));
   const draft = page.locator('#draft[aria-readonly="false"]');
+  await page.locator('#toolbar button').filter({ has: page.locator('img[src*="view-filter-symbolic"]') }).click();
+  await page.locator('#agent-filter').selectOption('working');
+  await page.keyboard.press('Escape');
+  await page.locator('#agent-filter').waitFor({ state: 'hidden' });
   await page.locator('#assign-agent').click();
   await draft.fill('Reconnect the manager');
   await draft.press('Enter');
   await waitName('Queue manager: Connecting');
+  await waitName('Show task (clear filters)');
+  assert.match(await page.locator('#notice').innerText(), /Check Kitty before retrying\.[\s\S]*hidden by the agent filter/);
   assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);
   assert.deepEqual(errors, []);
   passed = true; console.log('Queue manager states, keyboard, IPC, and foreground polling verified.');

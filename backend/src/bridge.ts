@@ -156,12 +156,12 @@ function resumeSession(store: Store, session: string | null) {
 
 // Reserve under the same display lock as Stop and CLI dispatch. A toolbar
 // label describes resumable work, not whether the user stopped the manager.
-type ManagerLaunch = ReturnType<LocalStore['startManager']> & { automatic: boolean };
+type ManagerLaunch = ReturnType<LocalStore['startManager']> & { reconnect: boolean };
 function reserveManager(store: Store, local: LocalStore, automatic: boolean): ManagerLaunch | undefined {
   const { state, session, reconnect } = local.managerState();
   if (automatic && !reconnect) return;
   if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
-  return { ...local.startManager(resumeSession(store, session)), automatic };
+  return { ...local.startManager(resumeSession(store, session)), reconnect };
 }
 
 async function launchManager(paths: Paths, launch: ManagerLaunch) {
@@ -169,7 +169,7 @@ async function launchManager(paths: Paths, launch: ManagerLaunch) {
   catch (error) {
     if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
     const local = LocalStore.open(paths.database);
-    try { local?.cancelManager(launch.token, launch.automatic); } finally { local?.close(); }
+    try { local?.cancelManager(launch.token, launch.reconnect); } finally { local?.close(); }
     throw error;
   }
 }

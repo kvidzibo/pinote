@@ -397,7 +397,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
-  Stopping leaves workers running. Closing Electron does not stop Pi.
+  Stopping leaves workers running. To prevent automatic reconnection,
+  use **Stop manager** rather than closing the Kitty tab. Closing Electron
+  does not stop Pi.
 - Automatic reconnection and the toolbar use the same rule: **Resume manager**
   reopens the previous session only if it still owns a worker or a reserved
   launch, including workers waiting for your reply. Otherwise **Start manager**

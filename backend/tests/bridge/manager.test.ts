@@ -251,6 +251,9 @@ test('a failed reconnect leaves the assignment saved and a later assignment can 
     assert.equal(saved.result.managerWake, 'failed');
     assert.equal(withStore(store => store.get(saved.result.id).agent_status), 'assigned');
     assert.equal(managerState().state, 'disconnected');
+    // Trying the toolbar while Pi is still unavailable must not act as Stop.
+    assert.equal((await manager('start')).error.code, 'invalid');
+    assert.equal(managerState().state, 'disconnected');
     fakeKitty();
     assert.equal((await add()).result.managerWake, 'started');
     assert.equal(launches().length, 1);
