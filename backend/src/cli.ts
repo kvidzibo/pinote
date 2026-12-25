@@ -482,10 +482,13 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               const note = store.get(args.id!);
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
-              const result = note.agent_status === 'working' && !note.waiting_for_prs && note.worker_launch_id &&
+              // A watcher or nested turn can be interrupted while a report
+              // awaits merges. Only an explicit continuation may unblock it.
+              const result = note.agent_status === 'working' && note.worker_launch_id &&
+                (!note.waiting_for_prs || local?.inspect(note.worker_launch_id, manager)?.worker_state === 'paused') &&
                 local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
                   replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback });
-              if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
+              if (!result) throw new NoteError('No current worker waiting for a reply. Check pinote agent executions and read the latest response first.');
               print(jsonStringify(result));
             }
           } finally { local?.close(); }

@@ -316,6 +316,24 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
     { merged, launchId: key.launch_id, inbox: local }));
   assert.equal(save('Original').waiting_for_prs, true);
   assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
+  if (manager) {
+    const send = (event: string) => f.cli('message', '1', 'Continue', '--reply-to', event, '--expected-updated-at', rev()).status;
+    const first = local.response(Number(id), manager)!.events[0];
+    assert.equal(send(first.event_id), 1, 'do not wake a worker awaiting merges');
+    assert.ok(local.beginWatcher(key));
+    local.finish(key, 'interrupted', '', rev());
+    assert.equal(publish(), undefined, 'a paused worker still owns the task');
+    const paused = JSON.parse(f.ok('response', '1', '--json'));
+    assert.equal(paused.status, 'paused');
+    assert.deepEqual(paused.events.map((e: { outcome: string }) => e.outcome), ['response', 'interrupted']);
+    const event = paused.events.at(-1).event_id;
+    assert.equal(f.cli('message', '1', 'Continue').status, 1, 'a pause requires explicit event and revision');
+    assert.equal(send(first.event_id), 1);
+    assert.equal(send(event), 0);
+    assert.equal(send(event), 1);
+    assert.ok(local.take(key, event));
+    local.finish(key, 'response', 'Updated', rev());
+  }
   local.finish(key, 'interrupted');
   assert.equal(publish(), undefined);
   const verified = 'Resolved conflicts.\nPreview: demo\nVerification: tested and reviewed, CI green.';
