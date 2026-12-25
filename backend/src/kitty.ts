@@ -169,7 +169,7 @@ export function tab_title(note: Note, template = DEFAULT_TAB_TITLE): string {
 // Runs an action's expanded command in a Kitty tab; the task is handed over only when it asks. A program named without
 // a folder is found here, on Pinote's PATH and in absolute folders only: not on the PATH of a Kitty already running,
 // nor in the task folder.
-export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; dataHome: string }): Promise<void> {
+export async function start_in_kitty(directory: string, note: Note, title: string, prompt: string, command: string[], handoff: boolean, live?: string, cli?: { launch_id: string; dispatch: false | 'standalone' | 'manager'; firstTab: boolean; dataHome: string }): Promise<void> {
   const folder = validate_directory(directory);
   const kitty = locate('kitty'), program = command[0].includes('/') ? command[0] : locate(command[0]);
   if (!kitty || !program) throw new NoteError(`Start in Kitty cannot find ${[kitty ? '' : 'kitty', program ? '' : shown(command[0], 100)].filter(Boolean).join(' and ')} on PATH${macos() ? ' or in the usual macOS locations' : ''}. PATH: ${shown(checkedEnv('PATH') || '(empty)', 1000)}`);
@@ -179,10 +179,11 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   // Existing Kitty instances need not share the dispatcher's profile.
   const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`] : [];
-  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), launch, cli?.dispatch === 'manager');
+  await launchInKitty(kitty, folder, title, custom_command([...profile, program, ...command.slice(1)], handoff), { launch, firstTab: cli?.firstTab, worker: cli?.dispatch === 'manager' });
 }
 
-async function launchInKitty(kitty: string, folder: string, title: string, run: string[], launch = '', worker = false) {
+async function launchInKitty(kitty: string, folder: string, title: string, run: string[],
+  { launch = '', firstTab, worker }: { launch?: string; firstTab?: boolean; worker?: boolean }) {
   if (worker) title = `🤖 ${title}`; // Keep the launch mark outside the formatted title's length limit.
   const handoff = !!launch;
   // A Dock-launched macOS Kitty gives tabs launchd's minimal PATH, where pi cannot find node.
@@ -191,7 +192,8 @@ async function launchInKitty(kitty: string, folder: string, title: string, run: 
   if (target) {
     // Keep the active tab and pane throughout worker launch; never restore focus after the fact.
     let window: string;
-    try { window = await remote(kitty, target, 'launch', '--type=tab', ...(worker ? ['--keep-focus'] : []), `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
+    try { window = await remote(kitty, target, 'launch', '--type=tab', ...(worker ? ['--keep-focus'] : []), ...(firstTab ? ['--location=first'] : []),
+      `--tab-title=${title}`, `--cwd=${folder}`, ...(handoff ? [`--env=PINOTE_LAUNCH_TASK=${launch}`] : []), ...env, ...run); }
     catch (error) { throw error instanceof NoteError ? new UncertainLaunch(error.message) : error; }
     if (!worker) await remote(kitty, target, 'focus-window', `--match=id:${window}`).catch(error => { if (!(error instanceof NoteError)) throw error; });
     return;
@@ -280,7 +282,7 @@ export async function start_manager_in_kitty(token: string, session: string | nu
   // Kitty tabs. --session-id also works if Pi quit before saving a first turn.
   const run = custom_command(['/usr/bin/env', managerBinding(token), `XDG_DATA_HOME=${dataHome}`, `PATH=${path}`, ...plan.env,
     pi, ...(session === null ? [] : ['--session-id', session]), ...plan.args], false);
-  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run);
+  await launchInKitty(kitty, '/', 'Pinote Queue Manager', run, { firstTab: true });
 }
 
 export async function focus_manager_in_kitty(token: string): Promise<void> {

@@ -184,9 +184,18 @@ try {
   };
   const editing = page.getByRole('region',{name:'Edit Fail loudly',exact:true});
   await editAction();
+  const queued = editing.getByRole('checkbox',{name:'Assigned to manager',exact:true});
+  const handoff = editing.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/});
+  await queued.check();
+  await handoff.check();
+  assert.ok(await queued.isDisabled());
+  await handoff.uncheck();
+  assert.ok(await queued.isEnabled());
   await editing.getByRole('checkbox',{name:'Start the task first',exact:true}).check();
+  assert.ok(await queued.isDisabled());
   await editing.getByRole('button',{name:'Save custom action',exact:true}).click();
   await editing.waitFor({state:'detached'});
+  assert.equal((await saved()).taskActions.assigned.row.includes(id),false);
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await writeFile(kittyLog,'');
   await retagDuringStart();

@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { GuiConfig, ConfigError } from '../../src/config.ts';
 import { ReminderModel, application_id } from '../../src/model.ts';
 import { Store } from '../../src/store.ts';
+import { LocalStore } from '../../../pi/extension/local-store.ts';
 import { discoverPaths, withDisplayLock, BusyError, type Paths } from '../../src/runtime.ts';
 import { start_in_kitty, custom_command, address, remote } from '../../src/kitty.ts';
 import { respond } from '../../src/bridge.ts';
@@ -136,6 +137,7 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.ok(calls[1].includes('--cwd=' + project));
   assert.ok(calls[1].includes('--tab-title=[Project] Review this'));
   assert.ok(!calls[1].includes('--keep-focus'));
+  assert.equal(calls[1].some((arg: string) => arg.startsWith('--location=')), false);
   const handoff = (args: string[]) => JSON.parse(args.find(a => a.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.deepEqual(handoff(calls[1]), { task_id: 1, updated_at: tagged.updated_at, launch_id: receipt.launch_id, prompt: 'is task clear?' });
   assert.equal(store(s => s.get(task.id)).state, 'active', 'Kitty alone is not a task start');
@@ -166,10 +168,34 @@ test('CLI kitty requires the saved tag folder and exact eligible revision, never
   assert.ok(tools.calls().at(-1).includes('--tab-title=🤖 [Project] Review this'));
   assert.deepEqual(handoff(tools.calls().at(-1)), { task_id: 1, updated_at: assigned.updated_at, dispatch: true, launch_id: lost.launch_id });
   assert.ok(tools.calls().at(-1).includes(':XDG_DATA_HOME=' + process.env.XDG_DATA_HOME));
+  assert.ok(!tools.calls().at(-1).includes('--location=first'), 'an ordinary Pi session is not the queue manager');
   assert.deepEqual(store(s => s.get(task.id)), assigned);
   store(s => { s.agentAction(task.id, 'unassign', assigned.updated_at); s.transition(task.id, 'done'); });
   assert.match(launch(1).error, /restore/);
   assert.equal(tools.calls().length, 6);
+});
+
+test('a worker dispatched by the connected queue manager opens in the first Kitty tab', () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const task = store(s => {
+    const id = s.add('worker', { assign: true, tag: 'Project' });
+    s.set_tag_folder('Project', root);
+    return s.get(id);
+  });
+  const local = LocalStore.open(paths.database, true)!;
+  try {
+    const { token } = local.startManager();
+    assert.ok(local.connectManager(token, 'manager'));
+    const result = spawnSync(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/cli-entry.ts'),
+      'kitty', String(task.id), '--dispatch', '--expected-updated-at', task.updated_at],
+      { encoding: 'utf8', env: { ...process.env, PI_SESSION_ID: 'manager', PINOTE_MANAGER_LEASE: token } });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const calls = tools.calls();
+    assert.deepEqual(calls.map(args => args[3]), ['ls', 'launch']);
+    assert.ok(calls[1].includes('--location=first'));
+    assert.ok(calls[1].includes('--keep-focus'));
+    assert.ok(calls[1].includes('--tab-title=🤖 [Project] worker'));
+  } finally { local.close(); }
 });
 
 test('Kitty existing address, exact launch envelope and literal argv, no shell', async () => {

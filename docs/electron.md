@@ -381,7 +381,9 @@ in Kitty. This authorizes processing the assigned queue, including future
 assignments. Use Pi with shell session variables enabled and pi-note 0.88.0+.
 Backend 0.53.0+ puts its bundled `pinote` CLI on the manager's PATH; earlier
 versions need a matching CLI on PATH. Workers still need a tag with a saved
-project folder. Only one queue manager can be active per local profile.
+project folder. Starting or resuming the manager opens it as the first Kitty
+tab. Each new worker it launches goes to the front of the tab list, too.
+Only one queue manager can be active per local profile.
 
 By default Pinote launches ordinary Pi. To use a saved Pi Context preset,
 add `manager_preset = "Manager"` under `[gui]` in [config.toml](#configuration).
@@ -392,10 +394,12 @@ the preset again each time without changing worker settings.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
-- Manager workers open in background tabs as `🤖 [tag] task title`, leaving
-  keyboard focus in your current pane. If Kitty isn't running, Pinote asks it
-  to start minimized. The icon stays after completion, disconnection or manual
-  takeover.
+- Manager workers open as `🤖 [tag] task title` without taking keyboard
+  focus from your current Kitty pane or another app. The icon stays after
+  completion, disconnection or manual takeover. If Pinote can't reach an
+  existing Kitty, it requests a minimized window instead. The window manager
+  or compositor decides whether to honor that request; a new window can
+  still take focus.
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.
@@ -409,9 +413,11 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   worker. **Request changes** goes to a replacement worker in its initial task
   context. Neither action gives workers permission to accept their own work.
 
-- **Assigned** waits in the active list. **Working**, **Needs input** and
-  **Agent complete** stay in progress. In the filter, **Agent status** applies
-  to both lists. It resets on restart.
+- The clock means **Assigned** (waiting in the active list). The orbit means
+  **Working**, amber **Reply** means **Needs input**, and green **Review**
+  means **Agent complete**. These three stay in progress. A robot alone
+  marks an agent-created task with no current assignment. Hover for the full
+  status. The **Agent status** filter applies to both lists and resets on restart.
 - Select the status or title to expand one task. **Escape** collapses it.
   **Reply to agent** returns a question to Working. **Reset to Assigned**
   queues work afresh. **Unassign** clears the report and feedback without
@@ -447,13 +453,17 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   after a state change. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row.
 - **Settings → Actions** configures the row and the action menu separately
-  for **Not started**, **In progress** and **Marked for deletion** tasks, on
-  one page:
+  for **Not started**, **Assigned to manager**, **In progress** and
+  **Marked for deletion** tasks. Queued tasks start with a copy of your
+  **Not started** layout. Once a worker starts a task it uses **In progress**.
+  Unavailable actions such as **Start** are omitted while queued.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
-    but movable. Fields enabled with **Show in task list** start after the
-    title. Move each one independently, just like the tag.
+    but movable. You can also move the agent badge and the **+N** extra
+    line count independently. The preview shows both; actual tasks show
+    only the indicators that apply. Fields enabled with **Show in task list**
+    start after the title and its indicators. Move each one independently.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
     for the tag and each field. Assign a field icon in **Fields** to use icon
     styles. Hover over an icon in the task list to see the tag or field value.
@@ -462,11 +472,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
     **Actions**.
-  - **Apply this row and menu to all states…** copies the selected state to
-    the other two. Each keeps its own first button where the selected state
+  - **Apply to all states…** copies the selected state to
+    the others. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
     the actions only it has. When the selected state shows the other state's
-    first button too, the two change places.
+    first button too, the two change places. Applying **Assigned to manager**
+    leaves actions that queued tasks cannot use in their original positions.
 - **Settings → Actions → Multi-select** controls the selection toolbar across
   all task states. Check actions to show them and drag a handle or press **↑/↓**
   on it to change their order. The preview runs nothing. Select all, the count
@@ -474,7 +485,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
   confirmation before changing the selected tasks. Changes stop at the first
   failure; earlier changes are kept.
-- A save applies all three task states and the selection toolbar; without Autosave, leaving Settings
+- A save applies all task states and the selection toolbar; without Autosave, leaving Settings
   without saving discards changes. **Restore default actions** resets only
   the selected state, **Restore default actions for all states…** every one.
   Editing settings never runs an action. These preferences affect Electron only.
@@ -539,8 +550,9 @@ you set.
   chosen it is shown on every task. A renamed tag is not followed.
 - **Show in row** adds the action to, or removes it from, the row of each task
   state when it is saved, like the **Row** checkbox of that state, which it
-  follows until changed. The action's rows are saved with it, also without
-  Autosave.
+  follows until changed. **Assigned to manager** is disabled for actions
+  that start the task or pass it to Pi. The action's rows are saved with it,
+  also without Autosave.
 - The command runs in the task folder: the folder of the task's tag. When the
   tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
 - **Run in**:
