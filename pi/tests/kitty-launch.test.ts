@@ -504,6 +504,9 @@ test('the startup card shows stored task images inline, or a placeholder', () =>
     assert.deepEqual(taskImages(title + example), [{ start: title.length, end: title.length + example.length, hash }]);
     const ref = '![selected][choice]';
     assert.deepEqual(taskImages(`${ref}\n\n[choice]: pinote:sha256-${hash}`), [{ start: 0, end: ref.length, hash }]);
+    const heading = `Implement ${ref}\n\n[choice]: pinote:sha256-${hash}\n\n`;
+    assert.deepEqual(taskImages(heading + example), [{ start: heading.length, end: heading.length + example.length, hash }]);
+    assert.equal(renderImages(heading + example), 1, 'A plain title cannot resolve a definition from the body');
     assert.equal(renderImages(`Title\n\n<pre>\nReady?\n\n${example}`), 1, 'HTML examples do not swallow the preview');
     assert.equal(renderImages(literal), 0, 'Code samples are never images');
     assert.equal(renderImages(`${literal}\n\n${example}`), 1, 'Only the attached copy is visible');

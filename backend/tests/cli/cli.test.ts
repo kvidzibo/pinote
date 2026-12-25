@@ -804,7 +804,7 @@ test('agent previews survive pruning and source removal; retries preserve the ta
   assert.match(f.cli(...attach, '--expected-updated-at', task.updated_at).stdout, /changed elsewhere/);
   assert.deepEqual(agent('get', '2'), updated);
   const saved = JSON.parse(f.ok(...attach, '--alt=Option 1', '--expected-updated-at', updated.updated_at));
-  assert.equal(saved.text, `${text}\n\n![Option 1](pinote:sha256-${hash})`);
+  assert.equal(saved.text, `${text}\n\n![Option 1](pinote:sha256-${hash} "pinote:preview")`);
   assert.equal(saved.related_task_id, source.id);
   assert.equal(saved.tag, 'Project');
   assert.deepEqual(saved.agent_notes, updated.agent_notes);
@@ -819,7 +819,7 @@ test('agent previews survive pruning and source removal; retries preserve the ta
   assert.equal(created.related_task_id, source.id);
   const followUp = agent('create', '--text', text, '--follow-up-to=1', '--preview', file);
   assert.equal(followUp.related_task_id, source.id);
-  assert.ok(followUp.text.endsWith(`![Preview](pinote:sha256-${hash})`));
+  assert.ok(followUp.text.endsWith(`![Preview](pinote:sha256-${hash} "pinote:preview")`));
   unlinkSync(file);
   const store = new Store(f.database);
   try {
@@ -836,7 +836,7 @@ test('only visible Markdown images count as duplicates and unfinished fences sta
   const example = `![image](pinote:sha256-${hash})`;
   const text = 'Implement\n\nExample: `' + example + '`\n\n~~~~md\n' + example;
   const task = JSON.parse(f.ok('agent', 'create', '--text', text, '--preview', file));
-  assert.equal(task.text, text.replace('~~~~md', `![Preview](pinote:sha256-${hash})\n\n~~~~md`));
+  assert.equal(task.text, `${text}\n~~~~\n\n![Preview](pinote:sha256-${hash} "pinote:preview:fence")`);
   assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(task.id), '--preview', file,
     '--expected-updated-at', task.updated_at)), task);
   const titled = `Existing\n\n![selected](pinote:sha256-${hash} "Option 1")`;

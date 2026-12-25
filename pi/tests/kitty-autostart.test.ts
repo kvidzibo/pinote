@@ -181,6 +181,8 @@ test('CLI preview paragraphs preserve Kitty commands, their context and autostar
   const html = attached('Implement layout\n\n<pre>\nReady?');
   const fence = attached('Implement layout\n\n```text\nReady?');
   const review = attached('Implement layout\n\n~~~text\n/review spacing');
+  const leading = attached('~~~ Example?\nsample output');
+  assert.ok(leading.text.startsWith('~~~ Example?\nsample output\n'));
   unlinkSync(file);
   configure({ commandOnStart: true, autostart: 'never' });
   const client = await open(command.launch);
@@ -196,6 +198,10 @@ test('CLI preview paragraphs preserve Kitty commands, their context and autostar
   const fenced = await open(review.launch);
   assert.deepEqual(fenced.sent, ['/review spacing after pinote-startup-task']);
   assert.deepEqual(contextTexts(fenced), [review.text.replace('\n/review spacing', '')]);
+  for (const autostart of ['title-ends-with', 'title-or-text-ends-with']) {
+    configure({ autostart, autostartPrompt: 'Begin' });
+    assert.deepEqual((await open(leading.launch)).sent, ['Begin after pinote-startup-task']);
+  }
   for (const autostart of ['text-ends-with', 'title-or-text-ends-with']) {
     configure({ autostart, autostartPrompt: 'Begin' });
     for (const task of [question, html, fence]) {
@@ -230,6 +236,7 @@ test('Kitty Start does not dispatch commands without opt-in, registration, and c
     ['default off', {}, audit],
     ['explicitly off', { commandOnStart: false }, audit],
     ['earlier command only', enabled, ineligible],
+    ['ordinary pasted image', enabled, request(`Title\n/audit earlier\n\n![image](pinote:sha256-${'a'.repeat(64)})`)],
     ['non-preview final line', enabled, request(`Title\n/audit earlier\n\nSee ![image](pinote:sha256-${'a'.repeat(64)})`)],
     ['unknown final command', enabled, request('Title\n/audit earlier\n/missing not registered')],
     ['partial match', enabled, request('Title\n/audit-extra')],

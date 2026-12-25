@@ -23,18 +23,13 @@ function attach(text: string, hash: string, alt: string): string {
     return text;
   }
 
-  const reference = `![${alt}](${src})`;
-  const appended = `${text}\n\n${reference}`;
-  const parsed = parsePreview(markdown, appended);
-  const last = parsed.body.at(-1);
-  if (last?.type !== 'fence' || !last.map) return validate_text(appended);
-
-  // Insert before an unfinished fence instead of closing it: the original
-  // final line still controls Kitty command and suffix matching.
-  const lines = text.split('\n');
-  const line = last.map[0] + (parsed.heading ? 1 : 0);
-  lines.splice(line, 0, ...(line && lines[line - 1] ? [''] : []), reference, '');
-  return validate_text(lines.join('\n'));
+  // The Markdown title distinguishes CLI additions from ordinary pasted images.
+  // Pi ignores just this suffix for Kitty launch matching, including any fence
+  // we had to close to keep the preview visible.
+  const append = (fence = '') => `${text}${fence ? '\n' + fence : ''}\n\n![${alt}](${src} "pinote:preview${fence ? ':fence' : ''}")`;
+  const appended = append();
+  const last = parsePreview(markdown, appended).body.at(-1);
+  return validate_text(last?.type === 'fence' ? append(last.markup) : appended);
 }
 
 // Read a bounded snapshot before taking the display or database lock.

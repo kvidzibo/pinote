@@ -154,8 +154,9 @@ pinote agent attach 1427 --expected-updated-at 'REVISION_FROM_GET' \
 ```
 
 `attach` appends the image without replacing the description or related task.
-If the description ends in an unfinished code block, the image goes just
-before that block so it stays visible and the original last line stays intact.
+It closes an unfinished code fence if needed to keep the image visible.
+The Markdown image title marks the addition so pi-note 0.95.0+ can still
+match Kitty commands and autostart against the original description.
 It follows normal edit restrictions. A stale revision fails; reread before
 retrying. Attaching identical PNG bytes again leaves the revision and history
 unchanged. Use the returned revision for the next operation.

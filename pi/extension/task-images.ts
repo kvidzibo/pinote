@@ -1,11 +1,25 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 
+// Like the desktop and CLI, treat HTML examples as text, not raw HTML blocks.
+const parse = (source: string) => fromMarkdown(source, { extensions: [{ disable: { null: ['htmlFlow', 'htmlText'] } }] });
+type TaskImage = { start: number; end: number; hash: string };
+
 /** Use syntax positions, never a search for the image spelling: it can also appear in code or titles. */
-export function taskImages(source: string) {
-  const images: { start: number; end: number; hash: string }[] = [];
-  if (!source.includes('pinote:sha256-')) return images;
-  // Like the desktop and CLI, treat HTML examples as text, not raw HTML blocks.
-  const root = fromMarkdown(source, { extensions: [{ disable: { null: ['htmlFlow', 'htmlText'] } }] });
+export function taskImages(source: string): TaskImage[] {
+  if (!source.includes('pinote:sha256-')) return [];
+  const root = parse(source), split = source.indexOf('\n');
+  // Match parsePreview in the CLI/desktop: a plain first line is a separate
+  // Markdown document and cannot resolve references against the body.
+  if (split >= 0 && root.children[0]?.type === 'paragraph') {
+    const first = source.slice(0, split);
+    if (!/^\s*(?:[#>*+-]|\d+[.)])\s/.test(first) && !/^\s*!\[/.test(first)) {
+      return [...sectionImages(parse(first), source, 0), ...sectionImages(parse(source.slice(split + 1)), source, split + 1)];
+    }
+  }
+  return sectionImages(root, source, 0);
+}
+
+function sectionImages(root: ReturnType<typeof parse>, source: string, offset: number): TaskImage[] {
   const definitions = new Map<string, string>();
   const nodes = [];
   const stack = [...root.children].reverse();
@@ -15,23 +29,31 @@ export function taskImages(source: string) {
     if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
     if (node.type === 'image' || node.type === 'imageReference') nodes.push(node);
   }
+  const images: TaskImage[] = [];
   for (const node of nodes) {
     const url = node.type === 'image' ? node.url : definitions.get(node.identifier);
     const start = node.position?.start.offset, end = node.position?.end.offset;
     if (url && start !== undefined && end !== undefined && /^pinote:sha256-[0-9a-f]{64}$/.test(url) && source.includes(url))
-      images.push({ start, end, hash: url.slice(-64) });
+      images.push({ start: offset + start, end: offset + end, hash: url.slice(-64) });
   }
   return images;
 }
 
-/** Only separate, trailing preview paragraphs are attachments, not command arguments. */
+/** Only ignore suffixes explicitly marked by the CLI. Ordinary images can follow non-final commands. */
 export function launchDescription(text: string): string {
+  if (!text.includes('"pinote:preview')) return text;
   let end = text.length;
   for (const image of taskImages(text).reverse()) {
     if (image.end !== end || image.start < 3 || text.slice(image.start - 2, image.start) !== '\n\n') break;
-    // Do not treat arbitrary reference-style links or multiline content as CLI previews.
-    if (!/^!\[[^\[\]\\\n]+\]\(pinote:sha256-[0-9a-f]{64}\)$/.test(text.slice(image.start, end))) break;
-    end = image.start - 2;
+    const preview = /^!\[[^\[\]\\\n]+\]\(pinote:sha256-[0-9a-f]{64} "pinote:preview(:fence)?"\)$/.exec(text.slice(image.start, end));
+    if (!preview) break;
+    let before = image.start - 2;
+    if (preview[1]) {
+      const line = text.lastIndexOf('\n', before - 1);
+      if (line < 0 || !/^(?:`{3,}|~{3,})$/.test(text.slice(line + 1, before))) break;
+      before = line;
+    }
+    end = before;
   }
   return text.slice(0, end);
 }
