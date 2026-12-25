@@ -11,7 +11,7 @@ import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext } from './engine.ts';
+import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext, selectable } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -196,9 +196,9 @@ export default function pinote(pi: ExtensionAPI): void {
         // offered as a launch handoff of its current revision, so it is selected the same way, without
         // the previous conversation's suggestion: selecting would consume it there too.
         const id = await kitty.tabTask(session.signal);
-        const task = id === undefined ? null : await session.tool('get_task', { task_id: id }).catch(() => null) as { updated_at?: unknown; state?: unknown } | null;
+        const task = id === undefined ? null : await session.tool('get_task', { task_id: id }).catch(() => null) as { updated_at?: unknown; state?: unknown; agent_status?: unknown } | null;
         const saved = session.snapshot();
-        if (saved && typeof task?.updated_at === 'string' && (task.state === 'active' || task.state === 'in_progress')) {
+        if (saved && typeof task?.updated_at === 'string' && selectable(task)) {
           launch = { task_id: id!, updated_at: task.updated_at }; unselected = saved;
         }
       }

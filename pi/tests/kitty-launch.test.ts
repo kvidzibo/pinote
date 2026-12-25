@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';
@@ -158,6 +158,17 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   assert.equal((await open(undefined)).selection().selectedId, null, 'Other tabs are unaffected');
   // A task that changes while it is picked up fails closed and leaves the ordinary task list.
   process.env.KITTY_WINDOW_ID = '42';
+  const delegate = (action: string) => {
+    const revision = cli('agent', 'get', String(tabTask.id)).updated_at;
+    const input = JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: tabTask.id, revision, action } });
+    const bridge = join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend');
+    assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
+  };
+  delegate('assign');
+  const delegated = await open(undefined);
+  assert.equal(delegated.selection().selectedId, null);
+  assert.deepEqual(delegated.notices, [], 'No pickup or manual selection hint for delegated tasks');
+  delegate('unassign');
   const racing: any[] = [];
   racing.push = (...items: any[]) => {
     if (items[0]?.data?.state?.launch) execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'done', String(tabTask.id)]);

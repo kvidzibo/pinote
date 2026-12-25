@@ -113,11 +113,15 @@ async function prepareNote(signal: AbortSignal) {
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   return (await prepareNote(signal)).run(args);
 }
+// The picker and Kitty pickup both run ordinary Start. A selection is also
+// released if the task is delegated from Electron during the conversation.
+export function selectable(task: { state?: unknown; agent_status?: unknown }): boolean {
+  return !task.agent_status && (task.state === 'active' || task.state === 'in_progress');
+}
 async function selected(state: State, signal: AbortSignal): Promise<Task | null> {
   if (!state.selectedId) return null;
   const task: Task | null = JSON.parse(await note(['agent', 'get', String(state.selectedId)], signal));
-  // A task delegated since selection can no longer be started or completed here.
-  return task && !task.agent_status && ['active', 'in_progress'].includes(task.state) ? task : null;
+  return task && selectable(task) ? task : null;
 }
 function fields(config: ReturnType<typeof readFooterDocument>['config'], notes?: Record<string, FieldValue>) {
   return footerCatalog(config, fieldTexts(notes));
@@ -133,7 +137,7 @@ function settings() {
 async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
   const launchTask: Task | null = state.launch ? JSON.parse(await note(['agent', 'get', String(state.launch.task_id)], signal)) : null;
   const tasks: Task[] = state.launch
-    ? launchTask && ['active', 'in_progress'].includes(launchTask.state) ? [launchTask] : []
+    ? launchTask && selectable(launchTask) ? [launchTask] : []
     : JSON.parse(await note(['list', '--json'], signal));
   const task = await selected(state, signal);
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
@@ -303,8 +307,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     controls.push({ id: 'add', label: 'New task', icon: icons.add, kind: 'text', multiline: true, value: '', confirm: 'Create and select this task?' });
     controls.push({ id: 'search', label: 'Filter tasks', kind: 'text', value: state.search ?? '' });
     const terms = (state.search ?? '').toLowerCase().trim().split(/\s+/).filter(Boolean);
-    // Every selection runs ordinary Start, which is unavailable during delegation.
-    const matches = tasks.filter((t) => !t.agent_status && (state.launch
+    const matches = tasks.filter((t) => selectable(t) && (state.launch
       ? t.id === state.launch.task_id && t.updated_at === state.launch.updated_at
       : terms.every((term) => `${t.text} ${t.tag ?? ''} #${t.id}`.toLowerCase().includes(term))));
     // IDs are assigned by SQLite AUTOINCREMENT at creation and retained on edits/restores.
@@ -585,7 +588,7 @@ return {
     const candidate = before.tasks.find((task) => task.id === id);
     if (!candidate) staleAction();
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
-    if (target.agent_status || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
+    if (!selectable(target) || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
     if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
     if (next.proposal) await consume(next.proposal.id);
     await note(['agent', 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs], signal); next.selectedId = id; next.proposal = null;
