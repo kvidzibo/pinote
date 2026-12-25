@@ -148,6 +148,20 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   local.finish(key, 'response', 'Done', rev());
   assert.equal(response().text, 'Done');
   assert.equal(f.cli(...answer, updated_at).status, 1, 'cannot reply to an older event even at the same revision');
+  assert.ok(local.beginWatcher(key));
+  local.finish(key, 'interrupted', '', rev());
+  const pause = response();
+  assert.equal(inspect().worker_state, 'paused');
+  assert.equal(f.cli(...change('complete'), '--message', 'Done').status, 1);
+  command(...change('needs-input'), '--message', 'Continue with the new target?');
+  assert.equal(inspect().agent_status, 'needs_input');
+  assert.equal(command('agent', 'executions').occupied, 1);
+  command(...change('reply'), '--message', 'Continue', '--launch-id', key.launch_id, '--reply-to', pause.event_id);
+  assert.equal(inspect().worker_state, 'paused', 'recording an answer does not start a turn');
+  command('message', '1', 'Continue', '--reply-to', pause.event_id, '--expected-updated-at', rev());
+  assert.ok(local.take(key, pause.event_id));
+  local.finish(key, 'response', 'Done', rev());
+  assert.equal(response().text, 'Done');
   const complete = command(...change('complete'), '--message', 'Done.\\n\\nPreview: open the demo.');
   assert.equal(complete.agent_status, 'complete');
   assert.equal(complete.state, 'in_progress');
@@ -316,6 +330,24 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
     { merged, launchId: key.launch_id, inbox: local }));
   assert.equal(save('Original').waiting_for_prs, true);
   assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
+  if (manager) {
+    const send = (event: string) => f.cli('message', '1', 'Continue', '--reply-to', event, '--expected-updated-at', rev()).status;
+    const first = local.response(Number(id), manager)!.events[0];
+    assert.equal(send(first.event_id), 1, 'do not wake a worker awaiting merges');
+    assert.ok(local.beginWatcher(key));
+    local.finish(key, 'interrupted', '', rev());
+    assert.equal(publish(), undefined, 'a paused worker still owns the task');
+    const paused = JSON.parse(f.ok('response', '1', '--json'));
+    assert.equal(paused.status, 'paused');
+    assert.deepEqual(paused.events.map((e: { outcome: string }) => e.outcome), ['response', 'interrupted']);
+    const event = paused.events.at(-1).event_id;
+    assert.equal(f.cli('message', '1', 'Continue').status, 1, 'a pause requires explicit event and revision');
+    assert.equal(send(first.event_id), 1);
+    assert.equal(send(event), 0);
+    assert.equal(send(event), 1);
+    assert.ok(local.take(key, event));
+    local.finish(key, 'response', 'Updated', rev());
+  }
   local.finish(key, 'interrupted');
   assert.equal(publish(), undefined);
   const verified = 'Resolved conflicts.\nPreview: demo\nVerification: tested and reviewed, CI green.';
@@ -840,7 +872,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.62.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.63.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

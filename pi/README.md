@@ -178,7 +178,10 @@ worker, switching sessions or splitting its tab prevents automatic closure.
 
 When dispatched from Pi's shell tool, the [local response inbox](../docs/usage.md#local-pi-responses)
 notifies the dispatching session on settlement. Resume that manager session
-to recover pending events. Manual input in the worker tab ends the link;
+to recover pending events. Escape pauses a managed turn without releasing
+its slot. The same Pi worker stays connected through `/reload` and waits
+for an explicit Manager reply; neither operation replays the launch.
+Manual input in the worker tab ends the link;
 ordinary sessions have no new tools or worker instructions.
 
 Only **Start manager** or **Resume manager** in [Electron](../docs/electron.md#agent-tasks)

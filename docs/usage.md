@@ -242,7 +242,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.62.0+, pi-note 0.97.0+ and Electron 0.105.0+ together.
+Use pinote 0.63.0+, pi-note 0.98.0+ and Electron 0.106.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets
@@ -376,6 +376,16 @@ pinote message 3 'Please use the existing branch.'
   `settled`, `exited`. A launch still unattached after two minutes reports `error`
   with no worker session. This does **not** prove that Kitty failed to launch.
   Only final assistant text is recorded. No result changes task status.
+- Escape stops the turn, not the session. A managed worker marked `paused`
+  keeps its slot and inbox. Its previous response and new `interrupted`
+  event remain readable. Watchers and nested results cannot restart it.
+  The owner can still ask for a decision with `agent needs-input`.
+  Recording an answer doesn't itself start a turn or allow completion.
+  Only when explicitly asked to continue, read `pinote response ID --json`
+  and send `pinote message ID TEXT --reply-to EVENT --expected-updated-at REV`
+  with the latest event for that launch and the current task revision.
+  A worker `/reload` in the same Pi process preserves the link without
+  rerunning the initial prompt. Compaction is part of the turn, not a result.
 - If the worker tab is taken over after a report, leave it alone. The
   original process can signal `settled` after a same-task turn without
   sending its contents. A new turn makes the worker busy again. Wait for
@@ -394,8 +404,8 @@ pinote message 3 'Please use the existing branch.'
   `queued` receipt names the event in `reply_to`; it does not confirm that
   Pi started the turn. The worker rechecks the task revision, session and
   editor before handing the message to Pi. No terminal keystrokes or command
-  expansion. Manual takeover, switching tasks or sessions, and worker reload
-  disconnect the link. Check Kitty after an uncertain send; never retry blindly.
+  expansion. Manual takeover, detaching, or switching tasks or sessions
+  ends the link. Never retry an uncertain send automatically.
 
 The private local inbox (`notes.db.local.db` beside the resolved notes
 database) is separate from task exports, session history and phone pairing.

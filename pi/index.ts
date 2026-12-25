@@ -44,7 +44,7 @@ export default function pinote(pi: ExtensionAPI): void {
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
-  const live = liveSession(pi), local = localSessions(pi);
+  const live = liveSession(pi), local = localSessions(pi, kitty);
   let phone: { token: string; revision: string } | undefined;
   let queueRequest = process.env.PINOTE_QUEUE_MANAGER;
   delete process.env.PINOTE_QUEUE_MANAGER;
@@ -144,6 +144,7 @@ export default function pinote(pi: ExtensionAPI): void {
     ready = false; shownSelection = undefined; imageTask = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
+      if (reason === 'reload' && !request && !manager) local.restore(database(), session, ctx);
       session.onFieldNotification = (notice) => {
         // Wait for idle rather than queue an alert that can resolve or change owners meanwhile.
         // A fresh view on settle rechecks selection, ownership, enablement and current status.

@@ -105,10 +105,10 @@ export class KittyPane {
   async workerTab(launch: string, signal: AbortSignal) {
     const target = pane();
     if (!target) return;
-    const identify = async () => {
+    const identify = async (kitty: KittyPane, active: AbortSignal) => {
       const current = pane();
-      if (signal.aborted || current?.socket !== target.socket || current.window !== target.window) return;
-      const tab = await this.tab(target, signal, true);
+      if (active.aborted || current?.socket !== target.socket || current.window !== target.window) return;
+      const tab = await kitty.tab(target, active, true);
       if (tab?.windows?.length !== 1 || !Number.isSafeInteger(tab.id) || Number(tab.id) <= 0) return;
       const { pid, cmdline } = tab.windows[0];
       if (!Number.isSafeInteger(pid) || Number(pid) <= 0 || cmdline?.[0] !== '/bin/sh' || cmdline[1] !== '-c' ||
@@ -116,10 +116,11 @@ export class KittyPane {
       return { tab: tab.id, pid };
     };
     try {
-      const original = await identify();
+      const original = await identify(this, signal);
       if (!original) return;
-      return async () => {
-        const now = await identify();
+      // Keep the original tab identity, but use the current runtime after reload.
+      return async (kitty: KittyPane = this, active = signal) => {
+        const now = await identify(kitty, active);
         return !!now && now.tab === original.tab && now.pid === original.pid;
       };
     } catch { return; }

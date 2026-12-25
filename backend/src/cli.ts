@@ -317,11 +317,11 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
       if (queueReport && (!local || !manager)) throw new NoteError('Queue completion requires the dispatching Manager session.');
       if (action === 'reply') {
         if (!local || !manager || !launch) throw new NoteError('Reply from the dispatching Pi manager session.');
-        // Hold the idle event across the same revision-guarded write as Electron.
+        // Hold the reviewed event across the same revision-guarded write as Electron.
         // Neither caller sends directly: the reply wake drives the normal queue.
         const answered = local.answer(Number(args.id), manager, checkedEnv('PINOTE_MANAGER_LEASE'), launch, args.reply_to!, worker =>
           store.agentAction(args.id!, 'reply', args.expected_updated_at!, message, { manager, launchId: launch, worker, inbox: local }));
-        if (!answered) throw new NoteError('Check the current launch and read the latest idle worker response before replying.');
+        if (!answered) throw new NoteError('Check the current launch and read the latest idle or paused worker response before replying.');
         note = answered;
       } else {
         const apply = () => {
@@ -333,8 +333,10 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
             if (action === 'complete' && (args.reply_to !== undefined || !owned && worker?.worker_state === 'closed') &&
                 (!args.reply_to || args.reply_to !== worker?.last_event_id || worker.worker_state !== 'closed'))
               throw new NoteError('Check pinote agent executions and verify the latest settlement or exit with --reply-to EVENT.');
-            // A connected standalone worker submits its own report mid-turn.
-            if (worker && !['idle', 'closed'].includes(String(worker.worker_state)) && (owned || worker.worker_state !== 'running'))
+            // A pause may need a human decision, but cannot prove completion.
+            const asking = action === 'needs-input' && owned?.worker_state === 'paused';
+            const standaloneTurn = !owned && worker?.worker_state === 'running';
+            if (worker && !asking && !standaloneTurn && !['idle', 'closed'].includes(String(worker.worker_state)))
               throw new NoteError('This worker is not settled. Check pinote agent executions.');
             if (action === 'complete' && worker?.worker_state === 'closed') {
               if (worker.unread || !['settled', 'exited'].includes(String(worker.last_outcome)))
@@ -482,10 +484,13 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               const note = store.get(args.id!);
               if (args.expected_updated_at !== undefined && args.expected_updated_at !== note.updated_at)
                 throw new NoteError('This task changed elsewhere. Read it again before acting.');
-              const result = note.agent_status === 'working' && !note.waiting_for_prs && note.worker_launch_id &&
+              // A watcher or nested turn can be interrupted while a report
+              // awaits merges. Only an explicit continuation may unblock it.
+              const result = note.agent_status === 'working' && note.worker_launch_id &&
+                (!note.waiting_for_prs || local?.inspect(note.worker_launch_id, manager)?.worker_state === 'paused') &&
                 local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
                   replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback });
-              if (!result) throw new NoteError('No current worker waiting for a reply. Check Kitty and read the latest response first.');
+              if (!result) throw new NoteError('No current worker waiting for a reply. Check pinote agent executions and read the latest response first.');
               print(jsonStringify(result));
             }
           } finally { local?.close(); }

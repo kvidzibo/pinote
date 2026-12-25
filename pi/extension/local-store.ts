@@ -40,7 +40,7 @@ type WakeNotice = Wake & { event_id: string };
 export type Outcome = 'response' | 'error' | 'interrupted' | 'settled' | 'exited';
 type Execution = {
   launch_id: string; task_id: number; manager_session: string; worker_session: string | null;
-  status: 'starting' | 'running' | 'idle' | 'queued' | 'closed' | 'detached' | 'retired'; revision: string;
+  status: 'starting' | 'running' | 'idle' | 'paused' | 'queued' | 'closed' | 'detached' | 'retired'; revision: string;
 };
 type Notice = { event_id: string; launch_id: string; task_id: number; outcome: Outcome };
 type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
@@ -228,7 +228,7 @@ export class LocalStore {
 
   workerCost(launch: string, manager: string) {
     const row = this.db.prepare(`SELECT usd FROM worker_costs JOIN executions USING(launch_id)
-      WHERE launch_id=? AND manager_session=? AND status IN ('idle','closed','retired')`).get(launch, manager);
+      WHERE launch_id=? AND manager_session=? AND status IN ('idle','paused','closed','retired')`).get(launch, manager);
     return typeof row?.usd === 'number' && Number.isFinite(row.usd) && row.usd >= 0 ? row.usd : null;
   }
 
@@ -277,8 +277,25 @@ export class LocalStore {
         AND EXISTS (SELECT 1 FROM responses i WHERE i.launch_id=e.launch_id AND i.outcome IN ('interrupted','error','settled')))) LIMIT 1`).get(manager);
   }
 
-  // A reload or tree change in the original process may recover lifecycle signals only.
-  // Never bind a restored session to a worker inbox or launch request.
+  // Only the original runtime can hand off the live inbox on /reload. Validate
+  // both records: neither the Pi transcript nor a PID grants ownership.
+  ownsDispatch(database: string, key: Binding, task: number, manager: string) {
+    if (this.pendingActivity(key.launch_id)) return false;
+    const run = this.db.prepare(`SELECT identity FROM executions LEFT JOIN worker_processes USING(launch_id)
+      WHERE launch_id=? AND task_id=? AND manager_session=? AND worker_session=? AND pid=?
+        AND status IN ('running','idle','paused','queued')
+        AND seq=(SELECT max(seq) FROM executions WHERE task_id=?)`)
+      .get(key.launch_id, task, manager, key.worker_session, process.pid, task);
+    if (!run || (run.identity && run.identity !== processIdentity(process.pid))) return false;
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try {
+      return !!notes.prepare(`SELECT 1 FROM agent_dispatches d JOIN notes n ON n.id=d.note_id
+        WHERE note_id=? AND launch_id=? AND pi_session_id=? AND coalesce(manager_session,'')=?
+          AND agent_status IN ('working','needs_input')`).get(task, key.launch_id, key.worker_session, manager);
+    } finally { notes.close(); }
+  }
+
+  // A detached session may recover lifecycle signals only.
   disconnected(worker: string) {
     const row = this.db.prepare(`SELECT launch_id,worker_session,task_id,status,identity FROM executions
       LEFT JOIN worker_processes USING(launch_id)
@@ -306,7 +323,8 @@ export class LocalStore {
 
   beginWatcher(key: Binding) {
     if (this.pendingActivity(key.launch_id)) return false;
-    return !!this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=? AND worker_session=? AND status='idle'")
+    return !!this.db.prepare(`UPDATE executions SET status='running' WHERE launch_id=? AND worker_session=? AND status='idle'
+      AND seq=(SELECT max(e.seq) FROM executions e WHERE e.task_id=executions.task_id)`)
       .run(key.launch_id, key.worker_session).changes;
   }
 
@@ -356,13 +374,13 @@ export class LocalStore {
       }
       const guard = exit ? `pid IS NOT NULL AND NOT EXISTS
           (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`
-        : closing ? "status IN ('running','idle','queued')" : "status='running'";
+        : closing ? "status IN ('running','idle','paused','queued')" : "status='running'";
       const changed = this.db.prepare(`UPDATE executions SET status=?,revision=coalesce(?,revision),reply=NULL
         ${exit ? ',pid=NULL' : ''} WHERE launch_id=? AND worker_session=? AND ${guard} RETURNING manager_session`)
-        .get(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
+        .get(closing ? 'closed' : outcome === 'interrupted' ? 'paused' : 'idle', revision ?? null, key.launch_id, key.worker_session);
       if (changed && (changed.manager_session || closing)) this.record(key.launch_id, outcome, text);
       return !!changed;
-    }, outcome === 'interrupted' || outcome === 'error' && revision === undefined);
+    }, (outcome === 'interrupted' || outcome === 'error') && revision === undefined);
     if (recorded && outcome === 'exited') rmSync(this.busyFile(key.launch_id), { force: true });
   }
 
@@ -427,7 +445,7 @@ export class LocalStore {
   // transition once, before any subsequent settlement or confirmed exit.
   private recoverDisconnect(key: Binding, pid?: number) {
     if (this.db.prepare(`UPDATE executions SET status='closed',reply=NULL
-        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','running','queued')`)
+        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','paused','running','queued')`)
         .run(key.launch_id, key.worker_session, pid ?? null).changes)
       this.record(key.launch_id, 'interrupted');
   }
@@ -510,7 +528,7 @@ export class LocalStore {
   // An assignment is actionable only with a free slot and no reservation.
   // Human replies belong to the original dispatcher, even at the limit.
   queueNotices(database: string, manager: string, token?: string): WakeNotice[] {
-    if (!token && !this.db.prepare("SELECT 1 FROM executions WHERE manager_session=? AND status='idle'").get(manager)) return [];
+    if (!token && !this.db.prepare("SELECT 1 FROM executions WHERE manager_session=? AND status IN ('idle','paused')").get(manager)) return [];
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
     try {
@@ -538,7 +556,7 @@ export class LocalStore {
       // A nested worker result can settle an unrelated turn at the new
       // revision. Only a queued follow-up is evidence of delivery.
       const waiting = this.db.prepare(`SELECT 1 FROM executions LEFT JOIN last_messages m USING(launch_id)
-        WHERE launch_id=? AND manager_session=? AND status='idle' AND (m.revision IS NULL OR m.revision<?)`);
+        WHERE launch_id=? AND manager_session=? AND status IN ('idle','paused') AND (m.revision IS NULL OR m.revision<?)`);
       const previous = new Map(this.db.prepare('SELECT * FROM wakes WHERE manager=?').all(manager)
         .map(row => [row.task_id, row]));
       const result: WakeNotice[] = [];
@@ -572,8 +590,10 @@ export class LocalStore {
       if (!this.allowsManager(manager, token)) return [];
       // A nested dispatch can wake an idle worker. Reserve its next response
       // atomically with the notices, without racing a queued parent reply.
-      if (worker && !this.db.prepare("SELECT 1 FROM executions WHERE launch_id=? AND worker_session=? AND status='idle'")
-        .get(worker.launch_id, manager)) return [];
+      if (worker && (this.pendingActivity(worker.launch_id) || !this.db.prepare(`SELECT 1 FROM executions
+          WHERE launch_id=? AND worker_session=? AND status='idle'
+          AND seq=(SELECT max(e.seq) FROM executions e WHERE e.task_id=executions.task_id)`)
+        .get(worker.launch_id, manager))) return [];
       const now = Date.now();
       const claim = this.db.prepare(`UPDATE responses SET lease=? WHERE event_id=? AND lease<=? AND seen=0 AND notified=0
         AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
@@ -609,7 +629,7 @@ export class LocalStore {
         JOIN executions USING(launch_id) WHERE task_id=? AND manager_session=? AND
         (seen=0 OR r.seq IN (SELECT max(seq) FROM responses WHERE launch_id=? GROUP BY
           CASE WHEN ? THEN outcome ELSE '' END)) ORDER BY r.seq`)
-        .all(task, manager, launch_id, status === 'closed' || status === 'detached' ? 1 : 0) as Event[];
+        .all(task, manager, launch_id, status === 'closed' || status === 'detached' || status === 'paused' ? 1 : 0) as Event[];
       this.db.prepare(`UPDATE responses SET seen=1 WHERE seen=0 AND launch_id IN
         (SELECT launch_id FROM executions WHERE task_id=? AND manager_session=?)`).run(task, manager);
       const cost = queueManager ? { estimated_worker_cost_usd: this.workerCost(launch_id, manager) } : {};
@@ -632,7 +652,7 @@ export class LocalStore {
     return this.write(() => {
       if (!this.allowsManager(manager, token)) return;
       const run = this.latest(task);
-      if (!run || run.manager_session !== manager || run.launch_id !== launch || run.status !== 'idle' ||
+      if (!run || run.manager_session !== manager || run.launch_id !== launch || !['idle', 'paused'].includes(run.status) ||
           !run.worker_session || this.reviewed(launch) !== event) return;
       return record(run.worker_session);
     });
@@ -642,12 +662,12 @@ export class LocalStore {
     return this.write(() => {
       if (!this.allowsManager(manager, target?.token)) return;
       const run = this.latest(task);
-      if (!run || run.manager_session !== manager || run.status !== 'idle') return;
+      if (!run || run.manager_session !== manager || !['idle', 'paused'].includes(run.status)) return;
       if (target && run.launch_id !== target.launch) return;
       // A human answer changes the task revision. Only an explicit reply to
       // the last read event, against the freshly checked revision, may resume.
       const pending = this.pendingReply(run.launch_id, target?.replyRevision ?? null);
-      if (!target?.event && (run.revision !== revision || pending)) return;
+      if (!target?.event && (run.status === 'paused' || run.revision !== revision || pending)) return;
       // While an answer is pending, forward only the winning feedback.
       // Later turns are identified by their reviewed event, not by text.
       if (pending && target?.feedback != null && text !== target.feedback) return;
@@ -667,6 +687,7 @@ export class LocalStore {
 
   // Commit before calling Pi. An uncertain send must never replay on restart.
   take(key: Binding, event: string) {
+    if (this.pendingActivity(key.launch_id)) return false;
     return !!this.db.prepare(`UPDATE executions SET status='running',reply=NULL WHERE launch_id=? AND worker_session=?
       AND status='queued' AND reply_to=? AND rowid=(SELECT max(e.rowid) FROM executions e WHERE e.task_id=executions.task_id)`)
       .run(key.launch_id, key.worker_session, event).changes;

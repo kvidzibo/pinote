@@ -35,11 +35,11 @@ function setup(t: TestContext) {
       sendMessage: (message: any, options: unknown) => branch.push({ type: 'custom_message', ...message, options }),
     } as unknown as ExtensionAPI);
     clients.push(local);
-    const state = { sessionId, shutdowns: 0, disconnected: false, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
+    const state = { sessionId, leaf: 'same-branch', shutdowns: 0, disconnected: false, idle: true, draft: '', revision: 'working', status: 'working', task: 0 as number | null };
     const ctx = {
       shutdown: () => { state.shutdowns++; state.sessionId = ''; },
       mode: 'tui', isIdle: () => state.idle, ui: { getEditorText: () => state.draft, notify: () => {} },
-      sessionManager: { getSessionId: () => state.sessionId, getBranch: () => branch, getEntries: () => branch },
+      sessionManager: { getSessionId: () => state.sessionId, getLeafId: () => state.leaf, getBranch: () => branch, getEntries: () => branch },
     } as unknown as ExtensionContext;
     const emit = (name: string, data: unknown = {}, beforeFlush?: () => void) => {
       const result = handlers.get(name)!(data, ctx);
@@ -57,8 +57,9 @@ function setup(t: TestContext) {
     store.reserve(key.launch_id, task, 'assigned', standalone ? '' : manager, queueManager);
     const session = {
       signal: new AbortController().signal,
-      get view() { return state.disconnected ? undefined : { state: { selectedId: state.task } }; },
-      tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status }),
+      get view() { return state.disconnected ? undefined : { state: { selectedId: state.task, dispatchedId: task,
+        worker: { launch: key.launch_id, session: key.worker_session } } }; },
+      tool: async () => ({ id: task, updated_at: state.revision, agent_status: state.status, worker_launch_id: key.launch_id }),
     } as unknown as PinoteSession;
     local.bind(database, session, ctx, task, 'assigned', key.launch_id, verify);
     if (verify) local.listen(database, ctx);
@@ -716,13 +717,167 @@ test('interruption and exit are distinct from a response; shutdown keeps unread 
   w.assistant('partial');
   await w.settle(true);
   assert.equal(w.read().events[0].outcome, 'interrupted');
-  assert.equal(w.read().status, 'closed');
+  assert.equal(w.read().status, 'paused');
   const other = worker(2);
   other.assistant('done');
   await other.settle();
   other.local.stop('exited');
   other.local.stop('exited');
   assert.deepEqual(other.read().events.map(e => [e.outcome, e.text]), [['response', 'done'], ['exited', '']]);
+});
+
+test('Escape pauses nested work through reloads; only an explicit continuation unlocks queued notices', async t => {
+  const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
+  const w = await dispatch();
+  const { launch_id: launch, worker_session: session } = w.key;
+  const first = w.read().events[0];
+  const child = (id: number) => {
+    const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+    store.reserve(key.launch_id, id, 'assigned', session);
+    assert.ok(store.bind(key, id, 'assigned'));
+    store.finish(key, 'response', 'child', 'done');
+  };
+  child(21);
+  await tick();
+  w.emit('agent_start');
+  w.assistant('partial', 'aborted');
+  await w.settle(true);
+  const paused = w.read();
+  assert.equal(paused.status, 'paused');
+  assert.deepEqual(paused.events.map(e => e.outcome), ['response', 'interrupted']);
+  assert.equal(store.inspect(launch, manager)?.worker_state, 'paused');
+  assert.equal(w.local.beginWatcher(1, true), false);
+  child(22);
+  let tab = w as ReturnType<typeof open>;
+  function reload() {
+    tab.local.stop('interrupted', true);
+    tab = open(session, w.branch);
+    tab.local.restore(database, w.session, tab.ctx);
+    tab.local.check();
+    tab.local.listen(database, tab.ctx, undefined, w.session);
+  }
+  reload(); await tick();
+  reload(); await tick();
+  assert.equal(notes.managerCounts().occupied, 1);
+  assert.equal(tab.branch.filter(e => e.customType === 'pinote-response').length, 1);
+  assert.equal(store.notifications(session).length, 1);
+  assert.deepEqual(tab.sent, []);
+  assert.deepEqual(w.read().events, paused.events);
+  const event = paused.events.at(-1)!.event_id;
+  const send = (reply = event) => store.queue(1, manager, w.rev(), 'continue', { launch, event: reply });
+  assert.equal(send(first.event_id), undefined);
+  assert.ok(send());
+  assert.equal(send(), undefined);
+  w.state.revision = w.rev();
+  reload();
+  tab.state.idle = false;
+  await tick();
+  assert.equal(w.read().status, 'queued');
+  tab.state.idle = true;
+  await tick(); await tick();
+  assert.deepEqual(tab.sent, [['continue', { deliverAs: 'followUp' }]]);
+  tab.emit('input', { source: 'extension', text: 'continue' });
+  tab.emit('agent_start');
+  tab.emit('message_end', { message: { role: 'user' } });
+  tab.emit('agent_start'); // automatic retry before final settlement
+  tab.emit('message_end', { message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop' } });
+  await tab.emit('agent_settled', {});
+  await tab.emit('agent_settled', {});
+  assert.equal(store.notifications(manager).length, 1);
+  assert.deepEqual(w.read().events.map(e => e.text), ['done']);
+  assert.equal(send(), undefined);
+  await tick(); await tick();
+  assert.equal(tab.branch.filter(e => e.customType === 'pinote-response').length, 2);
+  assert.equal(w.read().status, 'running');
+});
+
+test('unconfirmed replies pause once on timeout or reload, without replaying the claim', async t => {
+  const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const reason of ['timeout', 'reload']) {
+    const w = await dispatch();
+    const id = Number(w.id), { launch_id: launch, worker_session: session } = w.key;
+    const previous = w.read().events[0].event_id;
+    assert.ok(store.queue(id, manager, 'working', 'once'));
+    await tick();
+    assert.equal(w.sent.length, 1);
+    assert.equal(w.read().status, 'running');
+    if (reason === 'timeout') {
+      now += 31_000;
+      await tick();
+      assert.equal(w.read().status, 'paused');
+    }
+    w.local.stop('interrupted', true);
+    const tab = open(session);
+    tab.local.restore(database, w.session, tab.ctx);
+    await tick(); await tick();
+    assert.deepEqual(tab.sent, []);
+    const paused = w.read();
+    assert.equal(paused.status, 'paused');
+    assert.deepEqual(paused.events.map(e => e.outcome), ['response', 'interrupted']);
+    assert.equal(notes.managerCounts().occupied, id);
+    assert.equal(store.queue(id, manager, 'working', 'repeat', { launch, event: previous }), undefined);
+    assert.ok(store.queue(id, manager, 'working', 'new instruction', { launch, event: paused.events.at(-1)!.event_id }));
+    await tick(); await tick();
+    assert.deepEqual(tab.sent, [['new instruction', { deliverAs: 'followUp' }]]);
+  }
+});
+
+test('a temporary view outage retains settlement, then reconnects the same launch through reload', async t => {
+  const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
+  const w = await dispatch();
+  w.read();
+  assert.ok(w.local.beginWatcher(1, true));
+  w.emit('agent_start');
+  w.state.disconnected = true;
+  w.local.check();
+  w.assistant('durable result');
+  await w.settle();
+  w.local.stop('interrupted', true);
+  const tab = open(w.key.worker_session);
+  tab.local.restore(database, w.session, tab.ctx);
+  tab.local.listen(database, tab.ctx, undefined, w.session);
+  await tick();
+  assert.equal(notes.managerCounts().occupied, 1);
+  assert.deepEqual(store.notifications(manager), []);
+  w.state.disconnected = false;
+  await tick(); await tick();
+  assert.deepEqual(store.notifications(manager).map(e => e.outcome), ['response']);
+  assert.deepEqual(w.read().events.map(e => e.text), ['durable result']);
+  assert.equal(w.read().status, 'idle');
+  w.complete();
+  w.accept();
+  await tick(); await tick();
+  assert.equal(tab.state.shutdowns, 1);
+});
+
+test('reload never restores delivery after takeover, detach, replacement or an ownership mismatch', async t => {
+  const { dispatch, database, store, notes, manager, tick, open } = reviews(t);
+  notes.executions(8);
+  for (const change of ['input', 'detach', 'manager', 'worker', 'replacement', 'session', 'leaf', 'retire']) {
+    const w = await dispatch();
+    const id = Number(w.id), { launch_id: launch, worker_session: session } = w.key;
+    w.read();
+    assert.ok(store.queue(id, manager, 'working', 'do not deliver'));
+    if (change === 'input') w.emit('input', { source: 'interactive', text: 'private' });
+    w.local.stop('interrupted', change !== 'detach');
+    if (change === 'manager') notes.connection.prepare('UPDATE agent_dispatches SET manager_session=? WHERE note_id=?').run(randomUUID(), id);
+    if (change === 'worker') notes.connection.prepare('UPDATE agent_dispatches SET pi_session_id=? WHERE note_id=?').run(randomUUID(), id);
+    if (change === 'replacement') store.reserve(randomUUID(), id, 'assigned', manager);
+    if (change === 'retire') store.retire(launch);
+    const tab = open(change === 'session' ? randomUUID() : session);
+    if (change === 'leaf') tab.state.leaf = 'another-branch';
+    tab.local.restore(database, w.session, tab.ctx);
+    tab.local.listen(database, tab.ctx, undefined, w.session);
+    await tick();
+    tab.emit('agent_start');
+    tab.emit('message_end', { message: { role: 'assistant', content: [{ type: 'text', text: 'private' }], stopReason: 'stop' } });
+    await tab.emit('agent_settled', {});
+    assert.deepEqual(tab.sent, [], change);
+    assert.ok(!w.read().events.some(e => e.text === 'private'), change);
+    tab.local.stop('exited');
+  }
 });
 
 test('status changes do not discard final text; clearing a selection does not share the next turn', async t => {
