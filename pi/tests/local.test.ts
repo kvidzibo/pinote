@@ -440,7 +440,7 @@ test('PR-only turns use the owner journal, not worker responses; stale launches 
   assert.match(resumed.branch[1].content, /Coordinate once/);
   assert.deepEqual(store.notifications(manager), []);
   await tick();
-  record('passing', { requests: '1', decision: 'changes_requested' });
+  record('passing');
   record('passing', { requests: '1', decision: 'changes_requested', reviews: '2', comments: '3' });
   assert.deepEqual(store.prNotices(database, manager), [], 'a missing metadata page and recovery are not new feedback');
   record('conflict', { base: 'b'.repeat(40), draft: true });
@@ -454,6 +454,43 @@ test('PR-only turns use the owner journal, not worker responses; stale launches 
   assert.equal(resumed.branch.length, 2);
   assert.deepEqual(store.prNotices(database, manager), []);
   assert.deepEqual(store.prNotices(database, other.state.sessionId), []);
+});
+
+test('unhandled PR feedback survives pushes, but outages and rebases do not reissue consumed feedback', async t => {
+  const { database, notes, store, manager, dispatch } = reviews(t);
+  const w = await dispatch(), task = Number(w.id), launch = w.key.launch_id;
+  const url = 'https://github.com/org/project/pull/18';
+  notes.update_agent(w.id, { PRs: [url] }, [], { expected_updated_at: w.rev() });
+  const record = (data: object) => {
+    store.recordPRs(task, launch, [{ url, state: 'passing', observation: data }]);
+    const notices = store.prNotices(database, manager);
+    for (const notice of notices) store.notified(manager, notice.event_id);
+    return notices.at(-1);
+  };
+  const send = (prEvent: string) => store.queue(task, manager, w.rev(), 'Address feedback', {
+    launch, event: w.read().events.at(-1)!.event_id, prEvent, prLinks: [url],
+  });
+  const initial = { head: 'a', comments: 'thread', hasFeedback: true };
+  assert.ok(send(record(initial)!.event_id), 'comments predating the first check can be handled');
+  assert.ok(store.take(w.key, store.queued(w.key)!.reply_to));
+  const discussion = { ...initial, inline: 'more' };
+  assert.match(record(discussion)!.next, /in progress/);
+  const rebased = { ...discussion, head: 'b', base: 'c' };
+  const pushed = record(rebased)!;
+  store.finish(w.key, 'response', 'Pushed', w.rev());
+  assert.ok(send(pushed.event_id), 'the pending thread moved to the new head');
+  assert.ok(store.take(w.key, store.queued(w.key)!.reply_to));
+  store.finish(w.key, 'response', 'Fixed', w.rev());
+  const feedback = { ...rebased, reviews: 'review', requests: 'team', decision: 'changes_requested' };
+  assert.ok(send(record(feedback)!.event_id));
+  assert.ok(store.take(w.key, store.queued(w.key)!.reply_to));
+  store.finish(w.key, 'response', 'Addressed', w.rev());
+  assert.equal(record(rebased), undefined, 'reviews endpoint unavailable');
+  assert.equal(record(feedback), undefined, 'same data on recovery');
+  const baseChange = record({ ...rebased, base: 'd' })!;
+  assert.equal(baseChange.decision, undefined, 'do not present stale decisions as fresh evidence');
+  assert.equal(send(baseChange.event_id), undefined);
+  assert.equal(record({ ...feedback, base: 'd' }), undefined);
 });
 
 test('a failed attempt warrants one follow-up, not another when unrelated checks finish', async t => {

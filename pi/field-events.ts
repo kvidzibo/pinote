@@ -30,7 +30,7 @@ const observation = z.object({
   head: sha, base: sha, target: z.string().max(256).optional(), draft: z.boolean().optional(),
   mergeable: z.enum(['yes', 'no', 'unknown']).optional(), checks: digest, failures: digest,
   pending: integer.optional(), failed: integer.optional(), passed: integer.optional(),
-  requests: digest, comments: digest, reviews: digest, inline: digest,
+  requests: digest, comments: digest, reviews: digest, inline: digest, hasFeedback: z.boolean().optional(),
   decision: z.enum(['none', 'approved', 'changes_requested', 'review_required']).optional(),
 }).strict();
 const SingleFieldResult = z.object({

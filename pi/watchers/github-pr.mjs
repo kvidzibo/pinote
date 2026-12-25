@@ -77,6 +77,8 @@ function observePR(pr, checks, inline) {
   if (records(pr.reviews)) observation.reviews = digest(pr.reviews.map((review) =>
     [...pick(review, 'id', 'state', 'body', 'submittedAt', 'updatedAt', 'lastEditedAt', 'includesCreatedEdit'), scalar(review.commit?.oid)]));
   if (inline !== undefined) observation.inline = digest(inline);
+  if (inline?.length || pr.comments?.length || records(pr.reviews) && pr.reviews.some(review =>
+    review.body || review.state === 'COMMENTED')) observation.hasFeedback = true;
   return observation;
 }
 

@@ -347,7 +347,7 @@ test('Forgejo manager observations track PR, status attempts, reviews and commen
   for (const hash of [checkHash, requestHash, commentHash, reviewHash, failedHash, inlineHash]) assert.match(String(hash), /^[0-9a-f]{64}$/);
   assert.deepEqual(details, {
     head: pr.head.sha, base: 'b'.repeat(64), target: 'b'.repeat(256), draft: false, mergeable: 'yes',
-    pending: 1, failed: 1, passed: 2, decision: 'approved',
+    pending: 1, failed: 1, passed: 2, decision: 'approved', hasFeedback: true,
   });
   assert.ok(requests.every((r) => r.url.startsWith(`${base}/api/v1/repos/owner/repo/`)
     && r.headers.Authorization === 'token SECRET' && r.redirect === 'error' && r.timed));
@@ -376,6 +376,10 @@ test('Forgejo manager observations track PR, status attempts, reviews and commen
   assert.notEqual(updated(feedbackPath, { rows: [{ ...comment, body: 'untrusted inline edit' }] })?.inline, inlineHash);
   assert.notEqual(updated(reviewsPath, { pages: [[request, { ...approval, body: 'untrusted review edit' }]] })?.reviews, reviewHash);
   assert.notEqual(updated(reviewsPath, { pages: [[approval]] })?.requests, requestHash);
+  const outage = manage({ pulls: [initial, { ...current, requested_reviewers: [approval.user] }],
+    metadata: { ...metadata, [reviewsPath]: { status: 503 } } }).output.observation;
+  assert.equal(outage?.requests, undefined, 'a partial request list is not a new snapshot');
+  assert.equal(outage?.decision, undefined);
   const changes = { ...approval, id: 6, state: 'REQUEST_CHANGES', comments_count: 0 };
   const changed = updated(reviewsPath, { pages: [[approval, request, changes]] });
   assert.equal(changed?.decision, 'changes_requested');

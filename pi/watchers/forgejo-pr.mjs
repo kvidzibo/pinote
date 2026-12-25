@@ -148,6 +148,7 @@ async function observePR(request, number, pr, checks, terminal) {
     if (failed) observation.failures = digest(attempts.filter(([, status]) => failures.has(status)));
   }
   if (comments) observation.comments = digest(comments.map(commentFields));
+  if (comments?.length) observation.hasFeedback = true;
 
   const requests = [];
   for (const [type, actors] of [['user', pr.requested_reviewers], ['team', pr.requested_reviewers_teams ?? pr.requested_teams]]) {
@@ -171,6 +172,7 @@ async function observePR(request, number, pr, checks, terminal) {
 
     const submittedReviews = reviews.filter((review) => !requested(review));
     const withFeedback = submittedReviews.filter((review) => Number.isSafeInteger(review.comments_count) && review.comments_count > 0);
+    if (withFeedback.length || submittedReviews.some(review => review.body || review.state === 'COMMENT')) observation.hasFeedback = true;
     if (withFeedback.length <= 20) {
       try {
         const inline = [];
@@ -182,14 +184,15 @@ async function observePR(request, number, pr, checks, terminal) {
           inline.push([review.id, digest(feedback.map(commentFields))]);
         }
         observation.inline = digest(inline);
-      } catch { /* Optional. */ } // Never fingerprint a partial scan of inline feedback.
+      } catch { /* Never fingerprint a partial scan of inline feedback. */ }
     }
     observation.reviews = digest(submittedReviews.map((review) => [
       fields(review, 'id', 'state', 'body', 'commit_id', 'submitted_at', 'updated_at', 'dismissed', 'stale', 'official', 'comments_count'),
       reviewer(review.user), reviewer(review.team),
     ]));
+    // A partial set without REQUEST_REVIEW rows cannot be compared with a complete scan.
+    observation.requests = digest(requests.flat());
   }
-  if (requests.length) observation.requests = digest(requests.flat());
   return observation;
 }
 

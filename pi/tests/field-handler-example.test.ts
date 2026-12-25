@@ -222,7 +222,7 @@ if (args[0] === 'api') {
   const { observation, ...ordinary } = output;
   assert.deepEqual({ ...observation, checks: undefined, requests: undefined, comments: undefined, reviews: undefined, inline: undefined, failures: undefined }, {
     head: 'a'.repeat(40), base: 'b'.repeat(40), target: snapshot.baseRefName.slice(0, 256), draft: false,
-    mergeable: 'yes', pending: 1, failed: 1, passed: 1, decision: 'review_required', checks: undefined, requests: undefined, comments: undefined, reviews: undefined, inline: undefined, failures: undefined,
+    mergeable: 'yes', pending: 1, failed: 1, passed: 1, decision: 'review_required', hasFeedback: true, checks: undefined, requests: undefined, comments: undefined, reviews: undefined, inline: undefined, failures: undefined,
   });
   for (const key of ['checks', 'requests', 'comments', 'reviews', 'inline', 'failures']) assert.match(observation[key], /^[0-9a-f]{64}$/);
   assert.deepEqual(calls[0].slice(0, 6), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json']);

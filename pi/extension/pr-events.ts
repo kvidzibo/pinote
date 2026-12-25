@@ -8,10 +8,11 @@ import { watcherPullRequests } from '../pull-requests.js';
 type Observation = {
   head?: string; base?: string; target?: string; draft?: boolean; mergeable?: string;
   checks?: string; failures?: string; pending?: number; failed?: number; passed?: number;
-  requests?: string; comments?: string; reviews?: string; inline?: string; decision?: string;
+  requests?: string; comments?: string; reviews?: string; inline?: string; decision?: string; hasFeedback?: boolean;
 };
 export type PRItem = { url: string; state?: string; observation?: Observation; notification?: { key: string } };
-type Snapshot = Observation & { state: string; failure?: string };
+type Snapshot = Observation & { state: string; failure?: string; lastDecision?: string };
+const FAILURE = 1, CONFLICT = 2, FEEDBACK = 4;
 type Row = { event_id: string; launch_id: string; url: string; snapshot: string; changes: string; work: number };
 
 function commentsChanged(old: Snapshot, current: Snapshot) {
@@ -31,7 +32,7 @@ function changes(old: Snapshot | undefined, current: Snapshot) {
   if (old.requests !== current.requests) result.push('review requests changed');
   if (commentsChanged(old, current)) result.push('comments changed');
   if (old.reviews !== current.reviews) result.push('reviews changed');
-  if (old.decision !== current.decision) result.push('review decision changed');
+  if (old.lastDecision !== current.lastDecision) result.push('review decision changed');
   return result;
 }
 
@@ -47,7 +48,7 @@ export function recordPRs(db: DatabaseSync, launch: string, items: PRItem[]) {
     // Optional metadata outages aren't deletions. Retain fingerprints for
     // comparison, never infer a fresh approval from a previous decision.
     const current: Snapshot = { comments: old?.comments, reviews: old?.reviews, inline: old?.inline, requests: old?.requests,
-      ...observation, state, failure: observation?.failures ?? notification?.key };
+      ...observation, state, lastDecision: observation?.decision ?? old?.lastDecision, failure: observation?.failures ?? notification?.key };
     const delta = changes(old, current);
     if (!delta.length) continue;
     // Bits describe outstanding issues, not permission to act. Consuming a
@@ -55,13 +56,17 @@ export function recordPRs(db: DatabaseSync, launch: string, items: PRItem[]) {
     let work = 0;
     if (state !== 'closed' && state !== 'merged') {
       const reset = !old || old.head !== current.head || old.base !== current.base || old.target !== current.target || old.state === 'closed';
-      const prior = reset ? 0 : previous!.work;
+      const prior = previous?.work ?? 0;
       if (state === 'failed' || current.failed) {
-        if (reset || old.state !== 'failed' && !old.failed || old.failure !== current.failure || old.failed !== current.failed || (prior & 1)) work |= 1;
+        if (reset || old.state !== 'failed' && !old.failed || old.failure !== current.failure || old.failed !== current.failed || (prior & FAILURE)) work |= FAILURE;
       }
-      if (state === 'conflict' && (reset || old.state !== 'conflict' || (prior & 2))) work |= 2;
-      if (old && (commentsChanged(old, current) || old.reviews !== current.reviews) ||
-          current.decision === 'changes_requested' && (reset || old.decision !== current.decision) || (prior & 4)) work |= 4;
+      if (state === 'conflict' && (reset || old.state !== 'conflict' || (prior & CONFLICT))) work |= CONFLICT;
+      // An unhandled thread may still need attention after a push/rebase.
+      // Conversely, changing a SHA doesn't make consumed feedback new again.
+      const feedback = !old || old.state === 'closed' ? current.hasFeedback
+        : commentsChanged(old, current) || old.reviews !== current.reviews;
+      if (feedback || (prior & FEEDBACK) ||
+          current.decision === 'changes_requested' && (old?.state === 'closed' || old?.lastDecision !== current.decision)) work |= FEEDBACK;
     }
     if (previous) db.prepare('DELETE FROM pr_events WHERE event_id=? AND notified=1').run(previous.event_id);
     append.run(launch, url, randomUUID(), JSON.stringify(current), delta.join(', '), work);
