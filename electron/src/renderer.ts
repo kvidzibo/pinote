@@ -4422,6 +4422,7 @@ async function poll(): Promise<void> {
     const next = await call('snapshot', { view: 'active' }); if (!next || epoch !== editEpoch) return;
     const old = active;
     if (old) {
+      manager.tasksUpdated(old.notes, next.notes);
       const oldTags = new Set(old.tags.map(t => t.name)), nextTags = new Set(next.tags.map(t => t.name));
       if (state.filters !== null) {
         const deletedSelection = state.filters.some(name => oldTags.has(name) && !nextTags.has(name));

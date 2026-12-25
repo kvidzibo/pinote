@@ -87,14 +87,15 @@ export class LocalStore {
     return { state, session, token } as const;
   }
 
-  startManager() {
+  startManager(session: string | null = null) {
     return this.write(() => {
-      const { state, session } = this.managerState();
-      if (state === 'starting' || state === 'running') throw new Error('Queue manager already active.');
+      const current = this.managerState();
+      if (current.state === 'starting' || current.state === 'running') throw new Error('Queue manager already active.');
+      if (session !== null && session !== current.session) throw new Error('Queue manager session changed.');
       const token = randomUUID();
-      this.db.prepare(`INSERT INTO queue_manager(singleton,token,heartbeat) VALUES(1,?,?)
-        ON CONFLICT(singleton) DO UPDATE SET token=excluded.token,pid=NULL,heartbeat=excluded.heartbeat`)
-        .run(token, Date.now());
+      this.db.prepare(`INSERT INTO queue_manager(singleton,session,token,heartbeat) VALUES(1,?,?,?)
+        ON CONFLICT(singleton) DO UPDATE SET session=excluded.session,token=excluded.token,pid=NULL,heartbeat=excluded.heartbeat`)
+        .run(session, token, Date.now());
       return { token, session };
     });
   }

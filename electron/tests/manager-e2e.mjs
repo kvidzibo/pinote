@@ -31,7 +31,13 @@ const { operation, params } = JSON.parse(fs.readFileSync(0, 'utf8'));
 const success = result => console.log(JSON.stringify({ protocol: 1, ok: true, result }));
 switch (operation) {
   case 'handshake': success({ version: '0.91.0', database: ${JSON.stringify(join(data, 'notes.sqlite'))}, protocol: 1 }); break;
-  case 'snapshot': success({ notes: [], tags: [], config: { maxVisibleNotes: 10, markdownPreview: false } }); break;
+  case 'snapshot': {
+    const task = { id: 1, text: 'Managed task', state: 'in_progress', created_at: '1', updated_at: '1', tag: null,
+      remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [],
+      agent_status: 'working', agent_report: null, agent_feedback: null, agent_origin: null, creator_session: null, related_task_id: null };
+    const notes = JSON.parse(fs.readFileSync(file, 'utf8')).occupied ? [task] : [];
+    success({ notes, tags: [], config: { maxVisibleNotes: 10, markdownPreview: false } }); break;
+  }
   case 'image_prune': success({ changed: false, removed: [] }); break;
   case 'manager': {
     assert.deepEqual(Object.keys(params), ['action']);
@@ -43,7 +49,7 @@ switch (operation) {
       setTimeout(() => { current.state = 'starting'; fs.writeFileSync(file, JSON.stringify(current)); success(current); }, 400);
     } else if (params.action === 'stop') {
       assert.ok(['running', 'starting'].includes(current.state));
-      Object.assign(current, { state: 'stopped', occupied: 0, waiting: 0 });
+      current.state = current.occupied ? 'disconnected' : 'stopped';
       fs.writeFileSync(file, JSON.stringify(current)); success(current);
     } else success(current);
     break;
@@ -110,7 +116,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
   await until(() => page.evaluate(() => document.hidden || !document.hasFocus()), 'The hidden window is inactive');
   await pause(200); const hidden = await calls(); assert.equal(hidden.filter(action => action === 'focus').length, 1);
-  await set('disconnected');
+  await set('disconnected', 1);
   await pause(2250); assert.deepEqual(await calls(), hidden, 'Manager polling pauses while the window is hidden');
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.show(); w.focus(); });
   await waitName('Resume manager');
@@ -127,7 +133,11 @@ try {
   await control.click();
   const stop = panel.getByRole('button', { name: 'Stop manager', exact: true });
   assert.match(await stop.getAttribute('title'), /Current workers keep running/);
-  await stop.click(); await waitName('Start manager'); await panel.waitFor({ state: 'hidden' });
+  await page.locator('.task-row[data-id="1"]').waitFor();
+  await stop.click(); await waitName('Resume manager'); await panel.waitFor({ state: 'hidden' });
+  // The last worker is removed while Electron stays in the foreground.
+  await set('stopped');
+  await waitName('Start manager');
   assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);
   assert.deepEqual(errors, []);
   passed = true; console.log('Queue manager states, keyboard, IPC, and foreground polling verified.');

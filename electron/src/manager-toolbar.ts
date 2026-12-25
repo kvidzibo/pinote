@@ -1,4 +1,4 @@
-import type { ManagerAction, ManagerStatus, PinoteApi } from './protocol';
+import type { ManagerAction, ManagerStatus, PinoteApi, Task } from './protocol';
 
 const icon = (name: string) => ({ src: `icons/lucide-${name}.svg` });
 const labels = { stopped: 'Stopped', starting: 'Connecting', running: 'Running', idle: 'Idle', disconnected: 'Disconnected', unavailable: 'Unavailable' };
@@ -139,6 +139,12 @@ export function managerToolbar(
     panel.showPopover(); position(); (status.state === 'starting' ? stop : open).focus();
     void read();
   }
+  // Disconnected managers aren't polled. Resetting or unassigning the last
+  // worker can change Resume to Start while the toolbar stays visible.
+  function tasksUpdated(previous: Task[], next: Task[]) {
+    if (status?.state === 'disconnected' && previous.some((task, i) => task.agent_status &&
+      (next[i]?.id !== task.id || next[i].updated_at !== task.updated_at))) void read();
+  }
   draw();
-  return { control, sync, draw, close };
+  return { control, sync, draw, close, tasksUpdated };
 }
