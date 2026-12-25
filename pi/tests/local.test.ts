@@ -1402,8 +1402,14 @@ test('worker review progress, verdicts and retries survive reload without replay
       type: 'tool_execution_end', toolName: 'review', toolCallId, result: { details }, isError,
     }),
   });
+  const rejected = review(w, 'bad-base');
+  rejected.start(); rejected.end({}, true);
+  assert.equal(usage()?.review, 'none');
+  assert.equal(usage()?.rounds, 0);
   const first = review(w, 'first');
   first.start();
+  assert.equal(usage()?.review, 'none');
+  first.update(1);
   assert.equal(usage()?.review, 'running');
   assert.equal(usage()?.rounds, 1);
   first.update(7); first.update(7); // Reviewer model fallback still uses the same attempt.
@@ -1436,6 +1442,14 @@ test('worker review progress, verdicts and retries survive reload without replay
   last.start(); last.update(9);
   last.end({ status: 'completed', outcome: 'incomplete', round: 9 });
   assert.deepEqual(usage(), { ...priced, review: 'incomplete', rounds: 3 });
+  const failed = review(tab, 'failed-after-start');
+  failed.start(); failed.update(10); failed.end({}, true);
+  assert.deepEqual(usage(), { ...priced, review: 'failed', rounds: 4 });
+  const clean = review(tab, 'clean');
+  clean.start(); clean.end({ status: 'completed', outcome: 'clean', round: 11 });
+  const empty = review(tab, 'empty-range');
+  empty.start(); empty.end({}, true);
+  assert.deepEqual(usage(), { ...priced, review: 'clean', rounds: 5 });
 });
 
 test('contended telemetry retries without affecting the worker and never collects private turns', async t => {

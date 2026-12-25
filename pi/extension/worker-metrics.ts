@@ -12,7 +12,7 @@ export class WorkerMetrics {
   private children = new Map<number, Price | undefined>();
   private missingRows = 0;
   private boundary?: string | null;
-  private runningReview?: string;
+  private reviewCall?: string;
   private runs = 0;
   usage: WorkerUsage = { light: 0, standard: 0, cost: 0, partial: false, review: 'none', rounds: 0 };
 
@@ -33,27 +33,28 @@ export class WorkerMetrics {
     }
     if (event.toolName !== 'review') return false;
     if (event.type === 'tool_execution_start') {
-      if (this.runningReview === event.toolCallId) return false;
-      this.runningReview = event.toolCallId;
-      return this.update({ review: 'running', rounds: this.runs + 1 });
+      // Setup (argument validation, git range, etc.) can fail before a
+      // reviewer runs. Preserve the previous verdict until there is evidence.
+      this.reviewCall = event.toolCallId;
+      return false;
     }
-    if (this.runningReview !== event.toolCallId) return false;
+    if (this.reviewCall !== event.toolCallId) return false;
     if (event.type === 'tool_execution_update') {
       const details = event.partialResult?.details;
       // TUI progress reports the worktree's attempt number, which can start
       // above one. Once done, show the number of runs in this launch instead.
-      return details?.status === 'running' && positiveInt(details.round) && this.update({ rounds: details.round });
+      return details?.status === 'running' && positiveInt(details.round) && this.update({ review: 'running', rounds: details.round });
     }
     const { status, outcome } = event.result?.details ?? event.result?.structuredContent ?? {};
     const review = status === 'cancelled' ? 'cancelled' : status === 'completed' &&
       (outcome === 'clean' || outcome === 'changes_required' || outcome === 'incomplete' || outcome === 'failed')
       ? outcome : aborted && status !== 'failed' ? 'cancelled' : 'failed';
-    return this.endReview(review);
+    return this.endReview(review, status === 'completed' || status === 'cancelled' || status === 'failed');
   }
 
-  endReview(review: Exclude<WorkerUsage['review'], 'running' | 'none'>) {
-    if (this.runningReview === undefined) return false;
-    this.runningReview = undefined;
+  endReview(review: Exclude<WorkerUsage['review'], 'running' | 'none'>, hasResult = false) {
+    this.reviewCall = undefined;
+    if (!hasResult && this.usage.review !== 'running') return false;
     return this.update({ review, rounds: ++this.runs });
   }
 
