@@ -135,8 +135,9 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
-  return Object.keys(value).length === TASK_ACTION_STATES.length && TASK_ACTION_STATES.every(state =>
-    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), legacy, legacy ? [] : custom));
+  const states = TASK_ACTION_STATES.filter(state => state !== 'assigned' || !legacy && Object.hasOwn(value, 'assigned'));
+  return exact(value, states) && states.every(state =>
+    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {

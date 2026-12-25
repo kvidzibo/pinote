@@ -135,20 +135,23 @@ export type TaskRowLabelId = LayoutFieldId | 'task-tag';
 export type TaskRowStyle = 'text' | 'both' | 'icon';
 export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-text' | 'actions';
-export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
+export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
-export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
+export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
+type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: TaskActionPreferences };
+type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
-/** The first button of each state's row as shipped. */
-const PRIMARY_ACTIONS = { active: 'start', in_progress: 'done', marked: 'unmark' } as const;
+/** Assigned keeps the Start slot for Apply to all, but cannot show Start while queued. */
+const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
   active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active) },
+  assigned: { order: taskActionIds('assigned'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.assigned) },
   in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.in_progress) },
   marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked) },
 });
@@ -169,7 +172,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
   }
 }
 // Custom actions follow the saved ones in each menu until placed; those since deleted are left out.
-export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
+export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
     const order = known(preferences.order);
@@ -195,7 +198,9 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
     const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));
     return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row, ...(Object.keys(styles).length && { styles }) };
   };
-  const all = (settings: TaskActionSettings): TaskActionSettings => ({ active: current(settings.active), in_progress: current(settings.in_progress), marked: current(settings.marked) });
+  // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
+  const all = ({ active, assigned = active, in_progress, marked }: SavedPerStateActions): TaskActionSettings =>
+    ({ active: current(active), assigned: current(assigned), in_progress: current(in_progress), marked: current(marked) });
   if (!value) return all(defaultTaskActions());
   if ('order' in value) return all({
     active: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary) },
@@ -205,7 +210,7 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
   const clone = (preferences: TaskActionPreferences | LegacyTaskActionPreferences): TaskActionPreferences => 'row' in preferences ? preferences : {
     order: [...preferences.order, 'preview'], hidden: preferences.hidden, row: defaultTaskRow(preferences.primary),
   };
-  return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
+  return all({ active: clone(value.active), assigned: 'assigned' in value ? value.assigned : undefined, in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
 export const BULK_ACTIONS = ['edit', 'later', 'done', 'archive', 'phone'] as const;
 export type BulkActionId = typeof BULK_ACTIONS[number];
@@ -274,7 +279,7 @@ export type UIState = {
   creationFields?: Record<string, string>;
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
-  edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
+  edits: Record<string, EditDraft>; warning: string; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;
   bulkActions?: BulkActions;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */

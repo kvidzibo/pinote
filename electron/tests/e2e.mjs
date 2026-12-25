@@ -195,8 +195,15 @@ try {
       await app.evaluate(({BrowserWindow}, w) => BrowserWindow.getAllWindows()[0].setSize(w,360), width);
       await page.waitForFunction(w => innerWidth === w && innerHeight === 360, width);
     };
-    await resize(360);
     const draft = page.locator('#draft[aria-readonly="false"]');
+    await draft.waitFor();
+    await openSettingsTab(page,'actions');
+    const pane = page.locator('#settings-pane-actions');
+    await pane.getByRole('tab',{name:'Assigned to manager',exact:true}).click();
+    await pane.getByRole('checkbox',{name:'Show Copy note in row'}).check();
+    await pane.getByRole('checkbox',{name:'Show Edit text… in menu'}).uncheck();
+    await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
+    await resize(360);
     const row = id => page.locator(`.task-row[data-id="${id}"]`);
     const checkBadge = async (id, status, icon, action = '') => {
       const badge = row(id).locator('button.agent-status');
@@ -235,6 +242,13 @@ try {
     assert.equal(task(review).agent_origin,null);
     assert.equal(task(follow).agent_status,null);
     await checkBadge(review,'Assigned','clock');
+    const copy = id => row(id).locator('[data-row-element="copy"]');
+    await copy(review).waitFor();
+    assert.equal(await copy(follow).count(),0);
+    await row(review).locator('[data-row-element="actions"]').click();
+    await row(review).locator('.task-actions').waitFor();
+    assert.equal(await row(review).locator('.task-actions').getByRole('button',{name:'Edit text…'}).count(),0);
+    await page.keyboard.press('Escape');
     assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
     assert.equal(await row(follow).locator('.agent-details').isVisible(),false);
@@ -256,11 +270,14 @@ try {
     await row(suggested).waitFor({state:'detached'});
     await filter('assigned');
     await row(review).waitFor();
+    await copy(suggested).waitFor();
     await selectTaskAction(page,suggested,'Unassign');
     await row(suggested).waitFor({state:'detached'});
     const unassigned = task(suggested);
     assert.deepEqual([unassigned.agent_status,unassigned.creator_session],[null,sessions[0]]);
     await filter('all');
+    await row(suggested).waitFor();
+    assert.equal(await copy(suggested).count(),0);
     await selectTaskAction(page,follow,'Assign to agent');
     await row(follow).locator('.agent-status').waitFor();
 
@@ -269,6 +286,7 @@ try {
     await page.mouse.move(-20,-20);
     worker(follow,'work');
     await page.locator(`#pinned .task-row[data-id="${follow}"]`).waitFor();
+    assert.equal(await copy(follow).count(),0);
     await filter('agent');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
     assert.deepEqual(await page.locator('#pinned .task-row').evaluateAll(rows => rows.map(r => Number(r.dataset.id))),[follow]);
@@ -332,6 +350,7 @@ try {
     await row(review).waitFor({state:'detached'});
     await filter('assigned');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
+    await copy(review).waitFor();
     assert.equal(task(review).agent_feedback,'Also verify macOS');
     await filter('all');
     // The unsharded run continues with other workflows on this same database.
@@ -806,6 +825,7 @@ try {
     const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','actions'];
     const defaults = {
       active:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
+      assigned:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
       in_progress:{order:[...current,'preview'],hidden:[],row:defaultRow('done')},
       marked:{order:[...current,'unmark','preview'],hidden:[],row:defaultRow('unmark')},
     };
@@ -853,6 +873,14 @@ try {
     await openSettings();
     assert.deepEqual(await rowOrder(),defaultRow('start'));
     await tab('Not started').focus(); await page.keyboard.press('ArrowRight');
+    assert.equal(await tab('Assigned to manager').getAttribute('aria-selected'),'true');
+    assert.equal(await settings.locator('[role=tab] img').count(),1);
+    assert.ok(await tab('Assigned to manager').locator('img').evaluate(img=>img.naturalWidth>0 && img.src.endsWith('/lucide-network.svg')));
+    assert.deepEqual(await rowOrder(),defaultRow('start').slice(1));
+    assert.ok(await settings.locator('.layout-preview .agent-status.assigned').isVisible());
+    assert.equal(await inRow('Unassign').count(),1);
+    assert.equal(await inRow('Start').count(),0);
+    await page.keyboard.press('ArrowRight');
     assert.equal(await tab('In progress').getAttribute('aria-selected'),'true');
     assert.deepEqual(await rowOrder(),defaultRow('done'));
     await page.keyboard.press('End');
@@ -877,7 +905,8 @@ try {
     await tab('Marked for deletion').click();
     assert.deepEqual(await menuOrder(),[...current,'unmark','preview']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
-    for(const name of ['Not started','In progress','Marked for deletion']) {
+    const stateTabs = ['Not started','Assigned to manager','In progress','Marked for deletion'];
+    for(const name of stateTabs) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
     }
     await save(); assert.deepEqual(await load(),defaults);
@@ -928,6 +957,7 @@ try {
     await save(); await page.reload(); await row.waitFor();
     const persisted=await load();
     assert.deepEqual(persisted.active,{order:customMenu,hidden:customMenu,row:customRow});
+    assert.deepEqual(persisted.assigned,defaults.assigned);
     assert.deepEqual(persisted.in_progress,defaults.in_progress); assert.deepEqual(persisted.marked,defaults.marked);
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
     await resize(1100);
@@ -997,7 +1027,7 @@ try {
     await page.keyboard.press('Escape');
     // Changes on every tab discard together, and resets remain state-local.
     await openSettings();
-    for(const name of ['Not started','In progress','Marked for deletion']) {
+    for(const name of stateTabs) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
       await remove('Preview');
     }
@@ -1005,8 +1035,9 @@ try {
     assert.deepEqual((await load()).in_progress,defaults.in_progress);
     assert.deepEqual((await load()).marked,defaults.marked);
     assert.deepEqual((await load()).active.row,customRow.filter(id=>id!=='actions'));
+    assert.deepEqual((await load()).assigned,defaults.assigned);
     await openSettings();
-    for(const name of ['Not started','In progress','Marked for deletion']) {
+    for(const name of stateTabs) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
     }
     await tab('In progress').click(); await add('Reset progress');
@@ -1036,11 +1067,13 @@ try {
     await page.screenshot({path:join(root,'task-actions-marked-row.png')});
     await action('unmark').click(); assert.equal(await row.evaluate(n=>n.classList.contains('marked')),false);
     await openSettings();
-    // One state's row and menu apply to the other two, which keep their own first button; Reset all restores every state.
+    // One state's row and menu apply to the others, which keep their own first button; Reset all restores every state.
     await tab('Not started').click(); await add('Copy note');
     await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
     await settings.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply',exact:true}).click();
+    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),[...defaultRow('start').slice(1),'copy']);
+    assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
     await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),[...defaultRow('unmark'),'copy']);

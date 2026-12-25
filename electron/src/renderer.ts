@@ -581,7 +581,7 @@ function choiceMenu(field: FieldDefinition): void {
   menu.panel.append(list, el('p', 'Set on each new task. Right-click the picker to clear it.', 'tag-hint'));
   (list.querySelector<HTMLButtonElement>('.chosen') ?? list.querySelector('button'))?.focus();
 }
-const bot = { src: customIconUrl('bot') };
+const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
@@ -603,7 +603,7 @@ const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
-  manager: { icon: { src: 'icons/lucide-network.svg' }, label: 'Queue manager', node: manager.control },
+  manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
@@ -2140,24 +2140,27 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
-  return marked.has(task.id) ? 'marked' : isProgress(task) ? 'in_progress' : 'active';
+  return marked.has(task.id) ? 'marked' : task.agent_status === 'assigned' ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
 }
-const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', in_progress: 'In progress', marked: 'Marked for deletion' };
+const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', assigned: 'Assigned to manager', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
+  if (id === 'delegate' && shown === 'assigned') return { icon: bot, label: 'Unassign' };
   if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
-  if (id === 'delegate' && task.agent_status) return { id, icon: bot, label: 'Unassign' };
+  if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
-  if (!task.agent_status) return false;
+  return !!task.agent_status && unavailableForAgent(task.agent_status, id);
+}
+function unavailableForAgent(status: NonNullable<Task['agent_status']>, id: TaskRowElementId): boolean {
   const custom = customAction(id);
-  return id === 'start' && !isProgress(task) || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && task.agent_status === 'complete'
+  return id === 'start' && status === 'assigned' || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && status === 'complete'
     || !!(custom?.start || custom?.handoff);
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
@@ -2253,7 +2256,9 @@ function configureTaskActions(modal: Pane): void {
   const states = [...TASK_ACTION_STATES, 'bulk'] as const;
   let multi = false;
   const tabButtons = states.map((state, index) => {
-    const tab = textButton(state === 'bulk' ? 'Multi-select' : actionStateLabels[state], () => selectState(state));
+    const label = state === 'bulk' ? 'Multi-select' : actionStateLabels[state];
+    const tab = button(state === 'assigned' ? managerIcon : null, label, () => selectState(state));
+    tab.append(label);
     tab.id = `task-action-tab-${state}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', panel.id);
     tab.addEventListener('keydown', event => {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? states.length - 1 : event.key === 'ArrowRight' ? (index + 1) % states.length : event.key === 'ArrowLeft' ? (index + states.length - 1) % states.length : undefined;
@@ -2269,7 +2274,7 @@ function configureTaskActions(modal: Pane): void {
     draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
-    `The other two states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
+    `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
     async () => { if (locked()) return; applyTaskActions(draft, selected); draw(); }, 'Apply'), readonly);
   applyAll.append(el('span', applyAll.title));
   const tabLine = el('div', undefined, 'action-state-line'); tabLine.append(tabs, applyAll);
@@ -2332,18 +2337,21 @@ function configureTaskActions(modal: Pane): void {
       styles.append(label);
     }
   }
+  const visible = (id: TaskRowElementId) => (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableForAgent('assigned', id));
+  // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.
+  function mergeOrder<T extends TaskRowElementId>(all: T[], shown: T[]): T[] {
+    let index = 0;
+    return all.map(id => visible(id) ? shown[index++] : id);
+  }
   // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
   function drawPreview(focus?: TaskRowElementId): void {
-    const visible = (id: TaskRowElementId) => !isLayoutField(id) || rowFields.has(id);
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row\nAnother line', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\nAnother line', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
-    const content = taskContent(sample, preferences, true), wire = reorderer(row, locked, (id, to) => {
-      // Move only visible items, leaving disabled fields in their saved slots.
-      let index = 0;
-      preferences.row = preferences.row.map(item => visible(item) ? row[index++] : item);
+    const content = taskContent(sample, { ...preferences, row }, true), wire = reorderer(row, locked, (id, to) => {
+      preferences.row = mergeOrder(preferences.row, row);
       drawPreview(id); position(id, to, row.length);
     }, true);
     for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
@@ -2355,8 +2363,11 @@ function configureTaskActions(modal: Pane): void {
     if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
   function drawList(focus?: TaskActionId): void {
-    const preferences = draft[selected];
-    orderedList(items, preferences.order, id => choice(id).label, name, locked, (id, to) => { drawList(id); position(id, to, preferences.order.length); }, (row, id) => {
+    const preferences = draft[selected], order = preferences.order.filter(visible);
+    orderedList(items, order, id => choice(id).label, name, locked, (id, to) => {
+      preferences.order = mergeOrder(preferences.order, order);
+      drawList(id); position(id, to, order.length);
+    }, (row, id) => {
       const custom = customAction(id);
       if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => openEditor(custom)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
       row.append(inRow(id), check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));

@@ -447,8 +447,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   after a state change. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row.
 - **Settings → Actions** configures the row and the action menu separately
-  for **Not started**, **In progress** and **Marked for deletion** tasks, on
-  one page:
+  for **Not started**, **Assigned to manager**, **In progress** and
+  **Marked for deletion** tasks. Queued tasks start with a copy of your
+  **Not started** layout. Once a worker starts a task it uses **In progress**.
+  Unavailable actions such as **Start** are omitted while queued.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
@@ -464,8 +466,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
     **Actions**.
-  - **Apply this row and menu to all states…** copies the selected state to
-    the other two. Each keeps its own first button where the selected state
+  - **Apply to all states…** copies the selected state to
+    the others. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
     the actions only it has. When the selected state shows the other state's
     first button too, the two change places.
@@ -476,7 +478,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
   confirmation before changing the selected tasks. Changes stop at the first
   failure; earlier changes are kept.
-- A save applies all three task states and the selection toolbar; without Autosave, leaving Settings
+- A save applies all task states and the selection toolbar; without Autosave, leaving Settings
   without saving discards changes. **Restore default actions** resets only
   the selected state, **Restore default actions for all states…** every one.
   Editing settings never runs an action. These preferences affect Electron only.
