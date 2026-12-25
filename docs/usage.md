@@ -184,6 +184,12 @@ up while working or awaiting input. A conflict returns exit 1 and `outcome`
 of `parent_changed` or `tag_changed`, without creating a task, tag or folder.
 This form does not accept `--cwd` or `--folder`.
 
+With 0.64.0+, pass `--request-id UUID` (a fresh lowercase UUID per approved
+follow-up) to make retries safe. After a lost reply, repeat the same request
+with the same ID. Pinote returns the original task, including any later edits,
+without adding another history event. Reusing the ID with different details,
+parent, session or launch fails. Without an ID, each call creates a new task.
+
 Without `--pi-session-id`, Pinote uses `PI_SESSION_ID` if available. Otherwise
 the creator session is unknown. This is separate from the sessions that work
 on the task. The task's `agent_origin` (`"agent"`), `creator_session` and `related_task_id` are
@@ -242,7 +248,7 @@ again before deciding whether to retry. Syntax errors exit 2 with usage on stder
 
 #### Interactive manager
 
-Use pinote 0.64.0+, pi-note 0.100.0+ and Electron 0.108.0+ together.
+Use pinote 0.65.0+, pi-note 0.101.0+ and Electron 0.108.0+ together.
 [Start the queue manager](electron.md#agent-tasks) to process assignments in
 one dedicated Pi session, or dispatch individual tasks yourself from Pi.
 Only the dedicated session gets queue turns. Each dispatching session gets

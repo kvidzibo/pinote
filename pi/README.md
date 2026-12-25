@@ -182,7 +182,7 @@ notifies the dispatching session on settlement. Resume that manager session
 to recover pending events. Escape pauses a managed turn without releasing
 its slot. The same Pi worker stays connected through `/reload` and waits
 for an explicit Manager reply; neither operation replays the launch.
-With pi-note 0.100.0+, desktop 0.108.0+ and CLI 0.64.0+, enable the
+With pi-note 0.101.0+, desktop 0.108.0+ and CLI 0.65.0+, enable the
 [current bundled PR watchers](FIELD_EVENTS.md#github-pr) for the providers
 you use. On managed tasks the owner receives PR changes directly, even
 while a report awaits merges. No worker turn or selected task is required.
@@ -342,8 +342,12 @@ The available actions follow the selection:
   too. The new task is active and unassigned.
   Electron shows **Related task: #…** in its preview. The link comes from the
   selected task shown to the agent, not the working directory or session
-  history. Requires note 0.54.0+ so the parent and exact saved tag can be
-  checked in the same transaction as creation. Older versions won't create a task.
+  history. Requires note 0.64.0+; older versions won't create a follow-up.
+  If Pi reports an uncertain write, retry with the same details in the same
+  session for the same parent. Pi keeps the request ID in the private local
+  inbox until the CLI returns a valid receipt or a definite rejection. After
+  success, a separately approved follow-up gets a new ID even if its contents
+  are identical.
   Pi also offers **`pinote_get_image`** while the task text or launch
   command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design).
   Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**

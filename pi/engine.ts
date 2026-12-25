@@ -16,6 +16,7 @@ import { proposalText } from './proposal.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
+import { LocalStore } from './extension/local-store.ts';
 import { launchDescription } from './extension/task-images.ts';
 import { parsePR } from './pr-url.js';
 
@@ -120,7 +121,7 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     managedFooter = supports(58);
     if (identity !== null) supported.set(identity, managedFooter);
     if (forCreation) {
-      capabilities = { agentCreate: supports(47), addJson: supports(52), followUp: supports(54) };
+      capabilities = { agentCreate: supports(47), addJson: supports(52), followUp: supports(64) };
     }
   }
   return {
@@ -147,24 +148,34 @@ async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, s
   catch { return { error: 'No task created. Invalid follow-up text.' }; }
   const cli = await prepareNote(signal, { forCreation: true }).catch(() => null);
   if (!cli) return { error: 'No task created. Could not check the note CLI version.' };
-  if (!cli.followUp) return { error: 'No task created. Linked follow-ups require note 0.54.0+.' };
+  if (!cli.followUp) return { error: 'No task created. Linked follow-ups require note 0.64.0+.' };
   // The CLI checks eligibility, worker ownership and exact saved tag in the insert transaction.
   const args = ['agent', 'create', `--text=${text}`, '--follow-up-to', String(task_id)];
   if (task.tag !== undefined) args.push(`--tag=${task.tag}`);
   if (piSessionId) args.push('--pi-session-id', piSessionId);
-  if (dispatched) args.push('--launch-id', state.worker!.launch);
-  let receipt: string;
-  try { receipt = await cli.run(args); }
-  catch (error) {
-    const { code, stdout } = error as { code?: number; stdout?: string };
-    if (code === 1 && stdout) {
-      const { outcome } = JSON.parse(stdout);
-      if (outcome === 'parent_changed') return stale;
-      if (outcome === 'tag_changed') return { error: 'No task created. Use a saved tag or omit tag.' };
+  const launch = dispatched ? state.worker!.launch : undefined;
+  if (launch) args.push('--launch-id', launch);
+  const fingerprint = createHash('sha256').update(JSON.stringify([piSessionId ?? caller.conversationId, task_id, launch, text, task.tag])).digest('hex');
+  const local = LocalStore.open(database(), true)!;
+  try {
+    const id = local.followUpRequest(fingerprint);
+    let receipt: string;
+    try { receipt = await cli.run([...args, '--request-id', id]); }
+    catch (error) {
+      const { code, stdout } = error as { code?: number; stdout?: string };
+      if (code === 1 && stdout) {
+        const { outcome } = JSON.parse(stdout);
+        if (outcome === 'parent_changed' || outcome === 'tag_changed') {
+          local.acknowledgeFollowUp(id);
+          return outcome === 'parent_changed' ? stale : { error: 'No task created. Use a saved tag or omit tag.' };
+        }
+      }
+      throw error;
     }
-    throw error;
-  }
-  return z.object({ id: TaskId, related_task_id: z.literal(task_id) }).parse(JSON.parse(receipt));
+    const created = z.object({ id: TaskId, related_task_id: z.literal(task_id) }).parse(JSON.parse(receipt));
+    local.acknowledgeFollowUp(id);
+    return created;
+  } finally { local.close(); }
 }
 // The picker and Kitty pickup both run ordinary Start. A selection is also
 // released if the task is delegated from Electron during the conversation.
