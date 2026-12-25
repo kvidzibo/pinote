@@ -109,12 +109,12 @@ rather than replacing it with defaults. **New session prompt** is stored for
 compatibility only; `/new` does not insert it.
 
 **Task offers** (`taskOfferPolicy`) guides the agent when no task is selected.
-With `always` (default), it may suggest a task for new multi-step implementation
-work, not questions, research or trivial edits. With `github-remote`, it may do
-so only if Git reports an HTTPS or SSH remote hosted on `github.com` in Pi’s
-working directory. Pi checks locally at the start of each run, without contacting
-GitHub. With `never`, the agent should not offer tasks. You can explicitly ask for
-a proposal in all three modes; creating the task still requires your acceptance.
+With `always` (default), Pinote adds no task-offer instructions to the prompt.
+With `never`, it tells the agent to propose tasks only on explicit request.
+With `github-remote`, that restriction applies unless Git reports an HTTPS or
+SSH remote hosted on `github.com` in Pi’s working directory. Pi checks locally
+at the start of each run without contacting GitHub. In all three modes, you
+can ask for a proposal and must accept it before the task is created.
 
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and

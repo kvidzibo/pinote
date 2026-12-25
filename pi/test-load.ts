@@ -96,13 +96,14 @@ test('default package loads through Pi and two sessions share real local notes',
       const systemPromptOptions = { cwd: temp, selectedTools: activeTools.get(otherEntries)!(), ...overrides };
       await event(other, 'before_agent_start', otherCtx, { systemPromptOptions });
       const prompt = buildSystemPrompt(systemPromptOptions);
-      assert.match(prompt, /pinote_propose.*explicitly/);
-      assert.doesNotMatch(prompt, /private-token/);
+      assert.doesNotMatch(prompt, /new multi-step work|Keep working meanwhile|private-token/);
       return prompt;
     };
-    const eligible = /new multi-step work/, explicitOnly = /Do not offer Pinote tasks/;
-    assert.match(await guidance(), eligible);
-    assert.match(await guidance('always'), eligible);
+    const offerRule = /While no Pinote task is selected/, explicitOnly = /Do not offer Pinote tasks.*pinote_propose.*explicitly/;
+    assert.doesNotMatch(await guidance(), offerRule);
+    assert.doesNotMatch(await guidance('always'), offerRule);
+    assert.doesNotMatch(await guidance('always', { customPrompt: 'Custom.' }), offerRule);
+    assert.doesNotMatch(await guidance('always', { forceSystemPrompt: 'Forced.' }), offerRule);
     assert.match(await guidance('never'), explicitOnly);
     assert.match(await guidance('github-remote'), explicitOnly, 'Outside Git');
     const git = (...args: string[]) => execFileSync('git', args, { cwd: temp });
@@ -116,12 +117,11 @@ test('default package loads through Pi and two sessions share real local notes',
     }
     for (const url of ['https://private-token@github.com/user/repo', 'ssh://git@github.com:22/user/repo', 'git@github.com:user/repo']) {
       git('remote', 'set-url', 'upstream', url);
-      assert.match(await guidance('github-remote'), eligible, url);
+      assert.doesNotMatch(await guidance('github-remote'), offerRule, url);
     }
-    assert.match(await guidance('always'), eligible);
     assert.match(await guidance('never', { forceSystemPrompt: 'Forced.' }), explicitOnly);
     assert.match(await guidance('never', { customPrompt: 'Custom.' }), explicitOnly);
-    assert.doesNotMatch(await guidance('never'), eligible);
+    assert.match(await guidance('never'), explicitOnly);
     // A later extension can freeze this prompt before the user deselects the task.
     const selected = { cwd: temp, selectedTools: activeTools.get(entries)!() };
     assert.ok(!selected.selectedTools.includes('pinote_propose'));
@@ -219,7 +219,7 @@ test('default package loads through Pi and two sessions share real local notes',
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: options });
       const prompt = buildSystemPrompt(options);
       assert.match(prompt, /follow-up ID TITLE.*explicit user approval.*pr ID VALUE.*worktree ID VALUE/);
-      assert.doesNotMatch(prompt, /pinote_(create_follow_up|list_tags|add_prs|add_worktrees)/);
+      assert.doesNotMatch(prompt, /pinote_(create_follow_up|list_tags|add_prs|add_worktrees)|While no Pinote task is selected/);
       const cli = prompt.match(/Pinote: (node .*?) COMMAND/)![1];
       setActive(['read', 'pinote_set_next']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: {} });
