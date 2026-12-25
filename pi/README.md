@@ -276,7 +276,15 @@ The agent sees one of two tool sets, swapped when the selection changes:
   Assigning a task to an agent in Electron makes it unavailable for ordinary
   Pi selection and completion, including if it was already selected. It does
   not stop Pi.
-- **Task selected:** **`pinote_get_image`** while the task text or launch
+- **Task selected:** **`pinote_create_follow_up`** creates a user-approved
+  follow-up without switching tasks. It takes the same title, description and
+  optional saved tag as a proposal. **`pinote_list_tags`** is available here
+  too. The new task is active and unassigned.
+  Electron shows **Related task: #…** in its preview. The link comes from the
+  selected task shown to the agent, not the working directory or session
+  history. Requires note 0.54.0+ so the parent and exact saved tag can be
+  checked in the same transaction as creation. Older versions won't create a task.
+  Pi also offers **`pinote_get_image`** while the task text or launch
   command arguments reference a pasted image, and one tool per enabled
   [field](#field-types) with **Agent instructions**:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`

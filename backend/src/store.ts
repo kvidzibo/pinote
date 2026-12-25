@@ -34,6 +34,13 @@ const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
 function noteFromRow({agent_accepted,...row}:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
 
+export class FollowUpConflict extends NoteError {
+  readonly outcome:'parent_changed'|'tag_changed';
+  constructor(outcome:'parent_changed'|'tag_changed') {
+    super(outcome==='parent_changed'?'The follow-up parent is no longer available.':'The saved tag changed or no longer exists.');
+    this.outcome=outcome;
+  }
+}
 export class Store {
   public connection:DatabaseSync;
   private append:ReturnType<typeof eventWriter>;
@@ -92,6 +99,22 @@ export class Store {
   add(text:string, options:{tag?:string|null;assign?:boolean}={}):Id {
     text=validate_text(text); const tag=validate_tag(options.tag??null);
     return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',options));
+  }
+  addFollowUp(parent:Id,text:string,tag:string|null,creator?:string,launch?:string):Note {
+    text=validate_text(text);
+    const session=validatePiSession(creator);
+    return this.transaction(()=>{
+      // Only the attached worker can follow up on a delegated task. A stale worker
+      // must not fall back to ordinary selection after unassignment.
+      const row=this.row(`SELECT n.state,n.agent_status,d.launch_id,d.pi_session_id
+        FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id WHERE n.id=?`,parent);
+      if(!row||!live(row.state)||(launch===undefined ? row.agent_status!==null :
+        !session||row.pi_session_id!==session||row.launch_id!==launch||!['working','needs_input'].includes(row.agent_status)))
+        throw new FollowUpConflict('parent_changed');
+      // Use the exact saved spelling. Never register a tag (or create a folder) here.
+      if(tag!==null&&!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new FollowUpConflict('tag_changed');
+      return this.get(this.insert(text,'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}}));
+    });
   }
   duplicate(id:Id,revision:string):Id {
     return this.transaction(()=>{

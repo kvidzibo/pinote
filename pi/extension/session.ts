@@ -208,7 +208,7 @@ export class PinoteSession {
   /** Resolves to the tool's JSON result. */
   tool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     return this.serial(async () => {
-      const current = this.current(), mutation = ['propose', 'update_field'].includes(name);
+      const current = this.current(), mutation = ['propose', 'create_follow_up', 'update_field'].includes(name);
       let attempted = false;
       try {
         const peer = await this.connected(true);
