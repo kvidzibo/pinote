@@ -266,6 +266,10 @@ try {
     assert.ok(await showOrigin.isChecked());
     await showOrigin.uncheck();
     assert.ok(await pane.locator('.layout-preview .agent-status.working').isVisible());
+    await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
+    await showOrigin.uncheck();
+    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    assert.ok(await pane.locator('.layout-preview .agent-status.assigned + .task-title').isVisible());
     await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
     assert.equal(await row(suggested).locator('.agent-status').count(),0);
     await row(suggested).locator('.task-title').click({modifiers:['Control']});

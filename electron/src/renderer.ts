@@ -2353,7 +2353,11 @@ function configureTaskActions(modal: Pane): void {
     }
   }
   // Keep the status slot movable even when the origin-only robot is hidden.
-  const previewStatus = () => selected === 'assigned' ? 'assigned' : selected === 'in_progress' && draft[selected].hideAgentOrigin ? 'working' : null;
+  function previewStatus(): Task['agent_status'] {
+    if (selected === 'assigned') return 'assigned';
+    if (selected === 'active' || !draft[selected].hideAgentOrigin) return null;
+    return selected === 'in_progress' ? 'working' : 'assigned';
+  }
   const visible = (id: TaskRowElementId) => {
     if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
     return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableForAgent('assigned', id, state.customActions));
