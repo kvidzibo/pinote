@@ -207,13 +207,15 @@ test('a late retired exit stays quiet across stop and replacement without releas
     });
     local.finish(old, 'error');
     local.retire(launchId);
-    assert.deepEqual(await manager('stop'), status('stopped'));
+    assert.deepEqual(await manager('stop'), status('disconnected'));
+    // Explicit replacement, not Request changes, releases this ownership.
+    withStore(store => store.agentAction(id, 'requeue', store.get(id).updated_at));
+    assert.deepEqual(await manager('status'), status('stopped'));
     assert.equal(local.inspect(launchId, session)?.last_outcome, 'error');
     assert.deepEqual(bridgeProcess('start'), status('starting'));
     assert.ok(local.connectManager(managerState().token!, replacement));
     const next = randomUUID();
     withStore(store => {
-      store.agentAction(id, 'changes', store.get(id).updated_at, 'Follow up');
       store.reserveDispatch(id, store.get(id).updated_at, next, replacement);
     });
     local.finish(old, 'exited');

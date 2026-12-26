@@ -617,7 +617,10 @@ try {
           }
           workerStore.agentAction(id, 'changes', rev(), 'Try again');
           await surface.getByText('Assigned', { exact: true }).waitFor();
-          assert.equal(await cost.count(), 0);
+          await checkCost(expected); // Queued changes still belong to the original worker.
+          workerInbox.finish(key, 'exited');
+          workerStore.executions(undefined, workerInbox);
+          await cost.waitFor({ state: 'detached' });
         }
       }
       if (fullReview) await back.click();

@@ -441,11 +441,14 @@ test('managed footer double-click confirms early completion but accepts a review
       assert.equal(store.get(id).agent_status, 'working');
       assert.equal(store.managerCounts().occupied, 1);
       assert.deepEqual(completed, []);
-      footer.render(80); click(1);
+      footer.render(80);
       store.agentAction(id, 'needs_input', rev(), 'Which OS?');
       await session.refresh();
       assert.equal(icon().style?.color, 'warning');
-      footer.render(80); click(2); await sleep(10);
+      // Click the old hit region, then repaint between clicks. A slow CLI refresh
+      // must not consume the 500 ms double-click window and open a preview.
+      click(1); footer.render(80); click(2);
+      await new Promise<void>(resolve => setImmediate(resolve));
       assert.equal(prompts, 1, 'a status change disarms the first click');
       answer = 'Force complete';
     } else {

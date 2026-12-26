@@ -411,7 +411,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   Stopping leaves workers running. Closing Electron does not stop Pi.
 - After a stop or disconnect, **Resume manager** reopens the same session
   if it still owns a reserved launch or a worker, including a paused worker,
-  one waiting for your reply or one whose exit still needs verification.
+  one waiting for your reply or review, or one whose exit needs verification.
   Otherwise **Start manager** opens a fresh session, even if new assignments
   are queued. Exit notifications for finished or removed work are cleared
   silently while the manager is stopped.
@@ -420,8 +420,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Reply to agent** notifies the owning manager to continue with the same
   worker. You can instead answer a pending question directly in that
   Manager's chat. The first recorded answer returns the task to Working.
-  **Request changes** goes to a replacement worker in its initial task
-  context. Neither action gives workers permission to accept their own work.
+  With backend 0.68.0+ and pi-note 0.104.0+, **Agent complete** frees the
+  slot but keeps the original Manager and worker connected. Use **Request
+  changes** or give a correction in that Manager's chat. The task waits in
+  Assigned until a slot is available, then resumes in the same Pi session.
+  A confirmed exit allows a replacement to pick up queued feedback. A pause
+  or manual takeover is not an exit. Neither action authorizes acceptance.
 - Taking over a worker disconnects its inbox, not its process. After a
   report the Manager can resume verification when that turn settles, without
   receiving your private conversation. Exit frees the slot but leaves the

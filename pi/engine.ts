@@ -183,15 +183,18 @@ export function selectable(task: { state?: unknown; agent_status?: unknown }, la
   if (launch?.dispatch) return task.agent_status === 'assigned' && task.state === 'active';
   return !task.agent_status && (task.state === 'active' || task.state === 'in_progress');
 }
-async function selected(state: State, signal: AbortSignal, includeReview = false): Promise<Task | null> {
+const awaitingWork = (task: Task) => task.agent_status === 'complete' || task.agent_status === 'assigned' && task.state === 'active';
+async function selected(state: State, signal: AbortSignal, includeWaiting = false): Promise<Task | null> {
   if (!state.selectedId) return null;
   const task: Task | null = JSON.parse(await note(['agent', 'get', String(state.selectedId)], signal));
   if (state.dispatchedId === state.selectedId) {
     if (!state.worker || !task) return null;
-    // Retain the review for the human, not as a new assignment for agent tools.
-    if (includeReview && task.agent_status === 'complete' && task.review_launch_id === state.worker.launch) return task;
-    if (task.worker_launch_id !== state.worker.launch) return null;
-    return task.agent_status === 'working' || task.agent_status === 'needs_input' ? task : null;
+    const launch = state.worker.launch;
+    // Older CLIs release the dispatch on completion but still identify its review.
+    if (task.agent_status === 'complete')
+      return includeWaiting && task.review_launch_id === launch && (!task.worker_launch_id || task.worker_launch_id === launch) ? task : null;
+    if (task.worker_launch_id !== launch) return null;
+    return task.agent_status === 'working' || task.agent_status === 'needs_input' || includeWaiting && awaitingWork(task) ? task : null;
   }
   return task && selectable(task) ? task : null;
 }
@@ -213,7 +216,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
     ? launchTask && selectable(launchTask, state.launch) ? [launchTask] : []
     : JSON.parse(await cli.run(['list', '--json']));
   const task = await selected(state, signal, true);
-  const managedFooter = !!task?.agent_status && cli.managedFooter;
+  const managedFooter = !!task?.agent_status && task.agent_status !== 'assigned' && cli.managedFooter;
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null, proposal };
@@ -223,7 +226,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   state = Context.parse({ conversationId: 'canonical', state }).state;
   const disabled = disabledFieldNames(config.config);
   const fieldStatuses = task ? (automation?.statuses(task) ?? []).filter(({ field }) => !disabled.has(field)) : [];
-  const fieldNotifications = task && task.agent_status !== 'complete' && contextId ? (automation?.notices(task, contextId, receipts, groupReceipts) ?? []).filter(({ field }) => !disabled.has(field)) : [];
+  const fieldNotifications = task && !awaitingWork(task) && contextId ? (automation?.notices(task, contextId, receipts, groupReceipts) ?? []).filter(({ field }) => !disabled.has(field)) : [];
   const watcherFailures = automation?.failures() ?? [];
   const revision = createHash('sha256').update(JSON.stringify({ state, tasks, task, raw: config.raw, fieldStatuses, fieldNotifications, watcherFailures })).digest('hex');
   return { state, tasks, task, managedFooter, suggestion: proposal, config, revision, fieldStatuses, fieldNotifications, watcherFailures };
@@ -430,7 +433,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     action('remove-field', 'Remove field', { confirm: 'Remove this global display definition? Task values are retained.' });
   } else {
     if (task) {
-      if (task.agent_status !== 'complete' && config.handoffPrompt.length <= 20_000) action('continue', 'Insert task prompt…', { description: 'Request insertion of the task prompt; never submit it' });
+      if (!awaitingWork(task) && config.handoffPrompt.length <= 20_000) action('continue', 'Insert task prompt…', { description: 'Request insertion of the task prompt; never submit it' });
       action('clear', 'Clear selection', { description: 'Keep the task and its progress unchanged' });
     }
     controls.push({ id: 'add', label: 'New task', icon: icons.add, kind: 'text', multiline: true, value: '', confirm: 'Create and select this task?' });
@@ -450,6 +453,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   ];
   if (task?.agent_status) {
     const [managed, color] = task.agent_status === 'complete' ? ['Ready for review', 'success'] as const :
+      task.agent_status === 'assigned' ? ['Queued', 'muted'] as const :
       task.agent_status === 'needs_input' ? ['Needs input', 'warning'] as const : ['Working', 'accent'] as const;
     // Kitty expands the network symbol into the first blank; keep a second before the title.
     footer.push({ text: `${icons.network}  `, managed, width: 3, ...(features.footerStyles && { style: { color } }) });
@@ -519,7 +523,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   const pr = features.fieldEvents && !disabledFieldNames(config.config).has('PRs') ? prStatus(data) : undefined;
   // An alert on a field kept from agents is shown, not handed to the agent.
   const internal = hiddenFields(data.config.config);
-  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state: boundedState(state), ...(task?.agent_status === 'complete' && { reviewing: true }), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers && !internal.has(notice.field) ? { triggerWorker: true } : {}) })) } : {}) };
+  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state: boundedState(state), ...(task && awaitingWork(task) && { reviewing: true }), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers && !internal.has(notice.field) ? { triggerWorker: true } : {}) })) } : {}) };
   // JSON escaping and expanded footer formats can exceed the host budget even
   // with bounded row counts. Preserve navigation/filter controls ahead of rows.
   let shortened = false;
@@ -833,7 +837,9 @@ return {
     const caller = context(meta), state = caller.state;
     let result: unknown, outgoing: State | undefined;
     if (name === 'propose') {
-      if (await selected(state, signal)) throw new Error('A task is already selected');
+      const task = await selected(state, signal, true);
+      // A legacy review has no inbox left; proposing new work can leave it behind.
+      if (task && (task.agent_status !== 'complete' || task.worker_launch_id)) throw new Error('A task is already selected');
       const args = ProposalInput.parse(input);
       outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID(), creatorSession: caller.piSessionId } });
       if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);

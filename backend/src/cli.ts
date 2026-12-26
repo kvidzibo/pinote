@@ -266,13 +266,13 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
     const local = LocalStore.open(database);
     try {
       local?.reap(manager ?? '');
-      const snapshot = store.executions(args.max_parallel);
+      const snapshot = store.executions(args.max_parallel, local);
       for (const task of snapshot.tasks) {
         if (task.launch_id && !task.manager_session) {
           Object.assign(task, local?.inspect(task.launch_id, ''));
         } else if (manager && task.manager_session === manager) {
           Object.assign(task, local?.inspect(task.launch_id, manager) ?? { worker_state: 'unavailable' });
-          if (task.agent_status === 'working' && local?.pendingReply(task.launch_id, task.reply_revision)) task.pending_human_reply = true;
+          if (local?.pendingReply(task.launch_id, task.reply_revision)) task.pending_human_reply = true;
         }
         delete task.reply_revision;
       }
@@ -318,9 +318,9 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
         if (!local || !manager || !launch) throw new NoteError('Reply from the dispatching Pi manager session.');
         // Hold the reviewed event across the same revision-guarded write as Electron.
         // Neither caller sends directly: the reply wake drives the normal queue.
-        const answered = local.answer(Number(args.id), manager, checkedEnv('PINOTE_MANAGER_LEASE'), launch, args.reply_to!, worker =>
-          store.agentAction(args.id!, 'reply', args.expected_updated_at!, message, { manager, launchId: launch, worker, inbox: local }));
-        if (!answered) throw new NoteError('Check the current launch and read the latest idle or paused worker response before replying.');
+        const answered = local.answer(Number(args.id), manager, checkedEnv('PINOTE_MANAGER_LEASE'), launch, args.reply_to!, (worker, exited) =>
+          store.agentAction(args.id!, exited ? 'changes' : 'reply', args.expected_updated_at!, message, { manager, launchId: launch, worker, inbox: local }));
+        if (!answered) throw new NoteError('Check the current launch and read the latest worker response before replying.');
         note = answered;
       } else {
         const apply = () => {
@@ -489,11 +489,14 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
                 prLinks: [note.agent_notes.PRs, note.agent_notes.PR].flatMap(value =>
                   watcherPullRequests(Array.isArray(value) ? value.join('\n') : value).map(pr => pr.url)) };
               // While awaiting merges, require a PR event or an explicit continuation of an interrupted turn.
-              const result = note.agent_status === 'working' && note.worker_launch_id &&
+              const resume = note.agent_status === 'assigned';
+              const result = (resume || note.agent_status === 'working') && note.worker_launch_id &&
                 (!note.waiting_for_prs || args.pr_event !== undefined ||
                   (args.reply_to !== undefined && local?.inspect(note.worker_launch_id, manager)?.worker_state === 'paused')) &&
                 local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
-                  replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback, ...prTarget });
+                  replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback, ...prTarget,
+                  resume: resume ? worker => store.agentAction(args.id!, 'resume', note.updated_at, undefined,
+                    { manager, launchId: note.worker_launch_id, worker, inbox: local }).updated_at : undefined });
               if (!result) throw new NoteError('No current worker waiting for a reply. Check pinote agent executions and read the latest response first.');
               print(jsonStringify(result));
             }
@@ -618,7 +621,7 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,attach,assign,unassign,executions,release,work,needs-input,reply,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT [--preview FILE [--alt LABEL]] [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD]\n    --cwd also starts and selects the task for that project\n  create --text TEXT --follow-up-to ID [--request-id UUID] [--preview FILE [--alt LABEL]] [--tag SAVED_TAG] [--pi-session-id SESSION] [--launch-id UUID]\n    creator session defaults to PI_SESSION_ID when available\n  attach ID --expected-updated-at REVISION --preview FILE [--alt LABEL]\n    --preview stores a PNG inline (render .svg via rsvg-convert); identical attachments are skipped\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  reply ID --expected-updated-at REVISION --launch-id UUID --reply-to EVENT --message TEXT  record an explicit human answer in the owning Manager chat\n  complete ID --expected-updated-at REVISION [--message TEXT] [--reply-to EVENT]  use last_event_id after standalone takeover\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
+    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,attach,assign,unassign,executions,release,work,needs-input,reply,complete,tag,tags,image}\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT [--preview FILE [--alt LABEL]] [--tag TAG [--folder PATH]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD]\n    --cwd also starts and selects the task for that project\n  create --text TEXT --follow-up-to ID [--request-id UUID] [--preview FILE [--alt LABEL]] [--tag SAVED_TAG] [--pi-session-id SESSION] [--launch-id UUID]\n    creator session defaults to PI_SESSION_ID when available\n  attach ID --expected-updated-at REVISION --preview FILE [--alt LABEL]\n    --preview stores a PNG inline (render .svg via rsvg-convert); identical attachments are skipped\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  reply ID --expected-updated-at REVISION --launch-id UUID --reply-to EVENT --message TEXT  record a human answer or review correction in the owning Manager chat\n  complete ID --expected-updated-at REVISION [--message TEXT] [--reply-to EVENT]  use last_event_id after standalone takeover\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  image HASH',
   };
   return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }

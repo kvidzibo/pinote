@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { StaleAction } from '../engine.ts';
+import { database, StaleAction } from '../engine.ts';
+import { Store } from '../../backend/src/store.ts';
+import { LocalStore } from '../extension/local-store.ts';
+import { ViewSchema } from '../extension/protocol.ts';
 import { connectEngine } from './host.ts';
 import { visibleWidth } from '@earendil-works/pi-tui';
 import { Compile } from 'typebox/compile';
@@ -499,6 +503,75 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(JSON.parse(await readFile(config, 'utf8')).taskOfferPolicy, null);
     assert.ok(![...agentTools([{ name: 'Notes', label: 'Notes', link: true, format: '<value>' }]).keys()].some((name) => /settings|action|select|done/.test(name)), 'UI writes are not model tools');
   } finally { await client.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a parked review and its queued correction retain the footer selection without agent context', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-engine-review-'));
+  const env = { ...process.env };
+  let cleanup = async () => {};
+  t.after(async () => {
+    try { await cleanup(); }
+    finally { process.env = env; await rm(dir, { recursive: true, force: true }); }
+  });
+  Object.assign(process.env, {
+    PINOTE_NOTE_COMMAND: fileURLToPath(new URL('../../backend/bin/note', import.meta.url)),
+    PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir,
+  });
+  await mkdir(join(dir, 'pinote'));
+  const notes = new Store(database()), inbox = LocalStore.open(database(), true)!;
+  const client = connectEngine();
+  cleanup = async () => { await client.close(); inbox.close(); notes.close(); };
+  const manager = randomUUID(), key = { launch_id: randomUUID(), worker_session: randomUUID() };
+  const id = notes.add('Keep this selection', { assign: true }), taskId = Number(id);
+  const rev = () => notes.get(id).updated_at;
+  notes.reserveDispatch(id, rev(), key.launch_id, manager);
+  inbox.reserve(key.launch_id, taskId, rev(), manager);
+  assert.ok(inbox.bind(key, taskId, rev()));
+  notes.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+  inbox.finish(key, 'response', 'First report', rev());
+  const { event_id: event } = inbox.response(taskId, manager)!.events[0];
+
+  const selection = { selectedId: taskId, dispatchedId: taskId, worker: { launch: key.launch_id, session: key.worker_session } };
+  const meta = (state: Record<string, unknown> = selection) => ({
+    'native-ui/context': { state, piSessionId: key.worker_session, conversationId: key.worker_session },
+    'native-ui/features': { footerNativeActions: true, footerDoubleActions: true },
+  });
+  const read = async (state?: Record<string, unknown>) => ViewSchema.parse(JSON.parse(await client.readView(meta(state))));
+  const complete = () => inbox.settle(key.launch_id, true, () => notes.agentAction(id, 'complete', rev(), 'Report', { manager }));
+  complete();
+  let view = await read();
+  assert.equal(view.reviewing, true);
+  assert.equal(view.footer!.find(item => item.action === 'preview')?.doubleAction, 'accept-done');
+  assert.equal(view.state.selectedId, taskId);
+  assert.deepEqual(view.state.worker, selection.worker);
+  assert.deepEqual(JSON.parse(await client.readContext(meta(view.state))), { task: null });
+
+  const feedback = 'A queued correction';
+  notes.agentAction(id, 'changes', rev(), feedback);
+  view = await read(view.state);
+  assert.equal(view.reviewing, true);
+  assert.equal(view.footer!.find(item => item.managed)?.managed, 'Queued');
+  assert.equal(view.footer!.find(item => item.action === 'preview')?.doubleAction, undefined);
+  assert.equal(view.controls.some(control => ['accept-done', 'force-done', 'continue'].includes(control.id)), false);
+  assert.equal(view.state.selectedId, taskId);
+  assert.equal(view.state.dispatchedId, taskId);
+  assert.deepEqual(view.state.worker, selection.worker);
+  assert.deepEqual(JSON.parse(await client.readContext(meta(view.state))), { task: null });
+  assert.equal((await read({ ...view.state, worker: { ...selection.worker, launch: randomUUID() } })).state.selectedId, null);
+  const current = await client.callTool({ name: 'get_current', arguments: {}, _meta: meta(view.state) });
+  assert.equal(current.content[0].text, 'null');
+  const update = await client.callTool({ name: 'update_field', arguments: { task_id: taskId, field: 'Summary', type: 'text', value: 'Blocked' }, _meta: meta(view.state) });
+  assert.match(update.content[0].text, /No task is selected/);
+  const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Unrelated task' }, _meta: meta(view.state) });
+  assert.match(proposal.content[0].text, /A task is already selected/);
+
+  assert.ok(inbox.queue(taskId, manager, rev(), feedback, { launch: key.launch_id, event, replyRevision: notes.replyRevision(key.launch_id), feedback,
+    resume: worker => notes.agentAction(id, 'resume', rev(), undefined, { manager, launchId: key.launch_id, worker, inbox }).updated_at }));
+  view = await read(view.state);
+  assert.equal(view.reviewing, undefined);
+  assert.equal(view.footer!.find(item => item.action === 'preview')?.doubleAction, 'force-done');
+  assert.equal(JSON.parse(await client.readContext(meta(view.state))).task.id, taskId);
+  assert.deepEqual(view.state.worker, selection.worker);
 });
 
 test('agent context is the selected task only, read-only and fails closed; proposals offer saved tags', async () => {

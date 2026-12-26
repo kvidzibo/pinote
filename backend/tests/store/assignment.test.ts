@@ -285,7 +285,7 @@ test('a pending report keeps its dispatch and slot until every current PR is con
   assert.equal(review.state,'in_progress');
   assert.equal(review.agent_report,'Ready to preview');
   assert.equal(review.review_launch_id,launchId);
-  assert.equal(review.worker_launch_id,undefined);
+  assert.equal(review.worker_launch_id,launchId);
   assert.equal(s.executions().occupied,0n);
   assert.throws(()=>publish(review.updated_at,pr,other),NoteError);
   assert.equal(s.agentAction(id,'accept',review.updated_at,undefined,{launchId,piSessionId}).state,'done');
