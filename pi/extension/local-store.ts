@@ -230,7 +230,10 @@ export class LocalStore {
     const { session = null, token = null, pid, heartbeat = 0 } = this.manager() ?? {};
     const state = !token ? 'stopped' : Date.now() - heartbeat > (pid ? HEARTBEAT_MS : START_MS)
       ? 'disconnected' : pid ? 'running' : 'starting';
-    return { state, session, token } as const;
+    // Only a lost heartbeat from a connected process or a reported disconnect.
+    // An expired Kitty handoff (no PID, nonzero timestamp) needs manual review.
+    const reconnect = state === 'disconnected' && (pid != null || heartbeat === 0);
+    return { state, session, token, reconnect } as const;
   }
 
   startManager(session: string | null = null) {
@@ -246,8 +249,11 @@ export class LocalStore {
     });
   }
 
-  cancelManager(token: string) {
-    this.db.prepare('UPDATE queue_manager SET token=NULL WHERE token=? AND pid IS NULL').run(token);
+  cancelManager(token: string, reconnect = false) {
+    // A definite reconnect failure isn't Stop. Expire this handoff so a
+    // subsequent assignment can try again, unless Stop already revoked it.
+    if (reconnect) this.db.prepare('UPDATE queue_manager SET heartbeat=0 WHERE token=? AND pid IS NULL').run(token);
+    else this.db.prepare('UPDATE queue_manager SET token=NULL WHERE token=? AND pid IS NULL').run(token);
   }
 
   stopManager(token: string) {

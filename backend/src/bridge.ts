@@ -151,6 +151,27 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   return { ...note, agent_notes };
 }
 
+// Reserve under the same display lock as Stop and CLI dispatch. A toolbar
+// label describes resumable work, not whether the user stopped the manager.
+type ManagerLaunch = ReturnType<LocalStore['startManager']> & { reconnect: boolean };
+function reserveManager(store: Store, local: LocalStore, automatic: boolean): ManagerLaunch | undefined {
+  const { reconnect } = local.managerState();
+  if (automatic && !reconnect) return;
+  const { state, session } = local.managerStatus(store.connection);
+  if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
+  return { ...local.startManager(session), reconnect };
+}
+
+async function launchManager(paths: Paths, launch: ManagerLaunch) {
+  try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
+  catch (error) {
+    if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
+    const local = LocalStore.open(paths.database);
+    try { local?.cancelManager(launch.token, launch.reconnect); } finally { local?.close(); }
+    throw error;
+  }
+}
+
 async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Paths) {
   const create = action === 'start';
   if (!create) {
@@ -169,18 +190,8 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
     const counts = store.managerCounts();
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');
-      // Serialize the ownership check and token change with the CLI's dispatch reservation.
-      const launch = await withDisplayLock(paths, false, () => {
-        const { state, session } = local!.managerStatus(store.connection);
-        if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
-        return local!.startManager(session);
-      });
-      try { await start_manager_in_kitty(launch.token, launch.session, dirname(paths.data)); }
-      catch (error) {
-        if (error instanceof UncertainLaunch) throw new BridgeError('unknown', 'Kitty may have opened the queue manager. Check its tab or window before retrying.');
-        local.cancelManager(launch.token);
-        throw error;
-      }
+      const launch = await withDisplayLock(paths, false, () => reserveManager(store, local!, false));
+      await launchManager(paths, launch!);
     } else if (action === 'stop' || action === 'focus') {
       const token = local?.managerState().token;
       if (action === 'focus') {
@@ -241,7 +252,8 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   }
   // As in the window, nothing is written while the configuration does not load.
   if (op === 'phone_transfer') GuiConfig.load();
-  return withDisplayLock(paths, false, async () => {
+  let wake: ManagerLaunch | undefined;
+  const result = await withDisplayLock(paths, false, async () => {
     // A queued watcher request must still belong to this exact profile.
     if (op === 'pr_review' && p.database !== resolvePath(paths.database)) conflict();
     const store = new Store(op === 'pr_review' ? p.database : paths.database, { timeout: 0.1 });
@@ -250,7 +262,6 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision, autosave: p.autosave };
       let changed: boolean;
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
-      if (op === 'add') return { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
       if (op === 'pr_review') {
         const launch = store.get(id!).worker_launch_id;
         const local = launch ? LocalStore.open(p.database) : undefined;
@@ -262,9 +273,23 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
           return { changed: true, ...target, revision: note.updated_at };
         } finally { local?.close(); }
       }
-      if (op === 'agent_action') {
-        const note = store.agentAction(id!, p.action, p.revision, p.message, { desktop: true });
-        return { changed: true, ...target, revision: note.updated_at };
+      if (op === 'add' || op === 'agent_action') {
+        let saved;
+        if (op === 'add') {
+          saved = { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
+          if (!p.assign) return saved;
+        } else {
+          const note = store.agentAction(id!, p.action, p.revision, p.message, { desktop: true });
+          saved = { changed: true, ...target, revision: note.updated_at };
+          if (note.agent_status !== 'assigned') return saved;
+        }
+        let local: LocalStore | undefined;
+        try {
+          local = LocalStore.open(paths.database);
+          if (local) wake = reserveManager(store, local, true);
+          return saved;
+        } catch { return { ...saved, managerWake: 'failed' }; }
+        finally { local?.close(); }
       }
       if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision) };
       if (op === 'phone_transfer') return store.phone_transfer(p as PhoneTransfer);
@@ -307,6 +332,15 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       return { changed, ...target };
     } finally { store.close(); }
   });
+  // Don't hold the task lock across Kitty, or report a committed assignment
+  // as failed if its independent manager launch fails.
+  if (!wake) return result;
+  try {
+    await launchManager(paths, wake);
+    return { ...result, managerWake: 'started' };
+  } catch (error) {
+    return { ...result, managerWake: error instanceof BridgeError && error.code === 'unknown' ? 'uncertain' : 'failed' };
+  }
 }
 function failure(error: any): any {
   let code = 'internal', message = 'Backend operation failed.';

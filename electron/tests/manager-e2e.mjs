@@ -41,6 +41,14 @@ switch (operation) {
   }
   case 'completions': success([]); break;
   case 'image_prune': success({ changed: false, removed: [] }); break;
+  case 'add': {
+    assert.equal(params.assign, true);
+    const current = JSON.parse(fs.readFileSync(file, 'utf8'));
+    current.state = 'starting';
+    current.tasks = [{ id: 2, state: 'active', agent_status: 'assigned' }];
+    fs.writeFileSync(file, JSON.stringify(current));
+    success({ changed: true, id: 2, managerWake: 'uncertain' }); break;
+  }
   case 'manager': {
     assert.deepEqual(Object.keys(params), ['action']);
     assert.ok(['status', 'start', 'stop', 'focus'].includes(params.action));
@@ -140,6 +148,24 @@ try {
   // The last worker is removed while Electron stays in the foreground.
   await set('stopped');
   await waitName('Start manager');
+  // With no remaining worker, a lost manager also shows Start and isn't
+  // polled. A reconnect reported by the bridge must refresh it without
+  // sending a second Start from Electron.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(568, 380));
+  const draft = page.locator('#draft[aria-readonly="false"]');
+  await page.locator('#toolbar button').filter({ has: page.locator('img[src*="view-filter-symbolic"]') }).click();
+  await page.locator('#agent-filter').selectOption('working');
+  await page.keyboard.press('Escape');
+  await page.locator('#agent-filter').waitFor({ state: 'hidden' });
+  await page.locator('#assign-agent').click();
+  await draft.fill('Reconnect the manager');
+  await draft.press('Enter');
+  await waitName('Queue manager: Connecting');
+  const clear = page.getByRole('button', { name: 'Show task (clear filters)' });
+  await clear.waitFor();
+  assert.match(await page.locator('#notice').innerText(), /Check Kitty before retrying\.[\s\S]*hidden by the agent filter/);
+  await clear.click();
+  await page.locator('#ordinary [data-id="2"]').waitFor();
   assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);
 
   // Only In Progress groups managed rows. Use snapshot order, not ID, origin or badge order.

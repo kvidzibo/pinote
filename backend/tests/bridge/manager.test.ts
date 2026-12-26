@@ -296,6 +296,129 @@ test('a disconnected manager resumes its own worker waiting for input with a fre
   } finally { local.close(); }
 });
 
+const add = (assign = true) => respond({ protocol: 1, operation: 'add', params: { text: 'another task', tag: null, assign } }, paths);
+const launches = () => calls().filter(args => args[3] === 'launch');
+function connected() {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  withStore(() => {});
+  const local = LocalStore.open(paths.database, true)!, session = randomUUID();
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, session));
+  return { local, session, token };
+}
+
+test('assignment does not opt in, replace a running manager or undo Stop even with resumable work', async () => {
+  assert.ok((await add()).ok);
+  assert.equal(existsSync(paths.database + '.local.db'), false);
+  const { local, session, token } = connected();
+  try {
+    assert.ok((await add()).ok);
+    assert.equal(managerState().token, token);
+    assert.deepEqual(local.queueNotices(paths.database, session, token).map(n => n.task_id), [1, 2]);
+    reserve(session);
+    assert.deepEqual(await manager('stop'), status('disconnected', 1));
+    assert.ok((await add()).ok);
+    assert.equal(managerState().state, 'stopped');
+    assert.deepEqual(calls(), []);
+  } finally { local.close(); }
+});
+
+test('assigning an existing task after disconnect launches once, fresh without owned work', async () => {
+  const { local, token } = connected();
+  try {
+    local.disconnectManager(token, false);
+    reserve(randomUUID()); // Not this manager's worker.
+    const { id } = (await add(false)).result;
+    const assign = (revision: string) => respond({ protocol: 1, operation: 'agent_action',
+      params: { action: 'assign', id: Number(id), revision } }, paths);
+    assert.equal((await assign('stale')).error.code, 'conflict');
+    assert.deepEqual(calls(), []);
+    const saved = await assign(withStore(store => store.get(id).updated_at));
+    assert.equal(saved.result.managerWake, 'started');
+    assert.equal(saved.result.revision, withStore(store => store.get(id).updated_at));
+    assert.ok((await add()).ok);
+    assert.equal(launches().length, 1);
+    assert.equal(launches()[0].at(-1), ':' + join(bin, 'pi'));
+    const next = managerState();
+    assert.equal(next.state, 'starting');
+    assert.equal(next.session, null);
+    assert.ok(local.connectManager(next.token!, randomUUID()));
+  } finally { local.close(); }
+});
+
+test('assign on create after a missed heartbeat resumes the owner of a reserved launch', async t => {
+  const { local, token, session } = connected();
+  try {
+    reserve(session);
+    const expired = Date.now() + 60_000;
+    t.mock.method(Date, 'now', () => expired);
+    assert.equal((await add()).result.managerWake, 'started');
+    const next = managerState();
+    assert.notEqual(next.token, token);
+    assert.deepEqual(launches()[0].slice(-2), [':--session-id', ':' + session]);
+    assert.ok(!local.heartbeat(token, session));
+    assert.ok(local.connectManager(next.token!, session));
+    assert.ok((await add()).ok);
+    assert.equal(launches().length, 1);
+  } finally { local.close(); }
+});
+
+for (const action of ['changes', 'requeue']) test(`${action} reconnects according to ownership after the assignment`, async () => {
+  const { local, token, session } = connected();
+  try {
+    const { id, launchId } = reserve(session);
+    const revision = withStore(store => {
+      store.agentAction(id, 'work', store.get(id).updated_at, undefined, { launchId, piSessionId: randomUUID(), boundManager: session });
+      return store.agentAction(id, 'complete', store.get(id).updated_at, 'Ready', { manager: session }).updated_at;
+    });
+    local.disconnectManager(token, false);
+    const saved = await respond({ protocol: 1, operation: 'agent_action',
+      params: { action, id: Number(id), revision, ...(action === 'changes' && { message: 'Please revise' }) } }, paths);
+    assert.equal(saved.result.managerWake, 'started');
+    assert.equal(withStore(store => store.get(id).agent_status), 'assigned');
+    assert.equal(launches().length, 1);
+    // Corrections keep the review worker; a reset detaches it.
+    assert.equal(managerState().session, action === 'changes' ? session : null);
+  } finally { local.close(); }
+});
+
+test('a failed reconnect leaves the assignment saved and a later assignment can reconnect', async () => {
+  const { local, token } = connected();
+  try {
+    local.disconnectManager(token, false);
+    rmSync(join(bin, 'pi'));
+    const saved = await add();
+    assert.equal(saved.result.managerWake, 'failed');
+    assert.equal(withStore(store => store.get(saved.result.id).agent_status), 'assigned');
+    assert.equal(managerState().state, 'disconnected');
+    // Trying the toolbar while Pi is still unavailable must not act as Stop.
+    assert.equal((await manager('start')).error.code, 'invalid');
+    assert.equal(managerState().state, 'disconnected');
+    fakeKitty();
+    assert.equal((await add()).result.managerWake, 'started');
+    assert.equal(launches().length, 1);
+  } finally { local.close(); }
+});
+
+test('an uncertain reconnect is not repeated even after the handoff expires', async t => {
+  const { local, token, session } = connected();
+  try {
+    reserve(session);
+    local.disconnectManager(token, false);
+    process.env.TEST_KITTY_FAIL = 'launch';
+    const saved = await add();
+    assert.equal(saved.result.managerWake, 'uncertain');
+    assert.equal(withStore(store => store.get(saved.result.id).agent_status), 'assigned');
+    assert.equal(managerState().state, 'starting');
+    assert.ok((await add()).ok);
+    const expired = Date.now() + 130_000;
+    t.mock.method(Date, 'now', () => expired);
+    assert.equal(managerState().state, 'disconnected');
+    assert.ok((await add()).ok);
+    assert.equal(launches().length, 1);
+  } finally { local.close(); }
+});
+
 function setupPreset() {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
   const dir = join(root, 'config/pinote'), context = join(root, 'agent/extensions/pi-context/bin');

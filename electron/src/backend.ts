@@ -29,7 +29,10 @@ export class Backend {
         if (child.exitCode !== null || child.signalCode !== null) { closePipes(); return; }
         child.kill('SIGTERM'); killTimer = setTimeout(() => child.kill('SIGKILL'), 1000);
       };
-      const kitty = operation === 'kitty' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus');
+      // Queuing an assignment can also reconnect the manager in Kitty.
+      const kitty = operation === 'kitty' || operation === 'manager' && validManagerParams(params) && (params.action === 'start' || params.action === 'focus') ||
+        operation === 'add' && (params as { assign?: boolean }).assign ||
+        operation === 'agent_action' && ['assign', 'changes', 'requeue'].includes((params as { action: string }).action);
       const timer = setTimeout(() => stop('Backend response timed out.'), kitty ? 30000 : 10000);
       child.on('error', () => { if (child.pid) stop('Cannot stop the configured Pinote backend.'); else failed('Cannot start the configured Pinote backend.'); });
       child.on('exit', () => { if (stopping) closePipes(); });

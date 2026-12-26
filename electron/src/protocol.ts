@@ -19,7 +19,7 @@ export type Tag = { name: string; folder: string | null; available?: boolean };
 export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
 export type Snapshot = { notes: Task[]; tags: Tag[]; agentRuns?: Record<number, AgentRun>; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
-export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
+export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
 type ActionParams = Target & {
   tag?: string | null; folder?: string | null; directory: string;
