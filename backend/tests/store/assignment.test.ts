@@ -182,6 +182,23 @@ test('force-finishing a delegated task records a forced done event',t=>{
   }
 });
 
+test('ordinary Restore and Undo keep a forced review without reattaching it',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('Task',{assign:true}), rev=()=>s.get(id).updated_at;
+  const run=(action:string,message?:string)=>s.agentAction(id,action,rev(),message);
+  run('work'); run('needs_input','Which OS?'); run('reply','Linux'); run('complete','Passed');
+  s.agentAction(id,'force_done',rev(),undefined,{desktop:true});
+  assert.throws(()=>run('undo_accept'),NoteError);
+  for(const action of ['restore','start','done','restore']) {
+    assert.ok(s.transition(id,action));
+    const note=s.get(id);
+    assert.deepEqual([note.agent_status,note.agent_report,note.agent_feedback],[null,'Passed','Linux']);
+    assert.equal(s.executions().occupied,0n);
+  }
+  const assigned=run('assign');
+  assert.equal(assigned.agent_report,null); assert.equal(assigned.agent_feedback,null);
+});
+
 test('a stale ordinary Undo cannot restore a later acceptance',t=>{
   const s=new Store(fixture(t)); t.after(()=>s.close());
   const id=s.add('task'), old=s.transition_with_revision(id,'done')!;

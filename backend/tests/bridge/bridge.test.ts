@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.71.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.71.1', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -298,6 +298,13 @@ for (const status of ['assigned','complete']) test(`desktop can force complete a
   assert.equal(store.managerCounts().occupied, 0);
   assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
   assert.equal((await respond(request('agent_action', { ...target(id), action: 'undo_accept' }), paths)).error.code, 'invalid');
+  await call('transition', { ...target(id), state: 'done', action: 'restore' });
+  if (status === 'complete') await call('transition', { ...target(id), state: 'active', action: 'start' });
+  const restored = store.get(id);
+  assert.equal(restored.agent_report, note.agent_report);
+  assert.equal(restored.agent_status, null);
+  assert.equal(restored.worker_launch_id, undefined);
+  assert.equal(store.managerCounts().occupied, 0);
 });
 
 for (const status of ['working','needs_input']) test(`desktop force complete releases a ${status} worker only at the confirmed revision`, async t => {

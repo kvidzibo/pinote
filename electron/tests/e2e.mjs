@@ -703,6 +703,28 @@ try {
       await target.waitFor({ state: 'detached' });
     };
     try {
+      // Force complete from Review must not use acceptance Undo.
+      const forced = workerStore.add('Keep the report',{assign:true}), id = Number(forced);
+      const working = workerStore.agentAction(forced,'work',workerStore.get(forced).updated_at);
+      workerStore.agentAction(forced,'complete',working.updated_at,'Ready to ship');
+      await row(id).locator('.agent-status.complete').waitFor();
+      await selectTaskAction(page,id,'Force complete');
+      await prompt(id).getByRole('button',{name:'Force complete',exact:true}).click();
+      await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).click();
+      await page.locator(`.task-row.progress[data-id="${id}"]`).waitFor();
+      const restored = task(id);
+      assert.deepEqual([restored.agent_status,restored.agent_report],[null,'Ready to ship']);
+      workerStore.transition(forced,'done');
+      await row(id).waitFor({state:'detached'});
+      workerStore.transition(forced,'restore');
+      await row(id).waitFor();
+      await selectTaskAction(page,id,'Assign to agent');
+      const assign = page.getByRole('dialog',{name:'Assign to agent?'});
+      await assign.getByText('Clear the agent report and feedback. Queue this task for an agent.',{exact:true}).waitFor();
+      await assign.getByRole('button',{name:'Cancel'}).click();
+      assert.equal(task(id).agent_report,'Ready to ship');
+      workerStore.transition(forced,'done');
+      await row(id).waitFor({state:'detached'});
       await checkWorkerEstimate(true);
       await checkWorkerEstimate(false);
     } finally { workerInbox.close(); workerStore.close(); }
