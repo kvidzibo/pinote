@@ -154,7 +154,7 @@ test('private turns after the task is released do not change the completed worke
   w.emit('input', { source: 'interactive', text: 'Another task' });
   w.emit('agent_start');
   await w.settle();
-  assert.equal(LocalStore.previewCosts(notes.connection, database, false)?.[String(w.id)], 0.125);
+  assert.equal(LocalStore.desktopCosts(notes.connection, database, false)?.workerCosts?.[String(w.id)], 0.125);
 });
 
 test('changes, replacement and manual Done after unassignment cannot close a prior launch', async t => {
@@ -616,6 +616,79 @@ test('human reply wakes only the dispatcher at capacity and reaches the same wor
   assert.doesNotMatch(again.branch[1].content, /"outcome":"reply"/);
   assert.deepEqual(other.branch, []);
 });
+
+function queueCosts(t: TestContext) {
+  const { database, store, manager, open, notes, tick, worker } = reviews(t);
+  const owner = open(manager), { token } = store.startManager();
+  owner.local.listen(database, owner.ctx, token);
+  const db = new DatabaseSync(database + '.local.db');
+  t.after(() => db.close());
+  const costs = () => db.prepare('SELECT task_id,event_id,usd FROM manager_costs ORDER BY rowid').all()
+    .map(row => [row.task_id, row.event_id, row.usd]);
+  const assign = () => Number(notes.add('Assignment', { assign: true }));
+  const assistant = (total: number) => owner.branch.push({ type: 'message', message: {
+    role: 'assistant', usage: { totalTokens: 12, cost: { total } },
+  } });
+  const settle = () => owner.emit('agent_settled', { aborted: false });
+  return { ...owner, tick, assign, costs, assistant, settle, store, token, worker };
+}
+
+test('queue Manager prices only delivered wakes, once per settlement, including free turns', async t => {
+  const { branch, tick, assign, costs, assistant, settle, worker } = queueCosts(t);
+  assistant(50);
+  const first = assign();
+  await tick();
+  const [event] = branch.at(-1).details;
+  branch.splice(-1, 0, { type: 'custom_message', customType: 'pinote-context', display: false });
+  assistant(0.25);
+  branch.push({ type: 'usage', usage: { cost: { total: 0.125 } } });
+  await settle();
+  await settle();
+  branch.push({ type: 'message', message: { role: 'user' } });
+  assistant(20);
+  await settle();
+  const w = worker(first, { queueManager: true });
+  w.assistant('Done');
+  await w.settle();
+  w.local.stop('exited');
+  await tick();
+  const events = branch.at(-1).details;
+  assert.equal(events.length, 2);
+  assistant(0);
+  await settle();
+  assert.deepEqual(costs(), [[first, event, 0.375], [first, events[0], 0]]);
+});
+
+test('a shared Manager wake records unknown cost for each task without splitting usage', async t => {
+  const { branch, tick, assign, costs, assistant, settle } = queueCosts(t);
+  const tasks = [assign(), assign()];
+  await tick();
+  const { details } = branch.at(-1);
+  assert.equal(details.length, 2);
+  assistant(4);
+  await settle();
+  assert.deepEqual(costs(), tasks.map((task, i) => [task, details[i], null]));
+});
+
+for (const change of ['missing usage', 'wrong receipt', 'user input', 'other message', 'branch switch', 'session switch', 'lost lease', 'journal error']) {
+  test(`Manager wake remains unpriced on ${change}`, async t => {
+    const { branch, tick, assign, costs, assistant, settle, state, store, token, ctx } = queueCosts(t);
+    branch.push({ type: 'custom', id: 'original' });
+    const task = assign();
+    await tick();
+    const [event] = branch.at(-1).details;
+    if (change === 'branch switch') branch[0].id = 'other';
+    if (change === 'other message') branch.push({ type: 'custom_message', customType: 'other' });
+    if (change === 'wrong receipt') branch.at(-1).details = [randomUUID()];
+    if (change === 'user input') branch.push({ type: 'message', message: { role: 'user' } });
+    if (change === 'session switch') state.sessionId = randomUUID();
+    if (change === 'lost lease') store.stopManager(token);
+    if (change === 'journal error') ctx.sessionManager.getBranch = () => { throw new Error('unavailable'); };
+    if (change !== 'missing usage') assistant(1);
+    await settle();
+    assert.deepEqual(costs(), [[task, event, null]]);
+  });
+}
 
 test('Manager costs replace each settlement with the worker session total, including follow-ups', async t => {
   const { store, manager, worker, tick } = setup(t);
@@ -1160,7 +1233,7 @@ test('never-attached and preempted launches wake the manager without retrying', 
 for (const reason of ['aborted', 'error']) test(`takeover after a first ${reason} turn invalidates usage without a report`, async t => {
   const { dispatch, database, notes, store, manager, tick } = reviews(t);
   const w = await dispatch(undefined, undefined, reason);
-  const preview = () => LocalStore.previewCosts(notes.connection, database, false)?.[String(w.id)];
+  const preview = () => LocalStore.desktopCosts(notes.connection, database, false)?.workerCosts?.[String(w.id)];
   assert.equal(preview(), 0.125);
   const lock = new DatabaseSync(database + '.local.db');
   t.after(() => lock.close());
@@ -1184,7 +1257,7 @@ test('manual conflict resolution after a report wakes only the resumed owner on 
   owner.local.listen(database, owner.ctx, store.startManager().token);
   other.local.listen(database, other.ctx);
   const delivery = w.read().events[0];
-  const preview = () => LocalStore.previewCosts(notes.connection, database, false)?.[String(w.id)];
+  const preview = () => LocalStore.desktopCosts(notes.connection, database, false)?.workerCosts?.[String(w.id)];
   assert.equal(preview(), 0.125);
   w.emit('input', { source: 'interactive', text: 'Resolve conflicts' });
   w.emit('agent_start');

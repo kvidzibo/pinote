@@ -242,6 +242,10 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   }
   if (operation === 'action_command' && !(Array.isArray(result.command) && result.command.length > 0 && result.command.length <= CUSTOM_ACTION_LIMITS.arguments && result.command.every(part => str(part, 131072)) && absolute(result.directory) && (result.launch === undefined || str(result.launch, 65536)))) return false;
   if (operation === 'snapshot') {
+    if (result.taskCosts !== undefined && (!record(result.taskCosts) ||
+      !Object.entries(result.taskCosts).every(([key, costs]) => id(Number(key)) && String(Number(key)) === key &&
+        exact(costs, ['manager','earlier','total']) && Object.values(costs).every(price =>
+          exact(price, ['usd','partial']) && workerCost(price.usd) && typeof price.partial === 'boolean')))) return false;
     if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
       !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
     if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;

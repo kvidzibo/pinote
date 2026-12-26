@@ -105,6 +105,9 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     const envelope = snapshot([]);
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, workerCosts: { 1: workerCost } } }), valid);
     assert.equal(validPreviewData({ ...data, workerCost }), valid);
+    const price = { usd: workerCost, partial: false };
+    const taskCosts = { 1: { manager: price, earlier: price, total: price } };
+    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, taskCosts } }), valid);
   }
   const checkTask = (note: object, expected: boolean) => {
     const envelope = snapshot([]);

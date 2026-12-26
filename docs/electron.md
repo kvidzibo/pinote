@@ -433,7 +433,15 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   report the Manager can resume verification when that turn settles, without
   receiving your private conversation. Exit frees the slot but leaves the
   task for verification, not automatic acceptance or redispatch.
-- The task preview shows **Estimated worker cost** in USD for the queue
+- In agent review, **Task total** estimates USD across runs. Hover or Tab to
+  it for Manager, earlier workers and the latest worker. Escape dismisses
+  the breakdown. Pi Child is already included in its worker's session,
+  not an extra charge. **—** means no estimate, **$0.000** a recorded zero
+  and **≥** a partial sum. The total updates as turns settle.
+- With backend 0.70.0+ and pi-note 0.106.0+, only queue Manager turns
+  triggered by notices for a single task are attributable. Shared turns,
+  private input and earlier unrecorded usage aren't split across tasks.
+- The separate task preview shows **Estimated worker cost** in USD for the queue
   worker, including after completion. It uses the latest settled session
   total, including follow-ups, not the Manager's work or earlier workers.
   The estimate is unavailable during a turn, when usage is missing, or
@@ -459,11 +467,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   recorded finish time don't show the row.
 - For workers launched with pi-note 0.102.0+, the feather and robot count
   accepted Light and Standard Pi Child tasks for this launch. Their combined
-  USD cost is separate from the worker estimate in the summary. Prices arrive
-  when a worker turn settles: **—** means unavailable, **≥** a partial sum.
+  cost appears under the latest worker in the Task total breakdown.
   The Pi Review bubble shows **—** before review, **R2** during round two,
-  and **×2 ✓** for a clean result after two runs. Hover for the outcome or
-  cost details. **?** means review information is unavailable.
+  and **×2 ✓** for a clean result after two runs. Hover for the outcome. **?** means review information is unavailable.
 - Review colours each saved PR link like Pi’s bottom bar: green for passing,
   amber for pending, red for failed checks or conflicts, blue for merged and
   neutral for closed or unavailable. The enabled PR watcher supplies added and
