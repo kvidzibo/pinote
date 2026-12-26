@@ -397,6 +397,18 @@ export class LocalStore {
       pid=CASE WHEN ${awaiting} THEN pid END WHERE launch_id=?`).run(launch);
   }
 
+  // Unassign also ends manager notifications. Preserve the response history
+  // and any outstanding process tracking, but don't wake the old owner.
+  unassign(launch: string) {
+    this.write(() => {
+      this.db.prepare(`UPDATE executions SET reply=NULL,
+        status=CASE WHEN pid IS NULL THEN 'closed' ELSE 'retired' END WHERE launch_id=?`).run(launch);
+      this.db.prepare('UPDATE responses SET notified=1 WHERE launch_id=?').run(launch);
+      this.db.prepare(`INSERT OR IGNORE INTO silent_exits SELECT launch_id FROM executions
+        WHERE launch_id=? AND pid IS NOT NULL`).run(launch);
+    });
+  }
+
   // Only current dispatches need their owner, including reservations before
   // pickup and exited workers awaiting verification. Never infer this from slots.
   managerStatus(notes: DatabaseSync) {
