@@ -121,9 +121,9 @@ database. After the fixture started using the CLI's canonical path,
 passed all three checks on Node 24.24.0 (80 backend passes, six platform skips).
 The third job was queued when results were collected and is not counted.
 
-Keep `macos` advisory and separate from publishing: hosted jobs can
-[expire without acquiring a runner](https://github.com/kvidzibo/pinote/actions/runs/51831582698/job/160241477387)
-before any test starts.
+The job uses `macos-26-intel` (x64) because [ARM64 runner shortages](https://github.com/kvidzibo/pinote/actions/runs/51880995279/job/160400110754)
+repeatedly prevented tests from starting. Keep `macos` advisory and separate
+from publishing: [hosted jobs can expire before acquiring a runner](https://github.com/kvidzibo/pinote/actions/runs/51831582698/job/160241477387).
 
 The `macos` job covers basic behavior only; the other suites run on Linux. It runs
 the backend unit tests (skipping non-UTF-8 file-name checks, which macOS file
