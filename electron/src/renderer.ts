@@ -1955,13 +1955,13 @@ async function reviewAction(task: Task, action: ReviewAction, message?: string):
   } finally { busyTasks.delete(task.id); renderTasks(); if (review?.panel.isConnected) review.update?.(); }
 }
 async function delegate(task: Task): Promise<void> {
-  const unassign = !!task.agent_status;
-  const run = async () => { await reviewAction(task, unassign ? 'unassign' : 'assign'); };
-  if (!isProgress(task) && !task.agent_feedback) return run();
-  const label = unassign ? 'Unassign' : 'Assign to agent';
-  confirmAction(label + '?', unassign
-    ? 'Clear the agent report and feedback. The task stays ' + (isProgress(task) ? 'in progress.' : 'active.')
-    : 'Move this in-progress task back to the active list and queue it for an agent.', run, label);
+  if (task.agent_status) {
+    await reviewAction(task, 'unassign');
+    return;
+  }
+  const assign = async () => { await reviewAction(task, 'assign'); };
+  if (!isProgress(task) && !task.agent_feedback) return assign();
+  confirmAction('Assign to agent?', 'Move this in-progress task back to the active list and queue it for an agent.', assign, 'Assign to agent');
 }
 
 function requeue(task: Task): void {

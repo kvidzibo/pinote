@@ -467,8 +467,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   deleted line counts (for example, `+128 −43`); stale or missing checks show
   no counts.
 - **Reply to agent** returns a question to Working. **Reset to Assigned**
-  queues work afresh. **Unassign** clears the report and feedback without
-  changing active/in-progress state or stopping a running process.
+  queues work afresh. **Unassign** immediately clears the report and
+  feedback without changing active/in-progress state or stopping a running process.
 - **Force complete** is available in the Actions menu for every managed task,
   including **Assigned** and **Review**. It marks the task Done without waiting
   for PR merges or accepting a report. Confirming frees any reserved worker slot
