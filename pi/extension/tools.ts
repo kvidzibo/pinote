@@ -75,31 +75,27 @@ export function fieldTools(fields: readonly FooterField[]): { tools: { field: Fo
 
 export interface CommandField { command: string; field: string; instructions: string }
 
-async function followUp(current: PinoteSession, task_id: number, task: unknown, signal?: AbortSignal) {
-  const created = await current.tool('create_follow_up', { task_id, task }, signal);
-  if (created && typeof created === 'object' && 'error' in created && typeof created.error === 'string') throw new Error(created.error);
-  return created;
+function taskResult(value: unknown) {
+  if (value && typeof value === 'object' && 'error' in value && typeof value.error === 'string') throw new Error(value.error);
+  return value;
 }
 
 export async function runCommand(current: PinoteSession, ctx: ExtensionContext, fields: CommandField[], args: string[], signal: AbortSignal) {
   if (args[0] === 'tags' && args.length === 1) return current.tool('tags', {}, signal);
   if (args[0] === 'propose') {
-    if (args.length < 2 || args.length > 4) throw new Error('Usage: propose TITLE [DESCRIPTION [TAG]]');
+    if (args.length !== 4) throw new Error('Usage: propose TITLE DESCRIPTION TAG');
     if (current.view?.state.selectedId != null) throw new Error('A task is already selected.');
     const [, title, description, tag] = args;
     proposalText(title, description);
-    if (tag !== undefined) {
-      const tags = await current.tool('tags', {}, signal);
-      if (!Array.isArray(tags) || !tags.includes(tag)) throw new Error('Use a saved tag or omit tag.');
-    }
-    return current.tool('propose', { title, description, tag }, signal);
+    return taskResult(await current.tool('propose', { title, description, tag }, signal));
   }
   const [command, id, value, description, tag] = args;
   const task_id = writeTarget(current, ctx);
   if (String(task_id) !== id) throw new Error(CHANGED);
-  if (command === 'follow-up' && args.length >= 3 && args.length <= 5) {
+  if (command === 'follow-up') {
+    if (args.length !== 5) throw new Error('Usage: follow-up ID TITLE DESCRIPTION TAG');
     proposalText(value, description);
-    return followUp(current, task_id, { title: value, description, tag }, signal);
+    return taskResult(await current.tool('create_follow_up', { task_id, task: { title: value, description, tag } }, signal));
   }
   const field = fields.find(item => item.command === command);
   if (!field || args.length !== 3) throw new Error('Unknown or unavailable Pinote command or wrong argument count.');
@@ -112,7 +108,7 @@ export async function runCommand(current: PinoteSession, ctx: ExtensionContext, 
 export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[]) {
   const taskParameters = Type.Object({
     title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
-    tag: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: 'A saved Pinote tag, if one fits.' })),
+    tag: Type.String({ minLength: 1, maxLength: 64, description: 'Choose a saved tag from pinote_list_tags.' }),
   }, { additionalProperties: false });
   pi.registerTool({
     name: 'pinote_create_follow_up', label: 'Pinote create follow-up', namespace, defaultActive: false,
@@ -124,7 +120,7 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     async execute(_id, args, signal, _update, ctx) {
       const current = session(), task_id = writeTarget(current, ctx);
       proposalText(args.title, args.description);
-      return result(current, JSON.stringify(await followUp(current, task_id, args, signal)));
+      return result(current, JSON.stringify(taskResult(await current.tool('create_follow_up', { task_id, task: args }, signal))));
     },
   });
   pi.registerTool({

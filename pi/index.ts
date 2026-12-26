@@ -407,10 +407,10 @@ export default function pinote(pi: ExtensionAPI): void {
       // A task can be deselected mid-run and proposals have no direct tool fallback.
       const usage = [
         'tags (saved tags)',
-        'propose TITLE [DESCRIPTION [TAG]] only without a selected task, for UI acceptance (single-line title ≤60, total ≤4000, saved tag only)',
+        'propose TITLE DESCRIPTION TAG only without a selected task, for UI acceptance (single-line title ≤60, total ≤4000, use "" for no description, saved tag required)',
       ];
       if (cliGuide === 'all') {
-        usage.push('follow-up ID TITLE [DESCRIPTION [TAG]] only with explicit user approval (active task ID, same limits)');
+        usage.push('follow-up ID TITLE DESCRIPTION TAG only with explicit user approval (active task ID, same limits)');
         let hidden: Set<string> | undefined;
         try { hidden = hiddenFields(); } catch { /* Do not advertise fields without settings. */ }
         for (const field of tools?.commands ?? []) if (hidden && !hidden.has(field.field)) usage.push(`${field.command} ID VALUE: ${field.instructions}`);

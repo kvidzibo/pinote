@@ -285,8 +285,8 @@ try {
     assert.equal(result.status, 0, result.stdout + result.stderr);
     return JSON.parse(result.stdout);
   };
-  const comparison = agent('create', '--text=Compare options');
-  const implementation = agent('create', '--text=Implement Option 1\n\nKeep the sidebar.\n\n```css\nwidth: 80px;', '--related-task-id', String(comparison.id));
+  const comparison = agent('create', '--text=Compare options', '--tag=Design');
+  const implementation = agent('create', '--text=Implement Option 1\n\nKeep the sidebar.\n\n```css\nwidth: 80px;', '--tag=Design', '--related-task-id', String(comparison.id));
   const file = join(root, 'option 1.svg');
   await writeFile(file, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
         <rect width="400" height="200" fill="#f4f6fb"/><rect width="80" height="200" fill="#367be2"/>

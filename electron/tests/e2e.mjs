@@ -71,6 +71,11 @@ const cli = args => {
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 };
+// Keep agent rows visible under the No tag filter used by the layout and queue checks.
+const untaggedAgentTask = (text, ...args) => {
+  const task = cli(['agent','create','--text',text,'--tag=Work','--pi-session-id',sessions[0],...args]);
+  return cli(['agent','tag',String(task.id),'--expected-updated-at',task.updated_at,'--clear']).id;
+};
 if (handoffOnly) {
   for (const session of sessions) {
     const task = call('snapshot', { view: 'active' }).notes.find(n => n.id === first);
@@ -305,7 +310,7 @@ try {
     const details = page.getByRole('dialog',{name:'Agent review',exact:true});
     const back = details.getByRole('button',{name:'Back to tasks'});
     assert.equal(await details.isVisible(),false);
-    const {id: suggested} = cli(['agent','create','--text=Suggested follow-up','--pi-session-id',sessions[0],'--related-task-id',String(review)]);
+    const suggested = untaggedAgentTask('Suggested follow-up','--related-task-id',String(review));
     await row(suggested).waitFor();
     const origin = task(suggested);
     assert.deepEqual([origin.agent_origin,origin.creator_session,origin.related_task_id,origin.agent_status],['agent',sessions[0],review,null]);
@@ -1248,7 +1253,7 @@ try {
     const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status');
     assert.deepEqual(await liveOrder(),untagged);
     const body = [70,70,70,71].map(n=>Array(n).fill('word').join('  ')).join('\n\n');
-    const {id: suggested} = cli(['agent','create',`--text=Suggested task\n\n${body}`,'--pi-session-id',sessions[0]]);
+    const suggested = untaggedAgentTask(`Suggested task\n\n${body}`);
     const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
     const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
     await movedBadge.waitFor();

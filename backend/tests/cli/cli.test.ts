@@ -952,7 +952,7 @@ test('automatic checks recover from destination damage without restarting or cha
   assert.equal(await backups.create(settings, true), undefined);
 });
 test('agent update accepts a list and reports it as an array, as Markdown and in text form to watchers',t=>{
-  const f=fixture(t); let task=JSON.parse(f.ok('agent','create','--text','listed'));
+  const f=fixture(t); let task=JSON.parse(f.ok('agent','create','--tag=Docs','--text','listed'));
   task=JSON.parse(f.ok('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":["one","two"]}'));
   assert.deepEqual(task.agent_notes,{PRs:['one','two']}); assert.equal(task.markdown,'listed\n\n## Agent\nPRs:\n- one\n- two');
   assert.deepEqual(JSON.parse(f.ok('agent','get','1')).agent_notes.PRs,['one','two']);
@@ -979,10 +979,10 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.deepEqual(JSON.parse(f.ok('list', '--json')).find((task: {id:number}) => task.id === 2),
     { id: 2, text: 'Follow up', state: 'active', tag: 'Docs', agent_origin: 'agent' });
   assert.deepEqual(JSON.parse(f.ok('show', '2', '--json')), created);
-  const automatic = JSON.parse(f.ok('agent', 'create', '--text', 'Another follow-up', '--related-task-id', '1'));
+  const automatic = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text', 'Another follow-up', '--related-task-id', '1'));
   assert.deepEqual([automatic.agent_origin, automatic.creator_session, automatic.related_task_id, automatic.agent_status],
     ['agent', 'inherited-id', 1, null]);
-  const selected = JSON.parse(f.ok('agent', 'create', '--text=Start here', '--related-task-id=1', '--cwd', f.root));
+  const selected = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text=Start here', '--related-task-id=1', '--cwd', f.root));
   assert.deepEqual([selected.state, selected.agent_origin, selected.creator_session, selected.related_task_id,
     selected.agent_status, selected['pi-sessions']], ['in_progress', 'agent', 'inherited-id', 1, null, []]);
   assert.deepEqual(JSON.parse(f.ok('agent', 'selected', '--cwd', f.root)), selected);
@@ -1031,6 +1031,8 @@ test('follow-ups guard parent eligibility and exact saved tags at insertion, unl
   store.delete_tag('DOCS');
   reject('tag_changed', '--tag=DOCS');
   assert.deepEqual(store.tags(), []);
+  store.create_tag('Work');
+  create.push('--tag=Work');
   const assigned = store.agentAction(1n, 'assign', store.get(1n).updated_at);
   reject('parent_changed');
   store.reserveDispatch(1n, assigned.updated_at, 'launch');
@@ -1046,17 +1048,17 @@ test('follow-ups guard parent eligibility and exact saved tags at insertion, unl
   reject('parent_changed', '--launch-id=launch');
   store.transition(1n, 'done');
   reject('parent_changed');
-  assert.equal(JSON.parse(f.ok('agent', 'create', '--related-task-id=1', '--text=Historical link')).related_task_id, parent.id);
+  assert.equal(JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--related-task-id=1', '--text=Historical link')).related_task_id, parent.id);
 });
 test('assignment is revision guarded, independent of origin and filterable without notifying', t => {
   const f = fixture(t);
-  const task = JSON.parse(f.ok('agent', 'create', '--text', 'Follow up'));
+  const task = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text', 'Follow up'));
   const change = (action: string, revision: string) => ['agent', action, '1', '--expected-updated-at', revision];
   const assigned = JSON.parse(f.ok(...change('assign', task.updated_at)));
   assert.equal(assigned.agent_status, 'assigned');
   assert.notEqual(assigned.updated_at, task.updated_at);
   assert.deepEqual(JSON.parse(f.ok('list', '--agent-status=assigned', '--json')),
-    [{ id: 1, text: task.text, state: 'active', tag: null, agent_origin: 'agent', agent_status: 'assigned' }]);
+    [{ id: 1, text: task.text, state: 'active', tag: 'Docs', agent_origin: 'agent', agent_status: 'assigned' }]);
   assert.deepEqual(JSON.parse(f.ok('list', '--agent-status', 'none', '--json')), []);
   for (const action of ['assign', 'unassign']) {
     const stale = f.cli(...change(action, task.updated_at));
@@ -1071,7 +1073,7 @@ test('assignment is revision guarded, independent of origin and filterable witho
   f.ok('--no-notify', 'done', '1');
   assert.deepEqual(JSON.parse(f.ok('list', '--json', '--agent-status=none')), []);
   assert.deepEqual(JSON.parse(f.ok('list', '--all', '--json', '--agent-status=none')),
-    [{ id: 1, text: task.text, state: 'done', tag: null, agent_origin: 'agent' }]);
+    [{ id: 1, text: task.text, state: 'done', tag: 'Docs', agent_origin: 'agent' }]);
   const missing = f.cli('show', '2', '--json');
   assert.equal(missing.status, 1);
   assert.match(JSON.parse(missing.stdout).error, /No note with ID 2/);
@@ -1158,21 +1160,26 @@ test('managed footer finishes only the current launch and revision, never throug
 });
 test('invalid agent creation and worker options fail before opening the database', t => {
   const f = fixture(t), revision = '--expected-updated-at=x';
+  for (const flags of [[], ['--follow-up-to=1']]) {
+    const missing = f.cli('agent', 'create', '--text=x', ...flags);
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /required: --tag/);
+  }
   for (const args of [
     ['assign', '1'], ['unassign', '1'], ['assign', '1', '--expected-updated-at= '], ['unassign', '1', revision, '--message=x'],
     ['create'], ['create', '--text=x', '--folder', f.root],
-    ['create', '--text=x', '--launch-id=launch'], ['create', '--text=x', '--follow-up-to=0'],
-    ['create', '--text=x', '--request-id', randomUUID()], ['create', '--text=x', '--follow-up-to=1', '--request-id=bad'],
-    ['create', '--text=x', '--follow-up-to=1', '--related-task-id=2'],
-    ['create', '--text=x', '--follow-up-to=1', '--cwd', f.root],
+    ['create', '--tag=Docs', '--text=x', '--launch-id=launch'], ['create', '--tag=Docs', '--text=x', '--follow-up-to=0'],
+    ['create', '--tag=Docs', '--text=x', '--request-id', randomUUID()], ['create', '--tag=Docs', '--text=x', '--follow-up-to=1', '--request-id=bad'],
+    ['create', '--tag=Docs', '--text=x', '--follow-up-to=1', '--related-task-id=2'],
+    ['create', '--tag=Docs', '--text=x', '--follow-up-to=1', '--cwd', f.root],
     ['create', '--text=x', '--follow-up-to=1', '--tag=Docs', '--folder', f.root],
-    ['create', '--text=x', '--related-task-id=0'], ['create', '--text=x', '--related-task-id=9007199254740992'],
+    ['create', '--tag=Docs', '--text=x', '--related-task-id=0'], ['create', '--tag=Docs', '--text=x', '--related-task-id=9007199254740992'],
     ['accept', '1', revision], ['work', '1'],
     ['work', '9007199254740992', revision], ['work', '1', revision, '--message=x'], ['needs-input', '1', revision],
     ['complete', '1', '--expected-updated-at='], ['complete', '1', revision, '--cwd', f.root],
   ]) assert.equal(f.cli('agent', ...args).status, 2, args.join(' '));
   for (const args of [
-    ['create', '--text= '], ['create', '--text=x', '--pi-session-id=bad/id'], ['create', '--text=x', '--cwd=relative'],
+    ['create', '--tag=Docs', '--text= '], ['create', '--tag=Docs', '--text=x', '--pi-session-id=bad/id'], ['create', '--tag=Docs', '--text=x', '--cwd=relative'],
     ['needs-input', '1', revision, '--message= '], ['complete', '1', revision, '--message', 'x'.repeat(32769)],
   ]) assert.equal(f.cli('agent', ...args).status, 1);
   assert.ok(!existsSync(f.database));
@@ -1378,7 +1385,7 @@ test('CLI tags use only a valid base next to the resolved database', t => {
 });
 test('failed or stale CLI tag creation leaves the task and tags unchanged', t => {
   const f = fixture(t), desktop = join(f.root, 'data/pinote/electron');
-  const task = JSON.parse(f.ok('agent', 'create', '--text=original'));
+  const task = JSON.parse(f.ok('--no-notify', 'add', '--json', 'original'));
   mkdirSync(desktop);
   writeFileSync(join(desktop, 'state.json'), JSON.stringify({ tagBaseFolder: f.root }));
   writeFileSync(join(f.root, 'Blocked'), 'not a directory');
@@ -1497,7 +1504,7 @@ test('agent previews survive pruning and source removal; retries preserve the ta
   const agent = (...args:string[]) => JSON.parse(f.ok('agent', ...args));
   const hash = createHash('sha256').update(previewPng).digest('hex');
   const text = 'Implement Option 1\n\nKeep **all** details from #1.';
-  const source = agent('create', '--text=Compare designs');
+  const source = agent('create', '--tag=Project', '--text=Compare designs');
   const task = agent('create', '--related-task-id=1', '--tag=Project', '--text', text);
   const updated = agent('update', '2', '--set-json={"Next":"Check"}', '--expected-updated-at', task.updated_at);
   const attach = ['agent', 'attach', '2', '--preview', file];
@@ -1516,10 +1523,10 @@ test('agent previews survive pruning and source removal; retries preserve the ta
   assert.deepEqual(JSON.parse(f.ok(...attach, '--expected-updated-at', saved.updated_at)), saved);
   assert.equal(f.ok('history', '2'), history);
   assert.match(f.cli(...attach, '--expected-updated-at', updated.updated_at).stdout, /changed elsewhere/);
-  const created = agent('create', '--text', text, '--related-task-id=1', '--preview', file, '--alt=Option 1');
+  const created = agent('create', '--tag=Project', '--text', text, '--related-task-id=1', '--preview', file, '--alt=Option 1');
   assert.equal(created.text, saved.text);
   assert.equal(created.related_task_id, source.id);
-  const request = ['create', '--text', text, '--follow-up-to=1', '--preview', file, '--request-id', randomUUID()];
+  const request = ['create', '--tag=Project', '--text', text, '--follow-up-to=1', '--preview', file, '--request-id', randomUUID()];
   const followUp = agent(...request);
   assert.deepEqual(agent(...request), followUp);
   assert.match(f.cli('agent', ...request, '--alt=Changed').stdout, /different follow-up/);
@@ -1540,15 +1547,15 @@ test('only visible Markdown images count as duplicates and unfinished fences sta
   const hash = createHash('sha256').update(previewPng).digest('hex');
   const example = `![image](pinote:sha256-${hash})`;
   const text = 'Implement\n\nExample: `' + example + '`\n\n~~~~md\n' + example;
-  const task = JSON.parse(f.ok('agent', 'create', '--text', text, '--preview', file));
+  const task = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', text, '--preview', file));
   assert.equal(task.text, `${text}\n~~~~\n\n![Preview](pinote:sha256-${hash} "pinote:preview:fence")`);
   assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(task.id), '--preview', file,
     '--expected-updated-at', task.updated_at)), task);
   const titled = `Existing\n\n![selected](pinote:sha256-${hash} "Option 1")`;
-  const existing = JSON.parse(f.ok('agent', 'create', '--text', titled));
+  const existing = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', titled));
   assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(existing.id), '--preview', file,
     '--expected-updated-at', existing.updated_at)), existing);
-  const encoded = JSON.parse(f.ok('agent', 'create', '--text', example.replace(':', '&#58;')));
+  const encoded = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', example.replace(':', '&#58;')));
   const result = f.cli('agent', 'attach', String(encoded.id), '--preview', file, '--expected-updated-at', encoded.updated_at);
   assert.equal(result.status, 1);
   assert.match(result.stdout, /encoded URL/);
@@ -1558,7 +1565,7 @@ test('cancelling an SVG preview stops its renderer without saving a task', async
   const f = fixture(t), file = join(f.root, 'option.svg');
   writeFileSync(file, '<svg/>');
   writeFileSync(join(f.bin, 'rsvg-convert'), '#!/bin/sh\necho $$ > "$CAPTURE"\nexec sleep 30\n', { mode: 0o700 });
-  const child = spawn(process.execPath, ['--experimental-strip-types', entry, 'agent', 'create', '--text=Design', '--preview', file],
+  const child = spawn(process.execPath, ['--experimental-strip-types', entry, 'agent', 'create', '--tag=Project', '--text=Design', '--preview', file],
     { env:f.env, stdio:'ignore' });
   const closed = new Promise<number|null>((resolve,reject) => { child.once('close',resolve); child.once('error',reject); });
   try {
@@ -1580,7 +1587,7 @@ test('cancelling an SVG preview stops its renderer without saving a task', async
 });
 test('invalid previews and text overflow leave no partial writes', t => {
   const f = fixture(t), file = join(f.root, 'image.png');
-  const create = ['agent', 'create', '--text=Task', '--preview', file];
+  const create = ['agent', 'create', '--tag=Project', '--text=Task', '--preview', file];
   assert.equal(f.cli(...create).status, 1);
   // Make the old sync inflater's false success deterministic: zeroed rows
   // happen to look like valid scanlines even though this PNG has no IDAT.
@@ -1593,19 +1600,19 @@ test('invalid previews and text overflow leave no partial writes', t => {
   }
   writeFileSync(file, previewPng);
   assert.equal(f.cli(...create, '--alt=broken](url)').status, 1);
-  assert.equal(f.cli('agent', 'create', '--text=Task', '--alt=Option').status, 2);
+  assert.equal(f.cli('agent', 'create', '--tag=Project', '--text=Task', '--alt=Option').status, 2);
   const svg = join(f.root, 'design.svg');
   writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
   // A renderer in a relative PATH directory must not run.
   writeFileSync(join(f.bin, 'rsvg-convert'), '#!/bin/sh\necho unsafe > "$CAPTURE"\n', {mode:0o700});
   f.env.PATH = relative(process.cwd(), f.bin);
-  assert.match(f.cli('agent', 'create', '--text=Task', '--preview', svg).stdout, /rsvg-convert/);
+  assert.match(f.cli('agent', 'create', '--tag=Project', '--text=Task', '--preview', svg).stdout, /rsvg-convert/);
   assert.equal(existsSync(f.capture), false);
   assert.equal(existsSync(f.database), false);
   const long = 'x'.repeat(32768);
-  const task = JSON.parse(f.ok('agent', 'create', '--text', long));
+  const task = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', long));
   assert.match(f.cli('agent', 'attach', '1', '--preview', file, '--expected-updated-at', task.updated_at).stdout, /32768/);
-  assert.match(f.cli('agent', 'create', '--text', long, '--preview', file).stdout, /32768/);
+  assert.match(f.cli('agent', 'create', '--tag=Project', '--text', long, '--preview', file).stdout, /32768/);
   assert.deepEqual(JSON.parse(f.ok('agent', 'get', '1')), task);
   const store = new Store(f.database);
   try {
@@ -1615,7 +1622,7 @@ test('invalid previews and text overflow leave no partial writes', t => {
 });
 test('agent image returns stored bytes as base64 JSON, null when missing, and rejects other hashes',t=>{
   const f=fixture(t);
-  f.ok('agent','create','--text=Task');
+  f.ok('agent','create','--tag=Project','--text=Task');
   // A full-size image exceeds the pipe buffer several times over; the output must still arrive whole.
   const png=Buffer.alloc(3*1024*1024,7); Buffer.from('\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x03','latin1').copy(png);
   const store=new Store(f.database); const {hash}=store.add_image(png); store.close();

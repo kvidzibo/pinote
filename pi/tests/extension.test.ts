@@ -458,7 +458,8 @@ test('managed footer double-click confirms early completion but accepts a review
       assert.equal((await session.context()).task, null, 'review does not reassign work to the model');
       if (kind === 'proposal') {
         const before = rev();
-        await session.tool('propose', { title: 'New work' });
+        store.create_tag('Work');
+        await session.tool('propose', { title: 'New work', tag: 'Work' });
         assert.equal(session.view!.state.selectedId, null);
         assert.equal(session.view!.state.worker, undefined);
         assert.ok(session.view!.footer!.some(item => item.action === 'proposal:preview' && item.text.includes('New work')));
@@ -873,7 +874,7 @@ test('mid-run selection keeps write tools and deselection keeps the CLI proposal
     return systemPromptOptions.promptGuidelines.join('\n');
   };
   const unselected = await prompt();
-  assert.match(unselected, /propose TITLE \[DESCRIPTION \[TAG\]\].*UI acceptance/);
+  assert.match(unselected, /propose TITLE DESCRIPTION TAG.*UI acceptance/);
   assert.doesNotMatch(unselected, /follow-up ID/);
   assert.deepEqual(h.active(), ['read', 'bash']);
   h.state.idle = false;
@@ -886,7 +887,7 @@ test('mid-run selection keeps write tools and deselection keeps the CLI proposal
   h.state.idle = false;
   await h.select(null);
   assert.deepEqual(h.active(), ['read', 'bash']);
-  assert.match(selected, /propose TITLE \[DESCRIPTION \[TAG\]\] only without a selected task/, 'The frozen prompt still explains proposals');
+  assert.match(selected, /propose TITLE DESCRIPTION TAG only without a selected task/, 'The frozen prompt still explains proposals');
 });
 
 test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {
@@ -989,7 +990,7 @@ test('a write prepared for one task never targets the task selected meanwhile', 
   await h.select(8);
   assert.equal(JSON.parse(h.sent.at(-1).message.content).task.id, 8);
   await assert.rejects(add(), /The active Pinote task changed; wait for the updated Pinote context message\./);
-  const followUp = () => h.tools.get('pinote_create_follow_up').execute('call', { title: 'Check this' }, undefined, undefined, h.ctx);
+  const followUp = () => h.tools.get('pinote_create_follow_up').execute('call', { title: 'Check this', tag: 'Work' }, undefined, undefined, h.ctx);
   await assert.rejects(followUp(), /active Pinote task changed/);
   assert.equal(calls.mock.callCount(), 0, 'Task 8 is unchanged');
   // Once the model has the new context message, writes go to task 8.

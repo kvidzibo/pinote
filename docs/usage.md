@@ -18,6 +18,9 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
+**Upgrading to 0.69.0:** `pinote agent create` requires `--tag`, including
+for follow-ups. Manual tasks can still be created without a tag.
+
 **Upgrading to 0.52.0:** Replace `pinote agent add` with `pinote agent create`.
 All its options still work, including `--cwd`, and the task now records agent
 authorship. Upgrade pi-note to 0.89.0+ for its manual **New task** form.
@@ -109,7 +112,8 @@ completion; a stale revision fails without changing anything.
   an ID alone changes neither `updated_at` nor history. The array appears in task
   JSON, survives edits, completion and restoration, is not an editable field, and
   is omitted from Markdown exports.
-- **`create`** records agent authorship and registers a new tag if needed.
+- **`create`** records agent authorship and requires `--tag NAME`. It registers
+  a new tag if needed unless you use `--follow-up-to`.
   By default the task is active. With `--cwd` (0.52.0+), creation also starts and
   selects it for that project in the same transaction.
 - **`tag`** only changes active or in-progress tasks; `--clear` removes the tag.
@@ -141,7 +145,7 @@ sheet or a temporary path. For a **new** implementation task, keep the source
 link with `--related-task-id`:
 
 ```sh
-pinote agent create --text "Implement Option 1" --related-task-id 1424 \
+pinote agent create --text "Implement Option 1" --tag Website --related-task-id 1424 \
   --preview "Option 1.svg" --alt "Option 1"
 ```
 
@@ -177,8 +181,9 @@ pinote agent create --text "Check the restore instructions" --tag Docs \
 ```
 
 For a follow-up, use `--follow-up-to ID` (0.54.0+) instead of
-`--related-task-id ID`. It checks the parent and optional exact saved tag in
-the insert transaction. The parent must be active or in progress and not
+`--related-task-id ID`. Use the exact spelling of a saved tag from
+`pinote agent tags`. Pinote checks the parent and tag in the insert
+transaction. The parent must be active or in progress and not
 delegated. An attached worker passes its `--launch-id` and session to follow
 up while working or awaiting input. A conflict returns exit 1 and `outcome`
 of `parent_changed` or `tag_changed`, without creating a task, tag or folder.
@@ -273,7 +278,7 @@ pinote agent executions
 pinote message 3 'Use Linux.' --reply-to 'EVENT_ID' --expected-updated-at 'ANSWERED_REVISION'
 # Read the next result. For feedback, answer that new event in the same way.
 pinote response 3 --json
-pinote agent create --text 'Check packaging separately' --related-task-id 3
+pinote agent create --text 'Check packaging separately' --tag pinote --related-task-id 3
 pinote agent complete 3 --expected-updated-at 'LATEST_REVISION' --message 'Verified on Linux.
 
 Preview: open the demo and select Settings.'

@@ -227,7 +227,7 @@ test('Electron Unassign keeps only the current worker selected, live and on resu
 
 test('individual dispatch owners get chat answer and verification guidance without queue cost rules', async t => {
   const { cli, open, temp } = kittySession(t);
-  cli('agent', 'create', '--text=Demo');
+  cli('agent', 'create', '--text=Demo', '--tag=Project');
   const owner = await open(undefined);
   const manager = owner.ctx.sessionManager.getSessionId();
   const prompt = async (client: typeof owner) => {
@@ -275,7 +275,7 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   assert.match(rule, /Omit worker costs and usage notices from chat updates and completion reports.*30 words/);
   assert.doesNotMatch(rule, /worker_cost_label|usage unavailable|CLI adds/i);
   assert.match(rule, /Preview:.*Verification:/);
-  assert.match(rule, /pinote --version.*0\.60\.0\+.*--related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
+  assert.match(rule, /pinote --version.*0\.60\.0\+.*--tag TAG --related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
   assert.match(rule, /explicit human answer.*pinote agent reply.*--launch-id.*--reply-to.*--expected-updated-at/);
   assert.match(rule, /manual takeover.*settled.*exited.*tests, review and available CI.*acceptance to the human/);
   const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
