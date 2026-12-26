@@ -272,6 +272,9 @@ async function managerPlan(preset: string | undefined, path: string) {
   if (plan?.env?.PI_CONTEXT_PRESET !== preset || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) ||
       !managerArgs(args))
     throw new NoteError('Expected a verified Pi Context Manager preset with launch tools read,bash.');
+  // The global cycling list can name providers excluded by this preset.
+  // An empty --models makes Pi use the available models for this session only.
+  if (args.includes('--no-extensions')) args.push('--models', '');
   return { args, env: [`PI_CODING_AGENT_DIR=${agent}`, `PI_CONTEXT_PRESET=${preset}`, `PI_CONTEXT_FINGERPRINT=${fingerprint}`] };
 }
 

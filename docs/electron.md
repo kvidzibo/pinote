@@ -394,6 +394,9 @@ Install Pi Context in your Pi agent directory at `extensions/pi-context`,
 save a named copy with **Launch tools** set to `read,bash`, and keep the
 Pinote extension and your model provider enabled. Start and Resume resolve
 the preset again each time without changing worker settings.
+If the preset limits which extensions load, the Manager cycles through
+available models instead of using Pi’s global model list, which can name
+providers the preset excludes.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
