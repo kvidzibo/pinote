@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { LiveStore } from '../../pi/extension/live-store.ts';
-import { chmod, mkdtemp, mkdir, readdir, readFile, rmdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -453,7 +453,10 @@ try {
     const worktree = '/tmp/pinote-review';
     cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
       JSON.stringify({PRs:['- '+reviewPR,forgejoPR],Next:'Review the release branch',Worktrees:[worktree]})]);
-    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
+    const reportTable = '| Contributor | Average present per turn | New across sessions |\n|---|---:|---:|\n' +
+      '| Tool output | 11,150 (26.1%) | 108,517 (31.1%) |\n| Total | 42,666 | 348,432 |';
+    const afterTable = 'Ran **tests** | tee log | build | all passed\n\n```\nA | B\n---|---\n1 | 2\n```';
+    worker(review,'complete','Patch verified on Linux. **Results**\n\n'+reportTable+'\n'+afterTable+'\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
       forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example'));
     await checkBadge(review,'Working','orbit');
     await row(review).locator('.agent-status').click();
@@ -499,6 +502,13 @@ try {
     assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
     assert.equal(await pr.locator('a').evaluate(a=>getComputedStyle(a).color),'rgb(137, 180, 250)');
     assert.deepEqual(await pr.locator('em').allTextContents(),['+128','−43']);
+    const table = details.locator('.agent-review table');
+    assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
+    assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
+    assert.deepEqual(await table.locator('tbody tr:first-child td').evaluateAll(cells=>cells.map(c=>getComputedStyle(c).textAlign)),['left','right','right']);
+    const paragraphs = details.locator('.agent-review p');
+    assert.ok((await paragraphs.first().textContent()).includes('Patch verified on Linux. **Results**'));
+    assert.ok((await paragraphs.nth(1).textContent()).startsWith(afterTable));
     const reportLinks = details.locator('.agent-review a');
     assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
     for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
@@ -527,6 +537,15 @@ try {
       await back.hover();
       await tip.waitFor({state:'hidden'});
     }
+    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
+    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
+    await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor({state:'detached'});
+    assert.ok((await paragraphs.first().textContent()).includes(reportTable+'\n'+afterTable));
+    await rm(gui);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor();
     // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
     const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
     const config = await readFile(settingsPath,'utf8');
