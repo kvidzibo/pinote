@@ -435,13 +435,17 @@ try {
     await row(review).locator('.task-title').click();
     const metrics = details.locator('.review-metrics');
     await metrics.getByRole('img',{name:'Review not started'}).waitFor();
-    assert.equal(await metrics.locator('.child-cost').textContent(),'— USD');
+    const chip = metrics.locator('.review-round + .task-total > span');
+    const tip = metrics.locator('[role=tooltip]'), amounts = tip.locator('dd');
+    assert.equal(await chip.textContent(), 'Task total —');
+    assert.equal(await amounts.nth(3).textContent(), '—');
     const clock = metrics.locator('.run-time.live');
     const initialTime = await clock.textContent();
     inbox.recordUsage(key,{light:5,standard:2,cost:0.3896,partial:true,review:'running',rounds:2});
     await metrics.getByRole('img',{name:'Review in progress · Round 2'}).waitFor();
     await clock.filter({hasNotText:initialTime}).waitFor();
-    assert.equal(await metrics.locator('.child-cost').textContent(),'≥$0.389 USD');
+    assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
+    assert.equal(await chip.textContent(), 'Task total —', 'child alone is not a worker estimate');
     await back.click();
     inbox.recordUsage(key,{light:6,standard:2,cost:0.4178,partial:false,review:'clean',rounds:2});
     inbox.finish(key,'response','Verified',revision);
@@ -484,7 +488,8 @@ try {
     await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
     const duration = await metrics.locator('.run-time.final').textContent();
     assert.match(duration,/^\d+:\d\d:\d\d$/);
-    assert.deepEqual(await metrics.locator('span').allTextContents(),[duration,'6','2','≈$0.418 USD','×2']);
+    assert.deepEqual(await metrics.locator(':scope > span').allTextContents(),[duration,'6','2','×2']);
+    assert.equal(await amounts.nth(3).textContent(), '$0.418');
     assert.equal(await draft.isVisible(),false);
     assert.equal(await row(review).isVisible(),false);
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
@@ -513,6 +518,14 @@ try {
       assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
       if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
       await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
+      await chip.hover();
+      await tip.waitFor();
+      const card = await tip.locator(':scope > div').boundingBox(), trigger = await chip.boundingBox();
+      assert.ok(card.x >= 0 && card.x + card.width <= width && card.y >= trigger.y + trigger.height && card.y + card.height <= 360);
+      assert.ok(await tip.evaluate(n => n.firstChild.scrollWidth <= n.firstChild.clientWidth));
+      await page.screenshot({path:join(root,`task-cost-${width}.png`)});
+      await back.hover();
+      await tip.waitFor({state:'hidden'});
     }
     // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
     const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
@@ -573,8 +586,14 @@ try {
       const target = row(Number(id));
       const preview = fullReview ? null : await openPreview(() => target.getByRole('button',{name:'Preview full task'}).click());
       const surface = fullReview ? details : preview.locator('#body');
-      const cost = surface.locator(fullReview ? '.review-report .worker-cost' : '.worker-cost');
-      const checkCost = async value => {
+      const cost = surface.locator('.worker-cost');
+      const checkCost = async (value, total) => {
+        if (fullReview) {
+          await chip.filter({ hasText: 'Task total ' + total }).waitFor();
+          assert.equal(await amounts.last().textContent(), total);
+          assert.doesNotMatch(await surface.innerText(), /Estimated worker cost:/);
+          return;
+        }
         const label = 'Estimated worker cost: ' + value;
         await cost.filter({ hasText: label }).waitFor();
         assert.equal(await cost.innerText(), label);
@@ -593,43 +612,70 @@ try {
           await target.locator('.task-title').click();
         }
         await surface.getByText('Working', { exact: true }).waitFor();
-        await checkCost('usage unavailable.');
+        await checkCost('usage unavailable.', first ? '—' : '≥$0.875');
         const revision = rev();
         if (first) {
           workerInbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
           workerInbox.finish(key, 'response', 'Progress', rev(), 0.25);
-          await checkCost('$0.25 USD');
+          await checkCost('$0.25 USD', '≥$0.250');
+          workerInbox.recordManagerCost(Number(id), randomUUID(), 0.125);
           if (fullReview) {
-            await metrics.locator('.child-cost').filter({ hasText: '≈$0.125 USD' }).waitFor();
+            await back.hover();
+            await back.focus();
+            await page.keyboard.press('Tab');
+            await tip.waitFor();
+            assert.ok(await chip.evaluate(n => document.activeElement === n && n.getAttribute('aria-describedby') === n.nextSibling.id));
+            await checkCost(null, '≈$0.375');
+            assert.deepEqual(await amounts.allTextContents(), ['$0.125','—','$0.250','$0.125','≈$0.375']);
             await page.screenshot({path:join(root,'worker-review-progress.png')});
           }
           assert.ok(workerInbox.beginWatcher(key));
-          await checkCost('usage unavailable.');
+          await checkCost('usage unavailable.', '≥$0.125');
+        } else if (fullReview) {
+          workerInbox.recordUsage(key, { light: 3, standard: 1, cost: 0, partial: false, review: 'clean', rounds: 1 });
+          workerInbox.recordManagerCost(Number(id), randomUUID(), 0.25);
         }
-        workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : null);
+        workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : fullReview ? 0.5 : null);
         const expected = first ? '$0.75 USD' : 'usage unavailable.';
-        await checkCost(expected);
+        const total = first ? '≈$0.875' : '≈$1.625';
+        await checkCost(expected, total);
         assert.equal(rev(), revision);
         const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
         workerInbox.settle(key.launch_id, true, () => workerStore.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
         await surface.getByText('Agent complete', { exact: true }).waitFor();
-        await checkCost(expected);
+        await checkCost(expected, total);
+        if (!first && fullReview) {
+          await resize(Math.min(997,await page.evaluate(()=>screen.width)));
+          await chip.hover();
+          await tip.waitFor();
+          assert.deepEqual(await tip.locator('dt').allTextContents(), ['Manager','Earlier workers','Latest worker','Pi Child (included)','Task total']);
+          assert.deepEqual(await amounts.allTextContents(), ['$0.375','$0.750','$0.500','$0.000','≈$1.625']);
+          await page.screenshot({path:join(root,'task-cost-all-runs.png')});
+          await resize(420);
+        }
         if (first) {
           if (fullReview) {
             await accept.waitFor();
-            assert.equal(await metrics.locator('.child-cost').textContent(), '≈$0.125 USD');
+            assert.ok(await tip.isVisible(), 'settling and report updates preserve focus');
+            await page.keyboard.press('Escape');
+            await tip.waitFor({state:'hidden'});
+            assert.ok(await chip.evaluate(n => n === document.activeElement));
+            await page.keyboard.press('Shift+Tab');
             await page.screenshot({path:join(root,'worker-review-complete.png')});
             await back.click();
             await target.locator('.task-title').click();
             await accept.waitFor();
-            await checkCost(expected);
+            await checkCost(expected, total);
           }
           workerStore.agentAction(id, 'changes', rev(), 'Try again');
           await surface.getByText('Assigned', { exact: true }).waitFor();
-          await checkCost(expected); // Queued changes still belong to the original worker.
+          await checkCost(expected, total); // Queued changes still belong to the original worker.
           workerInbox.finish(key, 'exited');
           workerStore.executions(undefined, workerInbox);
-          await cost.waitFor({ state: 'detached' });
+          if (fullReview) {
+            await amounts.nth(1).filter({hasText:'$0.750'}).waitFor({state:'attached'});
+            await checkCost(null, total);
+          } else await cost.waitFor({ state: 'detached' });
         }
       }
       if (fullReview) await back.click();

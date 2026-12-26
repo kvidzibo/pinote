@@ -1827,7 +1827,53 @@ function bulkEdit(): void {
 const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...agentLabels };
 type ReviewAction = Operations['agent_action']['params']['action'];
 
-function reviewMetrics() {
+function costAmount(usd?: number | null, partial = false, total = false) {
+  if (usd == null) return '—';
+  if (usd > 0 && usd < 0.001 && !partial) return '<$0.001';
+  // A partial subtotal is a lower bound: never round it up.
+  return partial ? '≥$' + (Math.floor(usd * 1000) / 1000).toFixed(3) : (total ? '≈$' : '$') + usd.toFixed(3);
+}
+
+function taskTotal(panel: HTMLElement) {
+  const box = el('div', undefined, 'task-total'), chip = el('span'), value = el('strong');
+  const tip = el('div', undefined, 'cost-breakdown'), card = el('div');
+  tip.id = 'task-cost-breakdown'; tip.setAttribute('role', 'tooltip');
+  chip.tabIndex = 0;
+  chip.setAttribute('aria-describedby', tip.id);
+  chip.append('Task total ', value);
+  const heading = el('div');
+  heading.append(el('strong', 'Estimated task cost'), el('span', 'All runs · USD'));
+  const lines = el('dl');
+  function line(label: string) {
+    const amount = el('dd');
+    lines.append(el('dt', label), amount);
+    return amount;
+  }
+  const manager = line('Manager'), earlier = line('Earlier workers'), latest = line('Latest worker');
+  const child = line('Pi Child (included)'), total = line('Task total');
+  card.append(heading, lines); tip.append(card); box.append(chip, tip);
+  const reveal = () => box.classList.remove('dismissed');
+  box.addEventListener('pointerenter', reveal);
+  chip.addEventListener('focus', reveal);
+  panel.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !tip.getClientRects().length) return;
+    e.preventDefault(); e.stopPropagation();
+    box.classList.add('dismissed');
+  });
+  function update(id: number, usage?: AgentRun['usage']) {
+    const costs = active?.taskCosts?.[id], worker = active?.workerCosts?.[id];
+    manager.textContent = costAmount(costs?.manager.usd, costs?.manager.partial);
+    earlier.textContent = costAmount(costs?.earlier.usd, costs?.earlier.partial);
+    latest.textContent = costAmount(worker);
+    child.textContent = costAmount(usage?.cost, usage?.partial);
+    // Older bridges know only the current worker. Never call it the whole task.
+    const estimate = costs?.total ?? { usd: worker, partial: true };
+    value.textContent = total.textContent = costAmount(estimate.usd, estimate.partial, true);
+  }
+  return { box, update };
+}
+
+function reviewMetrics(panel: HTMLElement) {
   const row = el('div', undefined, 'review-metrics');
   const metric = (name: string) => {
     const node = el('span', undefined, name);
@@ -1842,8 +1888,12 @@ function reviewMetrics() {
     };
   };
   const clock = metric('run-time'), light = metric('light'), standard = metric('standard');
-  const price = metric('child-cost'), review = metric('review-round');
-  function update(run: AgentRun) {
+  const review = metric('review-round'), price = taskTotal(panel);
+  row.append(price.box);
+  function update(id: number, run?: AgentRun) {
+    price.update(id, run?.usage);
+    row.classList.toggle('no-run', !run);
+    if (!run) return;
     const { started, finished, usage } = run;
     const seconds = Math.max(0, Math.floor(((finished ?? Date.now()) - started) / 1000));
     const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
@@ -1851,11 +1901,6 @@ function reviewMetrics() {
     clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
     light(String(usage?.light ?? '—'), 'Pi Child · Light: ' + (usage?.light ?? 'unavailable'));
     standard(String(usage?.standard ?? '—'), 'Pi Child · Standard: ' + (usage?.standard ?? 'unavailable'));
-    const cost = usage?.cost;
-    // A partial subtotal is a lower bound: never round it up.
-    const amount = cost == null ? '—' : usage?.partial ? '≥$' + (Math.floor(cost * 1000) / 1000).toFixed(3) : '≈$' + cost.toFixed(3);
-    price(amount + ' USD', 'Pi Child · ' + (cost == null ? 'Cost unavailable' :
-      (usage?.partial ? 'Partial cost: ' : 'Estimated total: ') + '$' + cost + ' USD'));
     if (!usage) return review('?', 'Pi Review unavailable');
     const { review: state, rounds } = usage;
     if (state === 'none') return review('—', 'Review not started');
@@ -1875,7 +1920,8 @@ function openReview(initial: Task, trigger: string): void {
   const header = page.panel.querySelector('header')!, title = el('h2');
   const move = moveControl.cloneNode(true) as HTMLElement;
   const back = button('back', 'Back to tasks', () => page.close());
-  const metrics = reviewMetrics();
+  const metrics = reviewMetrics(page.panel);
+  header.replaceChildren(back, title, el('span', '#' + id), metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
   const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside');
   content.append(reportBody, sidebar);
@@ -1910,15 +1956,15 @@ function openReview(initial: Task, trigger: string): void {
     // The regular snapshot tick advances the clock without replacing the
     // report, its text selection, scroll position or focused controls.
     const run = active?.agentRuns?.[id];
-    if (run) metrics.update(run);
-    const workerCost = active?.workerCosts?.[id];
-    const key = JSON.stringify([task, !!run, { workerCost }, markdown, fieldRevision, readonly, busyTasks.has(id)]);
+    metrics.update(id, run);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, busyTasks.has(id)]);
     const shown = previewTask(task);
     if (key !== rendered) {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
-      header.replaceChildren(back, title, el('span', '#' + id), ...(run ? [metrics.row] : []), ...(task.tag ? [tagBadge(task.tag)] : []), move);
-      fillPreview(reportBody, shown, { markdown, workerCost, fields: fieldDisplays(task),
+      header.querySelector('.badge')?.remove();
+      if (task.tag) move.before(tagBadge(task.tag));
+      fillPreview(reportBody, shown, { markdown, fields: fieldDisplays(task),
         openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
         review: { sidebar, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
       reviewControls(bar, task);

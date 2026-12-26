@@ -145,7 +145,7 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
     if (task.agent_status && !options.review) review.append(el('h3', agentLabels[task.agent_status]));
     if (task.agent_report) {
       // Older queue reports have a generated suffix. Don't repeat it alongside live data.
-      const report = workerCost === undefined ? task.agent_report : task.agent_report.replace(
+      const report = !options.review && workerCost === undefined ? task.agent_report : task.agent_report.replace(
         /^([^\n]+) Estimated worker cost: (?:<?\$\d+\.\d+ USD|usage unavailable\.)(?=\n\nPreview:)/i, '$1');
       review.append(el('h3', task.agent_status === 'needs_input' ? 'Agent question' : 'Agent summary'), reportText(report, options));
     }

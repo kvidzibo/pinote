@@ -67,6 +67,21 @@ export function workerReview(database: string, task: number, key: Binding) {
   } finally { notes.close(); }
 }
 
+// An empty group has no charge to add. Missing prices in a nonempty
+// group make the known subtotal a lower bound, not a free run.
+function subtotal(prices: (number | null)[]) {
+  let usd: number | null = null, partial = false;
+  for (const price of prices) {
+    if (price === null) { partial = true; continue; }
+    const sum: number = (usd ?? 0) + price;
+    if (Number.isFinite(sum)) usd = sum;
+    else partial = true;
+  }
+  return { usd, partial };
+}
+type Subtotal = ReturnType<typeof subtotal>;
+export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
+
 // A follow-up invalidates the previous total until the new turn settles.
 const costQuery = `SELECT launch_id,pid,CASE WHEN status IN ('idle','review','paused','closed','retired') THEN usd END AS usd
   FROM worker_costs JOIN executions USING(launch_id) WHERE launch_id=?`;
@@ -98,6 +113,8 @@ export class LocalStore {
       CREATE INDEX IF NOT EXISTS tasks ON executions(task_id);
       CREATE TABLE IF NOT EXISTS pending_follow_ups (
         fingerprint TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE);
+      CREATE TABLE IF NOT EXISTS manager_costs (
+        task_id INTEGER NOT NULL, event_id TEXT NOT NULL, usd REAL, PRIMARY KEY(task_id,event_id));
       CREATE TABLE IF NOT EXISTS worker_costs (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, usd REAL);
       CREATE TABLE IF NOT EXISTS worker_usage (
@@ -313,6 +330,13 @@ export class LocalStore {
     return result;
   }
 
+  recordManagerCost(task: number, event: string, usd: number | null) {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO manager_costs(task_id,event_id,usd) VALUES(?,?,?)
+        ON CONFLICT(task_id,event_id) DO UPDATE SET usd=excluded.usd WHERE manager_costs.usd IS NULL`).run(task, event, usd);
+    }, true);
+  }
+
   tracksCost(launch: string) {
     return !!this.db.prepare('SELECT 1 FROM worker_costs WHERE launch_id=?').get(launch);
   }
@@ -321,26 +345,51 @@ export class LocalStore {
     return estimate(this.path, this.db.prepare(costQuery + ' AND manager_session=?').get(launch, manager));
   }
 
-  // Called inside the desktop's notes snapshot. Only the dispatch or retained
-  // review identifies the worker; never fall back to the last execution by task.
-  static previewCosts(notes: DatabaseSync, database: string, archive: boolean) {
-    const launches = notes.prepare(archive
+  // Only an authoritative dispatch or retained review can supply the latest
+  // estimate. History also has to match a session actually recorded on the note.
+  static desktopCosts(notes: DatabaseSync, database: string, archive: boolean) {
+    const tasks = notes.prepare(archive
       ? `SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE state='done'`
-      : `SELECT note_id,launch_id,pi_session_id FROM agent_dispatches WHERE pi_session_id IS NOT NULL
-         UNION SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE agent_status='complete'`).all();
-    if (!launches.length) return;
+      : `SELECT n.id AS note_id,n.pi_sessions,coalesce(d.launch_id,r.launch_id) AS launch_id,
+           coalesce(d.pi_session_id,r.pi_session_id) AS pi_session_id
+         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id AND n.agent_status!='complete'
+         LEFT JOIN agent_reviews r ON r.note_id=n.id AND n.agent_status='complete'
+         WHERE n.agent_status IS NOT NULL`).all();
+    if (!tasks.length) return;
     try {
       const path = LocalStore.path(database, false);
       if (!path) return;
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
       try {
+        db.exec('BEGIN');
         const lookup = db.prepare(costQuery + ' AND task_id=? AND worker_session=?');
-        const costs: Record<string, number | null> = {};
-        for (const { note_id, launch_id, pi_session_id } of launches) {
-          const row = lookup.get(launch_id, note_id, pi_session_id);
-          if (row) costs[String(note_id)] = estimate(path, row);
+        const workers = db.prepare(`SELECT e.launch_id,worker_session,pid,status,usd FROM executions e
+          LEFT JOIN worker_costs USING(launch_id) WHERE task_id=? AND worker_session IS NOT NULL ORDER BY seq DESC`);
+        const turns = db.prepare("SELECT 1 FROM sqlite_master WHERE name='manager_costs'").get()
+          ? db.prepare('SELECT usd FROM manager_costs WHERE task_id=?') : undefined;
+        const workerCosts: Record<string, number | null> = {}, taskCosts: Record<string, TaskCosts> = {};
+        for (const { note_id, launch_id, pi_session_id, pi_sessions } of tasks) {
+          const id = String(note_id);
+          const row = pi_session_id && lookup.get(launch_id, note_id, pi_session_id);
+          if (row) workerCosts[id] = estimate(path, row);
+          if (archive) continue;
+          // Each worker price is a replacement session total, already including
+          // Pi Child. Never add usage snapshots or count a resumed session twice.
+          const sessions = new Set<string>(JSON.parse(String(pi_sessions)));
+          sessions.delete(String(pi_session_id));
+          const prior: (number | null)[] = [];
+          for (const run of workers.all(note_id)) {
+            if (run.launch_id === launch_id || !sessions.delete(String(run.worker_session))) continue;
+            prior.push(['idle','review','paused','closed','retired'].includes(String(run.status)) ? estimate(path, run) : null);
+          }
+          const charges = turns?.all(note_id).map(turn => estimate(path, turn)) ?? [];
+          if (!charges.length && !prior.length && !pi_session_id) continue;
+          if (!charges.length && (row || prior.length)) charges.push(null); // Pre-telemetry Manager.
+          const latest = pi_session_id ? [workerCosts[id] ?? null] : [];
+          taskCosts[id] = { manager: subtotal(charges), earlier: subtotal(prior), total: subtotal([...charges, ...prior, ...latest]) };
         }
-        if (Object.keys(costs).length) return costs;
+        return { workerCosts: Object.keys(workerCosts).length ? workerCosts : undefined,
+          taskCosts: Object.keys(taskCosts).length ? taskCosts : undefined };
       } finally { db.close(); }
     } catch { /* An unavailable or older local inbox must not block task previews. */ }
   }
@@ -798,6 +847,16 @@ export class LocalStore {
         AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
       const fresh = events.filter(event => (event.outcome === 'pr' ? pr : event.outcome === 'assigned' || event.outcome === 'reply' ? wake : claim)
         .run(now + 30000, event.event_id, now, manager).changes);
+      // Reserve one unknown price per task in the claim transaction. Shared
+      // wakes, crashes and failed settlements must leave a partial total.
+      if (token && fresh.length) {
+        const reserve = this.db.prepare('INSERT OR IGNORE INTO manager_costs(task_id,event_id) VALUES(?,?)');
+        const seen = new Set<number>();
+        for (const { task_id, event_id } of fresh) {
+          if (!seen.has(task_id)) reserve.run(task_id, event_id);
+          seen.add(task_id);
+        }
+      }
       if (worker && fresh.length) this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=?").run(worker.launch_id);
       return fresh;
     });
