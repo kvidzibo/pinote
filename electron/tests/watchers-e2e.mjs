@@ -50,12 +50,22 @@ await writeFile(join(root,'deploy-status.params.json'), JSON.stringify({ name:'D
   {key:'environment',label:'Environment',type:'select',options:['staging','production'],required:true},
   {key:'timeout',label:'Timeout seconds',type:'number',default:30}, {key:'recovery',label:'Notify on recovery',type:'boolean',default:true}] }));
 const withField = (text, fields) => { const task = note('add','--json','--',text); return note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify(fields)); };
-const before = withField('Completed before the watcher was enabled',{Worktrees:worktree});
+const earlier = join(worktrees,'earlier');
+git('-C',repo,'worktree','add','-q','--detach',earlier);
+const before = withField('Completed before the watcher was enabled',{Worktrees:earlier});
 note('agent','done',String(before.id),'--expected-updated-at',before.updated_at);
 
+// The scheduler first reads the current tail, then polls task-events --after that cursor.
+// Only instrument the desktop's CLI calls, not the test's own task updates.
+const watcherNote = join(root,'watcher-note');
+await writeFile(watcherNote, `#!/bin/sh
+if [ "$2" = task-events ] && [ "$3" = --after ]; then : > "$0.ready"; fi
+exec "$REAL_NOTE" "$@"
+`, {mode:0o700});
 let app, passed = false; const errors = [];
 try {
-  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
+  app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')],
+    env:{...env,REAL_NOTE:env.PINOTE_NOTE_COMMAND,PINOTE_NOTE_COMMAND:watcherNote}, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
   page.on('pageerror',e=>errors.push(String(e)));
   await page.locator('#draft-host').waitFor();
@@ -105,14 +115,14 @@ try {
   assert.equal((await saved()).handoffPrompt,'Keep me','Unrelated settings are preserved');
 
   // Completing tasks as Pi does removes only the clean recorded worktree; the earlier completion is not replayed.
-  await new Promise(r=>setTimeout(r,3000));
-  assert.ok(existsSync(worktree),'A completion from before the watcher was enabled must not remove its worktree');
+  await untilWatcher(()=>existsSync(watcherNote+'.ready'),'The cleanup watcher must establish its task event cursor');
   const finishOrdinary = path => {
     const task = withField('Clean up',{Worktrees:path});
     note('agent','done',String(task.id),'--expected-updated-at',task.updated_at);
   };
   finishOrdinary(dirty); finishOrdinary(worktree);
   await untilWatcher(()=>!existsSync(worktree),'Completing the task must remove its clean worktree');
+  assert.ok(existsSync(earlier),'A completion from before the watcher was enabled must not remove its worktree');
   assert.ok(existsSync(join(dirty,'unsaved.txt')),'A changed worktree is kept');
   assert.match(git('-C',repo,'branch','--list','task').toString(),/task/,'The branch is kept');
 
