@@ -645,6 +645,10 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
     afterWatchers() {
       if (detached?.afterWatchers) activity(detached.afterWatchers);
     },
+    get previewManagerRule() {
+      // Checking ownership on a real turn can lazily open the inbox.
+      return managerToken || listener ? this.managerRule : undefined;
+    },
     get managerRule() {
       if (managerToken) return queueSummary + ' ' + ownerRule;
       try { if (ownsLaunch?.()) return ownerRule; }
