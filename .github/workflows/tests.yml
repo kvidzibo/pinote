@@ -2,6 +2,9 @@ name: tests
 
 on:
   pull_request:
+  # Run macOS independently of the two publish.yml calls on the same push.
+  push:
+    branches: [main]
   schedule:
     - cron: '23 3 * * 1'
   workflow_call:
@@ -30,6 +33,7 @@ jobs:
       backend: ${{ steps.affected.outputs.backend }}
       pi: ${{ steps.affected.outputs.pi }}
       electron: ${{ steps.affected.outputs.electron }}
+      macos: ${{ steps.affected.outputs.macos }}
       android: ${{ steps.affected.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +67,7 @@ jobs:
       - id: affected
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
-          TARGET: ${{ inputs.target }}
+          TARGET: ${{ inputs.target || github.event_name }}
           VERSION: ${{ steps.npm.outputs.version || steps.android.outputs.version }}
         run: |
           set -euo pipefail
@@ -75,7 +79,7 @@ jobs:
             git diff --name-only --no-renames -z "$BASE" HEAD > "$RUNNER_TEMP/files"
             while IFS= read -r -d '' file; do
               case "$file" in
-                backend/*|pi/extension/local-store.ts) backend=true ;;
+                backend/*|pi/extension/local-store.ts|pi/extension/pr-events.ts|pi/extension/worker-usage.ts|pi/notes-version.ts|pi/pull-requests.js|pi/pr-url.js) backend=true ;;
                 pi/*) pi=true ;;
                 # Shared with the Android unit tests.
                 electron/tests/phone-vectors.json) electron=true android=true ;;
@@ -91,16 +95,18 @@ jobs:
           fi
           # pi/ builds and runs backend/; electron/ builds backend/ and imports pi/.
           if [ "$all" = true ] || [ -n "$VERSION" ]; then backend=true android=true; fi
-          # On main each publisher waits only for its own validation.
-          case "$TARGET" in
-            npm) android=false ;;
-            android) backend=false pi=false electron=false ;;
-            '') ;;
-            *) exit 1 ;;
-          esac
           [ "$backend" = false ] || pi=true
           [ "$pi" = false ] || electron=true
-          printf '%s\n' "backend=$backend" "pi=$pi" "electron=$electron" "android=$android" | tee -a "$GITHUB_OUTPUT"
+          # Only the direct main push runs macOS. Publishers select their own Linux jobs.
+          macos=false
+          case "$TARGET" in
+            push) macos=$electron; backend=false pi=false electron=false android=false ;;
+            npm) android=false ;;
+            android) backend=false pi=false electron=false ;;
+            pull_request|schedule) ;;
+            *) exit 1 ;;
+          esac
+          printf '%s\n' "backend=$backend" "pi=$pi" "electron=$electron" "macos=$macos" "android=$android" | tee -a "$GITHUB_OUTPUT"
 
   pi:
     needs: changes
@@ -132,6 +138,7 @@ jobs:
       - name: Test shard
         env:
           SHARD: ${{ matrix.shard }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: |
           files=()
           for file in tests/*.test.ts test-load.ts; do
@@ -158,8 +165,12 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm --prefix backend ci --ignore-scripts --no-audit --no-fund
-      - run: npm --prefix backend run check && npm --prefix backend run build && npm --prefix backend test
-      - run: npm --prefix backend run test:package
+      # test:package builds the CLI used by the integration tests.
+      - run: npm --prefix backend run check && npm --prefix backend run test:package
+      - run: npm --prefix backend test
+        env:
+          PINOTE_TEST_WRAPPERS: "1"
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
   desktop:
     needs: changes
@@ -353,7 +364,7 @@ jobs:
       - name: Install isolated desktop test prerequisites
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends --no-upgrade
-          dbus-x11 xvfb xauth i3-wm xdotool imagemagick
+          dbus-x11 xvfb xauth i3-wm xdotool imagemagick librsvg2-bin
           libgtk-3-0t64 libnss3 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64
           libcups2t64 libdrm2 libgbm1 libxcomposite1 libxdamage1 libxfixes3
           libxrandr2 libxkbcommon0
@@ -367,11 +378,12 @@ jobs:
       - name: Type and unit checks
         if: matrix.screen == '800x600x24'
         run: npm --prefix electron run check && npm --prefix electron test
-      # Only repeat the suites that depend on the display work area on the smaller screen.
+      # Exercise bounds, edge placement and image scaling on the smaller display.
       - name: Isolated desktop checks
         working-directory: electron
         env:
           SCREEN: ${{ matrix.screen }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           # Each suite logs its Playwright calls here; the sequence logs join them. Uploaded below.
           E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
         run: |
@@ -382,14 +394,14 @@ jobs:
           run() { timeout -s KILL 600 xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$E2E_LOG_DIR/sequence-$1.log" 2>&1 || { code=$?; echo "Sequence on display :$1 exited with status $code (137: killed at the time limit)" >> "$E2E_LOG_DIR/sequence-$1.log"; return "$code"; }; }
           # The processes still running 30 seconds before that, to show what a hung sequence waits on.
           ( sleep 570; ps -eo pid,ppid,pgid,user,stat,etime,args > "$E2E_LOG_DIR/processes.log" ) < /dev/null > /dev/null 2>&1 & watchdog=$!
-          run 101 'node tests/e2e.mjs --part=1' & jobs=("$!")
           if [ "$SCREEN" = 800x600x24 ]; then
-            run 102 'node tests/e2e.mjs --part=2' & jobs+=("$!")
-            run 103 'node tests/images-e2e.mjs' & jobs+=("$!")
+            run 101 'node tests/e2e.mjs --part=1' & jobs=("$!")
+            run 102 'node tests/images-e2e.mjs' & jobs+=("$!")
           else
-            run 102 'node tests/custom-actions-e2e.mjs && node tests/e2e.mjs --part=2' & jobs+=("$!")
+            run 101 'node tests/e2e.mjs --part=2' & jobs=("$!")
+            run 102 'node tests/custom-actions-e2e.mjs && node tests/watchers-e2e.mjs' & jobs+=("$!")
             run 103 'node tests/autosave-e2e.mjs && node tests/e2e.mjs --part=3' & jobs+=("$!")
-            run 104 'node tests/images-e2e.mjs && node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/phone-e2e.mjs' & jobs+=("$!")
+            run 104 'node tests/fields-e2e.mjs && node tests/phone-e2e.mjs' & jobs+=("$!")
           fi
           status=0
           for job in "${jobs[@]}"; do wait "$job" || status=1; done
@@ -441,11 +453,10 @@ jobs:
             !/tmp/pinote-electron-package-*/i3.sock
           if-no-files-found: ignore
 
-  # PRs only: waiting for a hosted Mac must not delay or fail a release.
   # The disposable runner lacks the OpenGL support needed by real Kitty.
   macos:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.electron == 'true'
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -465,6 +476,9 @@ jobs:
       - run: npm --prefix electron run setup
       - name: Backend tests
         run: npm --prefix backend test
+        env:
+          PINOTE_TEST_WRAPPERS: "1"
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
       - name: Start in Kitty
         if: ${{ !cancelled() }}
         run: npm --prefix backend run test:kitty-macos
@@ -486,7 +500,7 @@ jobs:
 
   # The one required status check. A skipped job passes; `android` and `macos` stay advisory.
   ci:
-    if: always()
+    if: always() && (github.event_name != 'push' || inputs.target != '')
     needs: [changes, pi, backend, desktop, electron, android-profile]
     runs-on: ubuntu-latest
     timeout-minutes: 5

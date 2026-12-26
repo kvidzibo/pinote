@@ -1,37 +1,109 @@
 // Private to the local CLI and Pi. Never put responses in task fields, phone
 // transcripts or launch requests. The one-shot Kitty launch ID names an execution.
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, lstatSync, openSync, realpathSync } from 'node:fs';
+import { validWorkerUsage, type WorkerUsage } from './worker-usage.ts';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pendingPRs, recordPRs, type PRItem, type PRNotice } from './pr-events.ts';
 
+const BUSY_MS = 2000;
 const START_MS = 120_000;
 const HEARTBEAT_MS = 15_000;
+
+// kill(pid, 0) alone cannot distinguish a reused PID after a restart.
+function processIdentity(pid: number) {
+  try {
+    if (process.platform === 'linux') {
+      // Field 22 is ticks since boot. The parenthesized comm can include
+      // spaces and ')' so count fields only after the final closing paren.
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+      if (/^\d+$/.test(start)) return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() + ':' + start;
+    } else if (process.platform === 'darwin') {
+      return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='],
+        { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' }, timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
+    }
+  } catch { /* Unknown identity is not evidence of death. */ }
+}
 
 // Shared with the dispatch reservation check. The listener only reads notes;
 // the authoritative slot and revision checks still run in the CLI transaction.
 export const capacitySQL = `SELECT max_parallel, capacity_epoch, (SELECT count(*) FROM notes n
       LEFT JOIN agent_dispatches d ON d.note_id=n.id
-      WHERE n.agent_status IN ('working','needs_input') OR d.note_id IS NOT NULL) AS occupied,
+      WHERE n.agent_status IN ('working','needs_input') OR (d.note_id IS NOT NULL AND d.pi_session_id IS NULL)) AS occupied,
       (SELECT count(*) FROM notes WHERE agent_status='needs_input') AS waiting
       FROM agent_limits`;
 
 type Manager = { session: string | null; token: string | null; pid: number | null; heartbeat: number; capacity_epoch: number };
 type Wake = { task_id: number; revision: string; outcome: 'assigned' | 'reply'; launch_id: string | null };
 type WakeNotice = Wake & { event_id: string };
-export type Outcome = 'response' | 'error' | 'interrupted' | 'exited';
+export type Outcome = 'response' | 'error' | 'interrupted' | 'settled' | 'exited';
 type Execution = {
   launch_id: string; task_id: number; manager_session: string; worker_session: string | null;
-  status: 'starting' | 'running' | 'idle' | 'queued' | 'closed'; revision: string;
+  status: 'starting' | 'running' | 'idle' | 'review' | 'paused' | 'queued' | 'closed' | 'detached' | 'retired'; revision: string;
 };
 type Notice = { event_id: string; launch_id: string; task_id: number; outcome: Outcome };
 type Event = Omit<Notice, 'task_id'> & { worker_session: string | null; text: string; at: number };
 export type Binding = { launch_id: string; worker_session: string };
+export type Activity = 'busy' | 'settled' | 'interrupted';
+
+// Read the authoritative review, not a manager's current lease or the most
+// recent execution for a task. Only human acceptance sets agent_accepted.
+export function workerReview(database: string, task: number, key: Binding) {
+  const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+  try {
+    const row = notes.prepare(`SELECT n.agent_status, n.agent_accepted, n.state
+      FROM notes n LEFT JOIN agent_reviews r ON r.note_id=n.id
+      LEFT JOIN agent_dispatches d ON d.note_id=n.id
+      WHERE n.id=? AND (
+        (r.launch_id=? AND r.pi_session_id=?) OR
+        (n.agent_status IN ('assigned','working','needs_input') AND d.launch_id=? AND d.pi_session_id=?))`)
+      .get(task, key.launch_id, key.worker_session, key.launch_id, key.worker_session);
+    if (!row) return;
+    if (row.state === 'done') return row.agent_accepted === 1 ? 'accepted' : undefined;
+    return row.agent_status === 'complete' ? 'review' : 'active';
+  } finally { notes.close(); }
+}
+
+// An empty group has no charge to add. Missing prices in a nonempty
+// group make the known subtotal a lower bound, not a free run.
+function subtotal(prices: (number | null)[]) {
+  let usd: number | null = null, partial = false;
+  for (const price of prices) {
+    if (price === null) { partial = true; continue; }
+    const sum: number = (usd ?? 0) + price;
+    if (Number.isFinite(sum)) usd = sum;
+    else partial = true;
+  }
+  return { usd, partial };
+}
+type Subtotal = ReturnType<typeof subtotal>;
+export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
+
+// A follow-up invalidates the previous total until the new turn settles.
+const costQuery = `SELECT launch_id,pid,CASE WHEN status IN ('idle','review','paused','closed','retired') THEN usd END AS usd
+  FROM worker_costs JOIN executions USING(launch_id) WHERE launch_id=?`;
+function estimate(path: string, row: Record<string, unknown> | undefined) {
+  const usd = row?.usd;
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0) return null;
+  return row?.pid && existsSync(busyFile(path, String(row.launch_id))) ? null : usd;
+}
+
+// A contended writer cannot revoke an earlier settlement in SQLite yet.
+// This launch-specific fence contains only lifecycle metadata, never text.
+function busyFile(path: string, launch: string) {
+  return path + '.' + encodeURIComponent(launch) + '.busy';
+}
 
 export class LocalStore {
   private db: DatabaseSync;
-  private constructor(db: DatabaseSync) {
+  private readonly path: string;
+  private constructor(db: DatabaseSync, path: string) {
     this.db = db;
-    db.exec(`PRAGMA busy_timeout=2000;
+    this.path = path;
+    db.exec(`PRAGMA busy_timeout=${BUSY_MS};
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS executions (
         seq INTEGER PRIMARY KEY, launch_id TEXT UNIQUE NOT NULL, task_id INTEGER NOT NULL, manager_session TEXT NOT NULL,
@@ -39,11 +111,27 @@ export class LocalStore {
         reply TEXT, reply_to TEXT);
       CREATE INDEX IF NOT EXISTS owners ON executions(manager_session,status);
       CREATE INDEX IF NOT EXISTS tasks ON executions(task_id);
+      CREATE TABLE IF NOT EXISTS pending_follow_ups (
+        fingerprint TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE);
+      CREATE TABLE IF NOT EXISTS manager_costs (
+        task_id INTEGER NOT NULL, event_id TEXT NOT NULL, usd REAL, PRIMARY KEY(task_id,event_id));
+      CREATE TABLE IF NOT EXISTS worker_costs (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, usd REAL);
+      CREATE TABLE IF NOT EXISTS worker_usage (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, usage TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS responses (
         seq INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL, launch_id TEXT NOT NULL REFERENCES executions(launch_id),
         outcome TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL,
         seen INTEGER NOT NULL DEFAULT 0, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS timeline ON responses(launch_id);
+      CREATE TABLE IF NOT EXISTS silent_exits (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE);
+      CREATE TRIGGER IF NOT EXISTS silence_late_exit AFTER INSERT ON responses
+        WHEN NEW.outcome='exited' AND EXISTS (SELECT 1 FROM silent_exits WHERE launch_id=NEW.launch_id)
+        BEGIN
+          UPDATE responses SET notified=1 WHERE seq=NEW.seq;
+          DELETE FROM silent_exits WHERE launch_id=NEW.launch_id;
+        END;
       CREATE TABLE IF NOT EXISTS queue_manager (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), session TEXT, token TEXT, pid INTEGER,
         heartbeat INTEGER NOT NULL, capacity_epoch INTEGER NOT NULL DEFAULT 0);
@@ -51,11 +139,23 @@ export class LocalStore {
         manager TEXT NOT NULL, task_id INTEGER NOT NULL, revision TEXT NOT NULL, outcome TEXT NOT NULL,
         event_id TEXT UNIQUE NOT NULL, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0,
         folder TEXT, failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(manager,task_id));
+      CREATE TABLE IF NOT EXISTS pr_events (
+        seq INTEGER PRIMARY KEY, launch_id TEXT NOT NULL REFERENCES executions(launch_id) ON DELETE CASCADE,
+        url TEXT NOT NULL, event_id TEXT UNIQUE NOT NULL, snapshot TEXT NOT NULL, changes TEXT NOT NULL,
+        work INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0, lease INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS pr_history ON pr_events(launch_id,url);
+      CREATE TABLE IF NOT EXISTS verified_reports (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, event_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS review_channels (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE,
+        parked INTEGER NOT NULL DEFAULT 0, wake_epoch INTEGER NOT NULL DEFAULT -1);
+      CREATE TABLE IF NOT EXISTS worker_processes (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, identity TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS last_messages (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, revision TEXT NOT NULL);`);
   }
 
-  static open(database: string, create = false) {
+  private static path(database: string, create: boolean) {
     const path = realpathSync.native(database) + '.local.db';
     if (create) {
       try { closeSync(openSync(path, 'wx', 0o600)); }
@@ -64,16 +164,62 @@ export class LocalStore {
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (!stat) return;
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) throw new Error('Unsafe local database');
+    return path;
+  }
+
+  // The task stays reserved for reconciliation. Only a durable exit receipt
+  // for the exact current dispatch discounts a slot, never a closed inbox.
+  static releasedSlots(notes: DatabaseSync, database: string, local?: LocalStore) {
+    // Parked reviews and their queued corrections already cost zero slots.
+    const dispatches = notes.prepare(`SELECT note_id,launch_id,manager_session,pi_session_id
+      FROM agent_dispatches JOIN notes ON notes.id=note_id
+      WHERE pi_session_id IS NULL OR agent_status IN ('working','needs_input')`).all();
+    if (!dispatches.length) return 0;
+    const path = local ? undefined : LocalStore.path(database, false);
+    const db = local?.db ?? (path && new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true }));
+    if (!db) return 0;
+    try {
+      // Pi binds before agent work records pi_session_id. In that window
+      // require a bound worker in the sidecar, never just a launch timeout.
+      const exited = db.prepare(`SELECT 1 FROM executions JOIN responses USING(launch_id)
+        WHERE task_id=? AND launch_id=? AND manager_session=? AND worker_session=coalesce(?,worker_session)
+          AND outcome='exited'`);
+      return dispatches.filter(d => exited.get(d.note_id, d.launch_id, d.manager_session ?? '', d.pi_session_id)).length;
+    } finally { if (!local) db.close(); }
+  }
+
+  static open(database: string, create = false) {
+    const path = LocalStore.path(database, create);
+    if (!path) return;
     const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path);
-    try { return new LocalStore(db); } catch (error) { db.close(); throw error; }
+    try { return new LocalStore(db, path); } catch (error) { db.close(); throw error; }
   }
 
   close() { this.db.close(); }
 
-  private write<T>(fn: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
+  private write<T>(fn: () => T, immediate = false): T {
+    // Never hold up manual input behind a Manager waiting on the notes lock.
+    if (immediate) this.db.exec('PRAGMA busy_timeout=0');
+    try { this.db.exec('BEGIN IMMEDIATE'); }
+    finally { if (immediate) this.db.exec(`PRAGMA busy_timeout=${BUSY_MS}`); }
     try { const result = fn(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  // Share only outstanding requests across reconnects. A late acknowledgement
+  // must never clear a newer approval for the same details.
+  followUpRequest(fingerprint: string) {
+    return this.write(() => {
+      const pending = this.db.prepare('SELECT request_id FROM pending_follow_ups WHERE fingerprint=?').get(fingerprint);
+      if (pending) return pending.request_id as string;
+      const id = randomUUID();
+      this.db.prepare('INSERT INTO pending_follow_ups VALUES (?,?)').run(fingerprint, id);
+      return id;
+    });
+  }
+
+  acknowledgeFollowUp(id: string) {
+    this.db.prepare('DELETE FROM pending_follow_ups WHERE request_id=?').run(id);
   }
 
   private manager() {
@@ -137,9 +283,115 @@ export class LocalStore {
       : current.session !== manager;
   }
 
-  reserve(launch: string, task: number, revision: string, manager: string) {
-    this.db.prepare(`INSERT INTO executions(launch_id,task_id,revision,manager_session,status,started)
-      VALUES(?,?,?,?,'starting',?)`).run(launch, task, revision, manager, Date.now());
+  reserve(launch: string, task: number, revision: string, manager: string, queueManager = false) {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO executions(launch_id,task_id,revision,manager_session,status,started)
+        VALUES(?,?,?,?,'starting',?)`).run(launch, task, revision, manager, Date.now());
+      if (queueManager) this.db.prepare('INSERT INTO worker_costs(launch_id) VALUES(?)').run(launch);
+    });
+  }
+
+  ownsLaunch(manager: string) {
+    return !!this.db.prepare('SELECT 1 FROM executions WHERE manager_session=? LIMIT 1').get(manager);
+  }
+
+  recordUsage(key: Binding, usage: WorkerUsage) {
+    if (!validWorkerUsage(usage)) return;
+    this.write(() => {
+      this.db.prepare(`INSERT OR REPLACE INTO worker_usage
+        SELECT launch_id,? FROM executions WHERE launch_id=? AND worker_session=?`)
+        .run(JSON.stringify(usage), key.launch_id, key.worker_session);
+    }, true);
+  }
+
+  // Use only the authoritative current dispatch or retained review binding.
+  // A missing, older or locked sidecar must not interrupt the task list.
+  static readUsage(database: string, launches: (Binding & { task: bigint })[]) {
+    const result = new Map<bigint, WorkerUsage>();
+    if (!launches.length) return result;
+    let db: DatabaseSync | undefined;
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return result;
+      db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      const read = db.prepare(`SELECT usage,status FROM worker_usage JOIN executions USING(launch_id)
+        WHERE launch_id=? AND task_id=? AND worker_session=?`);
+      for (const key of launches) {
+        const row = read.get(key.launch_id, key.task, key.worker_session);
+        if (typeof row?.usage !== 'string') continue;
+        let usage: unknown;
+        try { usage = JSON.parse(row.usage); } catch { continue; }
+        if (!validWorkerUsage(usage)) continue;
+        if (usage.review === 'running' && row.status !== 'running') usage.review = 'incomplete';
+        result.set(key.task, usage);
+      }
+    } catch { /* Optional telemetry only. */ }
+    finally { db?.close(); }
+    return result;
+  }
+
+  recordManagerCost(task: number, event: string, usd: number | null) {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO manager_costs(task_id,event_id,usd) VALUES(?,?,?)
+        ON CONFLICT(task_id,event_id) DO UPDATE SET usd=excluded.usd WHERE manager_costs.usd IS NULL`).run(task, event, usd);
+    }, true);
+  }
+
+  tracksCost(launch: string) {
+    return !!this.db.prepare('SELECT 1 FROM worker_costs WHERE launch_id=?').get(launch);
+  }
+
+  workerCost(launch: string, manager: string) {
+    return estimate(this.path, this.db.prepare(costQuery + ' AND manager_session=?').get(launch, manager));
+  }
+
+  // Only an authoritative dispatch or retained review can supply the latest
+  // estimate. History also has to match a session actually recorded on the note.
+  static desktopCosts(notes: DatabaseSync, database: string, archive: boolean) {
+    const tasks = notes.prepare(archive
+      ? `SELECT note_id,launch_id,pi_session_id FROM agent_reviews JOIN notes ON id=note_id WHERE state='done'`
+      : `SELECT n.id AS note_id,n.pi_sessions,coalesce(d.launch_id,r.launch_id) AS launch_id,
+           coalesce(d.pi_session_id,r.pi_session_id) AS pi_session_id
+         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id AND n.agent_status!='complete'
+         LEFT JOIN agent_reviews r ON r.note_id=n.id AND n.agent_status='complete'
+         WHERE n.agent_status IS NOT NULL`).all();
+    if (!tasks.length) return;
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return;
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        db.exec('BEGIN');
+        const lookup = db.prepare(costQuery + ' AND task_id=? AND worker_session=?');
+        const workers = db.prepare(`SELECT e.launch_id,worker_session,pid,status,usd FROM executions e
+          LEFT JOIN worker_costs USING(launch_id) WHERE task_id=? AND worker_session IS NOT NULL ORDER BY seq DESC`);
+        const turns = db.prepare("SELECT 1 FROM sqlite_master WHERE name='manager_costs'").get()
+          ? db.prepare('SELECT usd FROM manager_costs WHERE task_id=?') : undefined;
+        const workerCosts: Record<string, number | null> = {}, taskCosts: Record<string, TaskCosts> = {};
+        for (const { note_id, launch_id, pi_session_id, pi_sessions } of tasks) {
+          const id = String(note_id);
+          const row = pi_session_id && lookup.get(launch_id, note_id, pi_session_id);
+          if (row) workerCosts[id] = estimate(path, row);
+          if (archive) continue;
+          // Each worker price is a replacement session total, already including
+          // Pi Child. Never add usage snapshots or count a resumed session twice.
+          const sessions = new Set<string>(JSON.parse(String(pi_sessions)));
+          sessions.delete(String(pi_session_id));
+          const prior: (number | null)[] = [];
+          for (const run of workers.all(note_id)) {
+            if (run.launch_id === launch_id || !sessions.delete(String(run.worker_session))) continue;
+            prior.push(['idle','review','paused','closed','retired'].includes(String(run.status)) ? estimate(path, run) : null);
+          }
+          const charges = turns?.all(note_id).map(turn => estimate(path, turn)) ?? [];
+          if (!charges.length && !prior.length && !pi_session_id) continue;
+          if (!charges.length && (row || prior.length)) charges.push(null); // Pre-telemetry Manager.
+          const latest = pi_session_id ? [workerCosts[id] ?? null] : [];
+          taskCosts[id] = { manager: subtotal(charges), earlier: subtotal(prior), total: subtotal([...charges, ...prior, ...latest]) };
+        }
+        return { workerCosts: Object.keys(workerCosts).length ? workerCosts : undefined,
+          taskCosts: Object.keys(taskCosts).length ? taskCosts : undefined };
+      } finally { db.close(); }
+    } catch { /* An unavailable or older local inbox must not block task previews. */ }
   }
 
   cancel(launch: string) {
@@ -148,21 +400,154 @@ export class LocalStore {
       // repeated retry loop for this same assignment and project folder.
       this.db.prepare(`UPDATE wakes SET failed=1 WHERE outcome='assigned' AND (task_id,revision) IN
         (SELECT task_id,revision FROM executions WHERE launch_id=? AND status='starting')`).run(launch);
-      this.db.prepare("DELETE FROM executions WHERE launch_id=? AND status='starting'").run(launch);
+      // Reaping may already have closed an unattached standalone launch.
+      this.db.prepare(`DELETE FROM executions WHERE launch_id=? AND (status='starting'
+        OR (manager_session='' AND worker_session IS NULL AND status='closed'))`).run(launch);
     });
   }
 
-  // Normal completion isn't a worker failure. Suppress the later disconnect
-  // notice, but retain the final result for the dispatching session.
+  // Serialize inspection and retirement with turn starts and takeover.
+  settle<T extends { waiting_for_prs?: boolean }>(launch: string, complete: boolean, apply: () => T) {
+    return this.write(() => {
+      const result = apply();
+      if (complete && result.waiting_for_prs) {
+        // Keep the reservation live. A fresh private turn or exit invalidates
+        // the saved report even if the Manager has read the newer event.
+        this.db.prepare(`INSERT OR REPLACE INTO verified_reports
+          SELECT launch_id,event_id FROM responses WHERE launch_id=? ORDER BY seq DESC LIMIT 1`).run(launch);
+      } else if (complete) this.park(launch);
+      return result;
+    });
+  }
+
+  // Only the worker can advertise support. A new CLI can be managing an
+  // older Pi tab which will drop its listener as soon as review starts.
+  supportsReview(launch: string) {
+    return !!this.db.prepare('SELECT 1 FROM review_channels WHERE launch_id=?').get(launch);
+  }
+
+  // Block watcher and nested turns without revoking the managed inbox.
+  // A takeover is never reconnected, even after a verified settlement.
+  private park(launch: string) {
+    if (this.supportsReview(launch) && this.db.prepare(`UPDATE executions SET status='review'
+        WHERE launch_id=? AND manager_session<>'' AND status='idle'`).run(launch).changes)
+      this.db.prepare('UPDATE review_channels SET parked=1 WHERE launch_id=?').run(launch);
+    else this.retire(launch);
+  }
+
+  // Connected completion suppresses the normal shutdown notice. After a
+  // disconnect, stop settlement signals but still account for the real exit.
   retire(launch: string) {
-    this.db.prepare("UPDATE executions SET status='closed',reply=NULL WHERE launch_id=?").run(launch);
+    // Older workers left a PID behind even when they recorded their exit.
+    const awaiting = `status IN ('closed','detached','retired') AND pid IS NOT NULL AND NOT EXISTS
+      (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`;
+    this.db.prepare(`UPDATE executions SET reply=NULL,
+      status=CASE WHEN ${awaiting} THEN 'retired' ELSE 'closed' END,
+      pid=CASE WHEN ${awaiting} THEN pid END WHERE launch_id=?`).run(launch);
+  }
+
+  // Unassign also ends manager notifications. Preserve the response history
+  // and any outstanding process tracking, but don't wake the old owner.
+  unassign(launch: string) {
+    this.write(() => {
+      this.db.prepare(`UPDATE executions SET reply=NULL,
+        status=CASE WHEN pid IS NULL THEN 'closed' ELSE 'retired' END WHERE launch_id=?`).run(launch);
+      this.db.prepare('UPDATE responses SET notified=1 WHERE launch_id=?').run(launch);
+      this.db.prepare(`INSERT OR IGNORE INTO silent_exits SELECT launch_id FROM executions
+        WHERE launch_id=? AND pid IS NOT NULL`).run(launch);
+    });
+  }
+
+  // Only current dispatches need their owner, including reservations before
+  // pickup and exited workers awaiting verification. Never infer this from slots.
+  managerStatus(notes: DatabaseSync) {
+    const current = this.managerState();
+    if (current.state === 'running' || current.state === 'starting') return current;
+    return this.write(() => {
+      // A reconnect or another start may have won the inbox lock.
+      const { state, session } = this.managerState();
+      if (state === 'running' || state === 'starting') return { state, session };
+      if (!session) return { state: 'stopped', session: null } as const;
+      const launches = notes.prepare('SELECT launch_id FROM agent_dispatches WHERE manager_session=?')
+        .all(session).map(row => row.launch_id);
+      const obsolete = `FROM executions WHERE manager_session=? AND launch_id NOT IN (SELECT value FROM json_each(?))`;
+      const active = JSON.stringify(launches);
+      // Acknowledge only the notification. Keep the receipt, unread history
+      // and process tracking intact, even for a replacement on the same task.
+      this.db.prepare(`UPDATE responses SET notified=1 WHERE outcome='exited' AND seen=0 AND notified=0
+        AND launch_id IN (SELECT launch_id ${obsolete})`).run(session, active);
+      // A detached tab can outlive even the next Manager. Let the real exit
+      // (including one written by an older Pi process) consume this marker.
+      this.db.prepare(`INSERT OR IGNORE INTO silent_exits SELECT launch_id ${obsolete}
+        AND (pid IS NOT NULL OR status='starting')
+        AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`)
+        .run(session, active);
+      return launches.length || pendingPRs(this.db, notes, session).length ? { state: 'disconnected', session } as const : { state: 'stopped', session: null } as const;
+    });
+  }
+
+  // Only the original runtime can hand off the live inbox on /reload. Validate
+  // both records: neither the Pi transcript nor a PID grants ownership.
+  ownsDispatch(database: string, key: Binding, task: number, manager: string) {
+    if (this.pendingActivity(key.launch_id)) return false;
+    const run = this.db.prepare(`SELECT identity FROM executions LEFT JOIN worker_processes USING(launch_id)
+      WHERE launch_id=? AND task_id=? AND manager_session=? AND worker_session=? AND pid=?
+        AND status IN ('running','idle','review','paused','queued')
+        AND seq=(SELECT max(seq) FROM executions WHERE task_id=?)`)
+      .get(key.launch_id, task, manager, key.worker_session, process.pid, task);
+    if (!run || (run.identity && run.identity !== processIdentity(process.pid))) return false;
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try {
+      return !!notes.prepare(`SELECT 1 FROM agent_dispatches d JOIN notes n ON n.id=d.note_id
+        WHERE note_id=? AND launch_id=? AND pi_session_id=? AND coalesce(manager_session,'')=?
+          AND agent_status IN ('working','needs_input','complete','assigned')`).get(task, key.launch_id, key.worker_session, manager);
+    } finally { notes.close(); }
+  }
+
+  // A detached session may recover lifecycle signals only.
+  disconnected(worker: string) {
+    const row = this.db.prepare(`SELECT launch_id,worker_session,task_id,status,identity FROM executions
+      LEFT JOIN worker_processes USING(launch_id)
+      WHERE worker_session=? AND pid=? ORDER BY seq DESC LIMIT 1`).get(worker, process.pid) as (Execution & { identity: string | null }) | undefined;
+    if (row?.identity && row.identity !== processIdentity(process.pid)) return;
+    if (row && (['closed','detached','retired'].includes(row.status) || this.pendingActivity(row.launch_id)))
+      return { launch_id: row.launch_id, worker_session: worker, task_id: row.task_id };
+  }
+
+  // Serialize publication with every way an idle worker can resume. A failed
+  // revision/merge check must leave the worker eligible for its next turn.
+  publishReview<T>(launch: string, publish: () => T) {
+    const owner = this.db.prepare('SELECT manager_session FROM executions WHERE launch_id=?').get(launch);
+    if (owner) this.reap(String(owner.manager_session));
+    return this.write(() => {
+      if (this.pendingActivity(launch) || this.db.prepare(`SELECT 1 FROM executions e WHERE launch_id=? AND (
+          status NOT IN ('idle','closed') OR (status='closed' AND NOT EXISTS (
+            SELECT 1 FROM verified_reports v WHERE v.launch_id=e.launch_id AND v.event_id=(
+              SELECT event_id FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1))))`).get(launch)) return;
+      const review = publish();
+      this.park(launch);
+      return review;
+    });
+  }
+
+  beginWatcher(key: Binding) {
+    if (this.pendingActivity(key.launch_id)) return false;
+    return !!this.db.prepare(`UPDATE executions SET status='running' WHERE launch_id=? AND worker_session=? AND status='idle'
+      AND seq=(SELECT max(e.seq) FROM executions e WHERE e.task_id=executions.task_id)`)
+      .run(key.launch_id, key.worker_session).changes;
   }
 
   bind(key: Binding, task: number, revision: string) {
     if (!this.db.prepare('SELECT 1 FROM executions WHERE launch_id=?').get(key.launch_id)) return;
-    return !!this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
-      WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
-      .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
+    const identity = processIdentity(process.pid);
+    return this.write(() => {
+      const bound = this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
+        WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
+        .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
+      if (bound) this.db.prepare('INSERT INTO review_channels(launch_id) VALUES(?)').run(key.launch_id);
+      if (bound && identity) this.db.prepare('INSERT INTO worker_processes VALUES(?,?)').run(key.launch_id, identity);
+      return !!bound;
+    });
   }
 
   boundManager(launch: string, worker: string) {
@@ -170,17 +555,144 @@ export class LocalStore {
       .get(launch, worker)?.manager_session as string | undefined;
   }
 
+  // Standalone launches have no inbox. Keep only lifecycle receipts, already
+  // acknowledged, for the same review and capacity checks as managed launches.
+  private record(launch: string, outcome: Outcome, text = '', event: string = randomUUID()) {
+    this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at,seen,notified)
+      SELECT ?,launch_id,?,CASE WHEN manager_session='' THEN '' ELSE ? END,?,manager_session='',manager_session=''
+      FROM executions WHERE launch_id=?`).run(event, outcome, text, Date.now(), launch);
+  }
+
   // One result per running turn. Closing a session is a separate event even
   // if its last response is unread. Never let an exit replace the response.
-  finish(key: Binding, outcome: Outcome, text = '', revision?: string) {
-    this.write(() => {
+  finish(key: Binding, outcome: Outcome, text = '', revision?: string, cost: number | null = null) {
+    const recorded = this.write(() => {
+      // Replace the whole-session snapshot, never add it to a prior turn.
+      // A lost running turn invalidates the estimate; an idle exit preserves it.
+      this.db.prepare(`UPDATE worker_costs SET usd=? WHERE launch_id=(
+        SELECT launch_id FROM executions WHERE launch_id=? AND worker_session=? AND status='running')`)
+        .run(cost, key.launch_id, key.worker_session);
       const closing = revision === undefined;
+      // Disconnect revokes delivery but retains the original process identity.
+      // Exit clears it atomically, fencing a concurrent reaper.
+      const exit = outcome === 'exited';
+      if (exit) {
+        // Shutdown or a reaper can win the race with the activity retry.
+        // Commit the confirmed phase and exit in order in this transaction.
+        const pending = this.marker(key);
+        if (pending) this.applyActivity(key, pending.reconnect ? 'busy' : pending.phase, pending.id);
+      }
+      const guard = exit ? `pid IS NOT NULL AND NOT EXISTS
+          (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND r.outcome='exited')`
+        : closing ? "status IN ('running','idle','review','paused','queued')" : "status='running'";
       const changed = this.db.prepare(`UPDATE executions SET status=?,revision=coalesce(?,revision),reply=NULL
-        WHERE launch_id=? AND worker_session=? AND ${closing ? "status<>'closed'" : "status='running'"}`)
-        .run(closing ? 'closed' : 'idle', revision ?? null, key.launch_id, key.worker_session);
-      if (changed.changes) this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at)
-        VALUES(?,?,?,?,?)`).run(randomUUID(), key.launch_id, outcome, text, Date.now());
-    });
+        ${exit ? ',pid=NULL' : ''} WHERE launch_id=? AND worker_session=? AND ${guard} RETURNING manager_session`)
+        .get(closing ? 'closed' : outcome === 'interrupted' ? 'paused' : 'idle', revision ?? null, key.launch_id, key.worker_session);
+      if (changed && (changed.manager_session || closing)) this.record(key.launch_id, outcome, text);
+      return !!changed;
+    }, (outcome === 'interrupted' || outcome === 'error') && revision === undefined);
+    if (recorded && outcome === 'exited') rmSync(this.busyFile(key.launch_id), { force: true });
+  }
+
+  private busyFile(launch: string) { return busyFile(this.path, launch); }
+
+  pendingActivity(launch: string) {
+    const file = this.busyFile(launch);
+    if (!existsSync(file)) return false;
+    // A crash after the exit COMMIT can leave its marker behind. That
+    // immutable launch can never resume, even if cleanup fails again.
+    if (!this.db.prepare("SELECT 1 FROM responses WHERE launch_id=? AND outcome='exited'").get(launch)) return true;
+    try { rmSync(file, { force: true }); } catch { /* The receipt is authoritative. */ }
+    return false;
+  }
+
+  // Never hold this gate while acquiring the inbox or notes lock. It covers
+  // just the final marker check + COMMIT. Process death releases it.
+  withActivityLock(action: () => void, timeout = BUSY_MS) {
+    const path = this.path + '.activity.lock';
+    closeSync(openSync(path, 'a', 0o600));
+    const gate = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path);
+    try {
+      gate.exec(`PRAGMA busy_timeout=${timeout}; BEGIN EXCLUSIVE`);
+      action();
+    } finally { gate.close(); }
+  }
+
+  // Publish intent without waiting on *either* database. If a report already
+  // passed its final check, let that COMMIT finish before Pi starts new work.
+  // Otherwise the marker prevents the report. Never block Pi's event loop.
+  async beforeManualWork(key: Binding) {
+    while (this.pendingActivity(key.launch_id)) {
+      try { this.withActivityLock(() => {}, 0); return; }
+      catch (error) {
+        if ((error as { errcode?: number }).errcode !== 5) throw error;
+        await delay(25);
+      }
+    }
+  }
+
+  defer(key: Binding, phase: Activity, reconnect = false) {
+    const id = randomUUID(), file = this.busyFile(key.launch_id), tmp = file + '.' + id;
+    writeFileSync(tmp, [phase, id, reconnect ? 'reconnect' : ''].join(':'), { mode: 0o600, flag: 'wx' });
+    try { renameSync(tmp, file); }
+    catch (error) { rmSync(tmp, { force: true }); throw error; }
+  }
+
+  private marker(key: Binding) {
+    if (!this.pendingActivity(key.launch_id)) return;
+    const [value, id, flag] = readFileSync(this.busyFile(key.launch_id), 'utf8').split(':');
+    const phase: Activity = value === 'settled' || value === 'interrupted' ? value : 'busy';
+    return { phase, id: id || randomUUID(), reconnect: flag === 'reconnect' };
+  }
+
+  deferred(key: Binding) { return this.marker(key)?.phase; }
+
+  // A lock refusal can precede even the first interruption. Record that
+  // transition once, before any subsequent settlement or confirmed exit.
+  private recoverDisconnect(key: Binding, pid?: number) {
+    if (this.db.prepare(`UPDATE executions SET status='closed',reply=NULL
+        WHERE launch_id=? AND worker_session=? AND pid=coalesce(?,pid) AND status IN ('idle','review','paused','running','queued')`)
+        .run(key.launch_id, key.worker_session, pid ?? null).changes)
+      this.record(key.launch_id, 'interrupted');
+  }
+
+  // Activity after takeover is metadata only. Never reopen the inbox, read
+  // manual turns or confuse a quiet session with a successful delivery.
+  private applyActivity(key: Binding, phase: Activity, pendingId?: string, pid?: number) {
+    if (pendingId) {
+      // A process can die between COMMIT and unlink. The marker's own
+      // event ID prevents the reaper from replaying that settlement twice.
+      if (this.db.prepare('SELECT 1 FROM responses WHERE event_id=?').get(pendingId)) return;
+      this.recoverDisconnect(key, pid);
+    }
+    const current = `launch_id=? AND worker_session=? AND pid=coalesce(?,pid)
+      AND seq=(SELECT max(seq) FROM executions e WHERE e.task_id=executions.task_id)`;
+    const binding = [key.launch_id, key.worker_session, pid ?? null];
+    const change = this.db.prepare(`UPDATE executions SET status=? WHERE ${current} AND status=?
+      AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))`);
+    // A whole turn can finish before the busy write gets the lock.
+    if (pendingId || phase === 'busy') {
+      // Private work invalidates active estimates, not a completed report.
+      this.db.prepare(`UPDATE worker_costs SET usd=NULL WHERE launch_id=(
+        SELECT launch_id FROM executions WHERE ${current} AND status='closed')
+        AND launch_id NOT IN (SELECT launch_id FROM review_channels WHERE parked=1)`).run(...binding);
+      change.run('detached', ...binding, 'closed');
+    }
+    if (phase !== 'busy' && change.run('closed', ...binding, 'detached').changes)
+      this.record(key.launch_id, phase, '', pendingId);
+  }
+
+  detached(key: Binding, phase: Activity) {
+    const pending = this.marker(key);
+    try {
+      this.write(() => this.applyActivity(key, phase, pending?.id, process.pid), true);
+    } catch (error) {
+      if ((error as { errcode?: number }).errcode !== 5) throw error;
+      this.defer(key, phase);
+      return false;
+    }
+    if (pending) rmSync(this.busyFile(key.launch_id), { force: true });
+    return true;
   }
 
   // A PID is only evidence of death, never permission to address a session.
@@ -191,25 +703,58 @@ export class LocalStore {
     for (const { launch_id } of this.db.prepare(`SELECT launch_id FROM executions
       WHERE manager_session=? AND status='starting' AND started<?`).all(manager, cutoff)) {
       this.write(() => {
-        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes)
+        if (this.db.prepare("UPDATE executions SET status='closed' WHERE launch_id=? AND status='starting'").run(launch_id).changes && manager)
           this.db.prepare(`INSERT INTO responses(event_id,launch_id,outcome,text,at) VALUES(?,?,'error','',?)`)
             .run(randomUUID(), launch_id, Date.now());
       });
     }
-    for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid FROM executions
-      WHERE manager_session=? AND status IN ('running','idle','queued')`).all(manager)) {
-      try { process.kill(Number(row.pid), 0); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ESRCH') this.finish(row as Binding, 'exited');
+    // Capacity is profile-wide even when an individual dispatcher is away.
+    // Recording exit does not give the observer access to the owner's inbox.
+    for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid,identity FROM executions
+      LEFT JOIN worker_processes USING(launch_id) WHERE pid IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`).all()) {
+      const pid = Number(row.pid);
+      const identity = row.identity && processIdentity(pid);
+      if (!identity || identity === row.identity) {
+        try { process.kill(pid, 0); continue; }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
       }
+      this.finish(row as Binding, 'exited');
     }
+  }
+
+  exited(task: number, launch: string, manager: string, worker: string) {
+    return !!this.db.prepare(`SELECT 1 FROM executions JOIN responses USING(launch_id)
+      WHERE task_id=? AND launch_id=? AND manager_session=? AND worker_session=? AND outcome='exited'`)
+      .get(task, launch, manager, worker);
   }
 
   // A manager may inspect a run without reading or acknowledging its response.
   inspect(launch: string, manager: string) {
-    return this.db.prepare(`SELECT status AS worker_state, reply_to,
+    const row = this.db.prepare(`SELECT status AS worker_state, reply_to,
+      (SELECT event_id FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1) AS last_event_id,
+      (SELECT outcome FROM responses r WHERE r.launch_id=e.launch_id ORDER BY seq DESC LIMIT 1) AS last_outcome,
       (SELECT count(*) FROM responses r WHERE r.launch_id=e.launch_id AND seen=0) AS unread
       FROM executions e WHERE launch_id=? AND manager_session=?`).get(launch, manager);
+    if (row && row.last_outcome !== 'exited' && this.pendingActivity(launch)) row.worker_state = 'detached';
+    return row;
+  }
+
+  // Called by the desktop before committing the matching watcher result. A
+  // crash between databases retries the check, not the same transition.
+  recordPRs(task: number, launch: string, items: PRItem[]) {
+    this.write(() => {
+      const run = this.latest(task);
+      if (run?.launch_id === launch && run.manager_session && run.worker_session) recordPRs(this.db, launch, items);
+    });
+  }
+
+  prNotices(database: string, manager: string): PRNotice[] {
+    if (!this.db.prepare(`SELECT 1 FROM pr_events JOIN executions USING(launch_id)
+        WHERE manager_session=? AND notified=0 LIMIT 1`).get(manager)) return [];
+    const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
+    try { return pendingPRs(this.db, notes, manager); }
+    finally { notes.close(); }
   }
 
   notifications(manager: string) {
@@ -217,28 +762,31 @@ export class LocalStore {
       WHERE manager_session=? AND notified=0 AND seen=0 ORDER BY responses.seq LIMIT 32`).all(manager) as Notice[];
   }
 
-  // An assignment is actionable only with a free slot and no reservation.
-  // Human replies belong to the original dispatcher, even at the limit.
+  // An attached assignment is review feedback, not a new launch. Unlike
+  // a Needs input reply it has no slot until the owner resumes the worker.
   queueNotices(database: string, manager: string, token?: string): WakeNotice[] {
-    if (!token && !this.db.prepare("SELECT 1 FROM executions WHERE manager_session=? AND status='idle'").get(manager)) return [];
+    if (!token && !this.db.prepare(`SELECT 1 FROM executions WHERE manager_session=? AND
+        (status IN ('idle','review','paused') OR (status='closed' AND pid IS NULL))`).get(manager)) return [];
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
-    let free = 0, epoch = 0, pending: (Wake & { folder: string | null })[];
+    let free = 0, epoch = 0, pending: (Wake & { folder: string | null; needs_slot: number })[];
     try {
       notes.exec('BEGIN');
-      if (Number(notes.prepare('PRAGMA user_version').get()!.user_version) !== 13) return [];
-      if (token) {
-        const counts = notes.prepare(capacitySQL).get()!;
-        epoch = Number(counts.capacity_epoch);
-        free = Math.max(0, Number(counts.max_parallel) - Number(counts.occupied));
-      }
-      pending = notes.prepare(`SELECT n.id AS task_id, d.launch_id,
-        CASE WHEN n.agent_status='assigned' THEN 'assigned' ELSE 'reply' END AS outcome,
+      if (![13, 14, 15, 16].includes(Number(notes.prepare('PRAGMA user_version').get()!.user_version))) return [];
+      pending = notes.prepare(`SELECT n.id AS task_id, d.launch_id, n.agent_status='assigned' AS needs_slot,
+        CASE WHEN n.agent_status='assigned' AND d.pi_session_id IS NULL THEN 'assigned' ELSE 'reply' END AS outcome,
         coalesce(d.reply_revision,n.updated_at) AS revision,
         CASE WHEN d.launch_id IS NULL THEN t.default_folder END AS folder
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id LEFT JOIN tags t ON t.name=n.tag
         WHERE (? AND n.agent_status='assigned')
-           OR (n.agent_status='working' AND d.manager_session=? AND d.reply_revision IS NOT NULL)
+           OR (n.agent_status IN ('working','assigned') AND d.manager_session=? AND d.reply_revision IS NOT NULL)
         ORDER BY n.id`).all(token ? 1 : 0, manager) as typeof pending;
+      if (token || pending.some(item => item.needs_slot)) {
+        const counts = notes.prepare(capacitySQL).get()!;
+        const released = LocalStore.releasedSlots(notes, database, this);
+        // On later completion the notes epoch replaces this temporary credit.
+        epoch = Number(counts.capacity_epoch) + released;
+        free = Math.max(0, Number(counts.max_parallel) - Number(counts.occupied) + released);
+      }
     } finally { notes.close(); }
     return this.write(() => {
       const owner = this.manager();
@@ -246,17 +794,24 @@ export class LocalStore {
       // A nested worker result can settle an unrelated turn at the new
       // revision. Only a queued follow-up is evidence of delivery.
       const waiting = this.db.prepare(`SELECT 1 FROM executions LEFT JOIN last_messages m USING(launch_id)
-        WHERE launch_id=? AND manager_session=? AND status='idle' AND (m.revision IS NULL OR m.revision<?)`);
+        WHERE launch_id=? AND (m.revision IS NULL OR m.revision<?)
+          AND ((manager_session=? AND status IN ('idle','review','paused')) OR (? AND EXISTS
+            (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')))`);
       const previous = new Map(this.db.prepare('SELECT * FROM wakes WHERE manager=?').all(manager)
         .map(row => [row.task_id, row]));
       const result: WakeNotice[] = [];
-      for (const { folder, ...item } of pending) {
+      for (const { folder, needs_slot, ...item } of pending) {
         // A busy worker or a full queue delays delivery, but must not
         // discard an existing receipt (or a failed-launch suppression).
         const prior = previous.get(item.task_id);
         previous.delete(item.task_id);
-        if (item.outcome === 'assigned' ? !free || item.launch_id : !waiting.get(item.launch_id, manager, item.revision)) continue;
-        const capacity = item.outcome === 'assigned' && !prior?.failed && epoch !== owner?.capacity_epoch;
+        if (needs_slot && !free) continue;
+        if (item.outcome === 'assigned' ? item.launch_id : !waiting.get(item.launch_id, item.revision, manager, needs_slot)) continue;
+        // A different launch may have taken the last slot after notification.
+        // Ordinary owners have no queue lease, so remember their wake per launch.
+        const capacity = needs_slot && !prior?.failed && (token ? epoch !== owner?.capacity_epoch :
+          this.db.prepare('UPDATE review_channels SET wake_epoch=? WHERE launch_id=? AND wake_epoch<>?')
+            .run(epoch, item.launch_id, epoch).changes);
         if (!capacity && prior?.revision === item.revision && prior.outcome === item.outcome && prior.folder === folder) {
           if (!prior.notified) result.push({ ...item, event_id: String(prior.event_id) });
           continue;
@@ -274,26 +829,45 @@ export class LocalStore {
 
   // Two copies of the same manager session must not both wake for a result.
   // A crash before Pi journals the message leaves a short, recoverable lease.
-  claimNotices(manager: string, events: (Notice | WakeNotice)[], worker?: Binding, token?: string) {
+  claimNotices(manager: string, events: (Notice | WakeNotice | PRNotice)[], worker?: Binding, token?: string) {
     if (!events.length) return [];
     return this.write(() => {
       if (!this.allowsManager(manager, token)) return [];
       // A nested dispatch can wake an idle worker. Reserve its next response
       // atomically with the notices, without racing a queued parent reply.
-      if (worker && !this.db.prepare("SELECT 1 FROM executions WHERE launch_id=? AND worker_session=? AND status='idle'")
-        .get(worker.launch_id, manager)) return [];
+      if (worker && (this.pendingActivity(worker.launch_id) || !this.db.prepare(`SELECT 1 FROM executions
+          WHERE launch_id=? AND worker_session=? AND status='idle'
+          AND seq=(SELECT max(e.seq) FROM executions e WHERE e.task_id=executions.task_id)`)
+        .get(worker.launch_id, manager))) return [];
       const now = Date.now();
       const claim = this.db.prepare(`UPDATE responses SET lease=? WHERE event_id=? AND lease<=? AND seen=0 AND notified=0
         AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
       const wake = this.db.prepare('UPDATE wakes SET lease=? WHERE event_id=? AND lease<=? AND notified=0 AND manager=?');
-      const fresh = events.filter(event => (event.outcome === 'assigned' || event.outcome === 'reply' ? wake : claim)
+      const pr = this.db.prepare(`UPDATE pr_events SET lease=? WHERE event_id=? AND lease<=? AND notified=0
+        AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
+      const fresh = events.filter(event => (event.outcome === 'pr' ? pr : event.outcome === 'assigned' || event.outcome === 'reply' ? wake : claim)
         .run(now + 30000, event.event_id, now, manager).changes);
+      // Reserve one unknown price per task in the claim transaction. Shared
+      // wakes, crashes and failed settlements must leave a partial total.
+      if (token && fresh.length) {
+        const reserve = this.db.prepare('INSERT OR IGNORE INTO manager_costs(task_id,event_id) VALUES(?,?)');
+        const seen = new Set<number>();
+        for (const { task_id, event_id } of fresh) {
+          if (!seen.has(task_id)) reserve.run(task_id, event_id);
+          seen.add(task_id);
+        }
+      }
       if (worker && fresh.length) this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=?").run(worker.launch_id);
       return fresh;
     });
   }
 
   notified(manager: string, id: string) {
+    this.db.prepare(`UPDATE pr_events SET notified=1 WHERE event_id=? AND launch_id IN
+      (SELECT launch_id FROM executions WHERE manager_session=?)`).run(id, manager);
+    // Retain only the latest snapshot for comparison once delivery is durable.
+    this.db.prepare(`DELETE FROM pr_events WHERE event_id=? AND notified=1 AND EXISTS
+      (SELECT 1 FROM pr_events p WHERE p.launch_id=pr_events.launch_id AND p.url=pr_events.url AND p.seq>pr_events.seq)`).run(id);
     this.db.prepare('UPDATE wakes SET notified=1 WHERE event_id=? AND manager=?').run(id, manager);
     this.db.prepare(`UPDATE responses SET notified=1 WHERE event_id=? AND launch_id IN
       (SELECT launch_id FROM executions WHERE manager_session=?)`).run(id, manager);
@@ -303,21 +877,26 @@ export class LocalStore {
     return this.db.prepare('SELECT * FROM executions WHERE task_id=? ORDER BY rowid DESC LIMIT 1').get(task) as Execution | undefined;
   }
 
-  response(task: number, manager: string) {
+  response(task: number, manager: string, queueManager = false) {
     return this.write(() => {
       const run = this.db.prepare(`SELECT * FROM executions WHERE task_id=? AND manager_session=? ORDER BY seq DESC LIMIT 1`)
         .get(task, manager) as Execution | undefined;
       if (!run) return;
-      const { launch_id, worker_session, status } = run;
-      // Unread events survive a replacement launch. Repeat the latest result
-      // (and a subsequent disconnect) even if the previous CLI output was lost.
+      const { launch_id, worker_session } = run;
+      const status = run.status === 'retired' ? 'closed'
+        : this.pendingActivity(launch_id) ? 'detached' : run.status;
+      // Keep the actual report readable through disconnect, settlement and exit.
+      // Unread events from an older launch remain individually identified.
       const events = this.db.prepare(`SELECT event_id,launch_id,worker_session,outcome,text,at FROM responses r
         JOIN executions USING(launch_id) WHERE task_id=? AND manager_session=? AND
-        (seen=0 OR r.seq IN (SELECT seq FROM responses WHERE launch_id=? ORDER BY seq DESC LIMIT ?)) ORDER BY r.seq`)
-        .all(task, manager, launch_id, status === 'closed' ? 2 : 1) as Event[];
+        (seen=0 OR r.seq IN (SELECT max(seq) FROM responses WHERE launch_id=? GROUP BY
+          CASE WHEN ? THEN outcome ELSE '' END)) ORDER BY r.seq`)
+        .all(task, manager, launch_id, status === 'closed' || status === 'detached' || status === 'paused' ? 1 : 0) as Event[];
       this.db.prepare(`UPDATE responses SET seen=1 WHERE seen=0 AND launch_id IN
         (SELECT launch_id FROM executions WHERE task_id=? AND manager_session=?)`).run(task, manager);
-      return { task_id: task, launch_id, manager_session: manager, worker_session, status, events };
+      const cost = queueManager ? { estimated_worker_cost_usd: this.workerCost(launch_id, manager) } : {};
+      return { task_id: task, launch_id, manager_session: manager, worker_session,
+        status: status === 'detached' ? 'closed' : status, ...(status === 'detached' && { detached_busy: true }), events, ...cost };
     });
   }
 
@@ -325,20 +904,59 @@ export class LocalStore {
     return !!replyRevision && !this.db.prepare('SELECT 1 FROM last_messages WHERE launch_id=? AND revision>=?').get(launch, replyRevision);
   }
 
-  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; event?: string; replyRevision?: string | null }) {
+  private reviewed(launch: string) {
+    if (this.pendingActivity(launch)) return;
+    const event = this.db.prepare('SELECT event_id,seen FROM responses WHERE launch_id=? ORDER BY seq DESC LIMIT 1').get(launch);
+    return event?.seen ? event.event_id as string : undefined;
+  }
+
+  answer<T>(task: number, manager: string, token: string | undefined, launch: string, event: string, record: (worker: string, exited: boolean) => T) {
     return this.write(() => {
+      if (!this.allowsManager(manager, token)) return;
       const run = this.latest(task);
-      if (!run || run.manager_session !== manager || run.status !== 'idle') return;
+      if (!run || run.manager_session !== manager || run.launch_id !== launch ||
+          !run.worker_session || this.reviewed(launch) !== event) return;
+      // A reviewed exit permits recording a correction for a replacement,
+      // never resuming a question or treating a manual disconnect as exit.
+      const exited = run.status === 'closed' && this.exited(task, launch, manager, run.worker_session);
+      if (!exited && !['idle', 'paused', 'review'].includes(run.status)) return;
+      return record(run.worker_session, exited);
+    });
+  }
+
+  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; token?: string; event?: string; replyRevision?: string | null; feedback?: string | null; resume?: (worker: string) => string; prEvent?: string; prLinks?: string[] }) {
+    return this.write(() => {
+      if (!this.allowsManager(manager, target?.token)) return;
+      const run = this.latest(task);
+      if (!run || run.manager_session !== manager || !run.worker_session || !['idle', 'paused', 'review'].includes(run.status)) return;
       if (target && run.launch_id !== target.launch) return;
       // A human answer changes the task revision. Only an explicit reply to
       // the last read event, against the freshly checked revision, may resume.
-      if (!target?.event && (run.revision !== revision || this.pendingReply(run.launch_id, target?.replyRevision ?? null))) return;
-      const event = this.db.prepare('SELECT event_id,seen FROM responses WHERE launch_id=? ORDER BY rowid DESC LIMIT 1').get(run.launch_id);
-      if (!event?.seen || (target?.event !== undefined && event.event_id !== target.event)) return;
+      const pending = this.pendingReply(run.launch_id, target?.replyRevision ?? null);
+      if ((run.status === 'review' || target?.resume) && !pending) return;
+      if (!target?.event && (run.status === 'paused' || run.revision !== revision || pending)) return;
+      // While an answer is pending, forward only the winning feedback.
+      // Later turns are identified by their reviewed event, not by text.
+      if (pending && target?.feedback != null && text !== target.feedback) return;
+      const event = this.reviewed(run.launch_id);
+      if (!event || (target?.event !== undefined && event !== target.event)) return;
+      if (target?.prEvent !== undefined) {
+        if (!target.event || pending || run.status !== 'idle' || this.pendingActivity(run.launch_id)) return;
+        // Consume the current issue together with the worker reservation. A
+        // stale event, removed link or concurrent retry cannot start a turn.
+        if (!this.db.prepare(`UPDATE pr_events SET work=0 WHERE event_id=? AND launch_id=? AND work<>0
+          AND url IN (SELECT value FROM json_each(?)) AND NOT EXISTS
+          (SELECT 1 FROM pr_events p WHERE p.launch_id=pr_events.launch_id AND p.url=pr_events.url AND p.seq>pr_events.seq)`)
+          .run(target.prEvent, run.launch_id, JSON.stringify(target.prLinks ?? [])).changes) return;
+      }
+      // Acquire the notes slot only after validating ownership, event and
+      // exact feedback. A rollback here leaves the durable reply pending.
+      if (target?.resume) revision = target.resume(run.worker_session);
+      if (run.status === 'review') this.db.prepare('UPDATE review_channels SET parked=0 WHERE launch_id=?').run(run.launch_id);
       this.db.prepare("UPDATE executions SET status='queued',revision=?,reply=?,reply_to=? WHERE launch_id=?")
-        .run(revision, text, event.event_id, run.launch_id);
+        .run(revision, text, event, run.launch_id);
       this.db.prepare('INSERT OR REPLACE INTO last_messages(launch_id,revision) VALUES(?,?)').run(run.launch_id, revision);
-      return { launch_id: run.launch_id, reply_to: event.event_id, status: 'queued' };
+      return { launch_id: run.launch_id, reply_to: event, status: 'queued' };
     });
   }
 
@@ -349,6 +967,7 @@ export class LocalStore {
 
   // Commit before calling Pi. An uncertain send must never replay on restart.
   take(key: Binding, event: string) {
+    if (this.pendingActivity(key.launch_id)) return false;
     return !!this.db.prepare(`UPDATE executions SET status='running',reply=NULL WHERE launch_id=? AND worker_session=?
       AND status='queued' AND reply_to=? AND rowid=(SELECT max(e.rowid) FROM executions e WHERE e.task_id=executions.task_id)`)
       .run(key.launch_id, key.worker_session, event).changes;

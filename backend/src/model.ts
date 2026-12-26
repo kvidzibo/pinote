@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { Store, NoteError, type Note, type Id } from './store.ts';
 import { validate_tag } from './compat.ts';
 import { caseFold } from 'unicode-case-folding';
+import { LocalStore } from '../../pi/extension/local-store.ts';
+import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import { resolvePath, withDisplayLock, type Paths } from './runtime.ts';
 
 function folder_available(folder: string | null): boolean {
@@ -15,6 +17,31 @@ const compare = (a: string, b: string): number => {
   return aa.length - bb.length;
 };
 export interface TransitionResult { notes: Note[]; changed: boolean; completed_ids: Set<Id> }
+// Read the pickup and current launch in the same snapshot as the task. Never
+// guess from updated_at (editable) or pi_sessions (all historical sessions).
+function agentRuns(store: Store, notes: Note[], database: string) {
+  if (!notes.some(n => n.agent_status && n.agent_status !== 'assigned')) return;
+  const runs: Record<string, { started: number; finished: number | null; usage: WorkerUsage | null }> = {};
+  const finishes = store.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_finishes'");
+  const rows = store.query(`SELECT n.id, n.agent_status, e.occurred_at, ${finishes ? 'f.finished' : 'NULL AS finished'},
+      coalesce(d.launch_id,r.launch_id) AS launch_id, coalesce(d.pi_session_id,r.pi_session_id) AS worker_session
+    FROM notes n JOIN events e ON e.id=(SELECT MAX(id) FROM events WHERE note_id=n.id AND action='start')
+    ${finishes ? 'LEFT JOIN agent_finishes f ON f.start_id=e.id' : ''}
+    LEFT JOIN agent_dispatches d ON d.note_id=n.id AND n.agent_status!='complete'
+    LEFT JOIN agent_reviews r ON r.note_id=n.id AND n.agent_status='complete'
+    WHERE n.agent_status IN ('working','needs_input','complete')`);
+  const usage = LocalStore.readUsage(database, rows.flatMap(r => r.launch_id && r.worker_session
+    ? [{ task: r.id, launch_id: r.launch_id, worker_session: r.worker_session }] : []));
+  for (const run of rows) {
+    if (run.agent_status === 'complete' && !run.finished) continue;
+    const started = Date.parse(run.occurred_at), finished = run.finished ? Date.parse(run.finished) : null;
+    if (Number.isFinite(started) && (finished === null || finished >= started)) {
+      runs[String(run.id)] = { started, finished, usage: usage.get(run.id) ?? null };
+    }
+  }
+  return runs;
+}
+
 export class ReminderModel {
   readonly paths: Paths;
   constructor(paths: Paths) { this.paths = paths; }
@@ -31,13 +58,16 @@ export class ReminderModel {
       // lock. Release it before sorting or probing folders; close rolls back on error.
       store.connection.exec('BEGIN DEFERRED');
       const notes = view === 'active' ? store.notes() : view === 'archive' ? store.archived_notes() : store.scheduled_notes();
+      // A sibling of notes: older protocol-1 clients validate task keys strictly.
+      const runs = view === 'active' ? agentRuns(store, notes, this.paths.database) : undefined;
+      const costs = view === 'scheduled' ? undefined : LocalStore.desktopCosts(store.connection, this.paths.database, view === 'archive');
       const folders = store.tag_folders();
       const latest = new Map(store.query('SELECT tag, MAX(created_at) AS latest FROM notes WHERE tag IS NOT NULL GROUP BY tag').map(r => [r.tag, r.latest]));
       store.connection.exec('COMMIT');
       const tags = Object.keys(folders)
         .sort((a, b) => compare(latest.get(a) ?? '', latest.get(b) ?? '') || compare(caseFold(a), caseFold(b)) || compare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags };
+      return { notes, tags, agentRuns: runs, ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

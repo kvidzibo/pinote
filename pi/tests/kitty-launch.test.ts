@@ -1,23 +1,27 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { initTheme } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, setCapabilities } from '@earendil-works/pi-tui';
+import { LocalStore } from '../extension/local-store.ts';
 import { registerTaskEntries } from '../extension/ui.ts';
+import { taskImages } from '../extension/task-images.ts';
 import { kittySession } from './kitty-session.ts';
 
 test('CLI dispatch claims one assigned revision and starts exactly one ordinary context-only turn', async (t) => {
-  const { cli, open, temp } = kittySession(t);
+  const { cli, open, temp, setExec } = kittySession(t);
   process.env.PI_SESSION_ID = 'manager-1';
   writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify({ autostart: 'never', commandOnStart: true }));
   // Exercise the bundled CLI's actual remote-control envelope, without launching a real terminal.
   const log = join(temp, 'launch');
   writeFileSync(join(temp, 'kitty'), `#!${process.execPath}
-if (process.argv[5] === 'launch') {
+if (process.argv[5] === 'kitten') {
   const args = process.argv.slice(6);
+  if (!args[0].endsWith('/dist/worker_tab.py') || !require('node:fs').existsSync(args[0])) process.exit(1);
   require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
   console.log('42');
 }`, { mode: 0o700 });
@@ -40,6 +44,26 @@ if (process.argv[5] === 'launch') {
     assert.equal(turns(ignored.entries), 0);
   }
   assert.deepEqual(cli('agent', 'get', String(task.id)), assigned);
+  let title = args.find(arg => arg.startsWith('--tab-title='))!.slice('--tab-title='.length);
+  assert.equal(title, '🤖 [Project] Review this');
+  mkdirSync(join(temp, 'run'), { mode: 0o700 });
+  Object.assign(process.env, { KITTY_WINDOW_ID: '42', KITTY_LISTEN_ON: 'unix:@isolated', KITTY_PID: String(process.pid), XDG_RUNTIME_DIR: join(temp, 'run') });
+  delete process.env.SSH_CONNECTION; delete process.env.SSH_TTY;
+  let tab = 5, failLookup = false;
+  const user_vars: Record<string, string> = {};
+  setExec(async (_command, args) => {
+    if (failLookup && args[3] === 'ls') return { code: 1, stdout: '', stderr: 'timeout' };
+    if (args[3] === 'set-tab-title') {
+      if (args[4] === '--match=window_id:42 and not title:^🤖' && title.startsWith('🤖')) return { code: 1, stdout: '', stderr: 'no match' };
+      title = args.at(-1)!;
+    }
+    if (args[3] === 'set-user-vars') for (const pair of args.slice(5)) {
+      const [key, value] = pair.split('=');
+      if (value) user_vars[key] = value; else delete user_vars[key];
+    }
+    const windows = [{ id: 42, user_vars, foreground_processes: [{ pid: process.pid }] }];
+    return { code: 0, stderr: '', stdout: args[3] === 'ls' ? JSON.stringify([{ tabs: [{ id: tab, title, windows }] }]) : '' };
+  });
   const worker = await open(request);
   assert.deepEqual(worker.notices, []);
   assert.equal(worker.selection().selectedId, task.id);
@@ -65,6 +89,7 @@ if (process.argv[5] === 'launch') {
   const result = response();
   assert.equal(result.launch_id, receipt.launch_id);
   assert.equal(result.manager_session, 'manager-1');
+  assert.equal('worker_cost_label' in result, false, 'ordinary Pi dispatch');
   assert.deepEqual(result.events.map((e: any) => e.text), ['Which branch?']);
   assert.equal(cli('message', String(task.id), '/review as text').reply_to, result.events[0].event_id);
   await worker.handlers.get('input')!({ source: 'interactive', text: 'manual takeover' }, worker.ctx);
@@ -73,17 +98,46 @@ if (process.argv[5] === 'launch') {
   let choices: string[] = [];
   worker.ctx.ui.select = async (_title: string, options: string[]) => { choices = options; return 'Cancel'; };
   await worker.handlers.get('session_before_switch')!({ reason: 'new' }, worker.ctx);
-  assert.deepEqual(choices, ['Cancel', 'Start new session without completing'], 'Delegated work cannot be completed in Pi');
+  assert.deepEqual(choices, ['Cancel', 'Start new session without completing'], 'Switching sessions cannot force complete delegated work');
   await worker.handlers.get('session_start')!({ reason: 'reload' }, worker.ctx);
   await worker.discover('reload');
   assert.equal(turns(worker.entries), 1);
   assert.equal(worker.selection().selectedId, task.id);
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  assert.equal(response().detached_busy, true, 'reload restores activity tracking, not delivery');
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  const beforeTree = response().events.at(-1);
+  assert.equal(beforeTree.outcome, 'settled');
+  await worker.handlers.get('session_tree')!({}, worker.ctx);
+  assert.equal(worker.selection().selectedId, task.id);
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  assert.equal(response().detached_busy, true, 'same-task tree navigation retains lifecycle signals');
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  const afterTree = response().events.at(-1);
+  assert.equal(afterTree.outcome, 'settled');
+  assert.notEqual(afterTree.event_id, beforeTree.event_id);
+  assert.deepEqual(worker.userMessages, []);
   const fork = await open(undefined, structuredClone(worker.entries), 'fork');
   assert.equal(fork.selection().selectedId, null, 'fork does not inherit worker ownership');
   const replay = await open(request);
   assert.equal(turns(replay.entries), 0);
   assert.equal(replay.selection().selectedId, null);
   assert.deepEqual(cli('agent', 'get', String(task.id)), working);
+  assert.equal(title, '🤖 [Project] Review this', 'Takeover and disconnect leave the original title alone');
+  assert.equal(response().events.at(-1).outcome, 'exited', 'fork fixture quit the original Pi after settlement');
+  cli('agent', 'complete', String(task.id), '--expected-updated-at', working.updated_at, '--message', 'Reviewed\nPreview: Inspect the branch.\nVerification: Checked final branch.');
+  const next = cli('add', '--json', '--', 'Follow up manually');
+  const manual = await open(undefined);
+  assert.equal(title, '🤖 [Project] Review this', 'Completion leaves the tab marked');
+  await manual.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'Explicit selection in the same tab keeps its launch origin');
+  await manual.choose('Clear');
+  await manual.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'Reselecting never doubles the mark');
+  tab++;
+  await manual.choose('Clear');
+  await manual.choose(next.text);
+  assert.equal(title, 'Follow up manually', 'The mark does not follow the pane to an ordinary tab');
 
   // A queued Kitty tab might load Pi after the manager has reported a timeout.
   const late = cli('agent', 'create', '--text=Late worker', '--tag=Project');
@@ -94,10 +148,179 @@ if (process.argv[5] === 'launch') {
   try { inbox.prepare('UPDATE executions SET started=0 WHERE launch_id=?').run(delayed.launch_id); }
   finally { inbox.close(); }
   assert.equal(cli('response', id).status, 'closed');
+  tab++; title = '🤖 [Project] Late worker'; failLookup = true;
   const expired = await open({ dispatch: true, task_id: late.id, updated_at: revision, launch_id: delayed.launch_id });
   assert.equal(turns(expired.entries), 0);
   assert.equal(cli('agent', 'get', id).agent_status, 'assigned');
+  failLookup = false;
+  // A new conversation in the same pane leaves the launch-only task list.
+  expired.entries.length = 0;
+  await expired.handlers.get('session_start')!({ reason: 'new' }, expired.ctx);
+  await expired.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually', 'A failed launch handoff and initial lookup do not lose the mark');
+  await expired.choose('Clear');
+  const another = cli('add', '--json', '--', 'Different selection');
+  failLookup = true;
+  await expired.choose(another.text);
+  assert.equal(expired.selection().selectedId, another.id);
+  assert.equal(title, '🤖 Follow up manually', 'An uncertain tab lookup skips the rename rather than stripping the mark');
+  failLookup = false;
   assert.equal(cli('agent', 'release', id, '--launch-id', delayed.launch_id, '--expected-updated-at', revision).agent_status, 'assigned');
+
+  // No usable runtime directory: the pane's origin survives extension replacement but not a move.
+  process.env.XDG_RUNTIME_DIR = 'relative';
+  tab++; title = '🤖 [Project] Late worker';
+  await open({ dispatch: true, task_id: late.id, updated_at: revision, launch_id: delayed.launch_id });
+  const reloaded = await open(undefined, [], 'reload');
+  await reloaded.choose(next.text);
+  assert.equal(title, '🤖 Follow up manually');
+  tab++;
+  await reloaded.choose('Clear');
+  await reloaded.choose(another.text);
+  assert.equal(title, 'Different selection');
+});
+
+test('Electron Unassign keeps only the current worker selected, live and on resume, without its manager', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const { Store } = await import('../../backend/src/store.ts');
+  const database = join(temp, 'data/pinote/notes.db');
+  const notes = new Store(database), inbox = LocalStore.open(database, true)!;
+  t.after(() => { notes.close(); inbox.close(); });
+  const id = notes.add('Continue without the manager', { assign: true }), manager = crypto.randomUUID();
+  const revision = () => notes.get(id).updated_at;
+  const dispatch = async () => {
+    const launch_id = crypto.randomUUID(), updated_at = revision();
+    notes.reserveDispatch(id, updated_at, launch_id, manager);
+    inbox.reserve(launch_id, Number(id), updated_at, manager, true);
+    return open({ dispatch: true, task_id: Number(id), launch_id, updated_at });
+  };
+  const prior = await dispatch();
+  notes.agentAction(id, 'requeue', revision());
+  const current = await dispatch();
+  const worker = current.ctx.sessionManager.getSessionId();
+  const saved = structuredClone(current.entries);
+  const bridge = join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend');
+  const input = JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: Number(id), revision: revision(), action: 'unassign' } });
+  assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
+  assert.deepEqual(cli('agent', 'executions').tasks, []);
+  assert.equal(notes.managerCounts().occupied, 0);
+  const unassigned = revision();
+  await current.choose(); // Refresh the open tab without selecting anything.
+  const check = (client: typeof current) => {
+    const { selectedId, dispatchedId, worker } = client.selection();
+    assert.deepEqual([selectedId, dispatchedId, worker], [Number(id), undefined, undefined]);
+    assert.equal(client.entries.filter(e => e.options?.triggerTurn).length, 1, 'no new turn');
+  };
+  check(current);
+  assert.equal(revision(), unassigned);
+  notes.transition(id, 'reset');
+  notes.transition(id, 'start');
+  const restarted = revision();
+  const resumed = await open(undefined, structuredClone(saved), 'startup', '', 'tui', worker);
+  check(resumed);
+  assert.equal(resumed.cards().at(-1)?.id, Number(id));
+  assert.equal(revision(), restarted);
+  assert.equal(inbox.notifications(manager).some(e => e.launch_id === saved.find(e => e.customType === 'pinote-launch').data.launch_id), false);
+  assert.equal((await open(undefined, saved, 'fork')).selection().selectedId, null);
+  assert.equal((await open(undefined, prior.entries, 'startup', '', 'tui', prior.ctx.sessionManager.getSessionId())).selection().selectedId, null);
+});
+
+test('individual dispatch owners get chat answer and verification guidance without queue cost rules', async t => {
+  const { cli, open, temp } = kittySession(t);
+  cli('agent', 'create', '--text=Demo', '--tag=Project');
+  const owner = await open(undefined);
+  const manager = owner.ctx.sessionManager.getSessionId();
+  const prompt = async (client: typeof owner) => {
+    const options: any = { customPrompt: 'Preset' };
+    await client.handlers.get('before_agent_start')!({ systemPromptOptions: options }, client.ctx);
+    return options.sections?.pinote_manager;
+  };
+  assert.equal(await prompt(owner), undefined);
+  const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;
+  t.after(() => inbox.close());
+  inbox.reserve('launch', 1, 'assigned', manager);
+  const rule = await prompt(owner);
+  assert.match(rule, /explicit human answer.*pinote agent reply.*--launch-id.*--reply-to.*--expected-updated-at/);
+  assert.match(rule, /manual takeover.*settled.*exited.*tests, review and available CI.*acceptance to the human/);
+  assert.doesNotMatch(rule, /worker_cost_label/);
+  const resumed = await open(undefined, owner.entries, 'startup', '', 'tui', manager);
+  assert.equal(await prompt(resumed), rule);
+});
+
+test('new and resumed queue Managers get summary rules and the settled worker estimate', async t => {
+  const { cli, open, temp } = kittySession(t);
+  writeFileSync(join(temp, 'kitty'), '#!/bin/sh\necho 42\n', { mode: 0o700 });
+  writeFileSync(join(temp, 'pi'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  const file = join(temp, 'option 1.png');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==';
+  writeFileSync(file, Buffer.from(png, 'base64'));
+  const hash = createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex');
+  const table = `| Design ![selected][choice] | Notes |\n| --- | --- |\n\n[choice]: pinote:sha256-${hash} "Option 1"`;
+  const task = cli('agent', 'create', '--text', table, '--tag=Project', '--folder', join(temp, 'project'), '--preview', file);
+  assert.equal(task.text, table, 'The visible table image already references the selected PNG');
+  unlinkSync(file);
+  const id = String(task.id);
+  const assigned = cli('agent', 'assign', id, '--expected-updated-at', task.updated_at);
+  const inbox = LocalStore.open(join(temp, 'data', 'pinote', 'notes.db'), true)!;
+  t.after(() => inbox.close());
+  const prompt = async (client: Awaited<ReturnType<typeof open>>, options: any = {}) => {
+    await client.handlers.get('before_agent_start')!({ systemPromptOptions: options }, client.ctx);
+    return options;
+  };
+  process.env.PINOTE_QUEUE_MANAGER = inbox.startManager().token;
+  const owner = await open(undefined);
+  const manager = owner.ctx.sessionManager.getSessionId();
+  process.env.PI_SESSION_ID = manager;
+  const rule = (await prompt(owner)).promptGuidelines.at(-1);
+  assert.match(rule, /Omit worker costs and usage notices from chat updates and completion reports.*30 words/);
+  assert.doesNotMatch(rule, /worker_cost_label|usage unavailable|CLI adds/i);
+  assert.match(rule, /Preview:.*Verification:/);
+  assert.match(rule, /pinote --version.*0\.60\.0\+.*--tag TAG --related-task-id SOURCE --preview FILE.*agent attach ID --expected-updated-at REV.*older versions/);
+  assert.match(rule, /explicit human answer.*pinote agent reply.*--launch-id.*--reply-to.*--expected-updated-at/);
+  assert.match(rule, /manual takeover.*settled.*exited.*tests, review and available CI.*acceptance to the human/);
+  const launch = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['kitty', id, '--dispatch', '--expected-updated-at', assigned.updated_at],
+    { encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH, KITTY_LISTEN_ON: 'unix:@isolated' } }));
+  delete process.env.PI_SESSION_ID;
+  // Opening the worker here disconnects the Manager before the result arrives.
+  const worker = await open({ dispatch: true, task_id: task.id, updated_at: assigned.updated_at, launch_id: launch.launch_id });
+  assert.ok(!(await prompt(worker)).promptGuidelines.includes(rule));
+  assert.ok(worker.activeTools().includes('pinote_get_image'));
+  assert.deepEqual(worker.cards()[0].images[hash], { mime: 'image/png', data: png });
+  worker.ctx.sessionManager.getEntries = () => worker.entries;
+  const message = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done. Cost $99' }], usage: { cost: { total: 0.12345 } } };
+  await worker.handlers.get('agent_start')!({}, worker.ctx);
+  worker.entries.push({ type: 'message', message });
+  await worker.handlers.get('message_end')!({ message }, worker.ctx);
+  await worker.handlers.get('agent_settled')!({ aborted: false }, worker.ctx);
+  process.env.PINOTE_QUEUE_MANAGER = inbox.startManager(manager).token;
+  const resumed = await open(undefined, owner.entries, 'startup', '', 'tui', manager);
+  process.env.PI_SESSION_ID = manager;
+  assert.equal((await prompt(resumed, { customPrompt: 'Preset' })).sections.pinote_manager, rule);
+  assert.ok((await prompt(resumed, { forceSystemPrompt: 'Forced' })).forceSystemPrompt.includes(rule));
+  const response = cli('response', id, '--json');
+  assert.equal(response.estimated_worker_cost_usd, 0.12345);
+  assert.equal(response.worker_cost_label, 'Estimated worker cost: $0.12345 USD');
+  assert.equal(cli('response', id, '--json').worker_cost_label, response.worker_cost_label);
+  const rev = cli('agent', 'get', id).updated_at;
+  assert.equal(response.events.at(-1).outcome, 'exited', 'opening the resumed Manager quit the test worker');
+  const details = 'Preview: Open demo.\nVerification: Checked delivery, tests and review; no CI.';
+  const report = cli('agent', 'complete', id, '--expected-updated-at', rev, '--message', 'Fixed.\n\n' + details);
+  assert.equal(report.agent_report, 'Fixed.\n\n' + details);
+  const accepted = execFileSync(join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend'), [], {
+    input: JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: task.id, revision: report.updated_at, action: 'accept' } }),
+    encoding: 'utf8',
+  });
+  assert.equal(JSON.parse(accepted).ok, true);
+  const saved = cli('agent', 'get', id);
+  assert.equal(saved.state, 'done');
+  assert.equal(saved.agent_report, report.agent_report);
+  const closed = cli('response', id, '--json');
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.launch_id, launch.launch_id);
+  assert.equal(closed.estimated_worker_cost_usd, response.estimated_worker_cost_usd);
+  assert.equal(closed.worker_cost_label, response.worker_cost_label);
+  const ordinary = await open(undefined);
+  assert.ok(!(await prompt(ordinary)).promptGuidelines.includes(rule));
 });
 
 test('replacement workers get only the claimed Request changes feedback in their initial task context', async (t) => {
@@ -311,7 +534,13 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   holder = String(tabTask.id);
   assert.equal((await open(undefined)).selection().selectedId, null, 'Another Pi in the tab already holds the task');
   holder = String(keptTask.id);
+  // A pre-upgrade tab kept the alias spelling even for link/child/..
+  symlinkSync(join(temp, 'data'), join(temp, 'link'));
+  mkdirSync(join(temp, 'data/child'));
+  writeFileSync(join(temp, 'run/pinote/kitty-tabs', `${process.pid}-5`), `${tabTask.id}\n${join(temp, 'link/pinote/notes.db')}`);
+  process.env.XDG_DATA_HOME = join(temp, 'link/child') + '/..';
   const continued = await open(undefined);
+  process.env.XDG_DATA_HOME = join(temp, 'data');
   assert.equal(continued.selection().selectedId, tabTask.id);
   assert.deepEqual(continued.cards(), [{ id: tabTask.id, text: tabTask.text }]);
   assert.deepEqual(continued.notices, [`Pinote: continuing this Kitty tab's task #${tabTask.id}.`]);
@@ -361,6 +590,22 @@ test('the startup card shows stored task images inline, or a placeholder', () =>
     const shown = () => [rows().filter(isImageLine).length, rows().join('\n').match(/\[image\]/g)?.length ?? 0];
     assert.deepEqual(shown(), [1, 1], 'A stored image is inline; a missing one keeps its placeholder');
     assert.ok(rows().findIndex(isImageLine) < rows().findIndex((row) => row.includes('after [image]')), 'Text order is kept');
+    const example = `![example](pinote:sha256-${hash})`;
+    const literal = `Title\n\n\`${example}\`\n\n~~~md\n${example}\n~~~`;
+    const renderImages = (text: string) => render!({ data: { ...data, text } }, {}, theme).render(80).filter(isImageLine).length;
+    const title = `[details](https://example.com "${example}") and `;
+    assert.deepEqual(taskImages(title + example), [{ start: title.length, end: title.length + example.length, hash }]);
+    const ref = '![selected][choice]';
+    assert.deepEqual(taskImages(`${ref}\n\n[choice]: pinote:sha256-${hash}`), [{ start: 0, end: ref.length, hash }]);
+    const heading = `Implement ${ref}\n\n[choice]: pinote:sha256-${hash}\n\n`;
+    assert.deepEqual(taskImages(heading + example), [{ start: heading.length, end: heading.length + example.length, hash }]);
+    assert.equal(renderImages(heading + example), 1, 'A plain title cannot resolve a definition from the body');
+    const table = `| Design ${ref} | Notes |\n| --- | --- |\n\n[choice]: pinote:sha256-${hash}`;
+    assert.equal(renderImages(table), 1, 'A table header resolves its reference against the body');
+    assert.equal(renderImages(`Title\n\n<pre>\nReady?\n\n${example}`), 1, 'HTML examples do not swallow the preview');
+    assert.equal(renderImages(literal), 0, 'Code samples are never images');
+    assert.equal(renderImages(`${literal}\n\n${example}`), 1, 'Only the attached copy is visible');
+    assert.equal(renderImages(`Title\n\n![selected](pinote:sha256-${hash} "Option 1")`), 1, 'A titled attachment renders');
     terminal = { showImages: false };
     assert.deepEqual(shown(), [0, 2], 'The card on screen follows Pi\'s Show images setting');
     terminal = {};

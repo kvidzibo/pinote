@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, NoteError } from '../../src/store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch } from '../../src/schema.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews } from '../../src/schema.ts';
 import { migrateHistory } from '../../src/history.ts';
 
 function fixture(t:TestContext) {
@@ -68,6 +68,53 @@ test('v12 dispatches retain ownership without replaying old feedback as a new re
   assert.equal(dispatch().reply_revision,answered.updated_at);
 });
 
+test('v13 reviews never acquire shutdown authority from prior Pi sessions', t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  migrateToEight(db,0); migrateHistory(db); migrateAgentTasks(db); migrateDispatch(db); migrateQueue(db);
+  db.exec(`INSERT INTO notes(id,text,state,created_at,updated_at,pi_sessions,agent_status)
+    VALUES (1,'prior','in_progress','old','old','["worker"]','complete')`);
+  db.close();
+  const s=new Store(path); t.after(()=>s.close());
+  const accepted=s.agentAction(1n,'accept','old');
+  assert.equal(accepted.state,'done');
+  assert.deepEqual(accepted.pi_sessions,['worker']);
+  assert.deepEqual(s.query('SELECT * FROM agent_reviews'),[]);
+});
+
+test('v14 completion history stays unknown and retains its event IDs after migration',t=>{
+  const path=fixture(t), db=new DatabaseSync(path);
+  try {
+    migrateToEight(db,0);
+    db.exec(`INSERT INTO notes(id,text,state,created_at,updated_at) VALUES(1,'prior','done','old','old');
+      INSERT INTO events(id,note_id,action,state,occurred_at,text) VALUES(3,1,'add','active','old','prior');
+      INSERT INTO events(id,note_id,action,previous_state,state,occurred_at,text)
+        VALUES(8,1,'done','in_progress','done','old','prior');
+      UPDATE sqlite_sequence SET seq=20 WHERE name='events';`);
+    migrateHistory(db); migrateAgentTasks(db); migrateDispatch(db); migrateQueue(db); migrateReviews(db);
+    db.exec('UPDATE notes SET agent_accepted=1 WHERE id=1');
+  } finally { db.close(); }
+  assert.throws(()=>new Store(path,{readOnly:true}),/current version/);
+  const s=new Store(path); t.after(()=>s.close());
+  const history=()=>s.history(1n).map(e=>[e.id,e.action,e.completion_kind]);
+  assert.deepEqual(history(),[[3n,'add',null],[8n,'done',null]]);
+  assert.equal(s.transition(1n,'restore'),true);
+  assert.equal(s.transition(1n,'done'),true);
+  assert.deepEqual(history(),[[3n,'add',null],[8n,'done',null],[21n,'restore',null],[22n,'done','normal']]);
+  const reader=new Store(path,{readOnly:true}); t.after(()=>reader.close());
+  assert.deepEqual(reader.history(1n),s.history(1n));
+  assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]);
+});
+
+test('completion kind is only valid on done events with a done state',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('task'); s.transition(id,'done');
+  for(const sql of [
+    "UPDATE events SET completion_kind='unknown' WHERE action='done'",
+    "UPDATE events SET completion_kind='normal', state='done' WHERE action='add'",
+    "UPDATE events SET state='active' WHERE action='done'",
+  ]) assert.throws(()=>s.connection.exec(sql),/CHECK constraint failed/);
+});
+
 test('interrupted and late launches are fenced across restart and feedback',t=>{
   const path=fixture(t), first=new Store(path);
   const ids=['a','b','c','d'].map(text=>first.add(text,{assign:true}));
@@ -120,41 +167,36 @@ test('an incompatible prototype database is refused before any migration',t=>{
   db.close();
 });
 
-test('manual Done preserves history and handoff and cannot be undone as an acceptance',t=>{
+test('force-finishing a delegated task records a forced done event',t=>{
   const s=new Store(fixture(t)); t.after(()=>s.close());
-  const parent=s.add('Parent'), {id}=s.add_note('Task',{tag:'Project',origin:{session:'creator',related:parent}});
-  const rev=()=>s.get(id).updated_at;
+  for(const status of ['working','needs_input']) {
+    const id=s.add(status,{assign:true});
+    const owner={launchId:`launch-${id}`,piSessionId:`worker-${id}`};
+    const revision=s.get(id).updated_at;
+    s.reserveDispatch(id,revision,owner.launchId);
+    let note=s.agentAction(id,'work',revision,undefined,owner);
+    if(status==='needs_input') note=s.agentAction(id,'needs_input',note.updated_at,'Question?');
+    assert.equal(s.agentAction(id,'force_done',note.updated_at,undefined,owner).state,'done');
+    assert.deepEqual(s.history(id).map(e=>[e.action,e.completion_kind]),
+      [['add',null],['start',null],['done','forced']]);
+  }
+});
+
+test('ordinary Restore and Undo keep a forced review without reattaching it',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('Task',{assign:true}), rev=()=>s.get(id).updated_at;
   const run=(action:string,message?:string)=>s.agentAction(id,action,rev(),message);
-  assert.throws(()=>s.markManagedDone(id,rev(),true),NoteError);
-  run('assign');
-  s.agentAction(id,'work',rev(),undefined,{piSessionId:'first'});
-  run('complete','Draft');
-  assert.throws(()=>s.markManagedDone(id,rev(),true),NoteError);
-  run('changes','Check again');
-  s.agentAction(id,'work',rev(),undefined,{piSessionId:'second'});
-  run('needs_input','Which OS?');
-  const stale=rev();
-  assert.equal(s.markManagedDone(id,stale,false),null);
-  s.update_agent(id,{Worktrees:'/tmp/example'},[],{expected_updated_at:stale,autosave:true});
-  assert.throws(()=>s.markManagedDone(id,stale,true),/changed/);
-  const before=s.get(id), history=s.history(id), cursor=s.task_events().cursor;
-  const done=s.markManagedDone(id,rev(),true)!;
-  assert.deepEqual(s.get(id),{...before,state:'done',agent_status:null,updated_at:done.revision});
-  assert.deepEqual(s.get(id).pi_sessions,['first','second']);
-  assert.deepEqual(s.history(id).slice(0,history.length),history);
-  assert.deepEqual(s.history(id).slice(history.length).map(e=>e.action),['agent','done']);
-  assert.equal(s.completion_events(cursor).events.length,1);
-  assert.deepEqual(s.task_events(cursor).events.filter(e=>e.event==='completed').map(e=>e.fields),[{Worktrees:'/tmp/example'}]);
-  assert.equal(s.executions().occupied,0n);
+  run('work'); run('needs_input','Which OS?'); run('reply','Linux'); run('complete','Passed');
+  s.agentAction(id,'force_done',rev(),undefined,{desktop:true});
   assert.throws(()=>run('undo_accept'),NoteError);
-  assert.throws(()=>s.markManagedDone(id,rev(),true),NoteError);
   for(const action of ['restore','start','done','restore']) {
     assert.ok(s.transition(id,action));
-    const restored=s.get(id);
-    assert.deepEqual([restored.agent_status,restored.agent_report,restored.agent_feedback],[null,'Which OS?','Check again']);
+    const note=s.get(id);
+    assert.deepEqual([note.agent_status,note.agent_report,note.agent_feedback],[null,'Passed','Linux']);
     assert.equal(s.executions().occupied,0n);
   }
-  assert.ok(s.transition(parent,'done'));
+  const assigned=run('assign');
+  assert.equal(assigned.agent_report,null); assert.equal(assigned.agent_feedback,null);
 });
 
 test('a stale ordinary Undo cannot restore a later acceptance',t=>{
@@ -164,6 +206,8 @@ test('a stale ordinary Undo cannot restore a later acceptance',t=>{
   for(const action of ['assign','work','complete','accept']) s.agentAction(id,action,s.get(id).updated_at);
   assert.equal(s.transition(id,'restore',{expected_states:new Set(['done']),expected_updated_at:old}),false);
   assert.equal(s.get(id).state,'done');
+  assert.deepEqual(s.history(id).map(e=>[e.action,e.completion_kind]),
+    [['add',null],['done','normal'],['restore',null],['start',null],['done','accepted']]);
 });
 
 test('assignment, questions, review and guarded acceptance preserve handoff and origin',t=>{
@@ -223,6 +267,113 @@ test('assignment, questions, review and guarded acceptance preserve handoff and 
   assert.equal(reopened.creator_session,'creator'); assert.equal(reopened.related_task_id,related);
   s.transition(id,'done');
   assert.throws(()=>run('undo_accept'),NoteError);
+});
+
+test('a pending report keeps its dispatch and slot until every current PR is confirmed merged',t=>{
+  const path=fixture(t), first=new Store(path);
+  const id=first.add('work',{assign:true});
+  const start=first.get(id).updated_at, launchId='run', piSessionId='worker', manager='manager';
+  first.reserveDispatch(id,start,launchId,manager);
+  const work=first.agentAction(id,'work',start,undefined,{launchId,piSessionId,boundManager:manager});
+  const pr='https://github.com/org/repo/pull/353', other='https://forge.example/org/repo/pulls/353';
+  const fields=first.update_agent(id,{PRs:[pr,'[fix](https://github.com/ORG/repo/pull/353/)']},[],{expected_updated_at:work.updated_at});
+  assert.throws(()=>first.agentAction(id,'complete',fields.updated_at,'wrong manager'),/manager/);
+  const waiting=first.agentAction(id,'complete',fields.updated_at,'Ready to preview',{manager});
+  assert.equal(waiting.waiting_for_prs,true);
+  assert.equal(waiting.worker_launch_id,launchId);
+  assert.equal(waiting.agent_status,'working');
+  assert.equal(waiting.state,'in_progress');
+  assert.equal(waiting.agent_report,null);
+  first.close();
+
+  const s=new Store(path); t.after(()=>s.close());
+  const snapshot=s.executions();
+  assert.equal(snapshot.occupied,1n);
+  assert.equal(snapshot.tasks[0].waiting_for_prs,true);
+  assert.equal(snapshot.tasks[0].agent_report,null);
+  assert.throws(()=>s.agentAction(id,'accept',waiting.updated_at),NoteError);
+  const latest=s.update_agent(id,{PR:other},[],{expected_updated_at:waiting.updated_at});
+  const publish=(rev:string,...merged:string[])=>s.agentAction(id,'publish_review',rev,undefined,{merged});
+  assert.throws(()=>publish(waiting.updated_at,pr),/changed/);
+  assert.throws(()=>publish(latest.updated_at,pr),NoteError);
+  assert.throws(()=>publish(latest.updated_at,other),NoteError);
+  const review=publish(latest.updated_at,pr,other);
+  assert.equal(review.agent_status,'complete');
+  assert.equal(review.state,'in_progress');
+  assert.equal(review.agent_report,'Ready to preview');
+  assert.equal(review.review_launch_id,launchId);
+  assert.equal(review.worker_launch_id,launchId);
+  assert.equal(s.executions().occupied,0n);
+  assert.throws(()=>publish(review.updated_at,pr,other),NoteError);
+  assert.equal(s.agentAction(id,'accept',review.updated_at,undefined,{launchId,piSessionId}).state,'done');
+});
+
+test('unrecognised PR entries cannot bypass the gate alone or alongside known merges',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('work',{assign:true}), rev=()=>s.get(id).updated_at;
+  s.agentAction(id,'work',rev());
+  const merged='https://github.com/org/repo/pull/352', open='https://github.com/org/repo/pull/353';
+  for(const entry of [open+'/files',open+'#issuecomment-1','PR: '+open,'* '+open,'#353',merged+' '+open]) {
+    s.update_agent(id,{PR:entry},[],{expected_updated_at:rev()});
+    const pending=s.agentAction(id,'complete',rev(),'Report');
+    assert.equal(pending.waiting_for_prs,true);
+    assert.equal(pending.agent_report,null);
+    assert.throws(()=>s.agentAction(id,'publish_review',rev(),undefined,{merged:[]}),NoteError);
+  }
+  s.update_agent(id,{PRs:[merged,open+'/files']},['PR'],{expected_updated_at:rev()});
+  assert.throws(()=>s.agentAction(id,'publish_review',rev(),undefined,{merged:[merged]}),NoteError);
+  s.update_agent(id,{PRs:[merged,open]},[],{expected_updated_at:rev()});
+  assert.equal(s.agentAction(id,'publish_review',rev(),undefined,{merged:[merged,open]}).agent_report,'Report');
+});
+
+test('pending reviews never survive a question, requeue or unassignment',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('work',{assign:true});
+  const run=(action:string,message?:string)=>s.agentAction(id,action,s.get(id).updated_at,message);
+  const pr='https://github.com/org/repo/pull/1';
+  s.update_agent(id,{PR:pr},[],{expected_updated_at:s.get(id).updated_at});
+  run('work');
+  for(const action of ['needs_input','requeue','unassign']) {
+    assert.equal(run('complete').waiting_for_prs,true);
+    if(action==='needs_input') {
+      run(action,'Question?'); run('reply','Answer');
+    } else {
+      run(action);
+      if(action==='unassign') run('assign');
+      run('work');
+    }
+    assert.throws(()=>s.agentAction(id,'publish_review',s.get(id).updated_at,undefined,{merged:[pr]}),NoteError);
+  }
+  s.update_agent(id,{},['PR'],{expected_updated_at:s.get(id).updated_at});
+  assert.equal(run('complete','No links').agent_status,'complete');
+});
+
+test('unassignment hands off only the current pickup, including from review',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('Continue manually',{assign:true});
+  const rev=()=>s.get(id).updated_at;
+  for(const status of ['needs_input','complete']) {
+    s.reserveDispatch(id,rev(),status);
+    s.agentAction(id,'work',rev(),undefined,{launchId:status,piSessionId:'worker'});
+    s.agentAction(id,status,rev(),'Report');
+    const note=s.agentAction(id,'unassign',rev());
+    assert.deepEqual({...note.unassigned_worker},{launch:status,session:'worker'});
+    assert.equal(note.agent_status,null);
+    assert.equal(note.agent_report,null);
+    assert.equal(note.worker_launch_id,undefined);
+    assert.equal(note.review_launch_id,undefined);
+    assert.equal(s.managerCounts().occupied,0);
+    s.transition(id,'reset');
+    s.transition(id,'start');
+    assert.deepEqual(s.get(id).unassigned_worker,note.unassigned_worker);
+    if(status==='needs_input') {
+      s.transition(id,'done');
+      s.transition(id,'restore');
+      assert.equal(s.get(id).unassigned_worker,undefined);
+    }
+    s.agentAction(id,'assign',rev());
+  }
+  assert.equal(s.agentAction(id,'unassign',rev()).unassigned_worker,undefined);
 });
 
 test('requeue, unassignment, pending edits and mixed tag archive rollback',t=>{

@@ -39,6 +39,7 @@ export class PinoteSession {
   private saved?: SavedState;
   view?: NativeView;
   fullscreen = false;
+  acceptingReview = false;
   onChange = () => {};
   onCompleted?: (taskId: number, signal: AbortSignal) => Promise<void>;
   onFieldNotification?: (notice: NonNullable<NativeView['fieldNotifications']>[number]) => boolean;
@@ -246,7 +247,7 @@ export class PinoteSession {
         if (!current() || this.peer !== peer) throw new PinoteFailure(true);
         const applied = ViewSchema.parse(next);
         this.apply(applied);
-        if (control.id === 'done' && control.kind === 'action' &&
+        if (['done', 'force-done', 'accept-done'].includes(control.id) && control.kind === 'action' &&
             typeof taskId === 'number' && Number.isSafeInteger(taskId) && taskId > 0 &&
             applied.state.selectedId == null) completedId = taskId;
         return result;

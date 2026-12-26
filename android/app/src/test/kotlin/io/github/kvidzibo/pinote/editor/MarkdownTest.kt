@@ -41,19 +41,21 @@ class MarkdownTest {
         check("# T\n```\nx\n```\nkeys:\n- |", "# T\n```\nx\n```\nkeys:|", ::newline)
     }
 
-    @Test fun slashJumpsFromTitleOrBodyAndReusesOnlyEmptyFinalMarkers() {
+    @Test fun slashStaysInTheTitleAndReusesOnlyEmptyFinalBodyMarkers() {
         fun slash(expected: String, from: String) = assertEquals(expected, marked(typed(edit(from), '/')!!))
-        slash("# Task\n/|", "# Ta|sk")
+        slash("/|", "|")
+        slash("# Task/|", "# Task|")
+        slash("# Ta/|sk\n   ### ", "# Ta|sk\n   ### ")
         slash("# Task\n/|", "# Task\n- |")
-        slash("# Task\n/|", "# T|ask\n   ### ")
+        slash("# Task\n/|", "# Task\n   ### |")
         slash("# Task\n- text\n/|", "# Task\n- te|xt\n  ")
         slash("# T\n- first\n- next\n/|", "# T\n- fi|rst\n- next")
         slash("# T\n/one src/|", "# T\n/one src|")
         slash("# T\nhttps:/|", "# T\nhttps:|")
         slash("# T\nHTTP://example/|", "# T\nHTTP://example|")
         slash("# T\n~~~\na/|\n~~~", "# T\n~~~\na|\n~~~")
-        slash("# T/|\n~~~\na", "# T|\n~~~\na")
-        slash("# T\n~~~\na\n~~~\n/|", "# T|\n~~~\na\n~~~")
+        slash("# T\n- a/|\n~~~\nb", "# T\n- a|\n~~~\nb")
+        slash("# T\n- a\n~~~\nb\n~~~\n/|", "# T\n- a|\n~~~\nb\n~~~")
     }
 
     @Test fun commandPrefixFollowsTheCaretWithinAName() {

@@ -28,7 +28,7 @@ Runtime environment:
   **trusted absolute Node executable**. Relative `PATH` entries are ignored and
   unsupported Node versions fail at startup.
 - `PINOTE_BRIDGE_COMMAND` is a trusted absolute bridge executable override for
-  diagnostics and tests. It must support protocol 1 and be version 0.51.0 or newer.
+  diagnostics and tests. It must support protocol 1 and be version 0.65.0 or newer.
 - `HOME` must be absolute; `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` must not
   contain `..`.
 
@@ -83,10 +83,12 @@ Upgrading from older versions:
 
 ## Controls
 
-Rows are single-line: **+N** after a title counts the task's further lines. Click
-a task's play icon to start it, then its checkmark to complete it. The toolbar's
-**Menu** button holds **Select tasks…**, **Find tasks…**, **Later**, scheduled reminders,
-Archive (with a search, a time range and restore), draft recovery and **Quit Pinote**.
+Each row shows the task's first line as its title. **+N** counts the words
+below the title. For example, **+281** means 281 words. Click a task's play
+icon to start it, then its checkmark to complete it.
+The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
+scheduled reminders, Archive (with a search, a time range and restore), draft
+recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items. The list keeps the tasks whose text or
@@ -302,7 +304,8 @@ last tabs. Settings reopens on the tab used last.
   handle, or press **↑** / **↓** on it, to change the order; choice options and
   the bar order move the same way. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
-  line counts in Pi's footer. Desktop preview links omit `<diff>`.
+  line counts in Pi's footer. Agent review shows available counts automatically;
+  the separate floating preview omits them.
   **Show in task list** adds a movable, read-only value to the task row, skipping
   empty fields. Checked boxes show only their label (or field name if unlabeled).
   For other fields, hover to see the field name and full value.
@@ -391,48 +394,121 @@ Install Pi Context in your Pi agent directory at `extensions/pi-context`,
 save a named copy with **Launch tools** set to `read,bash`, and keep the
 Pinote extension and your model provider enabled. Start and Resume resolve
 the preset again each time without changing worker settings.
+If the preset limits which extensions load, the Manager cycles through
+available models instead of using Pi’s global model list, which can name
+providers the preset excludes.
 If the plan cannot be loaded, Pinote reports an error instead of starting
 plain Pi. Bash can still edit files; the tool list is not a sandbox.
 
+- With backend 0.57.0+ and pi-note 0.93.0+, Manager workers open as
+  `🤖 [tag] task title` without taking keyboard focus from your current
+  Kitty pane or another app. The icon stays through **Agent complete**,
+  disconnection or manual takeover. It identifies the tab, not permission
+  to close it. Background launch uses Kitty's `kitten` remote-control
+  command with a helper bundled with Pinote.
+  If Pinote can't reach an existing Kitty, it requests a minimized window
+  instead. A window manager or compositor may ignore this request: for
+  example, i3 can give the new window keyboard focus.
 - A green dot means Pi is connected. The count includes reservations and
   workers waiting for input. Click it to open the tab or stop the manager.
   Stopping leaves workers running. Closing Electron does not stop Pi.
 - After a stop or disconnect, **Resume manager** reopens the same session
-  only if it still owns a worker or a reserved launch. This includes workers
-  waiting for your reply. Otherwise **Start manager** opens a fresh session,
-  even if new assignments are queued.
+  if it still owns a reserved launch or a worker, including a paused worker,
+  one waiting for your reply or review, or one whose exit needs verification.
+  Otherwise **Start manager** opens a fresh session, even if new assignments
+  are queued. Exit notifications for finished or removed work are cleared
+  silently while the manager is stopped.
   Check Kitty before retrying an uncertain launch. A missed heartbeat can
   take 15 seconds to detect; startup can take up to two minutes.
 - **Reply to agent** notifies the owning manager to continue with the same
-  worker. **Request changes** goes to a replacement worker in its initial task
-  context. Neither action gives workers permission to accept their own work.
+  worker. You can instead answer a pending question directly in that
+  Manager's chat. The first recorded answer returns the task to Working.
+  With backend 0.68.0+ and pi-note 0.104.0+, **Agent complete** frees the
+  slot but keeps the original Manager and worker connected. Use **Request
+  changes** or give a correction in that Manager's chat. The task waits in
+  Assigned until a slot is available, then resumes in the same Pi session.
+  A confirmed exit allows a replacement to pick up queued feedback. A pause
+  or manual takeover is not an exit. Neither action authorizes acceptance.
+- Taking over a worker disconnects its inbox, not its process. After a
+  report the Manager can resume verification when that turn settles, without
+  receiving your private conversation. Exit frees the slot but leaves the
+  task for verification, not automatic acceptance or redispatch.
+- In agent review, **Task total** estimates USD across runs. Hover or Tab to
+  it for Manager, earlier workers and the latest worker. Escape dismisses
+  the breakdown. Pi Child is already included in its worker's session,
+  not an extra charge. **—** means no estimate, **$0.000** a recorded zero
+  and **≥** a partial sum. The total updates as turns settle.
+- With backend 0.71.0+ and pi-note 0.107.0+, only queue Manager turns
+  triggered by notices for a single task are attributable. Shared turns,
+  private input and earlier unrecorded usage aren't split across tasks.
+- The separate task preview shows **Estimated worker cost** in USD for the queue
+  worker, including after completion. It uses the latest settled session
+  total, including follow-ups, not the Manager's work or earlier workers.
+  The estimate is unavailable during a turn, when usage is missing, or
+  after a manual takeover of the active task. Private turns aren't tracked.
+  Don't add Pi Child usage to this total. With pi-note 0.103.0+ and backend
+  0.67.0+, Manager chat and reports omit cost and usage notices. Summaries
+  stay within 30 words; preview steps and verification appear separately.
 
 - The clock means **Assigned** (waiting in the active list). The orbit means
   **Working**, amber **Reply** means **Needs input**, and green **Review**
-  means **Agent complete**. These three stay in progress. A robot alone
-  marks an agent-created task with no current assignment. Hover for the full
-  status. The **Agent status** filter applies to both lists and resets on restart.
-- Select the status or title to expand one task. **Escape** collapses it.
-  **Reply to agent** returns a question to Working. **Reset to Assigned**
-  queues work afresh. **Unassign** clears the report and feedback without
-  changing active/in-progress state or stopping a running process.
-- **Mark Done** finishes **Assigned**, **Working** or **Needs input** tasks
-  directly from the expanded task or its actions. If a worker has a slot
-  (including a reserved launch), Pinote asks first. Cancel leaves the task
-  and worker alone. Confirming frees the slot for the Manager and disconnects
-  the worker from the task. It does **not** stop Pi or prevent file changes.
-  Normal completion handlers run, including any enabled worktree cleanup.
-  The archived task keeps its report, feedback, fields and session references.
-  Undo and Restore reopen it unassigned, keeping that information without
-  reconnecting the worker. Assigning it again asks before clearing the report
-  and feedback. With an external backend, **Mark Done** requires Pinote 0.55.0+.
+  means **Agent complete**. In Progress shows manual tasks first, then these
+  three managed statuses together, preserving task order within each group.
+  A robot alone marks an agent-created task with no current assignment.
+  Hover for the full status. The **Agent status** filter applies to both lists
+  and resets on restart.
+- Select the status or title to open agent review in the full Pinote window.
+  **Back** or **Escape** returns to the list. Wide windows show the report and
+  task on the left, saved fields and Pi sessions on the right. In narrower
+  windows they stack. Use the copy buttons for paths and session IDs.
+  Agent summaries and questions display Markdown tables when Markdown preview
+  is enabled. The rest of the report stays plain text.
+- With backend 0.66.0+, the review clock runs from pickup until **Agent
+  complete**, including time waiting for answers or PR merges. Asking for
+  changes starts a fresh clock on the next pickup. Older reports without a
+  recorded finish time don't show the row.
+- For workers launched with pi-note 0.102.0+, the feather and robot count
+  accepted Light and Standard Pi Child tasks for this launch. Their combined
+  cost appears under the latest worker in the Task total breakdown.
+  The Pi Review bubble shows **—** before review, **R2** during round two,
+  and **×2 ✓** for a clean result after two runs. Hover for the outcome. **?** means review information is unavailable.
+- Review colours each saved PR link like Pi’s bottom bar: green for passing,
+  amber for pending, red for failed checks or conflicts, blue for merged and
+  neutral for closed or unavailable. The enabled PR watcher supplies added and
+  deleted line counts (for example, `+128 −43`); stale or missing checks show
+  no counts.
+- **Reply to agent** returns a question to Working. **Reset to Assigned**
+  queues work afresh. **Unassign** immediately clears the report and feedback
+  without changing the task’s active/in-progress state or stopping the worker.
+  The manager releases the task, but the original Pi worker keeps it selected
+  as an ordinary task, including on **Resume in Kitty…** (backend 0.69.0+
+  and pi-note 0.105.0+).
+- **Force complete** is available in the Actions menu for every managed task,
+  including **Assigned** and **Review**. It marks the task Done without waiting
+  for PR merges or accepting a report. Confirming frees any reserved worker slot
+  and runs enabled completion handlers, including worktree cleanup. Pi stays
+  open and a running worker can still change files. **Cancel** or **Esc** leaves
+  the task unchanged. **Undo** returns the task to its previous active or
+  in-progress state without reattaching the worker, reopening review or
+  reversing cleanup. Both **Undo** and **Restore** from Archive keep the report
+  and feedback. Pinote asks before reassignment clears them.
+- For tasks with linked PRs, **Working** continues until every current link
+  in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
+  [field watchers](#field-watchers). Open, closed without merge and unavailable
+  PRs keep the report private and the worker slot reserved. Correct any
+  unrecognized entries to one supported PR link per line. Electron checks
+  again on restart. Pinote never merges a PR or accepts a report automatically.
 - **Agent complete** keeps the report, text and handoff fields available for
   review. **Request changes** replaces any prior feedback and returns the task
   to Assigned. **Accept & mark Done** completes the task and triggers normal
-  completion handlers, including any enabled worktree cleanup. **Undo** returns
-  the task to review, **not** files removed by a handler. Restoring from
-  Archive instead reopens the task as active and unassigned.
-- Unassign before using ordinary Start, archival, duplication,
+  completion handlers, including any enabled worktree cleanup. The original
+  idle Pi worker exits normally and its dedicated Kitty tab closes, even if
+  the manager has restarted. This leaves the manager and session history
+  intact. A reused, shared or unverifiable tab is left alone; cleanup failure
+  never reverses acceptance. **Undo** returns the task to review, but does
+  not reopen an exited worker or restore files removed by a handler. Restoring
+  from Archive instead reopens the task as active and unassigned.
+- Unassign before using ordinary Start, completion, archival, duplication,
   handoff or Later. You can still use Preview. Origin is independent: a task
   created by an agent shows its creator session and related task number when
   known. Accepting a Pi suggestion retains the usual start and selection.
@@ -457,15 +533,23 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   after a state change. Completed, archived and filtered-out tasks still
   disappear, the first two after their [Undo](#controls) row.
 - **Settings → Actions** configures the row and the action menu separately
-  for **Not started**, **In progress** and **Marked for deletion** tasks, on
-  one page:
+  for **Not started**, **Assigned to manager**, **In progress** and
+  **Marked for deletion** tasks. The **Assigned to manager** layout starts
+  as a copy of **Not started** and applies while queued, working, waiting for
+  input or awaiting review. Unassigning a task returns it to **Not started**
+  or **In progress** according to its progress. **Start** never appears in
+  a managed row. After work starts, the menu offers **Reset to Assigned**.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
-    but movable. You can also move the agent badge and the **+N** extra
-    line count independently. The preview shows both; actual tasks show
-    only the indicators that apply. Fields enabled with **Show in task list**
-    start after the title and its indicators. Move each one independently.
+    but movable. You can also move the agent badge and the **Body word count**
+    independently. Fields enabled with **Show in task list** start after the
+    title and its indicators. Move each one independently.
+  - Uncheck **Agent origin** under the preview to hide the robot for that
+    state, including during multi-select. You can still click the task title
+    to open its review. Agent status badges stay visible. The **Assigned
+    to manager** tab has no origin checkbox. Its preview clock marks where
+    the current status badge appears.
   - Under the preview, choose **Text only**, **Icon + text** or **Icon only**
     for the tag and each field. Assign a field icon in **Fields** to use icon
     styles. Hover over an icon in the task list to see the tag or field value.
@@ -474,11 +558,12 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     action menu; the last line shows or hides the **Actions** button itself.
     On narrow task rows, text shortens first, then excess buttons move under
     **Actions**.
-  - **Apply this row and menu to all states…** copies the selected state to
-    the other two. Each keeps its own first button where the selected state
+  - **Apply to all states…** copies the selected state to
+    the others. Each keeps its own first button where the selected state
     shows its own (**Start**, **Complete**, **Cancel deletion mark**), and
     the actions only it has. When the selected state shows the other state's
-    first button too, the two change places.
+    first button too, the two change places. Applying **Assigned to manager**
+    leaves actions that queued tasks cannot use in their original positions.
 - **Settings → Actions → Multi-select** controls the selection toolbar across
   all task states. Check actions to show them and drag a handle or press **↑/↓**
   on it to change their order. The preview runs nothing. Select all, the count
@@ -486,7 +571,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Edit**, **Move to Later** and **Send to Phone**. **Complete** and **Archive** ask for
   confirmation before changing the selected tasks. Changes stop at the first
   failure; earlier changes are kept.
-- A save applies all three task states and the selection toolbar; without Autosave, leaving Settings
+- A save applies all task states and the selection toolbar; without Autosave, leaving Settings
   without saving discards changes. **Restore default actions** resets only
   the selected state, **Restore default actions for all states…** every one.
   Editing settings never runs an action. These preferences affect Electron only.
@@ -551,8 +636,9 @@ you set.
   chosen it is shown on every task. A renamed tag is not followed.
 - **Show in row** adds the action to, or removes it from, the row of each task
   state when it is saved, like the **Row** checkbox of that state, which it
-  follows until changed. The action's rows are saved with it, also without
-  Autosave.
+  follows until changed. **Assigned to manager** is disabled for actions
+  that start the task or pass it to Pi. The action's rows are saved with it,
+  also without Autosave.
 - The command runs in the task folder: the folder of the task's tag. When the
   tag has none, Pinote asks for a folder, as for **Start in Kitty…**.
 - **Run in**:
@@ -712,7 +798,7 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
 | Autostart | Choose **Always** or **Never**, or check for endings on the whole task (default), the title (first line), the title or task, or any line. **If any line ends with** ignores trailing whitespace on each line and requires pi-note 0.86.0+. Enter one ending per line, e.g. `?` and `!` on separate lines. Default: `?`. Up to 100 endings of 1–100 characters each. The prompt is independent of which ending matches. Multiple endings require pi-note 0.78.0+; older versions draft instead. |
 | Autostart without prompt | Off by default. Start with just the task whenever **Autostart** matches. The saved autostart prompt is ignored, even if blank. If a turn has already started, Pi skips the automatic turn. Requires pi-note 0.77.0+; older versions still use the prompt. |
-| Invoke command on start | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. |
+| Invoke command on start | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. For command and autostart matching, pi-note 0.96.0+ ignores previews appended by the CLI, but not ordinary pasted images. |
 | Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Task context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |

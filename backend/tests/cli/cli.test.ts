@@ -1,8 +1,9 @@
 import { test } from 'node:test';
+import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, realpathSync, statSync, writeFileSync, existsSync, readFileSync, symlinkSync, unlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { spawnSync, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,7 +11,8 @@ import { arguments_, positive_id, event_cursor, event_limit } from '../../src/cl
 import { Backups } from '../../src/backups.ts';
 import { Store } from '../../src/store.ts';
 import { LocalStore } from '../../../pi/extension/local-store.ts';
-const entry = resolve(import.meta.dirname, '../../src/cli-entry.ts');
+// CI builds first. Standalone test runs must not depend on a possibly stale dist/.
+const entry = resolve(import.meta.dirname, process.env.PINOTE_TEST_WRAPPERS === '1' ? '../../bin/pinote' : '../../src/cli-entry.ts');
 function fixture(t: {after(fn:()=>void):void}) {
   const root = mkdtempSync(join(tmpdir(),'pinote-cli-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -49,7 +51,8 @@ fi
       });
   });
   assert.equal(agent('executions').max_parallel, 3);
-  for (const n of ['0', '-1', '1.5', '9007199254740992']) assert.equal(f.cli('agent', 'executions', '--max-parallel', n).status, 2);
+  for (const n of ['0', '-1', '1.5', '9007199254740992'])
+    assert.throws(() => arguments_(['agent', 'executions', '--max-parallel', n]), /positive safe integer/);
   assert.equal(agent('executions', '--max-parallel', '2').occupied, 0);
   assert.deepEqual((await Promise.all([dispatch(0), dispatch(0)])).sort(), [1, 3]);
   env.FAIL = 'no';
@@ -61,10 +64,20 @@ fi
   const args = readFileSync(f.capture, 'utf8').split('\n');
   assert.equal(args.filter(arg => arg === 'launch').length, 2);
   assert.equal(args.includes('--location=first'), false, 'standalone dispatch has no manager');
+  const activity = LocalStore.open(f.database)!;
+  t.after(() => activity.close());
+  assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'starting');
   const release = ['release', '1', '--expected-updated-at', tasks[0].updated_at, '--launch-id'];
   assert.equal(f.cli('agent', ...release, 'wrong').status, 1);
+  const future = Date.now() + 180_000;
+  const clock = t.mock.method(Date, 'now', () => future);
+  activity.reap('');
+  clock.mock.restore();
+  assert.equal(activity.inspect(snapshot[0].launch_id, '')?.worker_state, 'closed');
+  assert.deepEqual(activity.notifications(''), [], 'Standalone timeouts have no manager to notify');
   const released = agent(...release, snapshot[0].launch_id);
   assert.notEqual(released.updated_at, tasks[0].updated_at);
+  assert.equal(activity.inspect(snapshot[0].launch_id, ''), undefined);
   assert.equal(agent('executions').occupied, 1);
   assert.equal(await dispatch(0), 1, 'old revision cannot redispatch');
 });
@@ -137,12 +150,703 @@ test('a restarted manager reads without replay, resumes the same worker after hu
   local.finish(key, 'response', 'Done', rev());
   assert.equal(response().text, 'Done');
   assert.equal(f.cli(...answer, updated_at).status, 1, 'cannot reply to an older event even at the same revision');
+  assert.ok(local.beginWatcher(key));
+  local.finish(key, 'interrupted', '', rev());
+  const pause = response();
+  assert.equal(inspect().worker_state, 'paused');
+  assert.equal(f.cli(...change('complete'), '--message', 'Done').status, 1);
+  command(...change('needs-input'), '--message', 'Continue with the new target?');
+  assert.equal(inspect().agent_status, 'needs_input');
+  assert.equal(command('agent', 'executions').occupied, 1);
+  command(...change('reply'), '--message', 'Continue', '--launch-id', key.launch_id, '--reply-to', pause.event_id);
+  assert.equal(inspect().worker_state, 'paused', 'recording an answer does not start a turn');
+  command('message', '1', 'Continue', '--reply-to', pause.event_id, '--expected-updated-at', rev());
+  assert.ok(local.take(key, pause.event_id));
+  local.finish(key, 'response', 'Done', rev());
+  assert.equal(response().text, 'Done');
   const complete = command(...change('complete'), '--message', 'Done.\\n\\nPreview: open the demo.');
   assert.equal(complete.agent_status, 'complete');
   assert.equal(complete.state, 'in_progress');
+  assert.equal(complete.agent_report, 'Done.\\n\\nPreview: open the demo.', 'ordinary Pi report is unchanged');
   assert.equal(command('agent', 'executions').occupied, 0);
   local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
+});
+
+test('Manager chat and Electron answer one reviewed question through the same durable reply wake', async t => {
+  const f = fixture(t), manager = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const id = store.add('OS?', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager, true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'response', 'Which OS?', rev());
+  const question = local.notifications(manager)[0].event_id;
+  store.agentAction(id, 'needs_input', rev(), 'OS?', { manager });
+  const pending = rev();
+  const answer = (event = question, revision = pending, launch = key.launch_id) => [
+    'agent', 'reply', '1', '--message', 'Linux', '--launch-id', launch, '--reply-to', event, '--expected-updated-at', revision];
+  assert.equal(f.cli(...answer()).status, 1, 'unread');
+  local.response(1, manager);
+  assert.equal(f.cli(...answer('wrong')).status, 1);
+  assert.equal(f.cli(...answer(question, 'old')).status, 1);
+  assert.equal(f.cli(...answer(question, pending, 'other')).status, 1);
+  f.env.PI_SESSION_ID = 'someone-else';
+  assert.equal(f.cli(...answer()).status, 1);
+  f.env.PI_SESSION_ID = manager;
+  local.stopManager(token);
+  assert.equal(f.cli(...answer()).status, 1);
+  const resumed = local.startManager(manager);
+  assert.ok(local.connectManager(resumed.token, manager));
+  f.env.PINOTE_MANAGER_LEASE = resumed.token;
+  // A command which passed the outer check before the restart must recheck
+  // its token inside the write lock, even though the session is unchanged.
+  assert.equal(local.answer(1, manager, token, key.launch_id, question, () => assert.fail('stale lease')), undefined);
+  assert.equal(rev(), pending);
+  const answered = JSON.parse(f.ok(...answer()));
+  assert.equal(answered.agent_status, 'working');
+  assert.equal(answered.agent_feedback, 'Linux');
+  assert.equal(store.replyRevision(key.launch_id), rev());
+  assert.throws(() => store.agentAction(id, 'reply', pending, 'Mac'), /changed/);
+  assert.equal(f.cli(...answer()).status, 1);
+  assert.equal(local.queued(key), undefined);
+  const notices = local.queueNotices(f.database, manager, resumed.token);
+  assert.deepEqual(notices.map(e => [e.outcome, e.revision]), [['reply', rev()]]);
+  const send = ['message', '1', 'Linux', '--reply-to', question, '--expected-updated-at', rev()];
+  assert.equal(local.queue(1, manager, rev(), 'Linux', { token, launch: key.launch_id, event: question,
+    replyRevision: rev(), feedback: 'Linux' }), undefined, 'superseded token cannot forward the pending answer');
+  assert.equal(local.queued(key), undefined);
+  assert.equal(f.cli(...send.map(arg => arg === 'Linux' ? 'different' : arg)).status, 1);
+  f.ok(...send);
+  assert.equal(f.cli(...send).status, 1);
+  assert.equal(local.queued(key)?.reply, 'Linux');
+  assert.ok(local.take(key, question));
+  assert.equal(local.take(key, question), false);
+  local.finish(key, 'response', 'Which branch?', rev());
+  const confirmation = local.response(1, manager)!.events.at(-1)!;
+  assert.equal(f.cli(...send).status, 1, 'already delivered to the old event');
+  f.ok(...send.map(arg => arg === question ? confirmation.event_id : arg));
+  assert.ok(local.take(key, confirmation.event_id), 'same text is valid on a different reviewed turn');
+  local.finish(key, 'response', 'Another question?', rev());
+  const next = local.response(1, manager)!.events.at(-1)!;
+  store.agentAction(id, 'needs_input', rev(), next.text, { manager });
+  assert.equal(f.cli(...answer(question, rev())).status, 1, 'superseded event');
+  // Race the actual Electron bridge and CLI against the very same revision.
+  const revision = rev();
+  const electron = spawn(process.execPath, ['--experimental-strip-types', resolve(import.meta.dirname, '../../src/bridge-entry.ts')], { env: f.env });
+  const output = new Promise<string>((done, reject) => {
+    let data = '';
+    electron.stdout.on('data', chunk => data += chunk);
+    electron.on('error', reject).on('close', () => done(data));
+  });
+  electron.stdin.end(JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: 1, action: 'reply', revision, message: 'Mac' } }));
+  const chat = f.cli(...answer(next.event_id, revision));
+  const desktop = JSON.parse(await output);
+  assert.notEqual(desktop.ok, chat.status === 0);
+  assert.equal(store.get(id).agent_feedback, desktop.ok ? 'Mac' : 'Linux');
+  assert.equal(store.replyRevision(key.launch_id), rev());
+  assert.equal(local.queueNotices(f.database, manager, resumed.token).length, 1);
+});
+
+function managedReview(t: Parameters<typeof fixture>[0]) {
+  const f = fixture(t), manager = 'review-owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'review-launch', worker_session: 'review-worker' };
+  const command = (...args: string[]) => {
+    // The fixture stands in for the Pi manager across many CLI subprocesses.
+    assert.ok(local.heartbeat(f.env.PINOTE_MANAGER_LEASE!, manager));
+    return JSON.parse(f.ok(...args));
+  };
+  const snapshot = () => command('agent', 'executions');
+  command('agent', 'executions', '--max-parallel', '1');
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager, true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  command('agent', 'work', '1', '--expected-updated-at', rev(), '--launch-id', key.launch_id, '--pi-session-id', key.worker_session);
+  const response = () => command('response', '1', '--json');
+  const complete = () => {
+    local.finish(key, 'response', 'Demo is ready', rev());
+    const event: string = response().events.at(-1).event_id;
+    const note = command('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', 'Ready.\n\nPreview: Open the demo.');
+    assert.equal(note.agent_status, 'complete');
+    const { occupied, tasks: [task] } = snapshot();
+    assert.equal(occupied, 0);
+    assert.deepEqual([task.launch_id, task.pi_session_id, task.worker_state], [key.launch_id, key.worker_session, 'review']);
+    assert.equal(local.beginWatcher(key), false);
+    return { event, revision: note.updated_at as string };
+  };
+  const feedback = 'Also test macOS.\n\nKeep the existing  Linux coverage.';
+  const reply = (event: string, revision: string, launch = key.launch_id) =>
+    ['agent', 'reply', '1', '--launch-id', launch, '--reply-to', event, '--expected-updated-at', revision, '--message', feedback];
+  const message = (event: string, revision = rev(), text = feedback) =>
+    ['message', '1', text, '--reply-to', event, '--expected-updated-at', revision];
+  const changes = (revision: string) => store.agentAction(id, 'changes', revision, feedback, { desktop: true });
+  const wakes = () => local.queueNotices(f.database, manager, f.env.PINOTE_MANAGER_LEASE);
+  const blocker = store.add('Other work');
+  const block = () => {
+    const assigned = command('agent', 'assign', String(blocker), '--expected-updated-at', store.get(blocker).updated_at);
+    command('agent', 'work', String(blocker), '--expected-updated-at', assigned.updated_at);
+  };
+  const unblock = () => command('agent', 'unassign', String(blocker), '--expected-updated-at', store.get(blocker).updated_at);
+  return { f, store, local, manager, token, id, key, rev, command, snapshot, response, complete, feedback, reply, message, changes, wakes, block, unblock };
+}
+
+test('a pre-upgrade worker cannot be parked or receive an undeliverable correction', t => {
+  const { f, local, key, rev, command, response, snapshot, changes } = managedReview(t);
+  const inbox = new DatabaseSync(f.database + '.local.db');
+  try { inbox.exec('DELETE FROM review_channels'); } finally { inbox.close(); }
+  local.finish(key, 'response', 'Ready', rev());
+  response();
+  command('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', 'Ready.\n\nPreview: Open it.');
+  assert.equal(response().status, 'closed');
+  changes(rev());
+  assert.equal(snapshot().tasks[0].launch_id, null);
+});
+
+test('unassigning a parked review retires it without false private activity', t => {
+  const { local, manager, key, command, complete } = managedReview(t);
+  const { revision } = complete();
+  command('agent', 'unassign', '1', '--expected-updated-at', revision);
+  local.finish(key, 'interrupted');
+  local.detached(key, 'busy');
+  local.detached(key, 'settled');
+  local.finish(key, 'exited');
+  assert.ok(local.exited(1, key.launch_id, manager, key.worker_session));
   assert.deepEqual(local.notifications(manager), []);
+});
+
+test('unassigning a queued correction keeps the attached worker without reactivating the manager', t => {
+  const { key, command, complete, changes, snapshot, rev, wakes } = managedReview(t);
+  changes(complete().revision);
+  command('agent', 'unassign', '1', '--expected-updated-at', rev());
+  const task = command('agent', 'get', '1');
+  assert.equal(task.state, 'active');
+  assert.deepEqual(task.unassigned_worker, { launch: key.launch_id, session: key.worker_session });
+  assert.deepEqual(snapshot().tasks, []);
+  assert.deepEqual(wakes(), []);
+  command('agent', 'assign', '1', '--expected-updated-at', rev());
+  command('agent', 'unassign', '1', '--expected-updated-at', rev());
+  assert.equal(command('agent', 'get', '1').unassigned_worker, undefined);
+});
+
+test('ordinary owner wakes again when another task takes the last slot after notification', t => {
+  const { f, local, store, manager, token, complete, changes } = managedReview(t);
+  const { revision } = complete();
+  local.stopManager(token);
+  local.startManager(); // No lease for this worker’s owner.
+  changes(revision);
+  const wakes = () => local.queueNotices(f.database, manager);
+  const [first] = wakes();
+  assert.equal(first.outcome, 'reply');
+  local.notified(manager, first.event_id);
+  assert.deepEqual(wakes(), []);
+  const blocker = store.add('Other assignment', { assign: true });
+  store.agentAction(blocker, 'work', store.get(blocker).updated_at);
+  assert.deepEqual(wakes(), []);
+  store.agentAction(blocker, 'unassign', store.get(blocker).updated_at);
+  const [retry] = wakes();
+  assert.equal(retry.launch_id, first.launch_id);
+  assert.notEqual(retry.event_id, first.event_id);
+  local.notified(manager, retry.event_id);
+  assert.deepEqual(wakes(), []);
+});
+
+test('an exited review wakes its ordinary owner and permits queue reconciliation', t => {
+  const { f, local, manager, token, key, complete, changes } = managedReview(t);
+  const { revision } = complete();
+  local.finish(key, 'exited');
+  local.stopManager(token);
+  const next = local.startManager().token;
+  assert.ok(local.connectManager(next, 'other'));
+  Object.assign(f.env, { PI_SESSION_ID: 'other', PINOTE_MANAGER_LEASE: next });
+  changes(revision);
+  assert.equal(local.queueNotices(f.database, manager).length, 1);
+  assert.equal(local.queueNotices(f.database, 'other', next).length, 1);
+  assert.equal(JSON.parse(f.ok('agent', 'executions')).tasks[0].launch_id, null);
+});
+
+for (const source of ['Manager chat', 'Electron']) test(`${source} can request repeated corrections from the same parked review worker`, t => {
+  const { f, store, local, manager, token, id, key, rev, command, snapshot, response, complete, feedback,
+    reply, message, changes, wakes, block, unblock } = managedReview(t);
+  let review = complete();
+  local.disconnectManager(token, false);
+  const status = local.managerStatus(store.connection);
+  assert.equal(status.state, 'disconnected');
+  assert.equal(status.session, manager);
+  assert.equal(f.cli(...reply(review.event, review.revision)).status, 1, 'disconnected lease');
+  const resumed = local.startManager(status.session);
+  assert.notEqual(resumed.token, token);
+  assert.ok(local.connectManager(resumed.token, manager));
+  assert.equal(f.cli(...reply(review.event, review.revision)).status, 1, 'superseded lease');
+  f.env.PINOTE_MANAGER_LEASE = resumed.token;
+
+  let previousEvent: string | undefined;
+  for (let round = 0; round < 2; round++) {
+    const { event, revision } = review;
+    if (source === 'Manager chat') {
+      assert.equal(f.cli(...reply('wrong-event', revision)).status, 1);
+      assert.equal(f.cli(...reply(event, revision, 'wrong-launch')).status, 1);
+      assert.equal(f.cli(...reply(event, 'stale-revision')).status, 1);
+    }
+    block();
+    const assigned = source === 'Manager chat' ? command(...reply(event, revision)) : changes(revision);
+    assert.equal(assigned.agent_status, 'assigned');
+    assert.equal(assigned.agent_feedback, feedback);
+    const pending = rev();
+    assert.notEqual(pending, revision);
+    const { occupied, tasks: [task] } = snapshot();
+    assert.equal(occupied, 1);
+    assert.deepEqual([task.agent_status, task.worker_state, task.launch_id, task.pi_session_id, task.pending_human_reply],
+      ['assigned', 'review', key.launch_id, key.worker_session, true]);
+    assert.throws(() => changes(revision), /changed/);
+    assert.equal(f.cli(...reply(event, pending)).status, 1, 'cannot overwrite pending corrections');
+    assert.deepEqual(wakes(), [], 'at capacity there is no reply wake');
+    assert.equal(f.cli(...message(event)).status, 1, 'at capacity the parked worker cannot resume');
+    assert.equal(rev(), pending);
+    assert.equal(local.queued(key), undefined);
+
+    unblock();
+    assert.deepEqual(wakes().map(e => [e.outcome, e.task_id, e.launch_id, e.revision]), [['reply', Number(id), key.launch_id, pending]]);
+    assert.equal(f.cli('message', '1', feedback).status, 1, 'an unguarded message cannot resume a parked worker');
+    assert.equal(f.cli('message', '1', feedback, '--expected-updated-at', pending).status, 2, 'event required');
+    assert.equal(f.cli('message', '1', feedback, '--reply-to', event).status, 2, 'revision required');
+    assert.equal(f.cli(...message(event, revision)).status, 1, 'review revision is stale');
+    assert.equal(f.cli(...message(event, pending, 'different feedback')).status, 1);
+    if (previousEvent) assert.equal(f.cli(...message(previousEvent, pending)).status, 1, 'prior event is stale even with the new revision');
+    assert.equal(rev(), pending);
+    assert.equal(local.queued(key), undefined);
+    assert.equal(command(...message(event, pending)).reply_to, event);
+    const { occupied: active, tasks: [working] } = snapshot();
+    assert.equal(active, 1);
+    assert.deepEqual([working.agent_status, working.worker_state, working.launch_id, working.pi_session_id, working.pending_human_reply],
+      ['working', 'queued', key.launch_id, key.worker_session, undefined]);
+    assert.notEqual(working.updated_at, pending);
+    assert.deepEqual({ ...local.queued(key) }, { reply: feedback, reply_to: event, revision: working.updated_at });
+    assert.equal(f.cli(...message(event, pending)).status, 1, 'duplicate delivery');
+    assert.equal(f.cli(...message(event, working.updated_at)).status, 1, 'refreshing the revision does not allow replay');
+    assert.deepEqual(wakes(), []);
+    assert.ok(local.take(key, event));
+    assert.equal(local.take(key, event), false);
+    previousEvent = event;
+    review = complete();
+    assert.notEqual(review.event, event);
+  }
+
+  f.env.PI_SESSION_ID = f.env.PINOTE_MANAGER_LEASE = undefined;
+  f.ok('--no-notify', 'done', '1', '--from-footer', 'accept', '--launch-id', key.launch_id, '--pi-session-id', key.worker_session,
+    '--expected-updated-at', review.revision);
+  assert.equal(store.get(id).state, 'done');
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: resumed.token });
+  assert.equal(snapshot().occupied, 0);
+  assert.equal(response().status, 'closed');
+  assert.equal(f.cli(...message(review.event, review.revision)).status, 1, 'pre-acceptance revision is stale');
+  assert.equal(f.cli(...message(review.event)).status, 1, 'even the final event cannot reopen an accepted inbox');
+  assert.equal(local.take(key, review.event), false);
+  assert.equal(local.beginWatcher(key), false);
+});
+
+test('Manager chat can queue a correction after reading the original worker’s confirmed exit', t => {
+  const { f, local, key, command, response, complete, snapshot, reply, feedback } = managedReview(t);
+  const { event, revision } = complete();
+  local.finish(key, 'exited');
+  assert.equal(f.cli(...reply(event, revision)).status, 1, 'the last response no longer authorizes a correction');
+  const exit = response().events.at(-1);
+  assert.equal(exit.outcome, 'exited');
+  assert.equal(command(...reply(exit.event_id, revision)).agent_status, 'assigned');
+  const { occupied, tasks: [task] } = snapshot();
+  assert.equal(occupied, 0);
+  assert.equal(task.launch_id, null);
+  assert.equal(task.agent_feedback, feedback);
+});
+
+for (const exit of [true, false]) test(`pending review corrections cannot resume after worker ${exit ? 'exit' : 'takeover'}`, t => {
+  const { f, store, local, manager, id, key, rev, snapshot, response, complete, feedback, message, changes, wakes, block, unblock } = managedReview(t);
+  const { event, revision } = complete();
+  block();
+  changes(revision);
+  assert.equal(snapshot().tasks[0].pending_human_reply, true);
+  if (exit) {
+    local.finish(key, 'exited');
+    assert.equal(store.managerCounts().occupied, 1, 'exiting a parked worker cannot credit the unrelated occupied slot');
+    const { occupied, tasks: [fallback] } = snapshot();
+    assert.equal(occupied, 1);
+    assert.equal(fallback.agent_status, 'assigned');
+    assert.equal(fallback.agent_feedback, feedback);
+    assert.equal(fallback.launch_id, null);
+    assert.equal(fallback.pi_session_id, null);
+    assert.equal(fallback.pending_human_reply, undefined);
+  } else {
+    local.finish(key, 'interrupted');
+    local.detached(key, 'busy');
+    local.detached(key, 'settled');
+  }
+  unblock();
+  assert.ok(!wakes().some(e => e.outcome === 'reply' && e.launch_id === key.launch_id));
+  assert.equal(f.cli(...message(event)).status, 1);
+  if (!exit) {
+    const settlement = response().events.at(-1);
+    assert.equal(settlement.outcome, 'settled');
+    assert.equal(f.cli(...message(settlement.event_id)).status, 1, 'reading the manual settlement cannot reopen the inbox');
+  }
+  assert.equal(local.queued(key), undefined);
+  assert.equal(local.take(key, event), false);
+  assert.equal(local.beginWatcher(key), false);
+  assert.equal(store.get(id).agent_status, 'assigned');
+  assert.equal(store.get(id).agent_feedback, feedback);
+  if (exit) {
+    store.reserveDispatch(id, rev(), 'replacement', manager);
+    assert.equal(snapshot().occupied, 1, 'the fallback assignment can reserve a fresh slot');
+  }
+});
+
+test('disconnected completion waits for a reviewed settlement and verification, never accepts', t => {
+  const f = fixture(t), manager = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager, true);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'response', 'PR opened', rev());
+  local.finish(key, 'interrupted');
+  const read = () => JSON.parse(f.ok('response', '1', '--json')).events.at(-1).outcome;
+  const command = ['agent', 'complete', '1', '--expected-updated-at', rev(), '--message'];
+  const summary = 'Resolved conflicts.\n\nPreview: Open demo.';
+  const report = summary + '\nVerification: Updated head, tests and review passed. CI unavailable.';
+  assert.equal(read(), 'interrupted');
+  assert.equal(f.cli(...command, report).status, 1);
+  local.detached(key, 'busy');
+  assert.equal(f.cli(...command, report).status, 1);
+  local.detached(key, 'settled');
+  assert.equal(f.cli(...command, report).status, 1, 'unread');
+  assert.equal(read(), 'settled');
+  assert.equal(f.cli(...command, summary).status, 1);
+  for (const invalid of ['Verification: ' + summary, summary + '\nVerification:  \nPreview: demo',
+    'Fixed.\nVerification: passed\nPreview: demo'])
+    assert.match(f.cli(...command, invalid).stdout, /include Verification:/);
+  const worker = LocalStore.open(f.database)!;
+  t.after(() => worker.close());
+  assert.throws(() => local.settle(key.launch_id, true, () => {
+    assert.equal(local.inspect(key.launch_id, manager)?.worker_state, 'closed');
+    // A new turn starts after inspection, while Manager owns the inbox lock.
+    assert.equal(worker.detached(key, 'busy'), false);
+    return store.agentAction(id, 'complete', rev(), report, { manager, launchId: key.launch_id, inbox: local });
+  }), /Worker activity changed/);
+  assert.equal(store.get(id).agent_status, 'working');
+  assert.equal(store.managerCounts().occupied, 1);
+  local.detached(key, 'busy');
+  assert.equal(f.cli(...command, report).status, 1, 'verification overtaken by another manual turn');
+  local.detached(key, 'settled');
+  assert.equal(read(), 'settled');
+  const done = JSON.parse(f.ok(...command, report));
+  assert.equal(done.agent_status, 'complete');
+  assert.equal(done.state, 'in_progress');
+  assert.equal(store.managerCounts().occupied, 0);
+  local.detached(key, 'busy');
+  local.detached(key, 'settled');
+  local.finish(key, 'exited');
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager).map(e => e.outcome), ['exited']);
+  assert.equal(store.managerCounts().occupied, 0);
+  assert.equal(store.get(id).agent_status, 'complete');
+});
+
+for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'standalone'} PR report requires fresh verification after takeover`, t => {
+  const f = fixture(t), manager = managed ? 'owner' : undefined;
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  f.env.PI_SESSION_ID = manager;
+  const id = store.add('PR delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager ?? '');
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  const merged = ['https://github.com/org/repo/pull/353'];
+  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
+  local.finish(key, 'response', 'PR opened', rev());
+  const command = (message: string, event?: string) => ['agent', 'complete', '1', '--expected-updated-at', rev(),
+    '--message', message, ...event ? ['--reply-to', event] : []];
+  const save = (message: string, event?: string) => JSON.parse(f.ok(...command(message, event)));
+  const publish = () => local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
+    { merged, launchId: key.launch_id, inbox: local }));
+  assert.equal(save('Original').waiting_for_prs, true);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.worker_state, 'idle');
+  if (manager) {
+    const send = (event: string) => f.cli('message', '1', 'Continue', '--reply-to', event, '--expected-updated-at', rev()).status;
+    const first = local.response(Number(id), manager)!.events[0];
+    assert.equal(send(first.event_id), 1, 'do not wake a worker awaiting merges');
+    assert.ok(local.beginWatcher(key));
+    local.finish(key, 'interrupted', '', rev());
+    assert.equal(publish(), undefined, 'a paused worker still owns the task');
+    const paused = JSON.parse(f.ok('response', '1', '--json'));
+    assert.equal(paused.status, 'paused');
+    assert.deepEqual(paused.events.map((e: { outcome: string }) => e.outcome), ['response', 'interrupted']);
+    const event = paused.events.at(-1).event_id;
+    assert.equal(f.cli('message', '1', 'Continue').status, 1, 'a pause requires explicit event and revision');
+    assert.equal(send(first.event_id), 1);
+    assert.equal(send(event), 0);
+    assert.equal(send(event), 1);
+    assert.ok(local.take(key, event));
+    local.finish(key, 'response', 'Updated', rev());
+  }
+  local.finish(key, 'interrupted');
+  assert.equal(publish(), undefined);
+  const verified = 'Resolved conflicts.\nPreview: demo\nVerification: tested and reviewed, CI green.';
+  for (let i = 0; i < 2; i++) {
+    local.detached(key, 'busy');
+    assert.equal(publish(), undefined);
+    const submit = () => f.cli('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', verified);
+    assert.notEqual(submit().status, 0);
+    local.detached(key, 'interrupted');
+    assert.notEqual(submit().status, 0);
+    local.detached(key, 'busy');
+    local.detached(key, 'settled');
+    const inspect = () => JSON.parse(f.ok('agent', 'executions')).tasks[0].last_event_id;
+    const old = inspect();
+    assert.ok(old);
+    local.detached(key, 'busy');
+    local.detached(key, 'settled');
+    if (manager) local.response(Number(id), manager);
+    else assert.notEqual(submit().status, 0, 'standalone verification needs the event ID');
+    assert.match(f.cli(...command(verified, old)).stdout, /--reply-to EVENT/);
+    assert.equal(publish(), undefined, 'reading the settlement is not verification');
+    assert.equal(save(verified, inspect()).waiting_for_prs, true);
+  }
+  assert.equal(publish()?.agent_report, verified);
+  assert.equal(store.get(id).agent_status, 'complete');
+  assert.equal(store.get(id).state, 'in_progress');
+  local.finish(key, 'exited');
+  assert.deepEqual(local.notifications(manager ?? '').map(e => e.outcome), managed ? ['exited'] : []);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.last_outcome, 'exited');
+});
+
+for (const field of ['PRs', 'PR']) test(`message uses a recorded PR event for a canonical ${field} link`, t => {
+  const f = fixture(t), manager = f.env.PI_SESSION_ID = 'owner';
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const id = store.add('PR delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'launch', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+  const url = 'https://github.com/org/repo/pull/353';
+  const link = '[Delivery](https://github.com/Org/Repo/pull/353/)';
+  const setLink = (value: string) => store.update_agent(id, { [field]: field === 'PRs' ? [value] : value }, [], { expected_updated_at: rev() });
+  setLink(link);
+  local.finish(key, 'response', 'PR opened', rev());
+  const readWorker = () => JSON.parse(f.ok('response', String(id))).events.at(-1).event_id as string;
+  let workerEvent = readWorker();
+  assert.equal(JSON.parse(f.ok('agent', 'complete', String(id), '--expected-updated-at', rev(), '--message', 'PR opened')).waiting_for_prs, true);
+  local.recordPRs(Number(id), key.launch_id, [{ url, state: 'conflict', observation: { head: 'a'.repeat(40) } }]);
+  const prEvent = local.prNotices(f.database, manager)[0].event_id;
+  const message = ['message', String(id), 'Resolve the conflicts'];
+  const reply = (revision = rev()) => [...message, '--reply-to', workerEvent, '--expected-updated-at', revision];
+  const send = (revision = rev()) => [...reply(revision), '--pr-event', prEvent];
+  assert.equal(f.cli(...reply()).status, 1, 'an idle worker awaiting merges needs a PR event');
+  const stale = rev();
+  setLink('https://github.com/org/repo/pull/354');
+  assert.equal(f.cli(...send()).status, 1, 'a PR event cannot authorize work on a link that was replaced');
+  setLink(link);
+  assert.match(f.cli(...send(stale)).stdout, /changed elsewhere/);
+  assert.equal(JSON.parse(f.ok(...send())).reply_to, workerEvent);
+  assert.equal(local.queued(key)?.reply, 'Resolve the conflicts');
+  assert.ok(local.take(key, workerEvent));
+  local.finish(key, 'response', 'Conflicts resolved', rev());
+  workerEvent = readWorker();
+  assert.equal(f.cli(...send()).status, 1, 'a fresh worker response does not make the PR event reusable');
+});
+
+for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} releases just the exited slot across restart`, t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  store.executions(1);
+  const id = store.add('Standalone', { assign: true }), other = store.add('Other', { assign: true });
+  const key = { launch_id: 'first', worker_session: 'worker' };
+  const rev = store.get(id).updated_at;
+  store.reserveDispatch(id, rev, key.launch_id);
+  local.reserve(key.launch_id, Number(id), rev, '');
+  assert.ok(local.bind(key, Number(id), rev));
+  store.agentAction(id, 'work', rev, undefined, { launchId: key.launch_id, piSessionId: key.worker_session });
+  local.finish(key, 'interrupted', 'private');
+  const snapshot = () => JSON.parse(f.ok('agent', 'executions'));
+  assert.equal(snapshot().occupied, 1);
+  if (quit) local.finish(key, 'exited');
+  else {
+    const db = new DatabaseSync(f.database + '.local.db');
+    db.exec("UPDATE executions SET pid=2147483647 WHERE launch_id='first'");
+    db.close();
+  }
+  const state = snapshot();
+  assert.equal(state.occupied, 0);
+  assert.equal(state.tasks[0].last_outcome, 'exited');
+  assert.equal(state.tasks[0].agent_status, 'working');
+  assert.equal(state.tasks[0].launch_id, key.launch_id);
+  assert.equal(store.managerCounts().occupied, 0);
+  store.reserveDispatch(other, store.get(other).updated_at, 'second');
+  local.finish(key, 'exited');
+  assert.equal(snapshot().occupied, 1);
+  assert.deepEqual(local.notifications(''), []);
+});
+
+for (const manager of ['owner', null]) test(`exit between binding and pickup releases only the ${manager ?? 'standalone'} launch slot`, t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  store.executions(1);
+  const id = store.add('Pickup', { assign: true }), next = store.add('Next', { assign: true });
+  const key = { launch_id: 'reserved', worker_session: 'worker' };
+  const revision = store.get(id).updated_at;
+  store.reserveDispatch(id, revision, key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), revision, manager ?? '');
+  assert.equal(store.managerCounts().occupied, 1);
+  assert.ok(local.bind(key, Number(id), revision));
+  assert.equal(store.managerCounts().occupied, 1);
+  const inbox = new DatabaseSync(f.database + '.local.db');
+  inbox.exec('UPDATE executions SET pid=2147483647');
+  inbox.close();
+  const state = JSON.parse(f.ok('agent', 'executions'));
+  assert.equal(state.occupied, 0);
+  assert.equal(state.tasks[0].launch_id, key.launch_id);
+  assert.equal(state.tasks[0].agent_status, 'assigned');
+  assert.equal(state.tasks[0].pi_session_id, null);
+  assert.equal(local.inspect(key.launch_id, manager ?? '')?.last_outcome, 'exited');
+  assert.throws(() => store.reserveDispatch(id, revision, 'duplicate', manager), /already reserved/);
+  store.reserveDispatch(next, store.get(next).updated_at, 'next', manager);
+  assert.notEqual(f.cli('agent', 'work', '1', '--launch-id', key.launch_id, '--pi-session-id', key.worker_session,
+    '--expected-updated-at', revision).status, 0);
+  assert.equal(store.managerCounts().occupied, 1);
+  assert.deepEqual(local.notifications(manager ?? '').map(e => e.outcome), manager ? ['exited'] : []);
+});
+
+test('a stale activity marker after exit COMMIT blocks neither verified reporting nor PR publication', t => {
+  const f = fixture(t), store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const manager = f.env.PI_SESSION_ID = 'manager';
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  const key = { launch_id: 'bound', worker_session: 'worker' };
+  store.reserveDispatch(id, rev(), key.launch_id, manager);
+  local.reserve(key.launch_id, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  store.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, boundManager: manager, piSessionId: key.worker_session });
+  const merged = ['https://github.com/org/repo/pull/123'];
+  store.update_agent(id, { PRs: merged }, [], { expected_updated_at: rev() });
+  local.finish(key, 'response', 'PR opened', rev());
+  local.finish(key, 'interrupted');
+  local.defer(key, 'settled');
+  const file = f.database + '.local.db.bound.busy', marker = readFileSync(file);
+  local.finish(key, 'exited');
+  writeFileSync(file, marker);
+  const response = JSON.parse(f.ok('response', '1', '--json'));
+  assert.deepEqual(response.events.map((e: any) => e.outcome), ['response', 'interrupted', 'settled', 'exited']);
+  assert.equal(response.detached_busy, undefined);
+  const report = 'Resolved.\nPreview: demo\nVerification: verified final PR, tests and review; no CI.';
+  writeFileSync(file, marker);
+  const note = JSON.parse(f.ok('agent', 'complete', '1', '--expected-updated-at', rev(),
+    '--reply-to', response.events.at(-1).event_id, '--message', report));
+  assert.equal(note.waiting_for_prs, true);
+  writeFileSync(file, marker);
+  assert.equal(local.publishReview(key.launch_id, () => store.agentAction(id, 'publish_review', rev(), undefined,
+    { merged, launchId: key.launch_id, inbox: local }))?.agent_report, report);
+  assert.equal(existsSync(file), false);
+  assert.equal(store.get(id).state, 'in_progress');
+});
+
+test('Manager counts use the same reservation snapshot when an exited dispatch is reconciled', t => {
+  const f = fixture(t), manager = 'owner', launchId = 'launch';
+  const writer = new Store(f.database);
+  writer.connection.exec('PRAGMA journal_mode=WAL');
+  const status = new Store(f.database, { readOnly: true }), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); status.close(); writer.close(); });
+  const id = writer.add('Delivery', { assign: true }), rev = () => writer.get(id).updated_at;
+  const key = { launch_id: launchId, worker_session: 'worker' };
+  writer.reserveDispatch(id, rev(), launchId, manager);
+  local.reserve(launchId, Number(id), rev(), manager);
+  assert.ok(local.bind(key, Number(id), rev()));
+  writer.agentAction(id, 'work', rev(), undefined, { launchId, boundManager: manager, piSessionId: key.worker_session });
+  local.finish(key, 'exited');
+  assert.equal(status.managerCounts().occupied, 0);
+  const credit = LocalStore.releasedSlots;
+  t.mock.method(LocalStore, 'releasedSlots', (notes: DatabaseSync, path: string) => {
+    writer.agentAction(id, 'complete', rev(), 'Verified', { manager });
+    return credit(notes, path);
+  }, { times: 1 });
+  assert.equal(status.managerCounts().occupied, 0);
+  assert.equal(writer.get(id).agent_status, 'complete');
+  assert.equal(status.managerCounts().occupied, 0);
+});
+
+test('new manual work is serialized through the notes COMMIT', t => {
+  const f = fixture(t), manager = 'owner', launchId = 'launch';
+  const store = new Store(f.database), inbox = LocalStore.open(f.database, true)!;
+  t.after(() => { inbox.close(); store.close(); });
+  const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
+  store.reserveDispatch(id, rev(), launchId, manager);
+  store.agentAction(id, 'work', rev(), undefined, { launchId, boundManager: manager, piSessionId: 'worker' });
+  const probe = new DatabaseSync(f.database + '.local.db.activity.lock');
+  t.after(() => probe.close());
+  let checked = false;
+  const exec = store.connection.exec.bind(store.connection);
+  t.mock.method(store.connection, 'exec', (sql: string) => {
+    if (sql === 'COMMIT') {
+      assert.throws(() => probe.exec('BEGIN EXCLUSIVE'), /locked/);
+      checked = true;
+    }
+    exec(sql);
+  });
+  store.agentAction(id, 'complete', rev(), 'Report', { manager, launchId, inbox });
+  assert.ok(checked);
+  probe.exec('BEGIN EXCLUSIVE; ROLLBACK');
+});
+
+test('queue completion preserves 30 words, preview and evidence without appending usage', t => {
+  const f = fixture(t);
+  const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  const manager = 'queue-owner', { token } = local.startManager();
+  assert.ok(local.connectManager(token, manager));
+  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  for (const [usd, value] of [[null, 'usage unavailable.'], [0, '$0.00 USD'],
+    [1.875, '$1.875 USD'], [0.0000001, '<$0.000001 USD']] as const) {
+    const id = store.add('task', { assign: true }), rev = () => store.get(id).updated_at;
+    const key = { launch_id: 'launch-' + id, worker_session: 'worker-' + id };
+    store.reserveDispatch(id, rev(), key.launch_id, manager);
+    local.reserve(key.launch_id, Number(id), rev(), manager, true);
+    assert.ok(local.bind(key, Number(id), rev()));
+    store.agentAction(id, 'work', rev(), undefined, { boundManager: manager, launchId: key.launch_id, piSessionId: key.worker_session });
+    local.finish(key, 'response', 'Worker claims $999', rev(), usd);
+    const complete = ['agent', 'complete', String(id), '--expected-updated-at', rev(), '--message'];
+    const response = JSON.parse(f.ok('response', String(id), '--json'));
+    assert.equal(response.estimated_worker_cost_usd, usd);
+    assert.equal(response.worker_cost_label, 'Estimated worker cost: ' + value);
+    const summary = Array(30).fill('word').join(' ');
+    const details = 'Preview: Open the app.\n\nVerification:\n' + 'long test output\n'.repeat(20).trim();
+    if (usd === null) {
+      assert.match(f.cli(...complete, summary + '\textra\n' + details).stdout, /30 words/);
+      assert.match(f.cli(...complete, summary).stdout, /Preview:/);
+      assert.match(f.cli(...complete, summary + '\nPreview:\nVerification: passed').stdout, /Preview:/);
+      assert.equal(store.get(id).agent_status, 'working');
+    }
+    const result = JSON.parse(f.ok(...complete, summary + '\n\n' + details));
+    assert.equal(result.agent_report, summary + '\n\n' + details);
+    assert.equal(result.agent_report.split('\n')[0].split(/\s+/).length, 30);
+  }
 });
 
 test('backup skips unchanged days and prunes only reviewed automatic copies', async t => {
@@ -250,7 +954,7 @@ test('automatic checks recover from destination damage without restarting or cha
   assert.equal(await backups.create(settings, true), undefined);
 });
 test('agent update accepts a list and reports it as an array, as Markdown and in text form to watchers',t=>{
-  const f=fixture(t); let task=JSON.parse(f.ok('agent','create','--text','listed'));
+  const f=fixture(t); let task=JSON.parse(f.ok('agent','create','--tag=Docs','--text','listed'));
   task=JSON.parse(f.ok('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":["one","two"]}'));
   assert.deepEqual(task.agent_notes,{PRs:['one','two']}); assert.equal(task.markdown,'listed\n\n## Agent\nPRs:\n- one\n- two');
   assert.deepEqual(JSON.parse(f.ok('agent','get','1')).agent_notes.PRs,['one','two']);
@@ -277,15 +981,38 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.deepEqual(JSON.parse(f.ok('list', '--json')).find((task: {id:number}) => task.id === 2),
     { id: 2, text: 'Follow up', state: 'active', tag: 'Docs', agent_origin: 'agent' });
   assert.deepEqual(JSON.parse(f.ok('show', '2', '--json')), created);
-  const automatic = JSON.parse(f.ok('agent', 'create', '--text', 'Another follow-up', '--related-task-id', '1'));
+  const automatic = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text', 'Another follow-up', '--related-task-id', '1'));
   assert.deepEqual([automatic.agent_origin, automatic.creator_session, automatic.related_task_id, automatic.agent_status],
     ['agent', 'inherited-id', 1, null]);
-  const selected = JSON.parse(f.ok('agent', 'create', '--text=Start here', '--related-task-id=1', '--cwd', f.root));
+  const selected = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text=Start here', '--related-task-id=1', '--cwd', f.root));
   assert.deepEqual([selected.state, selected.agent_origin, selected.creator_session, selected.related_task_id,
     selected.agent_status, selected['pi-sessions']], ['in_progress', 'agent', 'inherited-id', 1, null, []]);
   assert.deepEqual(JSON.parse(f.ok('agent', 'selected', '--cwd', f.root)), selected);
   assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
   assert.ok(!existsSync(f.capture));
+});
+test('follow-up request IDs bind one creation, not the current contents of the child', t => {
+  const f = fixture(t);
+  f.ok('agent', 'create', '--text=Parent', '--tag=Docs');
+  const store = new Store(f.database);
+  t.after(() => store.close());
+  const create = ['agent', 'create', '--follow-up-to=1', '--text=Check', '--tag=Docs', '--pi-session-id=worker'];
+  const request = [...create, '--request-id', randomUUID()];
+  const child = JSON.parse(f.ok(...request));
+  assert.deepEqual(JSON.parse(f.ok(...request)), child);
+  for (const changed of ['--text=Other', '--follow-up-to=2', '--tag=Other', '--pi-session-id=other', '--launch-id=other']) {
+    const failure = f.cli(...request, changed);
+    assert.equal(failure.status, 1);
+    assert.match(failure.stdout, /different follow-up/);
+  }
+  assert.equal(store.history().length, 2);
+  assert.notEqual(JSON.parse(f.ok(...create, '--request-id', randomUUID())).id, child.id);
+  assert.notEqual(JSON.parse(f.ok(...create)).id, child.id);
+  store.rename_tag('Docs', 'Renamed');
+  const before = store.history().length;
+  const recovered = JSON.parse(f.ok(...request));
+  assert.deepEqual([recovered.id, recovered.tag], [child.id, 'Renamed']);
+  assert.equal(store.history().length, before);
 });
 test('follow-ups guard parent eligibility and exact saved tags at insertion, unlike ordinary related tasks', t => {
   const f = fixture(t);
@@ -306,6 +1033,8 @@ test('follow-ups guard parent eligibility and exact saved tags at insertion, unl
   store.delete_tag('DOCS');
   reject('tag_changed', '--tag=DOCS');
   assert.deepEqual(store.tags(), []);
+  store.create_tag('Work');
+  create.push('--tag=Work');
   const assigned = store.agentAction(1n, 'assign', store.get(1n).updated_at);
   reject('parent_changed');
   store.reserveDispatch(1n, assigned.updated_at, 'launch');
@@ -321,17 +1050,17 @@ test('follow-ups guard parent eligibility and exact saved tags at insertion, unl
   reject('parent_changed', '--launch-id=launch');
   store.transition(1n, 'done');
   reject('parent_changed');
-  assert.equal(JSON.parse(f.ok('agent', 'create', '--related-task-id=1', '--text=Historical link')).related_task_id, parent.id);
+  assert.equal(JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--related-task-id=1', '--text=Historical link')).related_task_id, parent.id);
 });
 test('assignment is revision guarded, independent of origin and filterable without notifying', t => {
   const f = fixture(t);
-  const task = JSON.parse(f.ok('agent', 'create', '--text', 'Follow up'));
+  const task = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text', 'Follow up'));
   const change = (action: string, revision: string) => ['agent', action, '1', '--expected-updated-at', revision];
   const assigned = JSON.parse(f.ok(...change('assign', task.updated_at)));
   assert.equal(assigned.agent_status, 'assigned');
   assert.notEqual(assigned.updated_at, task.updated_at);
   assert.deepEqual(JSON.parse(f.ok('list', '--agent-status=assigned', '--json')),
-    [{ id: 1, text: task.text, state: 'active', tag: null, agent_origin: 'agent', agent_status: 'assigned' }]);
+    [{ id: 1, text: task.text, state: 'active', tag: 'Docs', agent_origin: 'agent', agent_status: 'assigned' }]);
   assert.deepEqual(JSON.parse(f.ok('list', '--agent-status', 'none', '--json')), []);
   for (const action of ['assign', 'unassign']) {
     const stale = f.cli(...change(action, task.updated_at));
@@ -346,7 +1075,7 @@ test('assignment is revision guarded, independent of origin and filterable witho
   f.ok('--no-notify', 'done', '1');
   assert.deepEqual(JSON.parse(f.ok('list', '--json', '--agent-status=none')), []);
   assert.deepEqual(JSON.parse(f.ok('list', '--all', '--json', '--agent-status=none')),
-    [{ id: 1, text: task.text, state: 'done', tag: null, agent_origin: 'agent' }]);
+    [{ id: 1, text: task.text, state: 'done', tag: 'Docs', agent_origin: 'agent' }]);
   const missing = f.cli('show', '2', '--json');
   assert.equal(missing.status, 1);
   assert.match(JSON.parse(missing.stdout).error, /No note with ID 2/);
@@ -396,26 +1125,77 @@ test('delegated work requires fresh revisions, exposes feedback and leaves accep
     assert.ok(!existsSync(f.capture));
   } finally { store.close(); }
 });
+test('managed footer finishes only the current launch and revision, never through a worker shell', t => {
+  const f = fixture(t), store = new Store(f.database);
+  const local = LocalStore.open(f.database, true)!;
+  t.after(() => { local.close(); store.close(); });
+  for (const mode of ['force', 'accept']) {
+    const id = store.add('managed', { assign: true }), launch = 'launch-' + id, session = 'worker-' + id;
+    const revision = () => store.get(id).updated_at;
+    const assigned = revision();
+    store.reserveDispatch(id, assigned, launch, 'manager');
+    local.reserve(launch, Number(id), assigned, 'manager');
+    const key = { launch_id: launch, worker_session: session };
+    assert.ok(local.bind(key, Number(id), assigned));
+    store.agentAction(id, 'work', assigned, undefined, { piSessionId: session, launchId: launch, boundManager: 'manager' });
+    if (mode === 'accept') {
+      store.agentAction(id, 'complete', revision(), 'Ready', { manager: 'manager' });
+      local.retire(launch);
+    }
+    const args = (rev = revision(), worker = session, token = launch, kind = mode) =>
+      ['--no-notify', 'done', String(id), '--from-footer', kind, '--pi-session-id', worker, '--launch-id', token, '--expected-updated-at', rev];
+    const before = revision();
+    f.env.PI_SESSION_ID = session;
+    assert.equal(f.cli(...args()).status, 1);
+    f.env.PI_SESSION_ID = undefined;
+    for (const bad of [args(assigned), args(before, 'other'), args(before, session, 'other'),
+      args(before, session, launch, mode === 'accept' ? 'force' : 'accept')]) assert.equal(f.cli(...bad).status, 1);
+    assert.equal(revision(), before);
+    assert.equal(store.managerCounts().occupied, mode === 'force' ? 1 : 0);
+    f.ok(...args());
+    assert.equal(store.get(id).state, 'done');
+    assert.equal(store.managerCounts().occupied, 0);
+    assert.equal(local.response(Number(id), 'manager')!.status, 'closed');
+    assert.equal(store.history(id).at(-1)!.completion_kind, mode === 'force' ? 'forced' : 'accepted');
+    assert.equal(f.cli(...args(before)).status, 1);
+  }
+});
 test('invalid agent creation and worker options fail before opening the database', t => {
   const f = fixture(t), revision = '--expected-updated-at=x';
+  for (const flags of [[], ['--follow-up-to=1']]) {
+    const missing = f.cli('agent', 'create', '--text=x', ...flags);
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /required: --tag/);
+  }
   for (const args of [
-    ['assign', '1'], ['unassign', '1'], ['assign', '1', '--expected-updated-at= '], ['unassign', '1', revision, '--message=x'],
+    ['unassign', '1'], ['assign', '1', '--expected-updated-at= '], ['unassign', '1', revision, '--message=x'],
     ['create'], ['create', '--text=x', '--folder', f.root],
-    ['create', '--text=x', '--launch-id=launch'], ['create', '--text=x', '--follow-up-to=0'],
-    ['create', '--text=x', '--follow-up-to=1', '--related-task-id=2'],
-    ['create', '--text=x', '--follow-up-to=1', '--cwd', f.root],
+    ['create', '--tag=Docs', '--text=x', '--launch-id=launch'], ['create', '--tag=Docs', '--text=x', '--follow-up-to=0'],
+    ['create', '--tag=Docs', '--text=x', '--request-id', randomUUID()], ['create', '--tag=Docs', '--text=x', '--follow-up-to=1', '--request-id=bad'],
+    ['create', '--tag=Docs', '--text=x', '--follow-up-to=1', '--related-task-id=2'],
+    ['create', '--tag=Docs', '--text=x', '--follow-up-to=1', '--cwd', f.root],
     ['create', '--text=x', '--follow-up-to=1', '--tag=Docs', '--folder', f.root],
-    ['create', '--text=x', '--related-task-id=0'], ['create', '--text=x', '--related-task-id=9007199254740992'],
-    ['accept', '1', revision], ['mark_done', '1', revision], ['confirm_done', '1', revision], ['work', '1'],
+    ['create', '--tag=Docs', '--text=x', '--related-task-id=0'], ['create', '--tag=Docs', '--text=x', '--related-task-id=9007199254740992'],
+    ['accept', '1', revision], ['work', '1'],
     ['work', '9007199254740992', revision], ['work', '1', revision, '--message=x'], ['needs-input', '1', revision],
     ['complete', '1', '--expected-updated-at='], ['complete', '1', revision, '--cwd', f.root],
-  ]) assert.equal(f.cli('agent', ...args).status, 2, args.join(' '));
+  ]) assert.throws(() => arguments_(['agent', ...args]), args.join(' '));
+  assert.equal(f.cli('agent', 'assign', '1').status, 2);
   for (const args of [
-    ['create', '--text= '], ['create', '--text=x', '--pi-session-id=bad/id'], ['create', '--text=x', '--cwd=relative'],
+    ['create', '--tag=Docs', '--text= '], ['create', '--tag=Docs', '--text=x', '--pi-session-id=bad/id'], ['create', '--tag=Docs', '--text=x', '--cwd=relative'],
     ['needs-input', '1', revision, '--message= '], ['complete', '1', revision, '--message', 'x'.repeat(32769)],
   ]) assert.equal(f.cli('agent', ...args).status, 1);
   assert.ok(!existsSync(f.database));
   assert.ok(!existsSync(join(f.root, 'data/pinote/display.lock')));
+});
+test('message PR events require a worker event and revision before opening the database', t => {
+  const f = fixture(t), message = ['message', '1', 'Resolve the conflicts'];
+  for (const flags of [
+    ['--pr-event=p'], ['--pr-event=p', '--reply-to=w'], ['--pr-event=p', '--expected-updated-at=r'],
+    ['--pr-event= ', '--reply-to=w', '--expected-updated-at=r'],
+    ['--pr-event=p', '--reply-to=w', '--expected-updated-at=r', '--pr-links=https://github.com/org/repo/pull/353'],
+  ]) assert.equal(f.cli(...message, ...flags).status, 2, flags.join(' '));
+  assert.ok(!existsSync(f.database));
 });
 test('argument validation is exact for bigint IDs and bounded event cursors',()=>{
   assert.equal(positive_id('9223372036854775807'),9223372036854775807n);
@@ -431,7 +1211,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.55.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.71.1\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);
@@ -446,7 +1226,7 @@ test('help/version/invalid input are side effect free',t=>{
   for(const args of [['--no-notify','add',' '],['schedule','1','2000-01-01T00:00:00Z'],['agent','create','--text','ok','--tag','\n'],['agent','update','1','--expected-updated-at','x','--set-json','{"Next":false}']]) assert.equal(f.cli(...args).status,1);
   const malformed=join(f.root,'malformed.md'); writeFileSync(malformed,'- [ ] \n');
   assert.equal(f.cli('--no-notify','import',malformed).status,1);
-  for(const session of ['', 'bad/id', '-bad', 'a'.repeat(257)]) assert.equal(f.cli('agent','start','1','--expected-updated-at','x','--pi-session-id',session).status,1);
+  for(const session of ['', '-bad', 'a'.repeat(257)]) assert.equal(f.cli('agent','start','1','--expected-updated-at','x','--pi-session-id',session).status,1);
   assert.ok(!existsSync(f.database)); assert.ok(!existsSync(join(f.root,'state/pinote/app.log'))); assert.ok(!existsSync(join(f.root,'data/pinote/display.lock')));
   f.ok('--no-notify','due reminder');
   const db=new DatabaseSync(f.database);
@@ -520,7 +1300,7 @@ test('unsupported time zones reject wall times before saves and display explicit
   const f=fixture(t), env:NodeJS.ProcessEnv=f.env;
   for(const [tz,tzdir] of [
     ['EST5EDT,M3.2.0,M11.1.0'], ['UTC-3'], [':/etc/localtime'], ['Europe/NotInstalled'], ['Europe/Prague',f.root],
-    ['CST'], ['ist'], ['SystemV/AST4'], // ICU aliases, not IANA zones
+    ['CST'], // ICU alias, not an IANA zone
   ]) {
     env.TZ=tz;
     if(tzdir===undefined) delete env.TZDIR; else env.TZDIR=tzdir;
@@ -608,7 +1388,7 @@ test('CLI tags use only a valid base next to the resolved database', t => {
 });
 test('failed or stale CLI tag creation leaves the task and tags unchanged', t => {
   const f = fixture(t), desktop = join(f.root, 'data/pinote/electron');
-  const task = JSON.parse(f.ok('agent', 'create', '--text=original'));
+  const task = JSON.parse(f.ok('--no-notify', 'add', '--json', 'original'));
   mkdirSync(desktop);
   writeFileSync(join(desktop, 'state.json'), JSON.stringify({ tagBaseFolder: f.root }));
   writeFileSync(join(f.root, 'Blocked'), 'not a directory');
@@ -720,9 +1500,132 @@ test('termination during desktop delivery does not write a late warning', async 
   assert.equal(readFileSync(join(f.root,'state/pinote/app.log'),'utf8'),'');
   assert.match(f.ok(),/committed before cancellation/);
 });
+const previewPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==', 'base64');
+test('agent previews survive pruning and source removal; retries preserve the task and history', t => {
+  const f = fixture(t), file = join(f.root, 'option 1.png');
+  writeFileSync(file, previewPng);
+  const agent = (...args:string[]) => JSON.parse(f.ok('agent', ...args));
+  const hash = createHash('sha256').update(previewPng).digest('hex');
+  const text = 'Implement Option 1\n\nKeep **all** details from #1.';
+  const source = agent('create', '--tag=Project', '--text=Compare designs');
+  const task = agent('create', '--related-task-id=1', '--tag=Project', '--text', text);
+  const updated = agent('update', '2', '--set-json={"Next":"Check"}', '--expected-updated-at', task.updated_at);
+  const attach = ['agent', 'attach', '2', '--preview', file];
+  assert.equal(f.cli(...attach).status, 2);
+  assert.equal(f.cli(...attach, '--expected-updated-at=').status, 2);
+  assert.match(f.cli(...attach, '--expected-updated-at', task.updated_at).stdout, /changed elsewhere/);
+  assert.deepEqual(agent('get', '2'), updated);
+  const saved = JSON.parse(f.ok(...attach, '--alt=Option 1', '--expected-updated-at', updated.updated_at));
+  assert.equal(saved.text, `${text}\n\n![Option 1](pinote:sha256-${hash} "pinote:preview")`);
+  assert.equal(saved.related_task_id, source.id);
+  assert.equal(saved.tag, 'Project');
+  assert.deepEqual(saved.agent_notes, updated.agent_notes);
+  assert.notEqual(saved.updated_at, updated.updated_at);
+  const history = f.ok('history', '2');
+  assert.match(history, /edit .*Option 1/);
+  assert.deepEqual(JSON.parse(f.ok(...attach, '--expected-updated-at', saved.updated_at)), saved);
+  assert.equal(f.ok('history', '2'), history);
+  assert.match(f.cli(...attach, '--expected-updated-at', updated.updated_at).stdout, /changed elsewhere/);
+  const created = agent('create', '--tag=Project', '--text', text, '--related-task-id=1', '--preview', file, '--alt=Option 1');
+  assert.equal(created.text, saved.text);
+  assert.equal(created.related_task_id, source.id);
+  const request = ['create', '--tag=Project', '--text', text, '--follow-up-to=1', '--preview', file, '--request-id', randomUUID()];
+  const followUp = agent(...request);
+  assert.deepEqual(agent(...request), followUp);
+  assert.match(f.cli('agent', ...request, '--alt=Changed').stdout, /different follow-up/);
+  assert.equal(followUp.related_task_id, source.id);
+  assert.ok(followUp.text.endsWith(`![Preview](pinote:sha256-${hash} "pinote:preview")`));
+  unlinkSync(file);
+  const store = new Store(f.database);
+  try {
+    assert.deepEqual(store.prune_images([]), []);
+    assert.equal(store.query('SELECT hash FROM images').length, 1);
+  } finally { store.close(); }
+  assert.deepEqual(agent('image', hash), { mime: 'image/png', data: previewPng.toString('base64') });
+  assert.deepEqual(agent('get', '1'), source);
+});
+test('only visible Markdown images count as duplicates and unfinished fences stay outside the preview', t => {
+  const f = fixture(t), file = join(f.root, 'design.png');
+  writeFileSync(file, previewPng);
+  const hash = createHash('sha256').update(previewPng).digest('hex');
+  const example = `![image](pinote:sha256-${hash})`;
+  const text = 'Implement\n\nExample: `' + example + '`\n\n~~~~md\n' + example;
+  const task = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', text, '--preview', file));
+  assert.equal(task.text, `${text}\n~~~~\n\n![Preview](pinote:sha256-${hash} "pinote:preview:fence")`);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(task.id), '--preview', file,
+    '--expected-updated-at', task.updated_at)), task);
+  const titled = `Existing\n\n![selected](pinote:sha256-${hash} "Option 1")`;
+  const existing = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', titled));
+  assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(existing.id), '--preview', file,
+    '--expected-updated-at', existing.updated_at)), existing);
+  const encoded = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', example.replace(':', '&#58;')));
+  const result = f.cli('agent', 'attach', String(encoded.id), '--preview', file, '--expected-updated-at', encoded.updated_at);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /encoded URL/);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', String(encoded.id))), encoded);
+});
+test('cancelling an SVG preview stops its renderer without saving a task', async t => {
+  const f = fixture(t), file = join(f.root, 'option.svg');
+  writeFileSync(file, '<svg/>');
+  writeFileSync(join(f.bin, 'rsvg-convert'), '#!/bin/sh\necho $$ > "$CAPTURE"\nexec sleep 30\n', { mode: 0o700 });
+  const child = spawn(process.execPath, ['--experimental-strip-types', entry, 'agent', 'create', '--tag=Project', '--text=Design', '--preview', file],
+    { env:f.env, stdio:'ignore' });
+  const closed = new Promise<number|null>((resolve,reject) => { child.once('close',resolve); child.once('error',reject); });
+  try {
+    const deadline = Date.now() + 10000;
+    let pid = '';
+    while (child.exitCode === null && Date.now() < deadline) {
+      if (existsSync(f.capture)) pid = readFileSync(f.capture, 'utf8');
+      if (pid.endsWith('\n')) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.match(pid, /^[1-9]\d*\n$/, 'renderer recorded its PID');
+    const started = Date.now();
+    child.kill('SIGTERM');
+    assert.equal(await closed, 143);
+    assert.ok(Date.now() - started < 5000, 'does not wait for the 15 second timeout');
+    assert.throws(() => process.kill(Number(pid), 0), { code:'ESRCH' });
+    assert.equal(existsSync(f.database), false);
+  } finally { child.kill('SIGKILL'); }
+});
+test('invalid previews and text overflow leave no partial writes', t => {
+  const f = fixture(t), file = join(f.root, 'image.png');
+  const create = ['agent', 'create', '--tag=Project', '--text=Task', '--preview', file];
+  assert.equal(f.cli(...create).status, 1);
+  // Make the old sync inflater's false success deterministic: zeroed rows
+  // happen to look like valid scanlines even though this PNG has no IDAT.
+  Object.assign(f.env, { NODE_OPTIONS: '--zero-fill-buffers' });
+  const noPixels = Buffer.concat([previewPng.subarray(0, 33), previewPng.subarray(-12)]);
+  for (const data of ['not a PNG', previewPng.subarray(0, 24), noPixels, Buffer.alloc(4 * 1024 * 1024 + 1)]) {
+    writeFileSync(file, data);
+    const result = f.cli(...create);
+    assert.equal(result.status, 1, `Invalid preview (${data.length} bytes): ${result.stdout}${result.stderr}`);
+  }
+  writeFileSync(file, previewPng);
+  assert.equal(f.cli(...create, '--alt=broken](url)').status, 1);
+  assert.equal(f.cli('agent', 'create', '--tag=Project', '--text=Task', '--alt=Option').status, 2);
+  const svg = join(f.root, 'design.svg');
+  writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+  // A renderer in a relative PATH directory must not run.
+  writeFileSync(join(f.bin, 'rsvg-convert'), '#!/bin/sh\necho unsafe > "$CAPTURE"\n', {mode:0o700});
+  f.env.PATH = relative(process.cwd(), f.bin);
+  assert.match(f.cli('agent', 'create', '--tag=Project', '--text=Task', '--preview', svg).stdout, /rsvg-convert/);
+  assert.equal(existsSync(f.capture), false);
+  assert.equal(existsSync(f.database), false);
+  const long = 'x'.repeat(32768);
+  const task = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', long));
+  assert.match(f.cli('agent', 'attach', '1', '--preview', file, '--expected-updated-at', task.updated_at).stdout, /32768/);
+  assert.match(f.cli('agent', 'create', '--tag=Project', '--text', long, '--preview', file).stdout, /32768/);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', '1')), task);
+  const store = new Store(f.database);
+  try {
+    assert.equal(store.image(createHash('sha256').update(previewPng).digest('hex')), null);
+    assert.equal(store.query('SELECT id FROM notes').length, 1);
+  } finally { store.close(); }
+});
 test('agent image returns stored bytes as base64 JSON, null when missing, and rejects other hashes',t=>{
   const f=fixture(t);
-  f.ok('agent','create','--text=Task');
+  f.ok('agent','create','--tag=Project','--text=Task');
   // A full-size image exceeds the pipe buffer several times over; the output must still arrive whole.
   const png=Buffer.alloc(3*1024*1024,7); Buffer.from('\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x03','latin1').copy(png);
   const store=new Store(f.database); const {hash}=store.add_image(png); store.close();

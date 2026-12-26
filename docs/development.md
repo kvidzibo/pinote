@@ -42,7 +42,7 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 
 | Changed path | Jobs |
 | --- | --- |
-| `backend/**`, `pi/extension/local-store.ts` | `backend`, `desktop`, `pi`, `electron`, `macos` |
+| `backend/**`, `pi/extension/local-store.ts`, `pi/extension/pr-events.ts`, `pi/extension/worker-usage.ts`, `pi/notes-version.ts`, `pi/pull-requests.js`, `pi/pr-url.js` | `backend`, `desktop`, `pi`, `electron`, `macos` |
 | Other `pi/**` | `pi`, `electron`, `macos` |
 | `electron/**` | `electron`, `macos` |
 | `electron/tests/phone-vectors.json` | `electron`, `macos`, `android`, `android-profile`, `android-launch`, `android-launch-comment` |
@@ -50,8 +50,9 @@ The `changes` job in `.github/workflows/tests.yml` uses these paths:
 | `docs/**`, root Markdown, `LICENSE`, `.gitignore` | none |
 | anything else, such as `.github/**` | all |
 
-[`macos`](#macos) runs only on PRs that trigger `electron`. The launch benchmark
-and comment are [opt-in](#launch-time) on PRs only.
+[`macos`](#macos) runs only on pushes to `main` that affect `electron`, in a
+separate run of `tests.yml` so neither publisher waits for a Mac. The launch
+benchmark and comment are [opt-in](#launch-time) on PRs only.
 
 `ci` is the one required status check: it fails when `changes`, `pi`,
 `backend`, `desktop`, `electron` or `android-profile` fails or is cancelled, and passes when they
@@ -71,12 +72,17 @@ When changing CI:
 | `backend` | 22.19.0, 24 | Checks, build, unit and package tests |
 | `desktop` | 24 | Real Dunst test |
 | `pi` | 22.19.0, 24 | Tests in two shards per Node version; type check and package dry-run once on Node 24 |
-| `electron` | 24 | Full E2E at 1280×900, display-sensitive suites at 800×600 |
-| `macos` | 24 | [Backend unit tests and two smoke tests](#macos) on affected PRs only |
+| `electron` | 24 | E2E split between 1280×900 and 800×600 |
+| `macos` | 24 | [Backend unit tests and two smoke tests](#macos) on affected pushes to `main` only |
 | `android` | JDK 21 | Unit tests, lint, and the debug, release and emulator-test APKs built |
 | `android-profile` | | Fails when the app's [startup profiles](#startup-profiles) are out of date |
 | `android-launch` | JDK 21 | Pull requests only: [launch time and memory](#launch-time) against the base, in the run's summary |
 | `android-launch-comment` | | The `android-launch` table as a comment on a pull request from this repository |
+
+CI sets `PINOTE_TEST_WRAPPERS=1` after building the backend. CLI and identity
+tests then use the shipped wrappers instead of loading TypeScript on every call.
+Local tests default to source so they never pick up a stale build. Node's compile
+cache is shared by subprocesses within a test job, not between runners.
 
 In `pi/`, shard 1 runs `node --test --experimental-strip-types tests/{engine,kitty-launch,kitty-autostart}.test.ts`
 in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
@@ -84,11 +90,12 @@ and `test-load.ts`. Each Kitty scenario has its own process and temporary data.
 
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the workflow checks and `--part=3` editor
-autosave. At 800×600 CI runs parts 1 and 2 and the image suite in parallel for
-window bounds, popup placement and viewer fit. At 1280×900 CI runs four sequences: part 1;
-`tests/custom-actions-e2e.mjs` and part 2; `tests/autosave-e2e.mjs` and part 3; and `tests/images-e2e.mjs`,
-`tests/watchers-e2e.mjs`, `tests/fields-e2e.mjs` and `tests/phone-e2e.mjs`. The flags do not include the other suites. Without
-`--part`, `tests/e2e.mjs` runs all three parts in one application. Locally,
+autosave. Each CI suite runs once. At 800×600 CI runs part 1 and the image suite
+in parallel for window bounds, popup placement and viewer fit. At 1280×900 CI
+runs four sequences: part 2 (including narrow-window checks); custom actions
+then watchers; autosave then part 3; and fields then phone. The flags do not
+include the other suites. Without `--part`, `tests/e2e.mjs` runs all three
+parts in one application. Locally,
 `npm run test:e2e` starts those servers itself and runs the three parts and the
 other suites concurrently: `E2E_SCREEN` sets the screen (default `1280x900x24`)
 and `E2E_JOBS` the number of concurrent suites (default one per CPU, at most one
@@ -114,10 +121,9 @@ database. After the fixture started using the CLI's canonical path,
 passed all three checks on Node 24.24.0 (80 backend passes, six platform skips).
 The third job was queued when results were collected and is not counted.
 
-Keep `macos` advisory and off release runs: on 2026-12-07, some jobs
-[expired without a runner](https://github.com/kvidzibo/pinote/actions/runs/47889076380/job/146885274770).
-On 2026-12-31, check affected PRs for runner acquisition failures separately
-from test failures.
+Keep `macos` advisory and separate from publishing: hosted jobs can
+[expire without acquiring a runner](https://github.com/kvidzibo/pinote/actions/runs/51831582698/job/160241477387)
+before any test starts.
 
 The `macos` job covers basic behavior only; the other suites run on Linux. It runs
 the backend unit tests (skipping non-UTF-8 file-name checks, which macOS file
@@ -132,8 +138,9 @@ Pinote uses. Both tests start apps and refuse to run without `CI` set.
 
 Use Node.js 22.19+ and Electron's runtime libraries: GTK 3 (`libgtk-3`), NSS,
 ALSA, ATK/AT-SPI, CUPS, GBM/DRM, and X11 libraries. End-to-end tests also need
-`xvfb-run`, `dbus-run-session`, `xauth`, `i3-wm`, `xdotool`, and ImageMagick's
-`import` (`imagemagick` on Debian/Ubuntu). They make no model requests.
+`xvfb-run`, `dbus-run-session`, `xauth`, `i3-wm`, `xdotool`, ImageMagick's
+`import` (`imagemagick` on Debian/Ubuntu), and `rsvg-convert` (`librsvg2-bin`)
+for SVG previews. They make no model requests.
 
 ```sh
 npm --prefix backend ci --ignore-scripts

@@ -58,8 +58,17 @@ Regular mode shows status only. In fullscreen the footer is clickable:
 - **Pinned note** opens Pinote. Local Kitty sessions use the custom icon when
   the [Pinote Icons font](#field-icons) is installed and visible to `fc-list`.
   Other terminals and older fonts show **📌** instead.
-- **Task title:** single-click previews; double-click completes immediately,
-  without another confirmation (requires idle Pi).
+- **Task title:** single-click previews the task and any agent report.
+  Double-click completes an ordinary task immediately (requires idle Pi).
+- **Managed task** (pi-note 0.94.0+, backend 0.58.0+): a network icon
+  appears before the title. Without the custom font, Kitty draws 🖧 across
+  two cells. Hover for the status.
+  While **Working** (accent) or **Needs input** (warning), double-click the
+  title and choose **Force complete** to mark Done without waiting for a report.
+  This frees the slot and runs enabled completion handlers, including worktree
+  cleanup. It does not stop Pi or prevent further file edits. **Cancel** and
+  Esc leave the task alone. When **Ready for review** (green), double-click
+  the title to accept and mark Done without another prompt.
 - **Suggestion title:** single-click previews; double-click accepts, starts and
   selects it immediately.
 
@@ -100,12 +109,13 @@ rather than replacing it with defaults. **New session prompt** is stored for
 compatibility only; `/new` does not insert it.
 
 **Task offers** (`taskOfferPolicy`) guides the agent when no task is selected.
-With `always` (default), it may suggest a task for new multi-step implementation
-work, not questions, research or trivial edits. With `github-remote`, it may do
-so only if Git reports an HTTPS or SSH remote hosted on `github.com` in Pi’s
-working directory. Pi checks locally at the start of each run, without contacting
-GitHub. With `never`, the agent should not offer tasks. You can explicitly ask for
-a proposal in all three modes; creating the task still requires your acceptance.
+With `always` (default), Pinote adds no task-offer instructions to the prompt.
+With `never`, it tells the agent to propose tasks only on explicit request.
+With `github-remote`, that restriction applies unless Git reports an HTTPS or
+SSH remote hosted on `github.com` in Pi’s working directory. Pi checks locally
+at the start of each run without contacting GitHub. In all three modes, you
+can ask for a proposal when the [session CLI](#agent-tools-and-context) is
+available. You must accept it before the task is created.
 
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and
@@ -121,7 +131,8 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
 - **Tab name:** accepting a suggestion, or selecting or creating a task, renames
   the current tab to `[tag] task title` (`Task #<id>` without a title). A rename
   failure warns without undoing selection. Completion and deselection leave the
-  name unchanged.
+  name unchanged. A manager-launched worker tab keeps its 🤖 prefix even
+  after takeover or selection of another task in that tab.
 - **One task per Kitty tab** (off by default; also in Electron's **Kitty…**):
   each Pi records its task in its window's `pinote_task` user variable. When
   another pane in the tab holds a different task, selecting one first moves this
@@ -150,7 +161,7 @@ or stale revision fails closed. See
 
 Pinote waits one second before showing a launched or `/new`-carried task in
 the transcript to let other extensions print startup messages. Autostart
-follows the task. Up to eight pasted images appear inline, following
+follows the task. Up to eight stored images appear inline, following
 Pi's image settings; otherwise `[image]` is shown. Displayed images are saved
 in the session file.
 
@@ -160,12 +171,26 @@ with `task_id` and the actual `pi_session_id`, outside model context.
 An explicit `--dispatch` handoff is for an assigned task only. It consumes the
 assigned revision with `agent work`, then uses promptless autostart once,
 regardless of the interactive draft, command or autostart settings. Reloading
-or resuming never repeats that turn. Pi omits completion actions for delegated
-tasks; acceptance stays in Electron.
+or resuming never repeats that turn. **Agent complete** leaves Pi open
+for review. Only the original worker session retains the task in its footer.
+**Unassign** (backend 0.69.0+ and pi-note 0.105.0+) ends management but keeps
+that worker's selection as an ordinary task, even if the session resumes later.
+Acceptance in Electron or the footer lets the original idle worker check
+its session, launch and dedicated
+Kitty tab before exiting normally. Taking over the
+worker, switching sessions or splitting its tab prevents automatic closure.
 
 When dispatched from Pi's shell tool, the [local response inbox](../docs/usage.md#local-pi-responses)
 notifies the dispatching session on settlement. Resume that manager session
-to recover pending events. Manual input in the worker tab ends the link;
+to recover pending events. Escape pauses a managed turn without releasing
+its slot. The same Pi worker stays connected through `/reload` and waits
+for an explicit Manager reply; neither operation replays the launch.
+With pi-note 0.101.0+, desktop 0.108.0+ and CLI 0.65.0+, enable the
+[current bundled PR watchers](FIELD_EVENTS.md#github-pr) for the providers
+you use. On managed tasks the owner receives PR changes directly, even
+while a report awaits merges. No worker turn or selected task is required.
+See [handling PR events](../docs/usage.md#local-pi-responses).
+Manual input in the worker tab ends the link;
 ordinary sessions have no new tools or worker instructions.
 
 Only **Start manager** or **Resume manager** in [Electron](../docs/electron.md#agent-tasks)
@@ -174,8 +199,24 @@ editor for unreserved assignments with capacity, including newly freed slots.
 An Electron reply wakes the original dispatching session, not a different
 queue manager. The notification carries identifiers, not feedback text.
 Review the latest revision and response before continuing the same worker.
-A replacement worker gets Request changes feedback as `requestChangesFeedback`
-in its initial task context.
+With pi-note 0.97.0+ and backend 0.62.0+, an explicit answer in the owning
+Manager chat uses the same reply path. After manual takeover following a
+report, only settlement and exit metadata can reach the owner, never private
+turn contents. Exit releases the slot without redispatching the task.
+[Verify the delivery](../docs/usage.md#interactive-manager) before reporting completion.
+
+With pi-note 0.103.0+ and backend 0.67.0+, new and resumed queue managers
+keep each task summary to 30 words without cost or usage notices. Preview
+steps and verification details go below the summary. The local inbox stores
+one cumulative estimate per launch from Pi's recorded session usage for
+the Electron task preview and `pinote response ID --json`. A follow-up
+replaces the estimate; a replacement worker starts fresh.
+
+With pi-note 0.104.0+ and backend 0.68.0+, Agent complete releases the
+slot, not the Manager inbox. Request changes and explicit corrections in
+Manager chat wait for capacity, then reach the original session as a
+follow-up. If that worker exited, a replacement gets the feedback as
+`requestChangesFeedback` in its initial task context.
 
 For [live tasks](../docs/phone-link.md#live-tasks) the handoff has a one-use
 local session identifier instead of a draft. Only the matching new TUI session
@@ -212,6 +253,9 @@ decides when Pi starts a turn instead of inserting the draft:
 ending, while `"autostartSuffix": "?!"` matches only the literal pair.
 In Electron, enter one ending per line. Each ending takes 1 to 100 characters
 on one line without surrounding spaces. Trailing whitespace in the task is ignored.
+Autostart and command matching ignore previews appended by the CLI (marked
+with the Markdown title `pinote:preview` or `pinote:preview:fence`), not
+ordinary pasted images. The task and startup card keep the previews.
 
 `autostartPrompt` defaults to `?` independently of the ending. It is literal
 text (up to 4000 characters, tabs and newlines allowed). By default, a blank
@@ -228,7 +272,7 @@ In **Settings → Kitty → Autostart**, enable **Invoke command on start**
 `commandPrefix` defaults to `/`.
 
 On an explicit desktop **Start in Kitty**, Pi checks only the **last line**
-of the displayed task. The prefix must start in column one. For example,
+of the description before any CLI-appended previews. The prefix must start in column one. For example,
 with prefix `!`, a final line `!audit security` invokes `/audit security`,
 even when ordinary autostart is **Never**. Pi must list the name as an
 extension command, prompt template or skill (e.g. `skill:review`).
@@ -246,7 +290,7 @@ containing control characters other than tabs are skipped.
 ### After completing a task
 
 `onTaskComplete` in `pi-note.json` (Electron: **Kitty… → When a task is completed
-in Pi**) applies after you complete the selected task from the menu or footer:
+in Pi**) applies after you complete an ordinary task from the menu or footer:
 
 - `close-pi` (default): exit Pi. A **Start in Kitty…** tab closes with it.
 - `close-pane`: exit Pi, then close its Kitty pane, ending the shell Pi ran in.
@@ -254,19 +298,49 @@ in Pi**) applies after you complete the selected task from the menu or footer:
   control to identify the pane; otherwise only Pi exits.
 - `keep-open`: keep the conversation and editor.
 
-An externally completed task, or a failed or uncertain completion, never closes
-Pi. Completion itself runs no Git commands, but an enabled watcher such as
+Outside the dispatched worker acceptance described above, external completion
+and failed or uncertain completion never close Pi. Completion itself runs
+no Git commands, but an enabled watcher such as
 [Worktree cleanup](FIELD_EVENTS.md#worktree-cleanup) can.
 
 ### Agent tools and context
 
-The agent sees one of two tool sets, swapped when the selection changes:
+The selected task arrives automatically, independently of tools. With Pi's
+built-in Bash on Linux or macOS, pi-note 0.99.0+ supplies one session CLI
+command prefix for routine actions. The agent appends one of these commands:
 
-- **No task selected:** **`pinote_propose`** proposes a new task (a
+| Command | Direct tool without local Bash |
+| --- | --- |
+| `tags` | `pinote_list_tags` |
+| `propose TITLE DESCRIPTION TAG` | None |
+| `follow-up ID TITLE DESCRIPTION TAG` | `pinote_create_follow_up` |
+| `pr ID URL` | `pinote_add_prs` |
+| `worktree ID ROOT` | `pinote_add_worktrees` |
+
+The prefix runs the packaged Node client through a private Unix socket in
+a temporary directory. Pi closes it when the session stops. Commands require
+the matching Pi session ID during a run. Writes to a selected task require
+its ID and use the same checks and queue as the direct tools. Do not reuse
+another session's command or substitute a directory-wide selection. If a
+reply is lost, check the task before retrying. If the socket cannot be
+created, Pi keeps the direct tools listed above. Proposals require the session
+CLI; there is no direct proposal tool. If a run starts without a selection and
+you select a task mid-run, Pi offers the direct tools until the next run
+can include the task commands in its prompt. The CLI prompt always includes
+`propose` in case you deselect a task mid-run. The command rejects proposals
+while a task is selected.
+
+As of pi-note 0.106.0, proposals and follow-ups require a saved tag.
+Use `tags` to choose one. If none exist, save a tag in Pinote first.
+
+The available actions follow the selection:
+
+- **No task selected:** **`propose`** proposes a new task (a
   single-line `title` of 1–60 characters, optional `description` and a saved
   `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
-  **`pinote_list_tags`** lists saved tags on demand. A tagged proposal must
-  match a saved tag at the time of the proposal, without reloading Pi.
+  Pass an empty description to specify just a title and tag, for example
+  `propose 'Review backups' '' ops`. **`tags`** lists saved tags on demand.
+  Pinote checks the tag against the current saved tags without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
   With note 0.47.0+, accepted suggestions are marked as agent-created.
   The creator is the Pi session that proposed the task (if known), even
@@ -276,17 +350,23 @@ The agent sees one of two tool sets, swapped when the selection changes:
   Assigning a task to an agent in Electron makes it unavailable for ordinary
   Pi selection and completion, including if it was already selected. It does
   not stop Pi.
-- **Task selected:** **`pinote_create_follow_up`** creates a user-approved
+- **Task selected:** **`follow-up`** creates a user-approved
   follow-up without switching tasks. It takes the same title, description and
-  optional saved tag as a proposal. **`pinote_list_tags`** is available here
+  required saved tag as a proposal. **`tags`** is available here
   too. The new task is active and unassigned.
   Electron shows **Related task: #…** in its preview. The link comes from the
   selected task shown to the agent, not the working directory or session
-  history. Requires note 0.54.0+ so the parent and exact saved tag can be
-  checked in the same transaction as creation. Older versions won't create a task.
+  history. Requires note 0.64.0+; older versions won't create a follow-up.
+  If Pi reports an uncertain write, retry with the same details in the same
+  session for the same parent. Pi keeps the request ID in the private local
+  inbox until the CLI returns a valid receipt or a definite rejection. After
+  success, a separately approved follow-up gets a new ID even if its contents
+  are identical.
   Pi also offers **`pinote_get_image`** while the task text or launch
-  command arguments reference a pasted image, and one tool per enabled
-  [field](#field-types) with **Agent instructions**:
+  command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design).
+  Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**
+  use `pr` and `worktree`. Other enabled [fields](#field-types) with instructions
+  keep their tools:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
   replaces text, chooses an option or checks a checkbox. `<name>` is the field name in lowercase, with other
   characters replaced by `_`. A field without instructions gets no tool, so
@@ -298,10 +378,9 @@ The agent sees one of two tool sets, swapped when the selection changes:
   context message the model has seen: if the selection changed since, it is
   refused until the model has the new context message.
 
-Field tools and instructions are read at session start; changes
-apply to new, resumed or reloaded sessions. Each field's instructions become a
-rule for its tool. A tool keeps the field type it was registered with: after a
-type change, its writes are refused until Pi reloads.
+Field commands, tools and instructions are read at session start; changes
+apply to new, resumed or reloaded sessions. After a type change, writes are
+refused until Pi reloads.
 
 **Disable field globally** (`footer.fields[].disabled: true` in `pi-note.json`)
 hides a field from Pi’s footer (even in an explicit layout), task preview, agent
@@ -352,8 +431,8 @@ reuse a cached task.
 Open **Settings → Fields → Worktrees / PRs** and turn **Enabled** on; both presets
 start disabled. **Add field** creates a definition, not a task value.
 
-Each enabled field's **Agent instructions** become the rule for its tool; a
-field needs them to get a tool. Worktrees appends each worktree root, PRs
+Each enabled field's **Agent instructions** become the rule for its command or tool.
+Worktrees appends each worktree root, PRs
 appends each created PR URL.
 This is model guidance, not a guaranteed hook. It creates no worktrees or PRs and
 authorizes nothing beyond the user's request.
@@ -433,8 +512,8 @@ unavailable.
   recognition never authorizes network access.
 - Legacy `PR` values remain readable and are combined with `PRs`; task data is
   not rewritten.
-- Up to 64 distinct URLs; invalid lines are ignored. The group uses one field
-  slot and width, so narrow layouts can truncate later links.
+- The footer shows up to 64 distinct URLs; narrow layouts can truncate later
+  links. Watchers check the entire field. Invalid lines are hidden but block review.
 - Alerts are acknowledged per PR.
 
 ### Field watchers
@@ -449,7 +528,10 @@ and Pi shows their results and delivers their alerts.
   desktop's environment.
 - Both trigger the owning Pi worker to investigate and fix failed CI or merge
   conflicts. Unchanged failures are deduplicated, and busy workers wait until
-  idle. Polling stops once every PR is closed or merged; tasks are not completed.
+  idle. Polling normally stops once every PR is closed or merged. If an
+  [agent report](../docs/usage.md#interactive-manager) is waiting, closed PRs
+  are rechecked in case they reopen. Only confirmed merges release the report;
+  acceptance is manual.
 - Execution failures appear as one terminal-only notice with the log path; they
   never enter model context.
 

@@ -1,5 +1,7 @@
 import type { FieldOption, FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { ExportNote } from './export.ts';
+import type { TaskCosts } from '../../pi/extension/local-store.ts';
+import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
 export type { FieldOption, FieldType, FieldValue };
 export const PROTOCOL = 1;
@@ -14,7 +16,8 @@ export type Task = {
 };
 export type TagFolderStatus = 'exists' | 'new' | 'blocked' | 'unknown';
 export type Tag = { name: string; folder: string | null; available?: boolean };
-export type Snapshot = { notes: Task[]; tags: Tag[]; config: { maxVisibleNotes: number; markdownPreview: boolean } };
+export type AgentRun = { started: number; finished: number | null; usage: WorkerUsage | null };
+export type Snapshot = { notes: Task[]; tags: Tag[]; agentRuns?: Record<number, AgentRun>; taskCosts?: Record<number, TaskCosts>; workerCosts?: Record<number, number | null>; config: { maxVisibleNotes: number; markdownPreview: boolean } };
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
@@ -29,10 +32,8 @@ export type Operations = {
   handshake: { params: Record<string, never>; result: { version: string; protocol: number; database: string } };
   snapshot: { params: { view: View }; result: Snapshot };
   add: { params: { text: string; tag: string | null; assign?: boolean }; result: Mutation };
-  agent_action: {
-    params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'mark_done' | 'confirm_done' | 'accept' | 'undo_accept'; message?: string };
-    result: (Target & { changed: true }) | { changed: false; id: number; confirmationRequired: true };
-  };
+  pr_review: { params: Target & { database: string; merged: string[] }; result: Mutation & { changed: true; id: number; revision: string } };
+  agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
@@ -138,41 +139,69 @@ export type TaskRowLabelId = LayoutFieldId | 'task-tag';
 export type TaskRowStyle = 'text' | 'both' | 'icon';
 export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-text' | 'actions';
-export const TASK_ACTION_STATES = ['active','in_progress','marked'] as const;
+export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; hideAgentOrigin?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
 export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
-export type LegacyPerStateTaskActionSettings = Record<TaskActionState, LegacyTaskActionPreferences>;
+export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
+type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: TaskActionPreferences };
+type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
-/** The first button of each state's row as shipped. */
-const PRIMARY_ACTIONS = { active: 'start', in_progress: 'done', marked: 'unmark' } as const;
+/** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
+const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
 export const defaultTaskActions = (): TaskActionSettings => ({
   active: { order: taskActionIds('active'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.active) },
+  assigned: { order: taskActionIds('assigned'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.assigned) },
   in_progress: { order: taskActionIds('in_progress'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.in_progress) },
   marked: { order: taskActionIds('marked'), hidden: [], row: defaultTaskRow(PRIMARY_ACTIONS.marked) },
 });
+export const findCustomAction = (id: string, actions?: readonly CustomAction[]) =>
+  actions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
+export function unavailableForAgent(status: NonNullable<Task['agent_status']>, id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
+  const custom = findCustomAction(id, actions);
+  return id === 'start' && status === 'assigned' || ['duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && status === 'complete'
+    || !!(custom?.start || custom?.handoff);
+}
+// Force complete is always in the menu, never a configurable row action.
+export function unavailableInAssignedLayout(id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
+  return id === 'done' || unavailableForAgent('assigned', id, actions);
+}
 /** Gives the other states the row and menu of `from`, in normalized `settings`. Each state keeps the actions only it has,
  * and its own primary button where `from` shows its own: Start there is Complete on an in-progress task, and the two
  * change places when `from` shows both. */
-export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState): void {
+export function applyTaskActions(settings: TaskActionSettings, from: TaskActionState, custom?: readonly CustomAction[]): void {
   const source = settings[from], shared = (id: string) => (source.order as string[]).includes(id);
+  // Queued tasks have no primary button. Copy only what the tab can show, keeping other actions in their target slots.
+  function copyAssigned<T extends TaskRowElementId>(items: T[], target: T[]): T[] {
+    const keep = (id: T) => id === 'unmark' || unavailableInAssignedLayout(id, custom);
+    const result = items.filter(id => !keep(id));
+    target.forEach((id, index) => { if (keep(id)) result.splice(index, 0, id); });
+    return result;
+  }
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
+    const styles = source.styles ? { styles: { ...source.styles } } : {};
+    if (from === 'assigned') {
+      settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
+        row: copyAssigned(source.row, target.row), ...styles, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
+      continue;
+    }
     const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
     const row = source.row.map(id => id === PRIMARY_ACTIONS[from] ? PRIMARY_ACTIONS[state] : both && id === PRIMARY_ACTIONS[state] ? PRIMARY_ACTIONS[from] : id).filter(valid);
     // An action only this state has stays in its row, where it was.
     for (const id of target.order) if (!shared(id) && target.row.includes(id) && !row.includes(id)) row.splice(Math.min(target.row.indexOf(id), row.length), 0, id);
     settings[state] = { order: [...source.order.filter(valid), ...target.order.filter(id => !shared(id))],
-      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...(source.styles && { styles: { ...source.styles } }) };
+      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...styles,
+      ...(state !== 'assigned' && source.hideAgentOrigin && { hideAgentOrigin: true }) };
   }
 }
 // Custom actions follow the saved ones in each menu until placed; those since deleted are left out.
-export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
+export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly CustomAction[] = [], fields: LayoutFieldId[] = []): TaskActionSettings {
   const ids = custom.map(customActionId), known = <T extends string>(list: T[]) => list.filter(id => !id.startsWith('custom:') || (ids as string[]).includes(id));
   const current = (preferences: TaskActionPreferences): TaskActionPreferences => {
     const order = known(preferences.order);
@@ -196,9 +225,12 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
     row.forEach((id, index) => { if (isLayoutField(id) && fields.includes(id)) at = index + 1; });
     row.splice(at, 0, ...fields.filter(id => !row.includes(id)));
     const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));
-    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row, ...(Object.keys(styles).length && { styles }) };
+    return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row,
+      ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(Object.keys(styles).length && { styles }) };
   };
-  const all = (settings: TaskActionSettings): TaskActionSettings => ({ active: current(settings.active), in_progress: current(settings.in_progress), marked: current(settings.marked) });
+  // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
+  const all = ({ active, assigned = active, in_progress, marked }: SavedPerStateActions): TaskActionSettings =>
+    ({ active: current(active), assigned: current(assigned), in_progress: current(in_progress), marked: current(marked) });
   if (!value) return all(defaultTaskActions());
   if ('order' in value) return all({
     active: { order: [...value.order, 'preview'], hidden: [...value.hidden], row: defaultTaskRow(value.primary) },
@@ -208,7 +240,7 @@ export function normalizeTaskActions(value?: TaskActionSettings | LegacyPerState
   const clone = (preferences: TaskActionPreferences | LegacyTaskActionPreferences): TaskActionPreferences => 'row' in preferences ? preferences : {
     order: [...preferences.order, 'preview'], hidden: preferences.hidden, row: defaultTaskRow(preferences.primary),
   };
-  return all({ active: clone(value.active), in_progress: clone(value.in_progress), marked: clone(value.marked) });
+  return all({ active: clone(value.active), assigned: 'assigned' in value ? value.assigned : undefined, in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
 export const BULK_ACTIONS = ['edit', 'later', 'done', 'archive', 'phone'] as const;
 export type BulkActionId = typeof BULK_ACTIONS[number];
@@ -277,7 +309,7 @@ export type UIState = {
   creationFields?: Record<string, string>;
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
-  edits: Record<string, EditDraft>; warning: string; taskActions?: TaskActionSettings | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
+  edits: Record<string, EditDraft>; warning: string; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;
   bulkActions?: BulkActions;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
@@ -304,7 +336,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   return undefined;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer' | 'manager'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer' | 'manager' | 'pr_review'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
@@ -377,7 +409,8 @@ export type FieldSettings = { raw: string | null; footer: FooterSettings };
 export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined'> & { bar?: string[]; fields?: Omit<FieldDefinition, 'saved'>[] };
 /** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
 export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'options' | 'icon'>;
-export type PreviewData = { task: Task; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
+export type ReviewPR = { url: string; state?: string; color: 'success' | 'warning' | 'error' | 'muted' | 'accent' | 'text'; diff?: { additions: number; deletions: number } };
+export type PreviewData = { task: Task; workerCost?: number | null; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
 export type PreviewRequest = { token: number; data: PreviewData; point: MenuPoint };
 export type PreviewApi = {
   load(): Promise<PreviewData>; ready(height: number): Promise<void>;
@@ -400,6 +433,8 @@ export type PinoteApi = BackendApi & {
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;
+  /** Saved watcher display data matching the current PRs and legacy PR text. */
+  reviewPRs(id: number, prs: string, legacy: string): Promise<ReviewPR[]>;
   openPreview(request: PreviewRequest): Promise<boolean>;
   updatePreview(token: number, data: PreviewData | null): Promise<void>;
   onPreviewClosed(callback: (token: number, edit: boolean) => void): void;

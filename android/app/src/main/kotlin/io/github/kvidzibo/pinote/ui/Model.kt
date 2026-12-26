@@ -131,7 +131,9 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         { key, names -> options.edit { putStringSet(key, names) } })
     var promptNames: List<String> by mutableStateOf(suggestions.promptNames); private set
     internal var pcTags by mutableStateOf(suggestions.tags); private set
-    var selected by mutableStateOf(emptySet<Long>())
+    // null is browsing; an empty set keeps selection mode open with nothing checked.
+    var selection by mutableStateOf<Set<Long>?>(null)
+    val selected get() = selection.orEmpty()
     var sending by mutableStateOf<Pairing?>(null); private set
     var pickingReminder by mutableStateOf<Long?>(null)
     var message by mutableStateOf<String?>(null)
@@ -320,7 +322,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
 
     fun backFromTasks() {
         when {
-            selected.isNotEmpty() -> selected = emptySet()
+            selection != null -> selection = null
             // Live itself backs out to Tasks. Don't loop back to it or edit its original.
             id in live.links -> next()
             else -> screen = Screen.EDITOR
@@ -341,7 +343,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         if (id in ids) { unsaved = false; start() } else save()
         commit(saved?.copy(tasks = all.filterNot { it.id in ids }, computers = computers.map { it.copy(sent = it.sent - ids) }))
         ids.forEach(cancelReminder)
-        selected -= ids
+        selection = null
     }
 
     /** Saves now what the editor holds, and its tag as the one the next launch starts with: another task takes the editor, or the app is left. */
@@ -389,7 +391,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                     if (ok) {
                         before.tasks.forEach { cancelReminder(it.id) }
                         saved = next
-                        selected = emptySet()
+                        selection = null
                         fresh = emptySet()
                         tag = next.lastTag
                         start()
@@ -599,7 +601,7 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
                         if (task !in all || computers.none { it.key == pc.key }) return@post
                         val started = saved?.setState(task.id, TaskState.IN_PROGRESS, System.currentTimeMillis())
                         commit(started?.copy(live = live.links + (task.id to LiveLink(pc.key, batch))))
-                        selected = emptySet()
+                        selection = null
                         live.refresh()
                         if (screen == Screen.TASKS || id == task.id) open(all.first { it.id == task.id })
                         null

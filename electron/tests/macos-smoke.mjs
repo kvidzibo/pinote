@@ -25,7 +25,14 @@ const env = { HOME: join(root, 'home'), TMPDIR: join(root, 'tmp'), XDG_DATA_HOME
 const records = join(root, 'pi'), work = join(root, 'work');
 for (const directory of [...Object.values(env).filter(value => value.startsWith(root)), records, work]) mkdirSync(directory, { recursive: true, mode: 0o700 });
 mkdirSync(join(env.HOME, '.pi/agent/bin'), { recursive: true });
-writeFileSync(join(env.HOME, '.pi/agent/bin/pi'), `#!/bin/sh\nprintf '%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" > '${records}/'$$\nexec /bin/sleep 600\n`, { mode: 0o700 });
+// The reader counts directory entries, so publish each record only after printf finishes.
+writeFileSync(join(env.HOME, '.pi/agent/bin/pi'), `#!/bin/sh
+set -e
+record='${records}.'$$
+printf '%s\\n%s\\n' "$PWD" "$PINOTE_LAUNCH_TASK" > "$record"
+/bin/mv "$record" '${records}/'$$
+exec /bin/sleep 600
+`, { mode: 0o700 });
 const bridge = resolve('dist/pinote-backend/bridge.mjs');
 const call = bridgeCaller(process.execPath, [bridge], env);
 const task = id => call('snapshot', { view: 'active' }).notes.find(note => note.id === id);

@@ -20,7 +20,8 @@ The phone side is [Pinote for Android](android.md).
    the QR code. The code holds this computer's local addresses, the port and
    the pairing key. This is needed once: the phone stays paired while the link
    is off.
-3. **Phone → PC:** check tasks, tap the up arrow and choose the computer.
+3. **Phone → PC:** tap **Select tasks**, check tasks, tap the up arrow
+   and choose the computer.
    The phone remembers successful sends by destination, warns on a repeat
    and keeps the selection. The PC lists the new tasks and any new tags,
    which have no folder until you choose one.

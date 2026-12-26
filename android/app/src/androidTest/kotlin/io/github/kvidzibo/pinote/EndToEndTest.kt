@@ -38,6 +38,7 @@ class EndToEndTest : AppTest() {
         // The ordinary link shares prompt names even without Live tasks.
         val editor = screen.onNode(hasContentDescription("Task") and hasSetTextAction())
         editor.performTextInput("Local draft")
+        editor.performTextInput("\n")
         tap("Slash command")
         tap("/review")
         editor.performTextInput("\n")
@@ -67,11 +68,12 @@ class EndToEndTest : AppTest() {
         await(task)
         val hash = imageHashes(app.model.all.single { it.text.startsWith(task) }.text).single()
         check(app.model.images.getValue(hash).read().digest() == hash)
-        tap("Select $note")
+        tap("Select tasks")
+        tap(note)
         sendTo("10.0.2.2")
         await("Sent 1 to")
         tap("Done")
-        await("1 selected")
+        await("1 of 3")
         app.externalMediaDirs
         shot("transfer-report")
         tap("Cancel selection")

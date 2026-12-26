@@ -1,6 +1,7 @@
 import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { fieldTypes } from '../../pi/field-values.ts';
+import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { MenuRequest, Operation, Operations, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
@@ -45,8 +46,9 @@ export function validManagerParams(value: unknown): value is Operations['manager
 const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) => boolean>> = {
   handshake: {}, snapshot: { view: v => ['active', 'archive', 'scheduled'].includes(String(v)) },
   add: { text: taskText, tag: nullable, assign: v => v === undefined || typeof v === 'boolean' },
+  pr_review: { id, revision, database: absolute, merged: v => Array.isArray(v) && v.length <= 512 && v.every(url => str(url, 2048)) },
   agent_action: { id, revision,
-    action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','mark_done','confirm_done','accept','undo_accept'].includes(v),
+    action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
   duplicate: { id, revision: str }, checkpoint: { id, revision: str },
@@ -90,8 +92,10 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
 }
 const fieldOptions = (v: unknown) => Array.isArray(v) && v.length <= 64 && [...v].every(option => record(option) && Object.keys(option).every(k => ['value', 'label'].includes(k)) &&
   str(option.value, 1024) && (option.label === undefined || str(option.label, 256)));
+const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export function validPreviewData(value: unknown): value is PreviewData {
-  return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields'].includes(k)) &&
+  return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields','workerCost'].includes(k)) &&
+    (value.workerCost === undefined || workerCost(value.workerCost)) &&
     validTask(value.task) && typeof value.markdown === 'boolean' && typeof value.unread === 'boolean' &&
     (value.fields === undefined || Array.isArray(value.fields) && value.fields.length <= 128 && [...value.fields].every(field => record(field) &&
       Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'options', 'icon'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
@@ -117,7 +121,10 @@ const validLayoutField = (id: unknown): boolean => typeof id === 'string' && /^f
 function validTaskActionPreferences(value: unknown, builtin: readonly string[], legacy: boolean, custom: readonly string[] = []): boolean {
   const ids = [...builtin, ...custom];
   const action = (v: unknown) => typeof v === 'string' && ids.includes(v);
-  if (!record(value) || !exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...(!legacy && Object.hasOwn(value, 'styles') ? ['styles'] : [])])) return false;
+  if (!record(value)) return false;
+  const optional = legacy ? [] : ['styles', 'hideAgentOrigin'].filter(key => Object.hasOwn(value, key));
+  if (!exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...optional])) return false;
+  if (Object.hasOwn(value, 'hideAgentOrigin') && typeof value.hideAgentOrigin !== 'boolean') return false;
   // Older orders can predate Duplicate, Export, Delegate and Resume.
   const order = value.order;
   if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
@@ -135,8 +142,9 @@ function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
-  return Object.keys(value).length === TASK_ACTION_STATES.length && TASK_ACTION_STATES.every(state =>
-    Object.hasOwn(value, state) && validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), legacy, legacy ? [] : custom));
+  const states = TASK_ACTION_STATES.filter(state => state !== 'assigned' || !legacy && Object.hasOwn(value, 'assigned'));
+  return exact(value, states) && states.every(state =>
+    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
@@ -234,14 +242,30 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   }
   if (operation === 'action_command' && !(Array.isArray(result.command) && result.command.length > 0 && result.command.length <= CUSTOM_ACTION_LIMITS.arguments && result.command.every(part => str(part, 131072)) && absolute(result.directory) && (result.launch === undefined || str(result.launch, 65536)))) return false;
   if (operation === 'snapshot') {
-    return Array.isArray(result.notes) && result.notes.every(validTask) && Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
+    if (result.taskCosts !== undefined && (!record(result.taskCosts) ||
+      !Object.entries(result.taskCosts).every(([key, costs]) => id(Number(key)) && String(Number(key)) === key &&
+        exact(costs, ['manager','earlier','total']) && Object.values(costs).every(price =>
+          exact(price, ['usd','partial']) && workerCost(price.usd) && typeof price.partial === 'boolean')))) return false;
+    if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
+      !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
+    if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;
+    if (result.agentRuns !== undefined) {
+      if (!record(result.agentRuns)) return false;
+      const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));
+      for (const [key, run] of Object.entries(result.agentRuns)) {
+        const status = statuses.get(key);
+        if (!exact(run, ['started','finished','usage']) || !count(run.started) ||
+            !(status === 'complete' ? count(run.finished) && Number(run.finished) >= Number(run.started)
+              : (status === 'working' || status === 'needs_input') && run.finished === null) ||
+            run.usage !== null && !validWorkerUsage(run.usage)) return false;
+      }
+    }
+    return Array.isArray(result.tags) && result.tags.every(tag => record(tag) && str(tag.name,256) && nullable(tag.folder) && (tag.available === undefined || typeof tag.available === 'boolean')) && record(result.config) && typeof result.config.maxVisibleNotes === 'number' && Number.isSafeInteger(result.config.maxVisibleNotes) && result.config.maxVisibleNotes > 0 && typeof result.config.markdownPreview === 'boolean';
   }
   if (typeof result.changed !== 'boolean' || (result.id !== undefined && !id(result.id)) || (result.tag !== undefined && !str(result.tag,256))) return false;
   if (Object.hasOwn(result, 'revision') && !revision(result.revision)) return false;
   if (result.agentEvent !== undefined && !(typeof result.agentEvent === 'number' && Number.isSafeInteger(result.agentEvent) && result.agentEvent >= 0)) return false;
-  if (operation === 'agent_action') return id(result.id) && (result.changed
-    ? exact(result, ['changed','id','revision'])
-    : exact(result, ['changed','id','confirmationRequired']) && result.confirmationRequired === true);
+  if (operation === 'agent_action' || operation === 'pr_review') return exact(result, ['changed','id','revision']) && result.changed === true && id(result.id);
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
   if (operation === 'add' || operation === 'duplicate') return result.changed && id(result.id);

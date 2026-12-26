@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { StaleAction } from '../engine.ts';
+import { database, StaleAction } from '../engine.ts';
+import { Store } from '../../backend/src/store.ts';
+import { LocalStore } from '../extension/local-store.ts';
+import { ViewSchema } from '../extension/protocol.ts';
 import { connectEngine } from './host.ts';
 import { visibleWidth } from '@earendil-works/pi-tui';
 import { Compile } from 'typebox/compile';
@@ -100,7 +104,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const savedFields = footerCatalog(readFooterDocument().config);
     assert.ok(savedFields.some((f) => f.name === promoted && f.enabled !== false), 'The legacy name is a saved, enabled definition');
     const registered = [...agentTools(savedFields).values()];
-    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_propose', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_worktrees']);
+    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_worktrees']);
     assert.ok(!JSON.stringify(registered).includes(promoted), 'No tool name, label, description, snippet or rule carries the task-derived name');
     // PRs and Worktrees are unique lists: saved as arrays; an existing entry is skipped.
     assert.deepEqual(await field('Worktrees', 'unique-list', '/tmp/example-worktree'), ['/tmp/example-worktree']);
@@ -309,14 +313,16 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       state = view.state;
       view = (await act(view, 'search', '')).view;
     });
-    await t.test('structured proposal limits agree across the tool schema and engine without truncation or selection', async () => {
-      const toolSchema = Compile(agentTools().get('pinote_propose').parameters);
+    await t.test('structured proposal limits agree across the follow-up schema and engine without truncation or selection', async () => {
+      await cli('agent', 'create', '--text=Tag fixture', '--tag=MCP');
+      const toolSchema = Compile(agentTools().get('pinote_create_follow_up').parameters);
       const valid = [
         { title: 'T' }, { title: 'x'.repeat(60), description: '' },
         { title: '😀'.repeat(60), description: 'd'.repeat(3938) },
         { title: 'Details', description: 'Context\n\n- Keep Markdown\n\tIndented command' },
       ];
-      for (const args of valid) {
+      for (const task of valid) {
+        const args = { ...task, tag: 'MCP' };
         assert.equal(toolSchema.Check(args), true);
         const result = await client.callTool({ name: 'propose', arguments: args, _meta: meta() });
         assert.equal(result.isError, undefined);
@@ -325,18 +331,25 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       }
       const pending = state;
       for (const title of ['', '   ', '\t', 'x'.repeat(61), '😀'.repeat(61), 'line\nline', 'line\n', 'line\r', 'line\u0085', 'line\u2028', 'line\u2029', 'bad\u0000title']) {
-        const args = { title };
+        const args = { title, tag: 'MCP' };
         assert.equal(toolSchema.Check(args), false, JSON.stringify(args));
         assert.throws(() => proposalText(title), /title/);
         assert.equal((await client.callTool({ name: 'propose', arguments: args, _meta: meta() })).isError, true);
       }
-      for (const args of [{ text: 'Old API' }, { description: 'Missing title' }, { task_id: 1 }, { title: 'T', description: 42 },
+      for (const task of [{ text: 'Old API' }, { description: 'Missing title' }, { task_id: 1 }, { title: 'T', description: 42 },
         { title: 'T', description: 'd'.repeat(3998) }, { title: 'x'.repeat(60), description: 'd'.repeat(3939) },
         { title: 'T', description: 'bad\u0000description' }, { title: 'T', creatorSession: 'forged' }]) {
-        const result = await client.callTool({ name: 'propose', arguments: args, _meta: meta() });
+        const result = await client.callTool({ name: 'propose', arguments: { ...task, tag: 'MCP' }, _meta: meta() });
         assert.equal(result.isError, true);
         assert.equal(result.state, undefined, 'Invalid input cannot replace pending consent');
       }
+      assert.equal((await client.callTool({ name: 'propose', arguments: { title: 'Missing tag' }, _meta: meta() })).isError, true);
+      const unsaved = await client.callTool({ name: 'propose', arguments: { title: 'New task', tag: 'mcp' }, _meta: meta() });
+      assert.match(unsaved.content[0].text, /saved tag/);
+      assert.equal(unsaved.state, undefined);
+      state = { ...pending, proposal: { ...pending.proposal as object, tag: undefined } };
+      assert.equal((await read()).state.proposal, null, 'An old untagged proposal cannot be accepted');
+      state = pending;
       assert.deepEqual((await read()).state.proposal, pending.proposal);
       const current = await client.callTool({ name: 'get_current', arguments: {}, _meta: meta() });
       assert.equal(JSON.parse((current.content as any[])[0].text), null, 'Proposals never select tasks');
@@ -399,7 +412,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(accepted.agent_origin, 'agent');
     assert.equal(accepted.creator_session, 'original-session');
     assert.equal(accepted.related_task_id, null, 'An accepted standalone proposal has no parent');
-    const followUp = (task_id: number) => client.callTool({ name: 'create_follow_up', arguments: { task_id, task: { title: 'Stale' } }, _meta: meta() });
+    const followUp = (task_id: number) => client.callTool({ name: 'create_follow_up', arguments: { task_id, task: { title: 'Stale', tag: 'MCP' } }, _meta: meta() });
     assert.match((await followUp(accepted.id + 1)).content[0].text, /No task created.*active Pinote task changed/);
     assert.equal(accepted.state, 'in_progress');
     assert.ok(accepted['pi-sessions'].includes('12345678-1234-4234-8234-123456789012'), 'The accepting session starts the task');
@@ -409,7 +422,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(view.footer?.find((item) => item.action === 'preview')?.doubleAction, undefined);
     assert.ok(view.footer?.every((item) => item.style === undefined), 'Accepted titles return to normal text');
     await assert.rejects(act(clickable, 'proposal:accept'), /changed/, 'Acceptance cannot be reused to complete');
-    assert.equal((await client.callTool({ name: 'propose', arguments: { title: 'Forbidden' }, _meta: meta() })).isError, true);
+    assert.equal((await client.callTool({ name: 'propose', arguments: { title: 'Forbidden', tag: 'MCP' }, _meta: meta() })).isError, true);
     native = true; scoped = true;
     view = await read();
     view = (await act(view, view.footer!.find((item) => item.action === 'preview')!.doubleAction!)).view;
@@ -425,7 +438,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     state = replaced.state!;
     assert.equal((await read()).state.proposal, null, 'Accepted consent cannot be replayed');
     state = emptyState;
-    const dismissible = await client.callTool({ name: 'propose', arguments: { title: 'Dismiss me' }, _meta: meta() });
+    const dismissible = await client.callTool({ name: 'propose', arguments: { title: 'Dismiss me', tag: 'MCP' }, _meta: meta() });
     state = dismissible.state!;
     view = (await act(await read(), 'proposal:dismiss')).view;
     assert.equal(view.state.proposal, null);
@@ -487,7 +500,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       assert.ok(JSON.parse(legacy).controls.every((control: any) => control.revision === undefined));
       view = await read(); state = view.state;
       view = (await act(view, 'done')).view;
-      const receipt = await client.callTool({ name: 'propose', arguments: { title: 'Cross-process receipt' }, _meta: meta() });
+      const receipt = await client.callTool({ name: 'propose', arguments: { title: 'Cross-process receipt', tag: 'MCP' }, _meta: meta() });
       state = receipt.state!;
       view = await read(); state = view.state;
       const pendingState = { ...state };
@@ -499,6 +512,75 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(JSON.parse(await readFile(config, 'utf8')).taskOfferPolicy, null);
     assert.ok(![...agentTools([{ name: 'Notes', label: 'Notes', link: true, format: '<value>' }]).keys()].some((name) => /settings|action|select|done/.test(name)), 'UI writes are not model tools');
   } finally { await client.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a parked review and its queued correction retain the footer selection without agent context', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-engine-review-'));
+  const env = { ...process.env };
+  let cleanup = async () => {};
+  t.after(async () => {
+    try { await cleanup(); }
+    finally { process.env = env; await rm(dir, { recursive: true, force: true }); }
+  });
+  Object.assign(process.env, {
+    PINOTE_NOTE_COMMAND: fileURLToPath(new URL('../../backend/bin/note', import.meta.url)),
+    PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir,
+  });
+  await mkdir(join(dir, 'pinote'));
+  const notes = new Store(database()), inbox = LocalStore.open(database(), true)!;
+  const client = connectEngine();
+  cleanup = async () => { await client.close(); inbox.close(); notes.close(); };
+  const manager = randomUUID(), key = { launch_id: randomUUID(), worker_session: randomUUID() };
+  const id = notes.add('Keep this selection', { assign: true }), taskId = Number(id);
+  const rev = () => notes.get(id).updated_at;
+  notes.reserveDispatch(id, rev(), key.launch_id, manager);
+  inbox.reserve(key.launch_id, taskId, rev(), manager);
+  assert.ok(inbox.bind(key, taskId, rev()));
+  notes.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+  inbox.finish(key, 'response', 'First report', rev());
+  const { event_id: event } = inbox.response(taskId, manager)!.events[0];
+
+  const selection = { selectedId: taskId, dispatchedId: taskId, worker: { launch: key.launch_id, session: key.worker_session } };
+  const meta = (state: Record<string, unknown> = selection) => ({
+    'native-ui/context': { state, piSessionId: key.worker_session, conversationId: key.worker_session },
+    'native-ui/features': { footerNativeActions: true, footerDoubleActions: true },
+  });
+  const read = async (state?: Record<string, unknown>) => ViewSchema.parse(JSON.parse(await client.readView(meta(state))));
+  const complete = () => inbox.settle(key.launch_id, true, () => notes.agentAction(id, 'complete', rev(), 'Report', { manager }));
+  complete();
+  let view = await read();
+  assert.equal(view.reviewing, true);
+  assert.equal(view.footer!.find(item => item.action === 'preview')?.doubleAction, 'accept-done');
+  assert.equal(view.state.selectedId, taskId);
+  assert.deepEqual(view.state.worker, selection.worker);
+  assert.deepEqual(JSON.parse(await client.readContext(meta(view.state))), { task: null });
+
+  const feedback = 'A queued correction';
+  notes.agentAction(id, 'changes', rev(), feedback);
+  view = await read(view.state);
+  assert.equal(view.reviewing, true);
+  assert.equal(view.footer!.find(item => item.managed)?.managed, 'Queued');
+  assert.equal(view.footer!.find(item => item.action === 'preview')?.doubleAction, undefined);
+  assert.equal(view.controls.some(control => ['accept-done', 'force-done', 'continue'].includes(control.id)), false);
+  assert.equal(view.state.selectedId, taskId);
+  assert.equal(view.state.dispatchedId, taskId);
+  assert.deepEqual(view.state.worker, selection.worker);
+  assert.deepEqual(JSON.parse(await client.readContext(meta(view.state))), { task: null });
+  assert.equal((await read({ ...view.state, worker: { ...selection.worker, launch: randomUUID() } })).state.selectedId, null);
+  const current = await client.callTool({ name: 'get_current', arguments: {}, _meta: meta(view.state) });
+  assert.equal(current.content[0].text, 'null');
+  const update = await client.callTool({ name: 'update_field', arguments: { task_id: taskId, field: 'Summary', type: 'text', value: 'Blocked' }, _meta: meta(view.state) });
+  assert.match(update.content[0].text, /No task is selected/);
+  const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Unrelated task', tag: 'MCP' }, _meta: meta(view.state) });
+  assert.match(proposal.content[0].text, /A task is already selected/);
+
+  assert.ok(inbox.queue(taskId, manager, rev(), feedback, { launch: key.launch_id, event, replyRevision: notes.replyRevision(key.launch_id), feedback,
+    resume: worker => notes.agentAction(id, 'resume', rev(), undefined, { manager, launchId: key.launch_id, worker, inbox }).updated_at }));
+  view = await read(view.state);
+  assert.equal(view.reviewing, undefined);
+  assert.equal(view.footer!.find(item => item.action === 'preview')?.doubleAction, 'force-done');
+  assert.equal(JSON.parse(await client.readContext(meta(view.state))).task.id, taskId);
+  assert.deepEqual(view.state.worker, selection.worker);
 });
 
 test('agent context is the selected task only, read-only and fails closed; proposals offer saved tags', async () => {
@@ -530,12 +612,13 @@ test('agent context is the selected task only, read-only and fails closed; propo
       assert.equal(JSON.parse(await client.readView(meta())).state.selectedId, task.id, 'Views ignore it too');
     }
     await rm(config);
-    // Saved tags are checked by the tool at execution, not in the schema.
+    // Saved tags are checked at execution, not in the follow-up schema.
     assert.deepEqual(JSON.parse((await client.callTool({ name: 'tags', arguments: {}, _meta: meta() })).content[0].text), ['Saved']);
-    const tagged = Compile(agentTools().get('pinote_propose').parameters);
+    const tagged = Compile(agentTools().get('pinote_create_follow_up').parameters);
     assert.equal(tagged.Check({ title: 'T', tag: 'Saved' }), true);
     assert.equal(tagged.Check({ title: 'T', tag: '' }), false);
-    assert.equal(tagged.Check({ title: 'T', task_id: task.id }), false, 'Existing tasks cannot be proposed');
+    assert.equal(tagged.Check({ title: 'T' }), false);
+    assert.equal(tagged.Check({ title: 'T', tag: 'Saved', task_id: task.id }), false, 'The follow-up parent comes from the active task');
     state = {};
     const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Pending new work', tag: 'Saved' }, _meta: meta() });
     assert.equal(proposal.isError, undefined);

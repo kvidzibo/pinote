@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { LiveStore } from '../../pi/extension/live-store.ts';
-import { chmod, mkdtemp, mkdir, readdir, readFile, rmdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -28,8 +28,25 @@ for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KIT
 env.PINOTE_NOTE_COMMAND=resolve('../backend/bin/note');
 env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
+const reviewPR = 'https://github.com/example/pinote/pull/350';
+const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
 const runLayout = !handoffOnly && (part === undefined || part === '2');
 if (runLayout || handoffOnly) {
+  // Local stand-ins for both providers, without credentials or network access.
+  const fieldWatchers = [];
+  await mkdir(env.PI_CODING_AGENT_DIR,{recursive:true});
+  for (const [name,item] of [['github',{url:reviewPR,state:'pending',diff:{additions:128,deletions:43}}],['forgejo',{url:forgejoPR,state:'passing'}]]) {
+    const path = join(root,name+'-pr.mjs');
+    await writeFile(path,`#!${process.execPath}
+import fs from 'node:fs';
+fs.readFileSync(0);
+const item = ${JSON.stringify(item)};
+if (fs.existsSync(${JSON.stringify(join(root,'merged'))})) item.state = 'merged';
+console.log(JSON.stringify({items:[item],recheckAfterSeconds:item.state==='merged'?null:10}));
+`,{mode:0o700});
+    fieldWatchers.push({path,enabled:true,fields:['PRs']});
+  }
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'),JSON.stringify({fieldWatchers}));
   // Content fits can otherwise restore the startup width during a layout check.
   const dataDir = join(env.XDG_DATA_HOME,'pinote/electron');
   await mkdir(dataDir,{recursive:true});
@@ -53,6 +70,11 @@ const cli = args => {
   const result = spawnSync(env.PINOTE_NOTE_COMMAND, ['--no-notify', ...args], { env, encoding: 'utf8', timeout: 10000 });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
+};
+// Keep agent rows visible under the No tag filter used by the layout and queue checks.
+const untaggedAgentTask = (text, ...args) => {
+  const task = cli(['agent','create','--text',text,'--tag=Work','--pi-session-id',sessions[0],...args]);
+  return cli(['agent','tag',String(task.id),'--expected-updated-at',task.updated_at,'--clear']).id;
 };
 if (handoffOnly) {
   for (const session of sessions) {
@@ -195,8 +217,32 @@ try {
       await app.evaluate(({BrowserWindow}, w) => BrowserWindow.getAllWindows()[0].setSize(w,360), width);
       await page.waitForFunction(w => innerWidth === w && innerHeight === 360, width);
     };
-    await resize(360);
     const draft = page.locator('#draft[aria-readonly="false"]');
+    await draft.waitFor();
+    await openSettingsTab(page,'actions');
+    const pane = page.locator('#settings-pane-actions');
+    // Row-only Start and Complete must not move managed actions out of the menu.
+    const startMenu = pane.getByRole('checkbox',{name:'Show Start in menu',exact:true});
+    const doneMenu = pane.getByRole('checkbox',{name:'Show Complete in menu',exact:true});
+    const doneRow = pane.getByRole('checkbox',{name:'Show Complete in row',exact:true});
+    await startMenu.uncheck();
+    await doneRow.check();
+    await doneMenu.uncheck();
+    await pane.getByRole('button',{name:'Apply to all states…',exact:true}).click();
+    await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply',exact:true}).click();
+    await startMenu.check();
+    await doneRow.uncheck();
+    await doneMenu.check();
+    await pane.getByRole('tab',{name:'Assigned to manager',exact:true}).click();
+    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    await pane.getByRole('checkbox',{name:'Show Copy note in row'}).check();
+    await pane.getByRole('checkbox',{name:'Show Edit text… in menu'}).uncheck();
+    await pane.getByRole('tab',{name:'In progress',exact:true}).click();
+    await pane.getByRole('checkbox',{name:'Show Reset progress in menu'}).check();
+    await doneMenu.check();
+    await pane.getByRole('checkbox',{name:'Show Edit text… in row'}).check();
+    await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
+    await resize(360);
     const row = id => page.locator(`.task-row[data-id="${id}"]`);
     const checkBadge = async (id, status, icon, action = '') => {
       const badge = row(id).locator('button.agent-status');
@@ -204,7 +250,7 @@ try {
       assert.equal(await badge.getAttribute('aria-label'),name);
       assert.equal(await badge.getAttribute('title'),name);
       assert.equal(await badge.textContent(),action);
-      assert.equal(await badge.getAttribute('aria-expanded'),'false');
+      assert.equal(await badge.getAttribute('aria-haspopup'),'dialog');
       const mask = await badge.evaluate(b => {
         const style = getComputedStyle(b,'::before');
         return style.display !== 'none' && style.maskImage;
@@ -235,20 +281,68 @@ try {
     assert.equal(task(review).agent_origin,null);
     assert.equal(task(follow).agent_status,null);
     await checkBadge(review,'Assigned','clock');
+    const copy = id => row(id).locator('[data-row-element="copy"]');
+    const checkManagerRow = async id => {
+      assert.ok(await row(id).locator('.agent-status + .task-title').isVisible());
+      assert.equal(await copy(id).count(),1);
+      assert.equal(await row(id).locator('[data-row-element="edit"], [data-row-element="start"], [data-row-element="done"]').count(),0);
+    };
+    const checkManagerMenu = async (id, canReset) => {
+      await row(id).locator('[data-row-element="actions"]').click();
+      const bar = row(id).locator('.task-actions');
+      await bar.waitFor();
+      assert.equal(await bar.getByRole('button',{name:'Edit text…'}).count(),0);
+      assert.equal(await bar.getByRole('button',{name:'Reset to Assigned'}).isVisible(),canReset);
+      const force = bar.getByRole('button',{name:'Force complete',exact:true});
+      assert.ok(await force.isVisible());
+      assert.ok(await force.isEnabled());
+      const icon = force.locator('img');
+      assert.equal(await icon.getAttribute('src'),'icons/task-force-complete-symbolic.svg');
+      assert.equal(await icon.evaluate(async img => { await img.decode(); return img.naturalWidth; }),16);
+      assert.equal(await bar.getByRole('button',{name:'Complete',exact:true}).count(),0);
+      await page.keyboard.press('Escape');
+    };
+    await checkManagerRow(review);
+    await checkManagerMenu(review,false);
+    assert.equal(await copy(follow).count(),0);
     assert.equal(await row(follow).locator('.agent-status').count(),0);
     await row(follow).locator('.task-title').click();
-    assert.equal(await row(follow).locator('.agent-details').isVisible(),false);
-    const {id: suggested} = cli(['agent','create','--text=Suggested follow-up','--pi-session-id',sessions[0],'--related-task-id',String(review)]);
+    const details = page.getByRole('dialog',{name:'Agent review',exact:true});
+    const back = details.getByRole('button',{name:'Back to tasks'});
+    assert.equal(await details.isVisible(),false);
+    const suggested = untaggedAgentTask('Suggested follow-up','--related-task-id',String(review));
     await row(suggested).waitFor();
     const origin = task(suggested);
     assert.deepEqual([origin.agent_origin,origin.creator_session,origin.related_task_id,origin.agent_status],['agent',sessions[0],review,null]);
     await checkBadge(suggested,'Agent origin','bot');
-    await row(suggested).locator('.task-title').press('Enter');
-    const created = row(suggested).locator('.agent-details');
-    await created.getByText('Pi session: '+sessions[0]).waitFor();
-    await created.getByText('Related task: #'+review,{exact:true}).waitFor();
+    await openSettingsTab(page,'actions');
+    const showOrigin = pane.getByRole('checkbox',{name:'Show Agent origin in row'});
+    assert.ok(await showOrigin.isChecked());
+    await showOrigin.uncheck();
+    assert.equal(await pane.locator('.layout-preview .agent-status').count(),0);
+    await pane.getByRole('tab',{name:'In progress',exact:true}).click();
+    assert.ok(await showOrigin.isChecked());
+    await showOrigin.uncheck();
+    assert.equal(await pane.locator('.layout-preview .agent-status').count(),0);
+    assert.ok(await pane.locator('.layout-preview [data-row-element="done"].in-progress-check').isVisible());
+    await pane.getByRole('tab',{name:'Marked for deletion',exact:true}).click();
+    await showOrigin.uncheck();
+    await pane.getByRole('button',{name:'Reorder Agent status in row'}).press('ArrowLeft');
+    assert.ok(await pane.locator('.layout-preview .agent-status.assigned + .task-title').isVisible());
+    assert.ok(await pane.locator('.layout-preview [data-row-element="unmark"].checkbox').isVisible());
+    await page.keyboard.press('Control+s'); await settingsSaved(page,'Actions'); await closeSettings(page);
+    assert.equal(await row(suggested).locator('.agent-status').count(),0);
+    await row(suggested).locator('.task-title').click({modifiers:['Control']});
+    await row(suggested).locator('.bulk-task').waitFor();
+    assert.equal(await row(suggested).locator('.agent-status').count(),0);
     await page.keyboard.press('Escape');
-    assert.equal(await created.count(),0);
+    await row(suggested).locator('.task-title').press('Enter');
+    await details.getByText('Pi session: '+sessions[0]).waitFor();
+    await details.getByText('Related task: #'+review,{exact:true}).waitFor();
+    assert.ok(await back.evaluate(n=>n===document.activeElement));
+    await page.keyboard.press('Escape');
+    assert.equal(await details.count(),0);
+    assert.ok(await row(suggested).locator('.task-title').evaluate(n=>n===document.activeElement));
     await filter('unassigned');
     await row(suggested).waitFor();
     assert.equal(await row(review).count(),0);
@@ -256,11 +350,16 @@ try {
     await row(suggested).waitFor({state:'detached'});
     await filter('assigned');
     await row(review).waitFor();
+    await copy(suggested).waitFor();
+    await checkBadge(suggested,'Assigned','clock');
     await selectTaskAction(page,suggested,'Unassign');
     await row(suggested).waitFor({state:'detached'});
     const unassigned = task(suggested);
     assert.deepEqual([unassigned.agent_status,unassigned.creator_session],[null,sessions[0]]);
     await filter('all');
+    await row(suggested).waitFor();
+    assert.equal(await copy(suggested).count(),0);
+    assert.equal(await row(suggested).locator('.agent-status').count(),0);
     await selectTaskAction(page,follow,'Assign to agent');
     await row(follow).locator('.agent-status').waitFor();
 
@@ -269,6 +368,16 @@ try {
     await page.mouse.move(-20,-20);
     worker(follow,'work');
     await page.locator(`#pinned .task-row[data-id="${follow}"]`).waitFor();
+    await checkManagerRow(follow);
+    await checkManagerMenu(follow,true);
+    const prompt = id => page.getByRole('dialog',{name:`Mark task #${id} Done now?`,exact:true});
+    const before = task(follow).updated_at;
+    await selectTaskAction(page,follow,'Force complete');
+    const warning = await prompt(follow).innerText();
+    for (const text of ['Check the build','worker slot','cleanup','Pi stays open','still change files']) assert.ok(warning.includes(text));
+    await page.keyboard.press('Escape');
+    await prompt(follow).waitFor({state:'detached'});
+    assert.equal(task(follow).updated_at,before);
     await filter('agent');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
     assert.deepEqual(await page.locator('#pinned .task-row').evaluateAll(rows => rows.map(r => Number(r.dataset.id))),[follow]);
@@ -286,37 +395,173 @@ try {
     await row(follow).waitFor({state:'detached'});
     await filter('needs_input');
     await checkBadge(follow,'Needs input','message-square','Reply');
+    await checkManagerRow(follow);
+    await checkManagerMenu(follow,true);
+    await selectTaskAction(page,follow,'Force complete');
+    await prompt(follow).getByRole('button',{name:'Cancel',exact:true}).click();
     await row(follow).locator('.agent-status').click();
-    await row(follow).locator('.agent-details').filter({hasText:'Which build target?'}).waitFor();
-    await row(follow).locator('.task-title').click();
-    await row(follow).locator('.agent-status[aria-expanded=false]').press('Enter');
-
-    await row(follow).getByRole('button',{name:'Reply to agent'}).click();
+    await details.filter({hasText:'Which build target?'}).waitFor();
+    await back.click();
+    assert.ok(await row(follow).locator('.agent-status').evaluate(n=>n===document.activeElement));
+    await page.keyboard.press('Enter');
+    await details.getByRole('button',{name:'Reply to agent'}).click();
     const reply = page.getByRole('dialog',{name:'Reply to agent'});
+    // A background edit replaces the button that opened this child dialog.
+    await reply.waitFor();
+    cli(['agent','update',String(follow),'--expected-updated-at',task(follow).updated_at,'--set-json',JSON.stringify({Next:'Build target pending'})]);
+    await details.getByText('Build target pending').waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await details.evaluate(n=>n.contains(document.activeElement)));
+    await details.getByRole('button',{name:'Reply to agent'}).click();
     await reply.locator('textarea').fill('Linux');
     await reply.getByText('Send reply').click();
     await reply.waitFor({state:'detached'});
     assert.equal(task(follow).agent_feedback,'Linux');
     assert.equal(task(follow).agent_status,'working');
 
-    worker(review,'work');
-    worker(review,'complete','Patch verified on Linux');
+    const database = call('handshake',{}).database;
+    const { Store } = await import('../../backend/src/store.ts');
+    const { LocalStore } = await import('../../pi/extension/local-store.ts');
+    const store = new Store(database), inbox = LocalStore.open(database,true);
+    const key = { launch_id: randomUUID(), worker_session: sessions[0] };
+    const revision = task(review).updated_at;
+    store.reserveDispatch(BigInt(review),revision,key.launch_id);
+    store.close();
+    inbox.reserve(key.launch_id,review,revision,'');
+    assert.ok(inbox.bind(key,review,revision));
+    cli(['agent','work',String(review),'--expected-updated-at',revision,'--pi-session-id',sessions[0],'--launch-id',key.launch_id]);
+    inbox.recordUsage(key,{light:2,standard:0,cost:null,partial:true,review:'none',rounds:0});
+    await filter('working');
+    await row(review).locator('.task-title').click();
+    const metrics = details.locator('.review-metrics');
+    await metrics.getByRole('img',{name:'Review not started'}).waitFor();
+    const chip = metrics.locator('.review-round + .task-total > span');
+    const tip = metrics.locator('[role=tooltip]'), amounts = tip.locator('dd');
+    assert.equal(await chip.textContent(), 'Task total —');
+    assert.equal(await amounts.nth(3).textContent(), '—');
+    const clock = metrics.locator('.run-time.live');
+    const initialTime = await clock.textContent();
+    inbox.recordUsage(key,{light:5,standard:2,cost:0.3896,partial:true,review:'running',rounds:2});
+    await metrics.getByRole('img',{name:'Review in progress · Round 2'}).waitFor();
+    await clock.filter({hasNotText:initialTime}).waitFor();
+    assert.equal(await amounts.nth(3).textContent(), '≥$0.389');
+    assert.equal(await chip.textContent(), 'Task total —', 'child alone is not a worker estimate');
+    await back.click();
+    inbox.recordUsage(key,{light:6,standard:2,cost:0.4178,partial:false,review:'clean',rounds:2});
+    inbox.finish(key,'response','Verified',revision);
+    inbox.close();
+    const worktree = '/tmp/pinote-review';
+    cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
+      JSON.stringify({PRs:['- '+reviewPR,forgejoPR],Next:'Review the release branch',Worktrees:[worktree]})]);
+    const reportTable = '| Contributor | Average present per turn | New across sessions |\n|---|---:|---:|\n' +
+      '| Tool output | 11,150 (26.1%) | 108,517 (31.1%) |\n| Total | 42,666 | 348,432 |';
+    const afterTable = 'Ran **tests** | tee log | build | all passed\n\n```\nA | B\n---|---\n1 | 2\n```';
+    worker(review,'complete','Patch verified on Linux. **Results**\n\n'+reportTable+'\n'+afterTable+'\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
+      forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example'));
+    await checkBadge(review,'Working','orbit');
+    await row(review).locator('.agent-status').click();
+    // FieldAutomation backs off for 30s after a failed read. Allow one retry
+    // plus the usual 15s for both providers to publish their initial results.
+    await Promise.all([
+      details.locator('aside li[data-color=warning]').getByText('Pending').waitFor({timeout:45000}),
+      details.locator('aside li[data-color=success]').getByText('Passing').waitFor({timeout:45000}),
+    ]);
+    assert.equal(task(review).agent_report,null);
+    assert.equal(await details.getByText('Patch verified on Linux.',{exact:false}).count(),0);
+    assert.equal(await details.getByRole('button',{name:'Accept & mark Done'}).count(),0);
+    await back.click();
+    await writeFile(join(root,'merged'),'');
     await filter('complete');
+    await row(review).waitFor({timeout:30000});
     await checkBadge(review,'Agent complete','eye','Review');
+    await checkManagerRow(review);
+    await checkManagerMenu(review,true);
+    await selectTaskAction(page,review,'Force complete');
+    assert.match(await prompt(review).innerText(),/without accepting the report/);
+    await page.keyboard.press('Escape');
+    await prompt(review).waitFor({state:'detached'});
+    assert.equal(task(review).agent_status,'complete');
     await resize(420);
-    const details = row(review).locator('.agent-details');
     const expand = async () => {
       await row(review).locator('.agent-status').waitFor();
       if (!await details.isVisible()) await row(review).locator('.agent-status').click();
       await details.filter({hasText:'Patch verified on Linux'}).waitFor();
     };
     await expand();
-    assert.equal(await row(review).locator('.agent-status').getAttribute('aria-expanded'),'true');
-    assert.equal(await row(review).getByRole('button',{name:'Mark Done',exact:true}).count(),0);
+    await metrics.getByRole('img',{name:'Review clean · 2 rounds'}).waitFor();
+    const duration = await metrics.locator('.run-time.final').textContent();
+    assert.match(duration,/^\d+:\d\d:\d\d$/);
+    assert.deepEqual(await metrics.locator(':scope > span').allTextContents(),[duration,'6','2','×2']);
+    assert.equal(await amounts.nth(3).textContent(), '$0.418');
+    assert.equal(await draft.isVisible(),false);
+    assert.equal(await row(review).isVisible(),false);
     const accept = details.getByRole('button',{name:'Accept & mark Done',exact:true});
-    const shown = await accept.boundingBox(), editor = await draft.boundingBox();
-    assert.ok(shown.y > 0 && shown.y + shown.height <= editor.y && editor.y + editor.height <= 360,'Review actions and composer both fit');
-    await page.screenshot({path:join(root,'agent-complete.png')});
+    const pr = details.locator(`aside li[data-pr="${reviewPR}"][data-color=accent]`);
+    await pr.getByText('Merged').waitFor({timeout:15000});
+    assert.equal(await pr.locator('a').getAttribute('href'),reviewPR);
+    assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
+    assert.equal(await pr.locator('a').evaluate(a=>getComputedStyle(a).color),'rgb(137, 180, 250)');
+    assert.deepEqual(await pr.locator('em').allTextContents(),['+128','−43']);
+    const table = details.locator('.agent-review table');
+    assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
+    assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
+    assert.deepEqual(await table.locator('tbody tr:first-child td').evaluateAll(cells=>cells.map(c=>getComputedStyle(c).textAlign)),['left','right','right']);
+    const paragraphs = details.locator('.agent-review p');
+    assert.ok((await paragraphs.first().textContent()).includes('Patch verified on Linux. **Results**'));
+    assert.ok((await paragraphs.nth(1).textContent()).startsWith(afterTable));
+    const reportLinks = details.locator('.agent-review a');
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
+    for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
+      await details.getByRole('button',{name,exact:true}).click();
+      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),value);
+    }
+    await back.focus();
+    await details.locator('.review-content').evaluate(n=>n.scrollTop=0);
+    for (const width of [280,420,Math.min(997,await page.evaluate(()=>screen.width))]) {
+      await resize(width);
+      assert.deepEqual(await details.boundingBox(),{x:0,y:0,width,height:360});
+      assert.ok(await details.evaluate(n=>[n,...n.querySelectorAll('.controls,.review-content,aside,.review-report')].every(el=>el.scrollWidth<=el.clientWidth)));
+      const sidebar = await details.locator('aside').boundingBox(), report = await details.locator('.review-report').boundingBox();
+      assert.equal(sidebar.x > report.x,width>=720);
+      const shown = await accept.boundingBox();
+      assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
+      assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
+      if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
+      await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
+      await chip.hover();
+      await tip.waitFor();
+      const card = await tip.locator(':scope > div').boundingBox(), trigger = await chip.boundingBox();
+      assert.ok(card.x >= 0 && card.x + card.width <= width && card.y >= trigger.y + trigger.height && card.y + card.height <= 360);
+      assert.ok(await tip.evaluate(n => n.firstChild.scrollWidth <= n.firstChild.clientWidth));
+      await page.screenshot({path:join(root,`task-cost-${width}.png`)});
+      await back.hover();
+      await tip.waitFor({state:'hidden'});
+    }
+    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
+    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
+    await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor({state:'detached'});
+    assert.ok((await paragraphs.first().textContent()).includes(reportTable+'\n'+afterTable));
+    await rm(gui);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await table.waitFor();
+    // The task revision stays the same when a watcher is disabled. Never leave stale counts behind.
+    const settingsPath = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
+    const config = await readFile(settingsPath,'utf8');
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),fieldWatchers:[]}));
+    await details.locator('aside li[data-color=muted]').first().waitFor();
+    assert.deepEqual(await details.locator('aside .pr-diff').allTextContents(),['','']);
+    assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>a.dataset.color)),['muted','muted']);
+    // A text definition can still hold watched PRs. Its configured format distinguishes it from the list.
+    await writeFile(settingsPath,JSON.stringify({...JSON.parse(config),footer:{fields:[{name:'PRs',type:'text',format:'PR <number>'}]}}));
+    await resize(420);
+    await back.click();
+    await row(review).locator('.task-title').click();
+    await pr.getByText('PR 350 +128 −43').waitFor({timeout:15000});
+    assert.equal(await metrics.locator('.run-time.final').textContent(),duration);
+    await details.locator('aside .agent').getByText('Review the release branch',{exact:true}).waitFor();
+    await writeFile(settingsPath,config);
     assert.equal(await row(follow).count(),0);
     await accept.click();
     const undo = page.getByRole('button',{name:`Undo: restore task ${review}`,exact:true});
@@ -326,68 +571,170 @@ try {
     await expand();
     assert.equal(task(review).agent_status,'complete');
     await details.getByRole('button',{name:'Request changes',exact:true}).click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('dialog',{name:'Request changes',exact:true});
     assert.equal(await dialog.getByRole('button',{name:'Return to queue',exact:true}).isDisabled(),true);
+    await page.keyboard.press('Escape');
+    assert.ok(await details.isVisible());
+    await details.getByRole('button',{name:'Request changes',exact:true}).click();
     await dialog.locator('textarea').fill('Also verify macOS');
     await dialog.getByRole('button',{name:'Return to queue',exact:true}).click();
     await row(review).waitFor({state:'detached'});
     await filter('assigned');
     await page.locator(`#ordinary .task-row[data-id="${review}"]`).waitFor();
+    await copy(review).waitFor();
     assert.equal(task(review).agent_feedback,'Also verify macOS');
-    const archived = id => call('snapshot',{view:'archive'}).notes.find(n => n.id === id);
-    const markDone = id => row(id).locator('.agent-details').getByRole('button',{name:'Mark Done',exact:true}).click();
-    await row(review).locator('.agent-status').click();
-    await markDone(review);
-    await undo.waitFor(); // No worker or reservation: no prompt.
-    assert.equal(archived(review).agent_feedback,'Also verify macOS');
     await filter('all');
-
-    const waiting = call('add',{text:'Waiting on a decision',tag:null,assign:true}).id;
-    worker(waiting,'work');
-    worker(waiting,'needs-input','Which project?');
-    for (const id of [follow,waiting]) {
-      const before = task(id), executions = cli(['agent','executions']);
-      const prompt = page.getByRole('dialog',{name:`Mark task #${id} Done?`});
-      await selectTaskAction(page,id,'Mark Done');
-      await prompt.getByText(/won’t stop Pi.*still change files/).waitFor();
-      await prompt.getByRole('button',{name:'Cancel'}).click();
-      assert.deepEqual(task(id),before);
-      assert.deepEqual(cli(['agent','executions']),executions);
-      await row(id).locator('.agent-status').click();
-      await markDone(id);
-      await prompt.getByRole('button',{name:'Mark Done',exact:true}).click();
-      await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).waitFor();
-      const done = archived(id);
-      assert.deepEqual([done.state,done.agent_status,done.agent_report,done.agent_feedback],['done',null,before.agent_report,before.agent_feedback]);
-      assert.equal(cli(['agent','executions']).occupied,executions.occupied-1);
-    }
-    await row(waiting).getByRole('button',{name:`Undo: restore task ${waiting}`}).click();
-    await page.locator(`.task-row.progress[data-id="${waiting}"]:not(.undoable)`).waitFor();
-    assert.equal(task(waiting).agent_status,null);
-    assert.equal(task(waiting).agent_report,'Which project?');
-    await selectTaskAction(page,waiting,'Complete');
-    await row(waiting).getByRole('button',{name:`Undo: restore task ${waiting}`}).waitFor();
-    assert.equal(archived(waiting).agent_report,'Which project?');
-    // Restore with only a report or only feedback. Reassigning would discard it.
-    for (const id of [waiting,follow]) {
-      call('transition',{id,revision:archived(id).updated_at,state:'done',action:'restore'});
-      await page.locator(`.task-row[data-id="${id}"]:not(.undoable)`).waitFor();
+    await row(follow).locator('.agent-status').click();
+    await details.getByRole('button',{name:'Unassign',exact:true}).click();
+    await details.waitFor({state:'detached'});
+    await row(follow).locator('[data-row-element="edit"]').waitFor();
+    const manual = task(follow);
+    assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
+    assert.equal(await copy(follow).count(),0);
+    worker(review,'work');
+    await row(review).locator('.agent-status.working').waitFor();
+    await selectTaskAction(page,review,'Force complete');
+    await prompt(review).getByRole('button',{name:'Force complete',exact:true}).click();
+    await row(review).waitFor({state:'detached'});
+    assert.equal(task(review),undefined);
+    assert.equal(call('snapshot',{view:'archive'}).notes.find(n=>n.id===review).state,'done');
+    // A sidecar settlement alone (no task edit) must refresh both open surfaces.
+    const workerStore = new Store(database), workerInbox = LocalStore.open(database, true);
+    const checkWorkerEstimate = async fullReview => {
+      const id = workerStore.add('Check worker estimate', { assign: true }), rev = () => workerStore.get(id).updated_at;
+      const target = row(Number(id));
+      const preview = fullReview ? null : await openPreview(() => target.getByRole('button',{name:'Preview full task'}).click());
+      const surface = fullReview ? details : preview.locator('#body');
+      const cost = surface.locator('.worker-cost');
+      const checkCost = async (value, total) => {
+        if (fullReview) {
+          await chip.filter({ hasText: 'Task total ' + total }).waitFor();
+          assert.equal(await amounts.last().textContent(), total);
+          assert.doesNotMatch(await surface.innerText(), /Estimated worker cost:/);
+          return;
+        }
+        const label = 'Estimated worker cost: ' + value;
+        await cost.filter({ hasText: label }).waitFor();
+        assert.equal(await cost.innerText(), label);
+        assert.equal((await surface.innerText()).match(/Estimated worker cost:/g).length, 1);
+      };
+      if (preview) assert.equal(await cost.count(), 0);
+      for (const manager of ['original', 'replacement']) {
+        const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+        workerStore.reserveDispatch(id, rev(), key.launch_id, manager);
+        workerInbox.reserve(key.launch_id, Number(id), rev(), manager, true);
+        assert.ok(workerInbox.bind(key, Number(id), rev()));
+        workerStore.agentAction(id, 'work', rev(), undefined, { launchId: key.launch_id, piSessionId: key.worker_session, boundManager: manager });
+        const first = manager === 'original';
+        if (first && fullReview) {
+          await target.locator('.agent-status.working').waitFor();
+          await target.locator('.task-title').click();
+        }
+        await surface.getByText('Working', { exact: true }).waitFor();
+        await checkCost('usage unavailable.', first ? '—' : '≥$0.875');
+        const revision = rev();
+        if (first) {
+          workerInbox.recordUsage(key, { light: 1, standard: 0, cost: 0.125, partial: false, review: 'none', rounds: 0 });
+          workerInbox.finish(key, 'response', 'Progress', rev(), 0.25);
+          await checkCost('$0.25 USD', '≥$0.250');
+          workerInbox.recordManagerCost(Number(id), randomUUID(), 0.125);
+          if (fullReview) {
+            await back.hover();
+            await back.focus();
+            await page.keyboard.press('Tab');
+            await tip.waitFor();
+            assert.ok(await chip.evaluate(n => document.activeElement === n && n.getAttribute('aria-describedby') === n.nextSibling.id));
+            await checkCost(null, '≈$0.375');
+            assert.deepEqual(await amounts.allTextContents(), ['$0.125','—','$0.250','$0.125','≈$0.375']);
+            await page.screenshot({path:join(root,'worker-review-progress.png')});
+          }
+          assert.ok(workerInbox.beginWatcher(key));
+          await checkCost('usage unavailable.', '≥$0.125');
+        } else if (fullReview) {
+          workerInbox.recordUsage(key, { light: 3, standard: 1, cost: 0, partial: false, review: 'clean', rounds: 1 });
+          workerInbox.recordManagerCost(Number(id), randomUUID(), 0.25);
+        }
+        workerInbox.finish(key, 'response', 'Finished', rev(), first ? 0.75 : fullReview ? 0.5 : null);
+        const expected = first ? '$0.75 USD' : 'usage unavailable.';
+        const total = first ? '≈$0.875' : '≈$1.625';
+        await checkCost(expected, total);
+        assert.equal(rev(), revision);
+        const summary = first ? 'Done. Estimated worker cost: $0.25 USD' : 'Done.';
+        workerInbox.settle(key.launch_id, true, () => workerStore.agentAction(id, 'complete', rev(), summary + '\n\nPreview: Open it.', { manager }));
+        await surface.getByText('Agent complete', { exact: true }).waitFor();
+        await checkCost(expected, total);
+        if (!first && fullReview) {
+          await resize(Math.min(997,await page.evaluate(()=>screen.width)));
+          await chip.hover();
+          await tip.waitFor();
+          assert.deepEqual(await tip.locator('dt').allTextContents(), ['Manager','Earlier workers','Latest worker','Pi Child (included)','Task total']);
+          assert.deepEqual(await amounts.allTextContents(), ['$0.375','$0.750','$0.500','$0.000','≈$1.625']);
+          await page.screenshot({path:join(root,'task-cost-all-runs.png')});
+          await resize(420);
+        }
+        if (first) {
+          if (fullReview) {
+            await accept.waitFor();
+            assert.ok(await tip.isVisible(), 'settling and report updates preserve focus');
+            await page.keyboard.press('Escape');
+            await tip.waitFor({state:'hidden'});
+            assert.ok(await chip.evaluate(n => n === document.activeElement));
+            await page.keyboard.press('Shift+Tab');
+            await page.screenshot({path:join(root,'worker-review-complete.png')});
+            await back.click();
+            await target.locator('.task-title').click();
+            await accept.waitFor();
+            await checkCost(expected, total);
+          }
+          workerStore.agentAction(id, 'changes', rev(), 'Try again');
+          await surface.getByText('Assigned', { exact: true }).waitFor();
+          await checkCost(expected, total); // Queued changes still belong to the original worker.
+          workerInbox.finish(key, 'exited');
+          workerStore.executions(undefined, workerInbox);
+          if (fullReview) {
+            await amounts.nth(1).filter({hasText:'$0.750'}).waitFor({state:'attached'});
+            await checkCost(null, total);
+          } else await cost.waitFor({ state: 'detached' });
+        }
+      }
+      if (fullReview) await back.click();
+      else await dismissPreview(preview);
+      workerStore.agentAction(id, 'accept', rev());
+      await target.waitFor({ state: 'detached' });
+    };
+    try {
+      // Force complete from Review must not use acceptance Undo.
+      const forced = workerStore.add('Keep the report',{assign:true}), id = Number(forced);
+      const working = workerStore.agentAction(forced,'work',workerStore.get(forced).updated_at);
+      workerStore.agentAction(forced,'complete',working.updated_at,'Ready to ship');
+      await row(id).locator('.agent-status.complete').waitFor();
+      await selectTaskAction(page,id,'Force complete');
+      await prompt(id).getByRole('button',{name:'Force complete',exact:true}).click();
+      await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).click();
+      await page.locator(`.task-row.progress[data-id="${id}"]`).waitFor();
       const restored = task(id);
-      assert.equal(restored.agent_report || restored.agent_feedback,id === waiting ? 'Which project?' : 'Linux');
+      assert.deepEqual([restored.agent_status,restored.agent_report],[null,'Ready to ship']);
+      workerStore.transition(forced,'done');
+      await row(id).waitFor({state:'detached'});
+      workerStore.transition(forced,'restore');
+      await row(id).waitFor();
       await selectTaskAction(page,id,'Assign to agent');
       const assign = page.getByRole('dialog',{name:'Assign to agent?'});
       await assign.getByText('Clear the agent report and feedback. Queue this task for an agent.',{exact:true}).waitFor();
       await assign.getByRole('button',{name:'Cancel'}).click();
-      assert.deepEqual(task(id),restored);
-      await selectTaskAction(page,id,'Complete');
-      await row(id).getByRole('button',{name:`Undo: restore task ${id}`}).waitFor();
-    }
-    // Agent origin alone must still use ordinary completion.
-    await selectTaskAction(page,suggested,'Complete');
-    await row(suggested).getByRole('button',{name:`Undo: restore task ${suggested}`}).waitFor();
-    assert.equal(archived(suggested).state,'done');
+      assert.equal(task(id).agent_report,'Ready to ship');
+      workerStore.transition(forced,'done');
+      await row(id).waitFor({state:'detached'});
+      await checkWorkerEstimate(true);
+      await checkWorkerEstimate(false);
+    } finally { workerInbox.close(); workerStore.close(); }
+    // The unsharded run continues with other workflows on this same database.
     if (!handoffOnly && !part) {
-      for (const id of [suggested,follow,review,waiting]) await row(id).waitFor({state:'detached'});
+      for (const id of [suggested,follow]) {
+        const note = task(id);
+        call('transition',{id,revision:note.updated_at,state:note.state,action:'rm'});
+      }
+      for (const id of [suggested,follow]) await row(id).waitFor({state:'detached'});
     }
   };
   await page.locator('.task-row').first().waitFor();
@@ -433,6 +780,7 @@ try {
   assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences().sandbox));
   assert.equal(await page.locator('#pinned .task-row').count(),1);
   assert.equal(await page.locator('#ordinary .task-row').count(),2);
+  assert.equal(await page.locator('#pinned .word-count').count(),0,'Title-only tasks have no word count');
   // The idle resource sample runs once, in part 2.
   if (part === undefined || part === '2') {
   const resources = await app.evaluate(({app})=>app.getAppMetrics().reduce((r,p)=>({rssKiB:r.rssKiB+p.memory.workingSetSize,cpuPercent:r.cpuPercent+p.cpu.percentCPUUsage}),{rssKiB:0,cpuPercent:0}));
@@ -852,6 +1200,7 @@ try {
     const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','actions'];
     const defaults = {
       active:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
+      assigned:{order:[...current,'preview'],hidden:[],row:defaultRow('start')},
       in_progress:{order:[...current,'preview'],hidden:[],row:defaultRow('done')},
       marked:{order:[...current,'unmark','preview'],hidden:[],row:defaultRow('unmark')},
     };
@@ -899,6 +1248,14 @@ try {
     await openSettings();
     assert.deepEqual(await rowOrder(),defaultRow('start'));
     await tab('Not started').focus(); await page.keyboard.press('ArrowRight');
+    assert.equal(await tab('Assigned to manager').getAttribute('aria-selected'),'true');
+    assert.equal(await settings.locator('[role=tab] img').count(),1);
+    assert.ok(await tab('Assigned to manager').locator('img').evaluate(img=>img.naturalWidth>0 && img.src.endsWith('/lucide-network.svg')));
+    assert.deepEqual(await rowOrder(),defaultRow('start').slice(1));
+    assert.ok(await settings.locator('.layout-preview .agent-status.assigned').isVisible());
+    assert.equal(await inRow('Unassign').count(),1);
+    assert.equal(await inRow('Start').count(),0);
+    await page.keyboard.press('ArrowRight');
     assert.equal(await tab('In progress').getAttribute('aria-selected'),'true');
     assert.deepEqual(await rowOrder(),defaultRow('done'));
     await page.keyboard.press('End');
@@ -923,7 +1280,8 @@ try {
     await tab('Marked for deletion').click();
     assert.deepEqual(await menuOrder(),[...current,'unmark','preview']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Complete in menu',exact:true}).isChecked(),false);
-    for(const name of ['Not started','In progress','Marked for deletion']) {
+    const stateTabs = ['Not started','Assigned to manager','In progress','Marked for deletion'];
+    for(const name of stateTabs) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
     }
     await save(); assert.deepEqual(await load(),defaults);
@@ -937,7 +1295,7 @@ try {
     assert.deepEqual(await rowOrder(),['task-text','task-tag','start','agent-status','more-lines','preview','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
-    const count = settings.getByRole('button',{name:'Reorder Extra line count in row'});
+    const count = settings.getByRole('button',{name:'Reorder Body word count in row'});
     assert.equal(await count.textContent(),'+1');
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
@@ -974,22 +1332,35 @@ try {
     await save(); await page.reload(); await row.waitFor();
     const persisted=await load();
     assert.deepEqual(persisted.active,{order:customMenu,hidden:customMenu,row:customRow});
+    assert.deepEqual(persisted.assigned,defaults.assigned);
     assert.deepEqual(persisted.in_progress,defaults.in_progress); assert.deepEqual(persisted.marked,defaults.marked);
     assert.deepEqual(JSON.parse(await readFile(join(env.XDG_DATA_HOME,'pinote','electron','state.json'),'utf8')).taskActions,persisted);
     await resize(1100);
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
     const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status');
     assert.deepEqual(await liveOrder(),untagged);
-    const {id: suggested} = cli(['agent','create','--text=Suggested task\n\nDetails','--pi-session-id',sessions[0]]);
+    const body = [70,70,70,71].map(n=>Array(n).fill('word').join('  ')).join('\n\n');
+    const suggested = untaggedAgentTask(`Suggested task\n\n${body}`);
     const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
     const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
     await movedBadge.waitFor();
-    assert.equal(await suggestion.locator('.agent-status + .task-title + .more-lines').textContent(),'+1');
+    const wordCount = suggestion.locator('.agent-status + .task-title + .word-count');
+    assert.equal(await wordCount.textContent(),'+281');
+    assert.equal(await wordCount.getAttribute('title'),'281 words below the title');
     await movedBadge.click();
-    await suggestion.locator('.agent-details').waitFor();
-    assert.equal(await suggestion.locator('.more-lines').count(),0);
-    await movedBadge.press('Enter');
-    await suggestion.locator('.more-lines').waitFor();
+    await page.getByRole('dialog',{name:'Agent review'}).waitFor();
+    assert.equal(await suggestion.isVisible(),false);
+    await page.keyboard.press('Escape');
+    await wordCount.waitFor();
+    // Reserve space for a wide tag and status badge at minimum window width.
+    const content = suggestion.locator('.task-content');
+    await content.evaluate(n=>n.style.maxWidth='130px');
+    await resize(280);
+    await wordCount.waitFor({state:'hidden'});
+    assert.ok(await content.evaluate(n=>n.scrollWidth<=n.clientWidth),'The word count must not push the menu offscreen');
+    await content.evaluate(n=>n.style.maxWidth='');
+    await resize(1100);
+    await wordCount.waitFor();
     const note = call('snapshot',{view:'active'}).notes.find(n=>n.id===suggested);
     call('transition',{id:suggested,revision:note.updated_at,state:note.state,action:'rm'});
     await suggestion.waitFor({state:'detached'});
@@ -1043,7 +1414,7 @@ try {
     await page.keyboard.press('Escape');
     // Changes on every tab discard together, and resets remain state-local.
     await openSettings();
-    for(const name of ['Not started','In progress','Marked for deletion']) {
+    for(const name of stateTabs) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
       await remove('Preview');
     }
@@ -1051,8 +1422,9 @@ try {
     assert.deepEqual((await load()).in_progress,defaults.in_progress);
     assert.deepEqual((await load()).marked,defaults.marked);
     assert.deepEqual((await load()).active.row,customRow.filter(id=>id!=='actions'));
+    assert.deepEqual((await load()).assigned,defaults.assigned);
     await openSettings();
-    for(const name of ['Not started','In progress','Marked for deletion']) {
+    for(const name of stateTabs) {
       await tab(name).click(); await settings.getByRole('button',{name:`Restore default actions for ${name}`,exact:true}).click();
     }
     await tab('In progress').click(); await add('Reset progress');
@@ -1082,11 +1454,13 @@ try {
     await page.screenshot({path:join(root,'task-actions-marked-row.png')});
     await action('unmark').click(); assert.equal(await row.evaluate(n=>n.classList.contains('marked')),false);
     await openSettings();
-    // One state's row and menu apply to the other two, which keep their own first button; Reset all restores every state.
+    // One state's row and menu apply to the others, which keep their own first button; Reset all restores every state.
     await tab('Not started').click(); await add('Copy note');
     await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).uncheck();
     await settings.getByRole('button',{name:'Apply to all states…',exact:true}).click();
     await page.getByRole('dialog',{name:'Apply to all states',exact:true}).getByRole('button',{name:'Apply',exact:true}).click();
+    await tab('Assigned to manager').click(); assert.deepEqual(await rowOrder(),[...defaultRow('start').slice(1),'copy']);
+    assert.equal(await settings.getByRole('checkbox',{name:'Show Edit text… in menu',exact:true}).isChecked(),false);
     await tab('In progress').click(); assert.deepEqual(await rowOrder(),[...defaultRow('done'),'copy']);
     assert.equal(await settings.getByRole('checkbox',{name:'Show Start in Kitty… in menu',exact:true}).isChecked(),true);
     await tab('Marked for deletion').click(); assert.deepEqual(await rowOrder(),[...defaultRow('unmark'),'copy']);

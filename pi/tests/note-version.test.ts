@@ -57,6 +57,8 @@ if (args[0] === '--version') {
 } else if (args[1] === 'list') {
   fs.appendFileSync(log, '');
   console.log('[]');
+} else if (args[2] === 'tags') {
+  console.log(process.env.NO_TAGS ? '[]' : '["Docs"]');
 } else {
   if (args[1] === 'add') {
     fs.appendFileSync(log, args.slice(1).join(' ') + '\\n');
@@ -79,16 +81,16 @@ if (args[0] === '--version') {
     assert.equal(await readFile(log, 'utf8'), version === '0.51.0' ? 'add --text=--help\n' : 'add --json -- --help\n');
     await rm(log);
   }
-  const followUp = () => client.callTool({ name: 'create_follow_up', arguments: { task_id: 1, task: { title: 'Follow-up' } },
+  const followUp = () => client.callTool({ name: 'create_follow_up', arguments: { task_id: 1, task: { title: 'Follow-up', tag: 'Docs' } },
     _meta: { 'native-ui/context': { conversationId: 'selected', state: { selectedId: 1 } } } });
-  process.env.TEST_VERSION = '0.53.0';
-  assert.match((await followUp()).content[0].text, /No task created.*0\.54\.0/);
+  process.env.TEST_VERSION = '0.63.1';
+  assert.match((await followUp()).content[0].text, /No task created.*0\.64\.0/);
   process.env.TEST_VERSION = 'broken';
   assert.match((await followUp()).content[0].text, /No task created.*CLI version/);
   await assert.rejects(readFile(log), { code: 'ENOENT' }, 'Never fall back to an unchecked creation');
   for (const version of ['0.46.0', '0.47.0', '1.0.0']) {
     process.env.TEST_VERSION = version;
-    const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Work' },
+    const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Work', tag: 'Docs' },
       _meta: { 'native-ui/context': { conversationId: 'original', piSessionId: 'creator' } } });
     meta['native-ui/context'].state = proposed.state!;
     if (version === '0.47.0') delete (proposed.state!.proposal as any).creatorSession; // Legacy state.
@@ -99,13 +101,17 @@ if (args[0] === '--version') {
       await assert.rejects(accept(revision), /--version/);
       delete process.env.FAIL_AFTER_LIST;
       assert.ok((await read()).state.proposal);
+      process.env.NO_TAGS = '1';
+      await assert.rejects(accept(revision), /tag no longer saved/);
+      assert.ok((await read()).state.proposal, 'A removed tag prevents creation without consuming the proposal');
+      delete process.env.NO_TAGS;
       process.env.FAIL_CREATE = '1';
       await assert.rejects(accept(revision), /create/);
       assert.equal((await read()).state.proposal, null);
-      assert.equal(await readFile(log, 'utf8'), 'create --text=Work --pi-session-id creator\n');
+      assert.equal(await readFile(log, 'utf8'), 'create --text=Work --tag=Docs --pi-session-id creator\n');
     } else {
       assert.equal((await accept(revision)).view.state.selectedId, 1);
-      assert.equal(await readFile(log, 'utf8'), version === '0.46.0' ? 'add --text=Work\n' : 'create --text=Work\n');
+      assert.equal(await readFile(log, 'utf8'), version === '0.46.0' ? 'add --text=Work --tag=Docs\n' : 'create --text=Work --tag=Docs\n');
     }
   }
 });
@@ -120,13 +126,14 @@ test('delegation before or during selection does not consume a pending suggestio
 const args = process.argv.slice(2), task = { id: 1, text: 'Existing task', tag: null, state: 'active' };
 if (args[0] === '--version') console.log('pinote 0.47.0');
 else if (args[1] === 'list') console.log(JSON.stringify([task, { ...task, id: 2, agent_status: 'assigned' }]));
+else if (args[2] === 'tags') console.log('["Docs"]');
 else if (args[2] === 'get') console.log(JSON.stringify({ ...task, agent_status: 'assigned', updated_at: 'new' }));
 else process.exit(1);
 `, { mode: 0o700 });
   const client = connectEngine();
   t.after(() => client.close());
   const meta = { 'native-ui/context': { conversationId: 'test', state: {} } };
-  const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Keep me' }, _meta: meta });
+  const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Keep me', tag: 'Docs' }, _meta: meta });
   meta['native-ui/context'].state = proposal.state!;
   const read = async () => JSON.parse(await client.readView(meta));
   const { controls, revision, state } = await read();
