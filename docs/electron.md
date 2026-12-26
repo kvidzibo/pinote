@@ -493,7 +493,10 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   for PR merges or accepting a report. Confirming frees any reserved worker slot
   and runs enabled completion handlers, including worktree cleanup. Pi stays
   open and a running worker can still change files. **Cancel** or **Esc** leaves
-  the task unchanged.
+  the task unchanged. **Undo** returns the task to its previous active or
+  in-progress state without reattaching the worker, reopening review or
+  reversing cleanup. Both **Undo** and **Restore** from Archive keep the report
+  and feedback. Pinote asks before reassignment clears them.
 - For tasks with linked PRs, **Working** continues until every current link
   in **PRs** or legacy **PR** is confirmed merged. Enable the corresponding
   [field watchers](#field-watchers). Open, closed without merge and unavailable

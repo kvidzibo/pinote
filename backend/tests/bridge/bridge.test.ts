@@ -298,6 +298,13 @@ for (const status of ['assigned','complete']) test(`desktop can force complete a
   assert.equal(store.managerCounts().occupied, 0);
   assert.equal(store.history(id).at(-1)!.completion_kind, 'forced');
   assert.equal((await respond(request('agent_action', { ...target(id), action: 'undo_accept' }), paths)).error.code, 'invalid');
+  await call('transition', { ...target(id), state: 'done', action: 'restore' });
+  if (status === 'complete') await call('transition', { ...target(id), state: 'active', action: 'start' });
+  const restored = store.get(id);
+  assert.equal(restored.agent_report, note.agent_report);
+  assert.equal(restored.agent_status, null);
+  assert.equal(restored.worker_launch_id, undefined);
+  assert.equal(store.managerCounts().occupied, 0);
 });
 
 for (const status of ['working','needs_input']) test(`desktop force complete releases a ${status} worker only at the confirmed revision`, async t => {

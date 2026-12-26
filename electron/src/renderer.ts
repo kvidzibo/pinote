@@ -2011,7 +2011,7 @@ async function reviewAction(task: Task, action: ReviewAction, message?: string):
     if (!result) return false;
     marked.delete(task.id);
     review?.close();
-    if (action === 'accept') offerUndo(task, 'done', result.revision);
+    if (action === 'accept' || action === 'force_done') offerUndo(task, action, result.revision);
     await refreshAfterWrite();
     if (action !== 'accept' && action !== 'force_done') showSaved(task.id);
     handleManagerWake(result.managerWake, priorNotice);
@@ -2024,8 +2024,11 @@ async function delegate(task: Task): Promise<void> {
     return;
   }
   const assign = async () => { await reviewAction(task, 'assign'); };
-  if (!isProgress(task) && !task.agent_feedback) return assign();
-  confirmAction('Assign to agent?', 'Move this in-progress task back to the active list and queue it for an agent.', assign, 'Assign to agent');
+  const handoff = task.agent_report || task.agent_feedback;
+  if (!isProgress(task) && !handoff) return assign();
+  const warning = handoff ? 'Clear the agent report and feedback. ' : '';
+  const effect = isProgress(task) ? 'Move this in-progress task back to the active list and queue it for an agent.' : 'Queue this task for an agent.';
+  confirmAction('Assign to agent?', warning + effect, assign, 'Assign to agent');
 }
 
 function requeue(task: Task): void {
@@ -2168,32 +2171,33 @@ function leaveRow(id: number, row: HTMLElement, style: 'completed' | 'leaving'):
 // A task completed or archived in this window keeps its row for UNDO_MS, with Undo, before the row leaves.
 const UNDO_MS = 5000;
 const undoable = new Map<number, { undo: () => void; cancel: () => void }>();
-function offerUndo(task: Task, action: 'done' | 'rm', revision: string): void {
+type UndoAction = 'done' | 'rm' | 'accept' | 'force_done';
+function offerUndo(task: Task, action: UndoAction, revision: string): void {
   const row = rowNodes.get(task.id);
   // Multi-select has asked first, and a hidden list has no row to keep.
-  if (!row || exiting.has(task.id) || collapsed || document.hidden || !bulkBar.hidden) { if (action === 'done') animateDone(task.id); return; }
+  if (!row || exiting.has(task.id) || collapsed || document.hidden || !bulkBar.hidden) { if (action !== 'rm') animateDone(task.id); return; }
   if (taskActions?.task.id === task.id) closeTaskActions();
   exiting.add(task.id);
-  const done = action === 'done', content = el('div', undefined, 'task-content'), state = el('img', undefined, 'undo-state');
+  const done = action !== 'rm', content = el('div', undefined, 'task-content'), state = el('img', undefined, 'undo-state');
   state.src = iconUrl(done ? 'done' : 'remove'); state.alt = '';
   const leave = () => { undoable.delete(task.id); leaveRow(task.id, row, 'leaving'); };
   const timer = setTimeout(leave, UNDO_MS);
   const undo = labelled(button('undo', `Undo: restore task ${task.id}`, async () => {
     clearTimeout(timer); undo.disabled = true;
     // A failure has been reported: the row leaves, and the archive still holds the task.
-    if (!await restoreArchived(task, revision, done)) leave();
+    if (!await restoreArchived(task, revision, action)) leave();
   }), 'Undo');
   content.append(state, ...(task.tag ? [tagBadge(task.tag)] : []), el('span', compactTitle(task.text), 'task-title'), undo);
-  row.className = `task-row undoable${done ? '' : ' removed'}${task.agent_status ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
+  row.className = `task-row undoable${done ? '' : ' removed'}${action === 'accept' ? ' accepted' : ''}`; row.setAttribute('aria-label', done ? 'Completed' : 'Archived'); row.replaceChildren(content);
   undoable.set(task.id, { undo: () => undo.click(), cancel: () => clearTimeout(timer) });
 }
-async function restoreArchived(task: Task, revision: string, done: boolean): Promise<boolean> {
+async function restoreArchived(task: Task, revision: string, action: UndoAction): Promise<boolean> {
   // Never undo a later completion that happened between two polls.
   const id = task.id;
-  if (task.agent_status === 'complete') {
+  if (action === 'accept') {
     if (!await call('agent_action', { id, revision, action: 'undo_accept' })) return false;
   } else {
-    const restored = await call('transition', { id, revision, state: done ? 'done' : 'removed', action: 'restore' });
+    const restored = await call('transition', { id, revision, state: action === 'rm' ? 'removed' : 'done', action: 'restore' });
     if (!restored) return false;
     if (isProgress(task) && restored.revision) await call('transition', { id, revision: restored.revision, state: 'active', action: 'start' });
   }
