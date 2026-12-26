@@ -61,10 +61,11 @@ being written.
   below the title or in an empty bullet to make it a heading, **-** in a heading
   without text, and **Backspace** at the start of a bullet's text or after a
   heading's marker, which steps one level out.
-- Type `/` or tap **Slash command** (`/`) on the bottom bar to start a
-  command on the last line, even from the title. An empty final body line,
-  bullet or heading is reused. Slashes in HTTP(S) addresses, commands and
-  fenced code stay literal, as do slashes when the task ends inside a fence.
+- On the first line (the title), typing `/` or tapping **Slash command** (`/`)
+  inserts a slash at the cursor. Below the title, either starts a command on
+  the last line, reusing an empty final line, bullet or heading. Slashes in
+  HTTP(S) addresses, commands and fenced code stay literal, as do slashes
+  when the task ends inside a fence.
 - Swipe through the suggestions above the bar, or type to narrow them. Tap
   a name to insert it. **Enter** immediately after choosing a name at the
   end saves the task and starts the next one, like **+**. Otherwise, including

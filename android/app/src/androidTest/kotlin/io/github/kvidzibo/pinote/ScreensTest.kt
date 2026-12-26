@@ -615,8 +615,12 @@ class ScreensTest : AppTest() {
             info.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0
         }
 
-        type("Check")
+        type("I")
+        type("/")
+        type("O")
+        written("# I/O")
         assertTrue(sentenceCaps())
+        type("\n")
         type("/")
         assertFalse(sentenceCaps())
         type("review")
@@ -637,6 +641,7 @@ class ScreensTest : AppTest() {
             }
             pair("pinote://pair?v=2&h=127.0.0.1&p=${computer.port}&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&n=desk")
             type("Check")
+            type("\n")
             type("/")
             written("# Check\n/")
             await("/go")
@@ -652,6 +657,9 @@ class ScreensTest : AppTest() {
         }
         launch()
         type("Offline")
+        tap("Slash command")
+        written("# Offline/")
+        tap("Undo")
         type("\n")
         tap("Slash command")
         written("# Offline\n/")

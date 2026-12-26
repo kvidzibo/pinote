@@ -38,6 +38,7 @@ class EndToEndTest : AppTest() {
         // The ordinary link shares prompt names even without Live tasks.
         val editor = screen.onNode(hasContentDescription("Task") and hasSetTextAction())
         editor.performTextInput("Local draft")
+        editor.performTextInput("\n")
         tap("Slash command")
         tap("/review")
         editor.performTextInput("\n")
