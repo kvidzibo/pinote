@@ -97,16 +97,17 @@ fun newline(edit: Edit): Edit {
 private val ADDRESS = Regex("""\bhttps?:\S*$""", RegexOption.IGNORE_CASE)
 private val EMPTY_MARKER = Regex("-|#{1,6}")
 
-/** Start a command below the title, reusing an empty final body line. Never jump into an unclosed fence. */
+/** Keep slashes literal in the title. Below it, start a command on the last line, reusing an empty marker. */
 fun slash(edit: Edit): Edit {
     val (text, start, end) = edit
-    val before = text.substring(lineStart(text, start), start)
-    if (start != end || before.startsWith('/') || ADDRESS.containsMatchIn(before) ||
+    val from = lineStart(text, start)
+    val before = text.substring(from, start)
+    if (from == 0 || start != end || before.startsWith('/') || ADDRESS.containsMatchIn(before) ||
         inFencedCode(text, start) || inFencedCode(text, text.length, afterLine = true))
         return Edit(text.replaceRange(start, end, "/"), start + 1)
     val last = lineStart(text, text.length)
     val tail = text.substring(last).trim()
-    val next = if (last > 0 && (tail.isEmpty() || EMPTY_MARKER.matches(tail))) text.take(last) + "/" else "$text\n/"
+    val next = if (tail.isEmpty() || EMPTY_MARKER.matches(tail)) text.take(last) + "/" else "$text\n/"
     return Edit(next, next.length)
 }
 

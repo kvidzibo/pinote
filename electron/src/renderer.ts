@@ -3,12 +3,12 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
-import type { Task, Tag, TagFolderStatus, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
-import { agentLabels, fillPreview, withFieldIcon } from './preview-content';
+import { agentLabels, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -30,7 +30,6 @@ const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
 new ResizeObserver(() => document.documentElement.style.setProperty('--notice-height', `${notice.hidden ? 0 : notice.getBoundingClientRect().height + 6}px`)).observe(notice);
 let state: UIState = initialState();
 let active: Snapshot | null = null;
-let expandedTask: number | undefined;
 let agentFilter = 'all', assignNext = false;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
@@ -113,7 +112,7 @@ const busyTasks = new Set<number>();
 let pointerInside = false;
 const icons = {
   add: 'list-add', edit: 'document-edit', save: 'document-save', copy: 'edit-copy', duplicate: 'task-duplicate', export: 'document-export',
-  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', more: 'more',
+  reset: 'document-revert', start: 'media-playback-start', done: 'task-complete', force_done: 'task-force-complete', more: 'more',
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'view-reveal', unread: 'view-reveal-unread', menu: 'open-menu', settings: 'settings',
@@ -143,9 +142,9 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (checklist.querySelector('.agent-details') ? 200 : 0) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
+  const height = list + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560
-    : laterOpen ? 320 : undefined;
+    : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
 function report(message: string): void {
@@ -428,9 +427,13 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     const index = layers.indexOf(item); if (index < 0) return;
     for (const child of layers.slice(index + 1).reverse()) child.close();
     layers.splice(index, 1); overlay.remove();
-    if (prior?.isConnected) prior.focus(); else composer.focus();
+    // A poll may have replaced the review controls while a child dialog was open.
+    const parent = layers.at(-1);
+    if (prior?.isConnected) prior.focus();
+    else if (parent?.kind === 'review') parent.panel.focus();
+    else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'later' || kind === 'schedule') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -584,7 +587,7 @@ function choiceMenu(field: FieldDefinition): void {
   menu.panel.append(list, el('p', 'Set on each new task. Right-click the picker to clear it.', 'tag-hint'));
   (list.querySelector<HTMLButtonElement>('.chosen') ?? list.querySelector('button'))?.focus();
 }
-const bot = { src: customIconUrl('bot') };
+const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
@@ -606,7 +609,7 @@ const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
-  manager: { icon: { src: 'icons/lucide-network.svg' }, label: 'Queue manager', node: manager.control },
+  manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
@@ -1038,7 +1041,7 @@ function configureKitty(modal: Pane): void {
     settingRow('Autostart', autostart, endings, endingsHint),
     settingRow('Autostart without prompt', autostartWithoutPrompt, 'Start with the task context alone instead of sending the autostart prompt.'),
     settingRow('Autostart prompt', autoPrompt, 'Sent as your first message on autostart when the switch is off. No placeholders. Leave empty to draft instead.'),
-    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command at the start of the last line runs instead of normal autostart. Pi omits that line from the agent’s task text. Only use with trusted tasks.'),
+    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command starting the last line runs instead of normal autostart. Version 0.96.0+ ignores previews appended by the CLI. Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.')),
   settingSection('Pi sessions',
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
@@ -1395,13 +1398,16 @@ function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: TaskActionPre
   if (style === 'icon') iconOnly(label);
   return label;
 }
+function showAgentBadge(task: Task, preferences: TaskActionPreferences): boolean {
+  return !!task.agent_status || (!!task.agent_origin && !preferences.hideAgentOrigin);
+}
 function agentBadge(task: Task, interactive: boolean): HTMLElement {
   const status = task.agent_status ?? 'origin';
   const label = status === 'origin' ? 'Agent origin' : agentLabels[status];
   const action = status === 'needs_input' ? 'Reply' : status === 'complete' ? 'Review' : '';
   const name = (action ? action + ' — ' : '') + label + ': task ' + task.id;
-  const badge = interactive ? button(null, name, () => toggleDetails(task)) : el('span');
-  if (interactive) badge.setAttribute('aria-expanded', String(expandedTask === task.id));
+  const badge = interactive ? button(null, name, () => openReview(task, '.agent-status')) : el('span');
+  if (interactive) badge.setAttribute('aria-haspopup', 'dialog');
   else {
     badge.title = label;
     badge.setAttribute('role', 'img');
@@ -1412,7 +1418,7 @@ function agentBadge(task: Task, interactive: boolean): HTMLElement {
   return badge;
 }
 
-function taskContent(task: Task, preferences: TaskActionPreferences, sample = false): HTMLElement {
+function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { badgeStatus: Task['agent_status'] }): HTMLElement {
   const mark = marked.has(task.id);
   // A lower-cased title of another length has other offsets: such a title is listed without the mark.
   const text = compactTitle(task.text), lower = text.toLocaleLowerCase(), at = findQuery && !sample && lower.length === text.length ? lower.indexOf(findQuery) : -1;
@@ -1421,11 +1427,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
   const expandable = !sample && !!(task.agent_status || task.agent_origin);
   if (expandable) {
-    if (expandedTask === task.id) title.textContent = 'Task ' + task.id;
     title.setAttribute('role', 'button');
-    title.setAttribute('aria-expanded', String(expandedTask === task.id));
+    title.setAttribute('aria-haspopup', 'dialog');
     title.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDetails(task); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openReview(task, '.task-title'); }
     });
   }
   if (!sample) title.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, title); });
@@ -1434,7 +1439,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (event.button !== 0 || nativeMenuOpen) return;
     if (event.ctrlKey || event.metaKey) { selectionMode(true, task.id); return; }
     const selection = window.getSelection()?.toString();
-    if (!selection) { if (expandable) toggleDetails(task); else composer.focus(); return; }
+    if (!selection) { if (expandable) openReview(task, '.task-title'); else composer.focus(); return; }
     // A click inside a selection collapses it only after mouseup. Keep a real selection
     // focused so Ctrl+C copies the title text, not the draft's current line.
     setTimeout(() => {
@@ -1449,8 +1454,20 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
+    else if (id === 'agent-status') {
+      if (!sample && !showAgentBadge(task, preferences)) continue;
+      node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
+    }
+    else if (id === 'more-lines') {
+      const titleEnd = task.text.indexOf('\n');
+      if (titleEnd < 0) continue;
+      const words = task.text.slice(titleEnd + 1).match(/\S+/g)?.length;
+      if (!words) continue;
+      node = el('span', `+${words}`, 'word-count');
+      node.title = `${words} word${words === 1 ? '' : 's'} below the title`;
+    }
     else if (id === 'task-tag' || isLayoutField(id)) {
-      const label = taskRowLabel(task, id, preferences, sample);
+      const label = taskRowLabel(task, id, preferences, !!sample);
       if (!label) continue;
       node = label;
     }
@@ -1482,12 +1499,6 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample = fa
     node.dataset.rowElement = id;
     if (sample) node.tabIndex = -1;
     content.append(node);
-    if (node === title && !sample) {
-      // The row shows the first line only: say how many more the preview holds.
-      const lines = task.text.split('\n').filter(line => line.trim()).length - 1;
-      if (expandable) content.append(agentBadge(task, true));
-      if (lines > 0 && expandedTask !== task.id) { const more = el('span', `+${lines}`, 'more-lines'); more.title = `${lines} more line${lines === 1 ? '' : 's'}`; content.append(more); }
-    }
   }
   if (!preferences.row.includes('actions')) {
     const overflow = menuButton(); overflow.dataset.overflowMenu = ''; overflow.hidden = true;
@@ -1503,6 +1514,8 @@ function fitTaskRows(): void {
     const actions = Array.from(content.querySelectorAll<HTMLElement>('.row-action'));
     const labels = Array.from(content.querySelectorAll<HTMLElement>('.task-field'));
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
+    const wordCount = content.querySelector<HTMLElement>('.word-count');
+    if (wordCount) wordCount.hidden = false;
     for (const item of [...actions, ...labels]) item.hidden = false;
     if (overflow) overflow.hidden = true;
     const row = content.closest<HTMLElement>('.task-row')!;
@@ -1530,6 +1543,8 @@ function fitTaskRows(): void {
       if (content.scrollWidth <= content.clientWidth) break;
       label.hidden = true;
     }
+    // A tag and a Reply or Review badge can still crowd out the menu at minimum width.
+    if (wordCount && content.scrollWidth > content.clientWidth) wordCount.hidden = true;
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
     const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-field:not([hidden])'), node => node.getBoundingClientRect());
@@ -1669,12 +1684,12 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
   label.append(box);
   for (const id of preferences.row) {
     if (id === 'task-text') label.append(el('span', compactTitle(task.text), 'task-title'));
+    else if (id === 'agent-status' && showAgentBadge(task, preferences)) label.append(agentBadge(task, false));
     else if (id === 'task-tag' || isLayoutField(id)) {
       const item = taskRowLabel(task, id, preferences);
       if (item) label.append(item);
     }
   }
-  if (task.agent_status || task.agent_origin) label.append(agentBadge(task, false));
   return label;
 }
 
@@ -1815,14 +1830,162 @@ function bulkEdit(): void {
 const filterOptions: Record<string, string> = { all: 'All tasks', unassigned: 'Unassigned', agent: 'With agent', ...agentLabels };
 type ReviewAction = Operations['agent_action']['params']['action'];
 
-function toggleDetails(task: Task): void {
+function costAmount(usd?: number | null, partial = false, total = false) {
+  if (usd == null) return '—';
+  if (usd > 0 && usd < 0.001 && !partial) return '<$0.001';
+  // A partial subtotal is a lower bound: never round it up.
+  return partial ? '≥$' + (Math.floor(usd * 1000) / 1000).toFixed(3) : (total ? '≈$' : '$') + usd.toFixed(3);
+}
+
+function taskTotal(panel: HTMLElement) {
+  const box = el('div', undefined, 'task-total'), chip = el('span'), value = el('strong');
+  const tip = el('div', undefined, 'cost-breakdown'), card = el('div');
+  tip.id = 'task-cost-breakdown'; tip.setAttribute('role', 'tooltip');
+  chip.tabIndex = 0;
+  chip.setAttribute('aria-describedby', tip.id);
+  chip.append('Task total ', value);
+  const heading = el('div');
+  heading.append(el('strong', 'Estimated task cost'), el('span', 'All runs · USD'));
+  const lines = el('dl');
+  function line(label: string) {
+    const amount = el('dd');
+    lines.append(el('dt', label), amount);
+    return amount;
+  }
+  const manager = line('Manager'), earlier = line('Earlier workers'), latest = line('Latest worker');
+  const child = line('Pi Child (included)'), total = line('Task total');
+  card.append(heading, lines); tip.append(card); box.append(chip, tip);
+  const reveal = () => box.classList.remove('dismissed');
+  box.addEventListener('pointerenter', reveal);
+  chip.addEventListener('focus', reveal);
+  panel.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !tip.getClientRects().length) return;
+    e.preventDefault(); e.stopPropagation();
+    box.classList.add('dismissed');
+  });
+  function update(id: number, usage?: AgentRun['usage']) {
+    const costs = active?.taskCosts?.[id], worker = active?.workerCosts?.[id];
+    manager.textContent = costAmount(costs?.manager.usd, costs?.manager.partial);
+    earlier.textContent = costAmount(costs?.earlier.usd, costs?.earlier.partial);
+    latest.textContent = costAmount(worker);
+    child.textContent = costAmount(usage?.cost, usage?.partial);
+    // Older bridges know only the current worker. Never call it the whole task.
+    const estimate = costs?.total ?? { usd: worker, partial: true };
+    value.textContent = total.textContent = costAmount(estimate.usd, estimate.partial, true);
+  }
+  return { box, update };
+}
+
+function reviewMetrics(panel: HTMLElement) {
+  const row = el('div', undefined, 'review-metrics');
+  const metric = (name: string) => {
+    const node = el('span', undefined, name);
+    node.setAttribute('role', 'img');
+    row.append(node);
+    return (value: string, description: string, state = '') => {
+      if (node.title === description) return;
+      node.textContent = value;
+      node.title = description;
+      node.setAttribute('aria-label', description);
+      node.className = state ? name + ' ' + state : name;
+    };
+  };
+  const clock = metric('run-time'), light = metric('light'), standard = metric('standard');
+  const review = metric('review-round'), price = taskTotal(panel);
+  row.append(price.box);
+  function update(id: number, run?: AgentRun) {
+    price.update(id, run?.usage);
+    row.classList.toggle('no-run', !run);
+    if (!run) return;
+    const { started, finished, usage } = run;
+    const seconds = Math.max(0, Math.floor(((finished ?? Date.now()) - started) / 1000));
+    const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(n => String(n).padStart(2, '0')).join(':');
+    clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
+    light(String(usage?.light ?? '—'), 'Pi Child · Light: ' + (usage?.light ?? 'unavailable'));
+    standard(String(usage?.standard ?? '—'), 'Pi Child · Standard: ' + (usage?.standard ?? 'unavailable'));
+    if (!usage) return review('?', 'Pi Review unavailable');
+    const { review: state, rounds } = usage;
+    if (state === 'none') return review('—', 'Review not started');
+    if (state === 'running') return review('R' + rounds, 'Review in progress · Round ' + rounds, state);
+    const result = { clean: 'clean', changes_required: 'changes required', incomplete: 'incomplete', failed: 'failed', cancelled: 'cancelled' };
+    review('×' + rounds, `Review ${result[state]} · ${rounds} round${rounds === 1 ? '' : 's'}`, state);
+  }
+  return { row, update };
+}
+
+function openReview(initial: Task, trigger: string): void {
+  const id = initial.id;
   closeTaskActions(false);
-  expandedTask = expandedTask === task.id ? undefined : task.id;
-  if (expandedTask && unread(task)) { state.read[String(task.id)] = task.agent_event_id; saveSoon(); }
-  renderTasks();
-  const row = rowNodes.get(task.id);
-  row?.querySelector<HTMLElement>('.agent-status')?.focus({ preventScroll: true });
-  row?.scrollIntoView({ block: 'nearest' });
+  if (unread(initial)) { state.read[String(id)] = initial.agent_event_id; saveSoon(); renderTasks(); }
+  const page = layer('Agent review', 'review', id);
+  page.overlay.classList.add('review-page');
+  const header = page.panel.querySelector('header')!, title = el('h2');
+  const move = moveControl.cloneNode(true) as HTMLElement;
+  const back = button('back', 'Back to tasks', () => page.close());
+  const metrics = reviewMetrics(page.panel);
+  header.replaceChildren(back, title, el('span', '#' + id), metrics.row, move);
+  const content = el('div', undefined, 'review-content preview');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside');
+  content.append(reportBody, sidebar);
+  page.panel.append(content);
+  const bar = controls(page.panel);
+  // Keep a plain single-line task readable in the body only when the header truncates it.
+  function fitTitle() {
+    const task = reportBody.querySelector<HTMLElement>('.review-task');
+    if (task && reportBody.querySelector('.agent-review') && task.childElementCount === 1 &&
+        !task.firstElementChild!.childElementCount && task.textContent === title.textContent) {
+      task.hidden = title.scrollWidth <= title.clientWidth;
+    }
+  }
+  const resize = new ResizeObserver(fitTitle);
+  resize.observe(title);
+  const close = page.close;
+  page.close = () => {
+    if (!page.panel.isConnected) return;
+    resize.disconnect();
+    close();
+    rowNodes.get(id)?.querySelector<HTMLElement>(trigger)?.focus({ preventScroll: true });
+  };
+
+  let rendered = '', painted = '', request = 0;
+  page.update = () => {
+    const task = active?.notes.find(t => t.id === id);
+    if (!task || !(task.agent_status || task.agent_origin) || !visible(task)) {
+      if (layers.at(-1) === page) page.close();
+      return;
+    }
+    const markdown = active?.config.markdownPreview !== false;
+    // The regular snapshot tick advances the clock without replacing the
+    // report, its text selection, scroll position or focused controls.
+    const run = active?.agentRuns?.[id];
+    metrics.update(id, run);
+    const key = JSON.stringify([task, markdown, fieldRevision, readonly, busyTasks.has(id)]);
+    const shown = previewTask(task);
+    if (key !== rendered) {
+      rendered = key; painted = '';
+      title.textContent = title.title = compactTitle(task.text);
+      header.querySelector('.badge')?.remove();
+      if (task.tag) move.before(tagBadge(task.tag));
+      fillPreview(reportBody, shown, { markdown, fields: fieldDisplays(task),
+        openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
+        review: { sidebar, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
+      reviewControls(bar, task);
+      fitTitle();
+      if (layers.at(-1) === page && !page.panel.contains(document.activeElement)) back.focus();
+    }
+    const token = ++request;
+    const prs = fieldText(shown.agent_notes.PRs ?? ''), legacy = fieldText(shown.agent_notes.PR ?? '');
+    if (!prs && !legacy) return;
+    // Watchers publish independently of task revisions. Ignore replies for a superseded view.
+    void api.reviewPRs(id, prs, legacy).catch(() => []).then(checks => {
+      if (token !== request || !page.panel.isConnected) return;
+      const revision = JSON.stringify(checks);
+      if (revision !== painted) { updateReviewPRs(content, checks); painted = revision; }
+    });
+  };
+  page.update(); back.focus(); fitWindow();
+  void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
 function handleManagerWake(wake: Mutation['managerWake'], priorNotice: ChildNode | null) {
@@ -1840,28 +2003,29 @@ function handleManagerWake(wake: Mutation['managerWake'], priorNotice: ChildNode
 
 async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
   if (busyTasks.has(task.id)) return false;
+  const review = layers.find(l => l.kind === 'review' && l.taskId === task.id);
   busyTasks.add(task.id);
   try {
     const priorNotice = notice.firstChild;
     const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
     if (!result) return false;
     marked.delete(task.id);
-    if (expandedTask === task.id) expandedTask = undefined;
+    review?.close();
     if (action === 'accept') offerUndo(task, 'done', result.revision);
     await refreshAfterWrite();
-    if (action !== 'accept') showSaved(task.id);
+    if (action !== 'accept' && action !== 'force_done') showSaved(task.id);
     handleManagerWake(result.managerWake, priorNotice);
     return true;
-  } finally { busyTasks.delete(task.id); renderTasks(); }
+  } finally { busyTasks.delete(task.id); renderTasks(); if (review?.panel.isConnected) review.update?.(); }
 }
 async function delegate(task: Task): Promise<void> {
-  const unassign = !!task.agent_status;
-  const run = async () => { await reviewAction(task, unassign ? 'unassign' : 'assign'); };
-  if (!isProgress(task) && !task.agent_feedback) return run();
-  const label = unassign ? 'Unassign' : 'Assign to agent';
-  confirmAction(label + '?', unassign
-    ? 'Clear the agent report and feedback. The task stays ' + (isProgress(task) ? 'in progress.' : 'active.')
-    : 'Move this in-progress task back to the active list and queue it for an agent.', run, label);
+  if (task.agent_status) {
+    await reviewAction(task, 'unassign');
+    return;
+  }
+  const assign = async () => { await reviewAction(task, 'assign'); };
+  if (!isProgress(task) && !task.agent_feedback) return assign();
+  confirmAction('Assign to agent?', 'Move this in-progress task back to the active list and queue it for an agent.', assign, 'Assign to agent');
 }
 
 function requeue(task: Task): void {
@@ -1884,13 +2048,10 @@ function agentMessage(task: Task, action: 'reply' | 'changes'): void {
   text.focus();
 }
 
-function agentDetails(task: Task): HTMLElement {
-  const details = el('section', undefined, 'agent-details');
-  const body = el('div', undefined, 'preview scroll agent-details-body');
-  fillPreview(body, previewTask(task), { markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task),
-    openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
-  details.append(body);
-  const bar = controls(details);
+function reviewControls(bar: HTMLElement, task: Task): void {
+  const status = agentBadge(task, false);
+  status.textContent = status.title;
+  bar.replaceChildren(status);
   const add = (icon: IconSource, label: string, run: () => unknown) => {
     const control = labelled(button(icon, label, run, readonly || busyTasks.has(task.id)), label);
     bar.append(control); return control;
@@ -1903,14 +2064,12 @@ function agentDetails(task: Task): HTMLElement {
     if (task.agent_status === 'needs_input') add({ src: customIconUrl('send') }, 'Reply to agent', () => agentMessage(task, 'reply')).classList.add('primary');
     if (task.agent_status === 'working') add('reset', 'Reset to Assigned', () => requeue(task));
   }
-  return details;
 }
 
 function makeRow(task: Task, preferences: TaskActionPreferences): HTMLElement {
   const row = el('article', undefined, `task-row${isProgress(task) ? ' progress' : ''}${marked.has(task.id) ? ' marked' : ''}`);
   row.dataset.id = String(task.id);
   row.append(bulkBar.hidden ? taskContent(task, preferences) : selectableTask(task, preferences));
-  if (expandedTask === task.id) row.append(agentDetails(task));
   return row;
 }
 // A sibling can start or stop without changing this task. Keep its row, focus and open actions.
@@ -1928,9 +2087,8 @@ function updateTagProgress(row: HTMLElement, name: string, progress: number): vo
 function renderTasks(): void {
   if (!active) return;
   const tagCounts = checklistTagCounts();
-  const opened = taskActions, settings = actionSettings(), version = actionsVersion();
-  if (expandedTask !== undefined && (!bulkBar.hidden || !active.notes.some(t => t.id === expandedTask && (t.agent_status || t.agent_origin) && visible(t)))) expandedTask = undefined;
-  const rowKey = (task: Task) => JSON.stringify([task, expandedTask === task.id, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
+  const opened = taskActions, settings = checklistActions(), version = actionsVersion();
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -1948,7 +2106,7 @@ function renderTasks(): void {
       if (row instanceof HTMLElement && row.dataset.id) placement.set(Number(row.dataset.id), { parent, index });
     });
   }
-  const ordinaryRows: HTMLElement[] = [], progressRows: HTMLElement[] = [];
+  const ordinaryRows: HTMLElement[] = [], manualRows: HTMLElement[] = [], managedRows: HTMLElement[] = [];
   for (const task of active.notes) {
     if (!visible(task)) continue;
     wanted.add(task.id);
@@ -1958,8 +2116,11 @@ function renderTasks(): void {
     if (!row || (!exiting.has(task.id) && rowKeys.get(task.id) !== key)) { const next = makeRow(task, settings[taskActionState(task)]); row?.replaceWith(next); row = next; rowNodes.set(task.id, row); rowKeys.set(task.id, key); }
     if (task.tag && !exiting.has(task.id)) updateTagProgress(row, task.tag, tagCounts.get(task.tag)?.progress ?? 0);
     const parent = placement.get(task.id)?.parent ?? (isProgress(task) ? pinned : ordinary);
-    (parent === pinned ? progressRows : ordinaryRows).push(row);
+    if (parent === ordinary) ordinaryRows.push(row);
+    else if (task.agent_status) managedRows.push(row);
+    else manualRows.push(row);
   }
+  const progressRows = manualRows.concat(managedRows);
   for (const [id, row] of rowNodes) {
     if (!wanted.has(id) && !exiting.has(id)) { row.remove(); rowNodes.delete(id); rowKeys.delete(id); }
   }
@@ -2085,7 +2246,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   const overflow = new Map<HTMLElement, HTMLButtonElement>();
   const bar = el('div', undefined, 'task-actions');
   bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
-  const settings = actionSettings()[taskActionState(task)];
+  const settings = checklistActions()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
     if (unavailable(task, id) || limited && !actionForTag(limited, task.tag)) continue;
@@ -2128,11 +2289,18 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   row.classList.add('acting'); row.append(bar); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
   row.scrollIntoView({ block: 'nearest' });
 }
-type TaskAction = TaskActionId | 'reset';
+type TaskAction = TaskActionId | 'reset' | 'force_done';
 // Background actions still running, as "<placement id>:<task id>": their buttons wait for the command to end.
 const runningActions = new Set<string>();
 const running = (task: Task) => [...runningActions].filter(key => key.endsWith(`:${task.id}`));
 const actionSettings = (settings = state.taskActions) => normalizeTaskActions(settings, state.customActions, [...rowFields.keys()]);
+function checklistActions() {
+  const settings = actionSettings();
+  // Reset to Assigned and Force complete are menu-only, regardless of inherited placements.
+  settings.assigned.row = settings.assigned.row.filter(id => id !== 'start' && id !== 'done');
+  settings.assigned.hidden = settings.assigned.hidden.filter(id => id !== 'start' && id !== 'done');
+  return settings;
+}
 // Row keys carry a number for the action settings in use, not the settings: commands can be long.
 let actionsSeen = '', actionsCount = 0;
 function actionsVersion(): number {
@@ -2141,7 +2309,7 @@ function actionsVersion(): number {
   return actionsCount;
 }
 /** The custom action placed as `id`; for `kitty`, Start in Kitty as saved or as shipped. */
-const customAction = (id: string) => state.customActions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
+const customAction = (id: string) => findCustomAction(id, state.customActions);
 const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconSource; label: string }> = {
   resume: { icon: { src: customIconUrl('clock') }, label: 'Resume in Kitty…' },
   delegate: { icon: bot, label: 'Assign to agent' },
@@ -2153,25 +2321,24 @@ const actionChoices: Record<Exclude<BuiltinTaskActionId, 'kitty'>, { icon: IconS
   unmark: { icon: 'reset', label: 'Cancel deletion mark' }, preview: { icon: 'preview', label: 'Preview' },
 };
 function taskActionState(task: Task): TaskActionState {
-  return marked.has(task.id) ? 'marked' : isProgress(task) ? 'in_progress' : 'active';
+  return marked.has(task.id) ? 'marked' : task.agent_status ? 'assigned' : isProgress(task) ? 'in_progress' : 'active';
 }
-const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', in_progress: 'In progress', marked: 'Marked for deletion' };
+const actionStateLabels: Record<TaskActionState, string> = { active: 'Not started', assigned: 'Assigned to manager', in_progress: 'In progress', marked: 'Marked for deletion' };
 function actionChoice(id: TaskActionId, shown: TaskActionState): { icon: IconSource; label: string } {
+  if (id === 'delegate' && shown === 'assigned') return { icon: bot, label: 'Unassign' };
   if (id === 'start' && shown === 'in_progress') return { icon: 'reset', label: 'Reset progress' };
   const custom = customAction(id);
   return custom ? { icon: { src: customIconUrl(custom.icon) }, label: custom.name } : actionChoices[id as Exclude<BuiltinTaskActionId, 'kitty'>];
 }
 function taskAction(task: Task, id: TaskActionId): { id: TaskAction; icon: IconSource; label: string } {
+  if (id === 'done' && task.agent_status) return { id: 'force_done', icon: 'force_done', label: 'Force complete' };
   if (id === 'start' && task.agent_status && isProgress(task)) return { id: 'reset', icon: 'reset', label: 'Reset to Assigned' };
-  if (id === 'delegate' && task.agent_status) return { id, icon: bot, label: 'Unassign' };
+  if (id === 'delegate' && task.agent_status) return { id, ...actionChoice(id, 'assigned') };
   return { id: id === 'start' && isProgress(task) ? 'reset' : id, ...actionChoice(id, isProgress(task) ? 'in_progress' : 'active') };
 }
 function unavailable(task: Task, id: TaskActionId): boolean {
   if (id === 'resume') return !task.pi_sessions.length;
-  if (!task.agent_status) return false;
-  const custom = customAction(id);
-  return id === 'start' && !isProgress(task) || ['done', 'duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && task.agent_status === 'complete'
-    || !!(custom?.start || custom?.handoff);
+  return !!task.agent_status && unavailableForAgent(task.agent_status, id, state.customActions);
 }
 function actionBlocked(task: Task, id: TaskAction): boolean {
   return id !== 'copy' && id !== 'export' && id !== 'edit' && id !== 'preview' && (readonly || busyTasks.has(task.id) || runningActions.has(`${id}:${task.id}`));
@@ -2244,8 +2411,8 @@ function configureTaskActions(modal: Pane): void {
   const key = (settings: typeof state.taskActions) => {
     const all = actionSettings(settings);
     return JSON.stringify(TASK_ACTION_STATES.map(state => {
-      const { order, hidden, row, styles } = all[state];
-      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort()];
+      const { order, hidden, row, styles, hideAgentOrigin } = all[state];
+      return [order, [...hidden].sort(), row, Object.entries(styles ?? {}).sort(), hideAgentOrigin];
     }));
   };
   // Any change to the draft is an edit, however it was made. An open editor with changes keeps the tab unsaved.
@@ -2266,7 +2433,9 @@ function configureTaskActions(modal: Pane): void {
   const states = [...TASK_ACTION_STATES, 'bulk'] as const;
   let multi = false;
   const tabButtons = states.map((state, index) => {
-    const tab = textButton(state === 'bulk' ? 'Multi-select' : actionStateLabels[state], () => selectState(state));
+    const label = state === 'bulk' ? 'Multi-select' : actionStateLabels[state];
+    const tab = button(state === 'assigned' ? managerIcon : null, label, () => selectState(state));
+    tab.append(label);
     tab.id = `task-action-tab-${state}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', panel.id);
     tab.addEventListener('keydown', event => {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? states.length - 1 : event.key === 'ArrowRight' ? (index + 1) % states.length : event.key === 'ArrowLeft' ? (index + states.length - 1) % states.length : undefined;
@@ -2282,8 +2451,8 @@ function configureTaskActions(modal: Pane): void {
     draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
-    `The other two states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
-    async () => { if (locked()) return; applyTaskActions(draft, selected); draw(); }, 'Apply'), readonly);
+    `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
+    async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); draw(); }, 'Apply'), readonly);
   applyAll.append(el('span', applyAll.title));
   const tabLine = el('div', undefined, 'action-state-line'); tabLine.append(tabs, applyAll);
   const previewRow = el('div', undefined, 'task-row layout-preview');
@@ -2307,11 +2476,12 @@ function configureTaskActions(modal: Pane): void {
   modal.panel.append(page);
   const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
     : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
+    : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body word count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
-  const name = (id: TaskRowElementId) => {
+  const name = (id: TaskRowElementId, title = choice(id).label) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
     image.src = iconUrl(choice(id).icon); image.alt = '';
-    label.append(image, el('span', choice(id).label)); return label;
+    label.append(image, el('span', title)); return label;
   };
   const position = (id: TaskRowElementId, to: number, of: number) => { mark(); status.textContent = `${choice(id).label}, position ${to + 1} of ${of}`; };
   const check = (label: string, checked: boolean, changed: (checked: boolean) => void) => {
@@ -2343,19 +2513,39 @@ function configureTaskActions(modal: Pane): void {
       label.append(field ? withFieldIcon(el('span', field.name, 'action-name'), field) : name(id), select);
       styles.append(label);
     }
+    if (selected !== 'assigned') {
+      const label = el('label');
+      label.title = 'Show the robot on agent-created tasks. Agent status stays visible.';
+      label.append(name('agent-status', 'Agent origin'), check('Show Agent origin in row', !preferences.hideAgentOrigin, shown => {
+        if (shown) delete preferences.hideAgentOrigin;
+        else preferences.hideAgentOrigin = true;
+        drawPreview();
+      }));
+      styles.append(label);
+    }
+  }
+  // Marked rows take priority over assignment, so keep their status slot movable.
+  function previewStatus(): Task['agent_status'] {
+    return selected === 'assigned' || (selected === 'marked' && draft.marked.hideAgentOrigin) ? 'assigned' : null;
+  }
+  const visible = (id: TaskRowElementId) => {
+    if (id === 'agent-status') return !!previewStatus() || !draft[selected].hideAgentOrigin;
+    return (!isLayoutField(id) || rowFields.has(id)) && (selected !== 'assigned' || !unavailableInAssignedLayout(id, state.customActions));
+  };
+  // Keep disabled fields and unavailable actions in their saved slots when reordering visible items.
+  function mergeOrder<T extends TaskRowElementId>(all: T[], shown: T[]): T[] {
+    let index = 0;
+    return all.map(id => visible(id) ? shown[index++] : id);
   }
   // The preview is the row's order control: its elements act on nothing and are dragged, or moved with ← / →.
   function drawPreview(focus?: TaskRowElementId): void {
-    const visible = (id: TaskRowElementId) => !isLayoutField(id) || rowFields.has(id);
     const preferences = draft[selected], row = preferences.row.filter(visible);
-    const sample: Task = { id: 0, text: 'Configure the task row', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: null, agent_report: null, agent_feedback: null };
+    const sample: Task = { id: 0, text: 'Configure the task row\nDetails', tag: 'pinote', state: selected === 'in_progress' ? 'in_progress' : 'active', created_at: '', updated_at: '', remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [], agent_origin: null, creator_session: null, related_task_id: null, agent_status: selected === 'assigned' ? 'assigned' : null, agent_report: null, agent_feedback: null };
     previewRow.className = `task-row layout-preview${selected === 'in_progress' ? ' progress' : selected === 'marked' ? ' marked' : ''}`;
     rowHeading.textContent = 'Task row'; previewRow.inert = locked();
     if (!locked()) rowHeading.append(el('span', 'Drag or use ← / → to reorder', 'settings-hint'));
-    const content = taskContent(sample, preferences, true), wire = reorderer(row, locked, (id, to) => {
-      // Move only visible items, leaving disabled fields in their saved slots.
-      let index = 0;
-      preferences.row = preferences.row.map(item => visible(item) ? row[index++] : item);
+    const content = taskContent(sample, { ...preferences, row }, { badgeStatus: previewStatus() }), wire = reorderer(row, locked, (id, to) => {
+      preferences.row = mergeOrder(preferences.row, row);
       drawPreview(id); position(id, to, row.length);
     }, true);
     for (const node of locked() ? [] : content.querySelectorAll<HTMLElement>('[data-row-element]')) {
@@ -2367,8 +2557,11 @@ function configureTaskActions(modal: Pane): void {
     if (focus) previewRow.querySelector<HTMLElement>(`[data-row-element="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
   function drawList(focus?: TaskActionId): void {
-    const preferences = draft[selected];
-    orderedList(items, preferences.order, id => choice(id).label, name, locked, (id, to) => { drawList(id); position(id, to, preferences.order.length); }, (row, id) => {
+    const preferences = draft[selected], order = preferences.order.filter(visible);
+    orderedList(items, order, id => choice(id).label, name, locked, (id, to) => {
+      preferences.order = mergeOrder(preferences.order, order);
+      drawList(id); position(id, to, order.length);
+    }, (row, id) => {
       const custom = customAction(id);
       if (custom) { const editing = button('edit', `Edit ${custom.name.replace(/…$/, '')}…`, () => openEditor(custom)); editing.classList.add('action-edit'); row.querySelector('.action-name')!.append(editing); }
       row.append(inRow(id), check(`Show ${choice(id).label} in menu`, !preferences.hidden.includes(id), shown => { preferences.hidden = shown ? preferences.hidden.filter(value => value !== id) : [...preferences.hidden, id]; }));
@@ -2522,6 +2715,9 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   prompt.className = 'action-prompt'; prompt.rows = 2; prompt.spellcheck = false; prompt.value = from?.prompt ?? ''; prompt.disabled = readonly; promptLabel.append(prompt);
   const unknown = el('p', undefined, 'warning'); unknown.setAttribute('role', 'status');
   const check = () => {
+    const blocked = start.input.checked || handoff.input.checked;
+    assigned.input.disabled = readonly || blocked;
+    assigned.label.title = blocked ? 'Queued tasks cannot run actions that start a task or pass it to Pi.' : '';
     const lines = commandLines(command.value), parts = splitArguments(lines[0] ?? '');
     spaces.hidden = !lines.length || parts.length === 1 && parts[0] === lines[0];
     spacesText.textContent = parts.length > 1 ? 'Line 1 has spaces: it would run as one program name.' : 'Line 1 starts or ends with spaces: they would be part of the program name.';
@@ -2599,7 +2795,8 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     const row = { state, placed: () => !!existing && inRow(state), touched: !existing && inRow(state), ...checkbox(actionStateLabels[state], inRow(state)) };
     row.input.addEventListener('input', () => { row.touched = true; }); return row;
   }), rowLine = el('div', undefined, 'action-rows');
-  const rowChanges = () => rows.filter(row => row.touched && row.input.checked !== row.placed());
+  const assigned = rows.find(row => row.state === 'assigned')!;
+  const rowChanges = () => rows.filter(row => !row.input.disabled && row.touched && row.input.checked !== row.placed());
   rowLine.append(...rows.map(row => row.label));
   const start = checkbox('Start the task first', from?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', from?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
@@ -2609,7 +2806,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     el('p', 'Pi\'s draft when not autostarting. Takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
   const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked,
     ...(prompt.value ? { prompt: prompt.value } : {}), ...(tags.length ? { tags: [...tags] } : {}) });
-  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.map(row => [row.state, row.input.checked])); };
+  const finish = (placed?: TaskActionId) => { stored = true; clearTimeout(previewTimer); host.saved(placed, rows.filter(row => !row.input.disabled).map(row => [row.state, row.input.checked])); };
   const store = async (list: CustomAction[], placed?: TaskActionId) => {
     if (readonly || stopped() || busy) return;
     const problem = customActionProblem(list);
@@ -2637,6 +2834,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', () => store(all.filter(other => other.id !== existing.id)), 'Reset'), readonly)); }
   else if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
   bar.append(save);
+  check();
   // Leaving with changes asks first, like the other editors; a save leaves without asking.
   const form = () => JSON.stringify([action(''), rowChanges().map(row => row.state)]), opened = form();
   const dirty = () => !stored && form() !== opened;
@@ -2653,7 +2851,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     if (event.key !== 'Escape' && !saves) return;
     event.preventDefault(); event.stopPropagation(); if (saves) save.click(); else close();
   });
-  check(); preview(0);
+  preview(0);
   const sync = () => {
     for (const row of rows) if (!row.touched) row.input.checked = row.placed();
     if (tagNames() !== offered) showTags();
@@ -2708,6 +2906,15 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'resume': await resumeSession(task); break;
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
+    case 'force_done': {
+      const title = Array.from(compactTitle(task.text)).slice(0, 100).join('');
+      const warning = task.agent_status === 'complete'
+        ? 'This marks the task Done without accepting the report. Enabled cleanup runs and Pi stays open.'
+        : 'This frees any reserved worker slot and runs enabled cleanup. Pi stays open. A running worker can still change files.';
+      confirmAction(`Mark task #${task.id} Done now?`, `“${title}” — ${warning}`,
+        async () => { await reviewAction(task, 'force_done'); }, 'Force complete');
+      break;
+    }
     case 'preview': await preview(task, point, source); break;
     case 'unmark': if (!actionBlocked(task, action)) { marked.delete(task.id); renderTasks(); } break;
     case 'reset': if (task.agent_status) requeue(task); else await transition(task, action); break;
@@ -2788,7 +2995,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
 let previewToken = 0;
 let openedPreview: { token: number; data: PreviewData; source: HTMLElement } | undefined;
 async function preview(task: Task, point: MenuPoint, source: HTMLElement): Promise<void> {
-  const entry = { token: ++previewToken, data: { task: previewTask(task), markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
+  const entry = { token: ++previewToken, data: { task: previewTask(task), workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
   // Formats changed in Pi since the last read reach the open preview.
   void loadFieldDefinitions();
   openedPreview = entry; renderSelected();
@@ -2807,7 +3014,7 @@ function updatePreview(): void {
   if (!entry) return;
   const task = active?.notes.find(t => t.id === entry.data.task.id);
   if (!task || !visible(task)) { openedPreview = undefined; void api.updatePreview(entry.token, null).catch(e => report(message(e))); return; }
-  const data = { ...entry.data, task: previewTask(task), markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
+  const data = { ...entry.data, task: previewTask(task), workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
   if (JSON.stringify(data) === JSON.stringify(entry.data)) return;
   entry.data = data;
   void api.updatePreview(entry.token, data).catch(e => report(message(e)));
@@ -4390,7 +4597,8 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
     const notes = source.filter(t => (!days || (t.archived_at && Date.parse(t.archived_at) >= Date.now() - days * 86400000))
       && (!query || t.text.toLocaleLowerCase().includes(query) || (t.tag ?? '').toLocaleLowerCase().includes(query)));
     const markdown = active?.config.markdownPreview !== false;
-    const nextKey = JSON.stringify([view, notes, [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
+    const workerCosts = (view === 'later' ? active : snapshot)?.workerCosts;
+    const nextKey = JSON.stringify([view, notes, workerCosts, [...expanded], days, query, readonly, expanded.size ? [fieldRevision, markdown] : null]);
     if (signature === nextKey) return; signature = nextKey;
     const top = list.scrollTop; list.replaceChildren();
     for (const task of notes) {
@@ -4409,7 +4617,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown, fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
@@ -4482,7 +4690,6 @@ document.addEventListener('keydown', e => {
   if (manager.close(true)) return;
   if (layers.length) { layers[layers.length - 1].close(); return; }
   if (taskActions) { closeTaskActions(); return; }
-  if (expandedTask !== undefined) { const task = active?.notes.find(t => t.id === expandedTask); if (task) toggleDetails(task); return; }
   if (finding) { closeFind(); return; }
   if (!bulkBar.hidden) { selectionMode(false); return; }
   if (creationTag !== null) { creationTag = null; saveSoon(); renderToolbar(); return; }

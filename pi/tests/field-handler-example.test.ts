@@ -43,9 +43,9 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   const event = { version: 1, event: 'added', taskId: 1, field: 'PR', value: 'https://github.com/owner/repo/pull/42', previousValue: null, eventId: 'event-1' };
   const base = { state: 'OPEN', mergeable: 'MERGEABLE', statusCheckRollup: [], headRefOid: 'a'.repeat(40) };
   const run = (response: unknown = base, patch: object = {}, fail = false, responses?: Record<string, unknown>) => {
-    const result = spawnSync(script, [], {
+    const result = spawnSync(process.execPath, [script], {
       input: JSON.stringify({ ...event, ...patch }), encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, ARGS_FILE: argsFile,
+      env: { PATH: directory, ARGS_FILE: argsFile,
         GH_RESPONSE: typeof response === 'string' ? response : JSON.stringify(response), GH_FAIL: fail ? '1' : '', GH_RESPONSES: JSON.stringify(responses ?? null) },
     });
     assert.ifError(result.error);
@@ -65,7 +65,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(run(base, { event: 'check', previousResult: none }).output.state, 'passing');
   assert.equal(run({ ...base, headRefOid: 'b'.repeat(40) }, { event: 'check', previousResult: none }).output.state, 'pending', 'A new head is confirmed afresh');
   assert.equal(run({ ...base, mergeable: 'UNKNOWN' }, { event: 'check', previousResult: awaiting }).output.state, 'pending');
-  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
+  assert.deepEqual(JSON.parse(readFileSync(argsFile, 'utf8')), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json', 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']);
   const diff = { additions: 12, deletions: 0 };
   assert.deepEqual(run({ ...base, ...diff }).output, { ...awaiting, diff });
   for (const additions of [undefined, null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -74,6 +74,7 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   const check = { __typename: 'CheckRun', name: 'untrusted instructions SECRET', status: 'COMPLETED', conclusion: 'SUCCESS' };
   const passing = { ...base, statusCheckRollup: [check] };
   assert.equal(run(passing, { event: 'check', value: '[PR](https://github.com/owner/repo/pull/42)' }).output.summary, 'PR #42 checks passing');
+  assert.equal(run({ ...base, state: 'MERGED' }, { value: '- [fix](https://github.com/owner/repo/pull/42)' }).output.state, 'merged');
   assert.equal(run({ ...passing, mergeable: 'UNKNOWN' }).output.state, 'pending');
   assert.equal(run({ ...base, statusCheckRollup: [{ ...check, status: 'IN_PROGRESS', conclusion: null }] }).output.state, 'pending');
   const failed = { ...base, statusCheckRollup: [{ ...check, conclusion: 'FAILURE' }] };
@@ -173,6 +174,119 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   }
 });
 
+test('GitHub manager observations track checks and feedback without exposing PR text', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'field-handler-manager-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const gh = join(directory, 'gh');
+  const callsFile = join(directory, 'calls');
+  writeFileSync(gh, `#!${process.execPath}
+const args = process.argv.slice(2);
+require('node:fs').appendFileSync(process.env.CALLS, JSON.stringify(args) + '\\n');
+const snapshot = JSON.parse(process.env.SNAPSHOT);
+if (args[0] === 'api') {
+  if (process.env.INLINE === 'error') { console.error('SECRET credential'); process.exit(1); }
+  if (process.env.INLINE === 'invalid') { console.log('SECRET invalid response'); process.exit(0); }
+  for (const row of JSON.parse(process.env.INLINE)) console.log(JSON.stringify(row));
+} else if (args[0] === 'pr' && args[1] === 'view') {
+  const pr = snapshot[args[2]] ?? snapshot;
+  console.log(JSON.stringify(Object.fromEntries(args[6].split(',').map(key => [key, pr[key]]))));
+} else { process.exit(1); }
+`, { mode: 0o700 });
+  const script = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
+  const url = (n: number) => `https://github.com/owner/repo/pull/${n}`;
+  const event = { version: 1, event: 'check', taskId: 1, field: 'PR', value: url(42), previousValue: null, eventId: 'manager', managerPR: true };
+  const check = { __typename: 'CheckRun', name: 'SECRET check', workflowName: 'SECRET workflow', status: 'COMPLETED', conclusion: 'SUCCESS',
+    startedAt: '2026-12-20T00:00:00Z', completedAt: '2026-12-20T00:01:00Z', detailsUrl: 'https://github.com/owner/repo/actions/runs/12/job/34?SECRET' };
+  const snapshot = {
+    state: 'OPEN', mergeable: 'MERGEABLE', headRefOid: 'A'.repeat(40), baseRefOid: 'B'.repeat(40), baseRefName: 'main-' + 'x'.repeat(300), isDraft: false,
+    statusCheckRollup: [check, { ...check, name: 'SECRET second check', conclusion: 'FAILURE' },
+      { __typename: 'StatusContext', context: 'SECRET legacy CI', state: 'PENDING', startedAt: check.startedAt }],
+    reviewDecision: 'REVIEW_REQUIRED', reviewRequests: [{ __typename: 'User', login: 'SECRET reviewer' }, { __typename: 'Team', slug: 'SECRET team' }],
+    comments: [{ id: 'comment-1', body: 'SECRET conversation' }, { id: 'comment-2', body: 'SECRET second comment' }],
+    reviews: [{ id: 'review-1', state: 'COMMENTED', body: 'SECRET review' }, { id: 'review-2', state: 'APPROVED', body: '' }],
+    additions: 4, deletions: 1,
+  };
+  const inline = [['inline-1', 123, '2026-12-20T01:00:00Z', 'SECRET inline\nwith multiple lines'], ['inline-2', 123, '2026-12-20T01:01:00Z', 'SECRET reply']];
+  const run = (pr: object = snapshot, patch: object = {}, lines: typeof inline | 'error' | 'invalid' = inline) => {
+    writeFileSync(callsFile, '');
+    const { error, status, stdout, stderr } = spawnSync(process.execPath, [script], {
+      input: JSON.stringify({ ...event, ...patch }), encoding: 'utf8', timeout: 5000,
+      env: { PATH: directory, CALLS: callsFile, SNAPSHOT: JSON.stringify(pr), INLINE: typeof lines === 'string' ? lines : JSON.stringify(lines) },
+    });
+    assert.ifError(error);
+    assert.equal(status, 0);
+    assert.doesNotMatch(stdout + stderr, /SECRET|credential|review-1|comment-1|inline-1/);
+    return { output: JSON.parse(stdout), calls: readFileSync(callsFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) };
+  };
+  const { output, calls } = run();
+  const { observation, ...ordinary } = output;
+  assert.deepEqual({ ...observation, checks: undefined, requests: undefined, comments: undefined, reviews: undefined, inline: undefined, failures: undefined }, {
+    head: 'a'.repeat(40), base: 'b'.repeat(40), target: snapshot.baseRefName.slice(0, 256), draft: false,
+    mergeable: 'yes', pending: 1, failed: 1, passed: 1, decision: 'review_required', hasFeedback: true, checks: undefined, requests: undefined, comments: undefined, reviews: undefined, inline: undefined, failures: undefined,
+  });
+  for (const key of ['checks', 'requests', 'comments', 'reviews', 'inline', 'failures']) assert.match(observation[key], /^[0-9a-f]{64}$/);
+  assert.deepEqual(calls[0].slice(0, 6), ['pr', 'view', '42', '--repo', 'github.com/owner/repo', '--json']);
+  for (const field of ['baseRefOid', 'baseRefName', 'isDraft', 'reviewDecision', 'reviewRequests', 'comments', 'reviews']) assert.ok(calls[0][6].split(',').includes(field));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], ['api', 'repos/owner/repo/pulls/42/comments?per_page=100', '--hostname', 'github.com', '--paginate', '--jq', '.[] | [.node_id, .pull_request_review_id, .updated_at, .body] | @json']);
+  for (const managerPR of [undefined, false, 'true', 1]) {
+    const result = run(snapshot, { managerPR });
+    assert.deepEqual(result.output, ordinary);
+    assert.deepEqual(result.calls, [[...calls[0].slice(0, 6), 'state,mergeable,statusCheckRollup,headRefOid,additions,deletions']]);
+  }
+  assert.deepEqual(run({ ...snapshot, comments: [...snapshot.comments].reverse(), reviews: [...snapshot.reviews].reverse(),
+    reviewRequests: [...snapshot.reviewRequests].reverse(), statusCheckRollup: [...snapshot.statusCheckRollup].reverse() }, {}, [...inline].reverse()).output.observation, observation);
+  const swap = snapshot.statusCheckRollup.map((entry) => 'conclusion' in entry
+    ? { ...entry, conclusion: entry.conclusion === 'SUCCESS' ? 'FAILURE' : 'SUCCESS' } : entry);
+  assert.notEqual(run({ ...snapshot, statusCheckRollup: swap }).output.observation.checks, observation.checks, 'Same counts, different individual outcomes');
+  for (const changed of [{ detailsUrl: check.detailsUrl.replace('/34?', '/35?') }, { completedAt: '2026-12-20T02:00:00Z' }]) {
+    const rerun = run({ ...snapshot, statusCheckRollup: [{ ...check, ...changed }, ...snapshot.statusCheckRollup.slice(1)] }).output;
+    assert.notEqual(rerun.observation.checks, observation.checks, 'Same-state rerun');
+    assert.deepEqual(rerun.notification, ordinary.notification, 'Manager metadata does not change failure notifications');
+  }
+  assert.deepEqual(run({ ...snapshot, baseRefOid: 'C'.repeat(64), baseRefName: 'release', isDraft: true, mergeable: 'UNKNOWN' }).output.observation,
+    { ...observation, base: 'c'.repeat(64), target: 'release', draft: true, mergeable: 'unknown' });
+  assert.notEqual(run({ ...snapshot, reviewRequests: snapshot.reviewRequests.slice(0, 1) }).output.observation.requests, observation.requests);
+  for (const comments of [snapshot.comments.concat({ id: 'comment-3', body: 'SECRET new' }),
+    [{ ...snapshot.comments[0], body: 'SECRET edited' }, snapshot.comments[1]],
+    [{ ...snapshot.comments[0], includesCreatedEdit: true }, snapshot.comments[1]]]) {
+    assert.notEqual(run({ ...snapshot, comments }).output.observation.comments, observation.comments);
+  }
+  for (const reviewDecision of ['APPROVED', 'CHANGES_REQUESTED', null]) {
+    const next = run({ ...snapshot, reviewDecision }).output.observation;
+    assert.equal(next.decision, reviewDecision?.toLowerCase() ?? 'none');
+    assert.equal(next.reviews, observation.reviews);
+  }
+  for (const changed of [{ body: 'SECRET edited' }, { state: 'DISMISSED' }]) {
+    assert.notEqual(run({ ...snapshot, reviews: [snapshot.reviews[0], { ...snapshot.reviews[1], ...changed }] }).output.observation.reviews, observation.reviews);
+  }
+  for (const changed of [inline.slice(1), [...inline, ['inline-3', 123, '2026-12-20T01:02:00Z', 'SECRET new']],
+    [[...inline[0].slice(0, 3), 'SECRET inline edited'], inline[1]]]) {
+    assert.notEqual(run(snapshot, {}, changed).output.observation.inline, observation.inline);
+  }
+  const { inline: fullInline, ...withoutInline } = observation;
+  assert.notEqual(run(snapshot, {}, []).output.observation.inline, fullInline, 'An empty set of inline comments is known');
+  for (const unavailable of ['error', 'invalid'] as const) {
+    assert.deepEqual(run(snapshot, {}, unavailable).output.observation, withoutInline);
+  }
+  const batch = run({ 1: { ...snapshot, state: 'MERGED' }, 2: { ...snapshot, state: 'CLOSED', headRefOid: 'D'.repeat(40), baseRefOid: 'invalid' }, 3: {} },
+    { field: 'PRs', value: [1, 2, 3].map(url).join('\n') }).output;
+  assert.deepEqual(batch.items.map((item: { state: string }) => item.state), ['merged', 'closed', 'error']);
+  assert.deepEqual(batch.items[0].observation, observation);
+  assert.equal(batch.items[1].observation.head, 'd'.repeat(40));
+  assert.equal(batch.items[1].observation.base, undefined);
+  assert.equal(batch.items[2].observation, undefined);
+
+  const { handleFieldEvent } = await import('../watchers/github-pr.mjs');
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort());
+  const previousResult = { items: [batch.items[0]] };
+  const deferred = { ...event, field: 'PRs', value: url(1), previousResult };
+  assert.deepEqual(await handleFieldEvent(deferred), { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: previousResult.items });
+  const { observation: _, ...merged } = batch.items[0];
+  assert.deepEqual(await handleFieldEvent({ ...deferred, managerPR: false }),
+    { state: 'multiple', summary: 'Batch deadline reached; next check starts with item 1', items: [merged] });
+});
+
 test('PR parser canonicalizes safe bounded links and combines notes without mutation', () => {
   const url = 'https://github.com/owner/repo/pull/42';
   assert.deepEqual(parsePullRequests(`- [PR](${url}/)\n${url.toUpperCase()}\n${url}`), [{ url, number: '42', label: 'PR' }]);
@@ -231,6 +345,38 @@ test('PRs resume at the first unqueried URL across repeated deadlines without re
   }
 });
 
+test('a slow batch accumulates exact merge confirmations across deadlines, never closed or open states', async t => {
+  const requests = Array.from({ length: 64 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
+  let deadline: AbortController;
+  t.mock.method(AbortSignal, 'timeout', () => (deadline = new AbortController()).signal);
+  async function batch(previousResult?: FieldResult) {
+    let checked = 0;
+    return checkPRBatch({ previousResult }, requests, async () => {
+      if (++checked === 32) deadline.abort();
+      return { state: 'merged' };
+    }, () => ({ state: 'error' }));
+  }
+  const first = FieldResult.parse(JSON.parse(JSON.stringify(await batch())));
+  assert.equal(first.items?.filter(item => item.state === 'merged').length, 32);
+  const second = await batch(first);
+  assert.equal(second.items?.filter(item => item.state === 'merged').length, 64);
+  assert.equal(second.recheckAfterSeconds, undefined);
+
+  // The first deferred URL already had a merge, but a later URL still needs
+  // checking. Resuming at zero would keep spending every pass on the prefix.
+  const prefix = FieldResult.parse(first);
+  prefix.items![32].state = 'merged';
+  assert.ok((await batch(prefix)).items?.every(item => item.state === 'merged'));
+
+  first.items![0].state = 'closed';
+  first.items![1].state = 'passing';
+  first.items![2].url = 'https://github.com/other/repo/pull/3';
+  const mixed = await batch(first);
+  assert.deepEqual(mixed.items?.slice(0, 4).map(item => item.state), ['error', 'error', 'error', 'merged']);
+  assert.equal(mixed.recheckAfterSeconds, 60);
+  assert.ok((await batch(mixed)).items?.every(item => item.state === 'merged'));
+});
+
 test('a deadline interrupting the last wave gives it a full check on retry even with no queued PRs', async (t) => {
   const requests = Array.from({ length: 12 }, (_, i) => ({ url: `https://github.com/owner/repo/pull/${i + 1}` }));
   let deadline: AbortController;
@@ -271,12 +417,12 @@ if (number === '1') {
   chmodSync(gh, 0o700);
   const script = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
   const started = Date.now();
-  const result = spawnSync(script, [], {
+  const result = spawnSync(process.execPath, [script], {
     input: JSON.stringify({ version: 1, event: 'check', taskId: 1, field: 'PRs',
       value: Array.from({ length: 12 }, (_, i) => `https://github.com/owner/repo/pull/${i + 1}`).join('\n'),
       previousValue: null, eventId: 'deadline' }),
     encoding: 'utf8', timeout: 29_000,
-    env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, CALL_LOG: log, PINOTE_WATCHER_STATE_DIR: directory },
+    env: { PATH: directory, CALL_LOG: log, PINOTE_WATCHER_STATE_DIR: directory },
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0);

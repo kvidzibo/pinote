@@ -1,19 +1,59 @@
-import { statSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+
+// Shared with the backend. Resolve symlinks before '..', including on first use
+// when the final directories or notes.db itself may not exist yet.
+export function resolveAbsolutePath(absolute: string, decodeIdentity: (bytes: Uint8Array, source: string) => string): string {
+  let resolved = parse(absolute).root;
+  let parts = absolute.slice(resolved.length).split('/'); let links = 0;
+  while (parts.length) {
+    const part = parts.shift()!;
+    if (!part || part === '.') continue;
+    if (part === '..') { resolved = dirname(resolved); continue; }
+    const candidate = join(resolved, part);
+    try {
+      if (lstatSync(candidate).isSymbolicLink()) {
+        if (++links > 40) throw new Error('Too many symbolic links');
+        const target = decodeIdentity(readlinkSync(candidate, { encoding: 'buffer' }), 'Symbolic link target');
+        if (isAbsolute(target)) resolved = parse(target).root;
+        parts = [...target.split('/'), ...parts];
+      } else resolved = candidate;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
+      resolved = candidate;
+    }
+  }
+  return resolved;
+}
+
+export function profileDatabase() {
+  const dataHome = process.env.XDG_DATA_HOME;
+  const home = dataHome && isAbsolute(dataHome) ? dataHome : `${homedir()}/.local/share`;
+  // As in backend xdgPath, let the filesystem resolve through the last '..'
+  // before join normalizes the rest of the path for existing Kitty records.
+  const parts = home.split('/'), parent = parts.lastIndexOf('..');
+  if (parent < 0) return join(home, 'pinote/notes.db');
+  const prefix = realpathSync.native(parts.slice(0, parent + 1).join('/') + '/', { encoding: 'buffer' });
+  return join(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(prefix), parts.slice(parent + 1).join('/'), 'pinote/notes.db');
+}
 
 /** In-process change detector for notes.db, so idle polling starts no CLI process.
  * read() changes after any other connection commits or the file is replaced;
  * undefined means it cannot tell and the caller must read through the CLI.
  * close() while idle: an open connection can block journal-mode changes. */
 export function notesVersion() {
-  const dataHome = process.env.XDG_DATA_HOME;
-  // Not join(): like the CLI, a '..' after a symlink must be resolved by the filesystem.
-  const database = `${dataHome && isAbsolute(dataHome) ? dataHome : `${homedir()}/.local/share`}/pinote/notes.db`;
+  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const currentDatabase = () => resolveAbsolutePath(profileDatabase(), bytes => utf8.decode(bytes));
+  const database = currentDatabase();
   let db: DatabaseSync | undefined, inode: number | undefined, opened = 0;
   const close = () => { try { db?.close(); } catch { /* Already closed. */ } db = undefined; };
   return {
+    database,
+    assertProfile() {
+      if (currentDatabase() !== database) throw new Error('Watcher database changed; restart Pinote.');
+    },
     read(): string | undefined {
       try {
         const current = statSync(database).ino;
@@ -23,6 +63,20 @@ export function notesVersion() {
         // data_version is only comparable on one connection.
         return `${opened}:${db.prepare('PRAGMA data_version').get()!.data_version}`;
       } catch { close(); return undefined; }
+    },
+    managedDispatches() {
+      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return new Map<number, string>();
+      return new Map(db.prepare(`SELECT note_id,launch_id FROM agent_dispatches
+        WHERE manager_session<>'' AND pi_session_id IS NOT NULL`).all().map(row => [Number(row.note_id), String(row.launch_id)]));
+    },
+    // Read only the fields needed to check the gate, never the private report.
+    // Wait for any editor draft to be checkpointed before freezing it for review.
+    pendingReviews() {
+      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return [];
+      return db.prepare(`SELECT n.id,n.updated_at,n.agent_notes FROM pending_reviews p
+        JOIN notes n ON n.id=p.note_id WHERE n.agent_status='working'
+        AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
+        { id: number; updated_at: string; agent_notes: string }[];
     },
     close,
   };

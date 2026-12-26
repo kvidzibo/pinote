@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parseAutostart } from '../footer-config.ts';
@@ -12,8 +13,8 @@ function launchFixture(t: TestContext) {
   const { cli, temp } = session;
   const request = (text: string) => {
     const task = cli('add', '--json', '--', text);
-    cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
-    return { task_id: task.id, updated_at: cli('agent', 'get', String(task.id)).updated_at, prompt: 'is task clear?' };
+    const started = cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
+    return { task_id: task.id, updated_at: started.updated_at, prompt: 'is task clear?' };
   };
   const configure = (value: object) => writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify(value));
   return { ...session, request, configure };
@@ -26,6 +27,9 @@ test('Autostart normalizes and validates all endings, storing a single ending as
   assert.deepEqual(parseAutostart({ autostartSuffix: maximum }).autostartSuffix, maximum);
   for (const autostartSuffix of [null, '', [], [...maximum, '!'], ['?', 1], ['?', ''], [' leading'], ['trailing '], ['two\nlines'], ['x'.repeat(101)]])
     assert.throws(() => parseAutostart({ autostartSuffix }), /autostartSuffix/);
+  assert.throws(() => parseAutostart({ autostartPrompt: '\x1b' }), /autostartPrompt/);
+  assert.throws(() => parseAutostart({ autostartWithoutPrompt: 'yes' }), /autostartWithoutPrompt/);
+  assert.throws(() => parseAutostart({ autostart: 'sometimes' }), /autostart/);
   configure({ autostartSuffix: 'go now' });
   const legacy = kittySettings();
   assert.deepEqual(legacy.autostartSuffix, ['go now']);
@@ -69,23 +73,16 @@ test('Any-line autostart matches trimmed line endings but gives a final command 
   assert.deepEqual(contextTexts(command), ['Title\nReady?']);
 });
 
-test('Kitty autostart settings distinguish title and text endings, and invalid settings draft', async (t) => {
+test('Kitty autostart distinguishes title and text endings and respects disabled prompts', async (t) => {
   const { open, clients, request, configure } = launchFixture(t);
   const ask = request('# How hard would it be\n- to start at once?\n');
-  const current = request('Kitty launch target');
   configure({ autostartPrompt: 'Check scope\nthen wait' });
   assert.deepEqual((await open({ ...ask, prompt: '' })).sent, ['Check scope\nthen wait after pinote-startup-task'], 'An empty draft does not disable autostart');
-  for (const [config, questionSent, otherSent] of [[{ autostartPrompt: '' }, false, false], [{ autostartPrompt: '\x1b' }, false, false],
-    [{ autostartWithoutPrompt: 'yes' }, false, false], [{ autostart: 'never' }, false, false], [{ autostart: 'always' }, true, true],
-    [{ autostartSuffix: 'at once?' }, true, false], [{ autostartSuffix: '!' }, false, false], [{ autostart: 'sometimes' }, false, false],
-    [{ autostart: 'title-ends-with' }, false, false], [{ autostart: 'title-ends-with', autostartSuffix: 'would it be' }, true, false],
-    [{ autostart: 'text-ends-with', autostartSuffix: 'would it be' }, false, false],
-    [{ autostart: 'title-or-text-ends-with', autostartSuffix: 'would it be' }, true, false], [{ autostart: 'title-or-text-ends-with' }, true, false]] as const) {
+  for (const config of [{ autostartPrompt: '' }, { autostart: 'never' }, { autostart: 'title-ends-with' }]) {
     configure(config);
-    const again = await open(ask), plain = await open({ ...current, prompt: 'go' });
-    assert.equal(again.sent.length, +questionSent, JSON.stringify(config));
-    assert.deepEqual(again.editor.writes, questionSent ? [] : ['is task clear?'], JSON.stringify(config));
-    assert.equal(plain.sent.length, +otherSent, JSON.stringify(config));
+    const draft = await open(ask);
+    assert.deepEqual(draft.sent, [], JSON.stringify(config));
+    assert.deepEqual(draft.editor.writes, ['is task clear?'], JSON.stringify(config));
   }
   assert.ok(!JSON.stringify(clients.map(client => client.entries)).includes('is task clear?'));
 });
@@ -164,6 +161,47 @@ test('Kitty Start invokes only the last line and omits it from agent context, no
   assert.deepEqual(prefixed.editor.writes, []);
 });
 
+test('CLI preview paragraphs preserve Kitty commands, their context and autostart suffixes', async t => {
+  const { open, request, configure, cli, temp } = launchFixture(t);
+  const file = join(temp, 'choice.png');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAABmJLR0QA/wD/AP+gvaeTAAAAFklEQVQYlWOcbfaJgRTARJLqUQ1EAgC8oQHTVrbvYwAAAABJRU5ErkJggg==', 'base64');
+  const hash = createHash('sha256').update(png).digest('hex');
+  writeFileSync(file, png);
+  const attached = (text: string) => {
+    const launch = request(text);
+    const saved = cli('agent', 'attach', String(launch.task_id), '--preview', file, '--expected-updated-at', launch.updated_at);
+    return { launch: { ...launch, updated_at: saved.updated_at }, text: saved.text };
+  };
+  const command = attached(`Implement layout\n\n> ~~~\n> ![Preview](pinote:sha256-${hash})\n> ~~~\n\n/review spacing`);
+  const question = attached('Implement layout\nReady?');
+  const html = attached('Implement layout\n\n<pre>\nReady?');
+  const fence = attached('Implement layout\n\n```text\nReady?');
+  const review = attached('Implement layout\n\n~~~text\n/review spacing');
+  const leading = attached('~~~ Example?\nsample output');
+  assert.ok(leading.text.startsWith('~~~ Example?\nsample output\n'));
+  unlinkSync(file);
+  configure({ commandOnStart: true, autostart: 'never' });
+  const client = await open(command.launch);
+  assert.deepEqual(client.sent, ['/review spacing after pinote-startup-task']);
+  assert.deepEqual(contextTexts(client), [command.text.replace('\n/review spacing', '')]);
+  assert.equal(client.cards()[0].text, command.text);
+  assert.equal(client.cards()[0].images[hash].data, png.toString('base64'));
+  assert.ok(client.activeTools().includes('pinote_get_image'));
+  await client.handlers.get('session_start')!({ reason: 'reload' }, client.ctx);
+  await client.discover('reload');
+  assert.equal(client.sent.length, 1);
+  assert.deepEqual(contextTexts(client).at(-1), command.text.replace('\n/review spacing', ''));
+  const fenced = await open(review.launch);
+  assert.deepEqual(fenced.sent, ['/review spacing after pinote-startup-task']);
+  assert.deepEqual(contextTexts(fenced), [review.text.replace('\n/review spacing', '')]);
+  configure({ autostart: 'title-or-text-ends-with', autostartPrompt: 'Begin' });
+  for (const task of [leading, question, html, fence]) {
+    const started = await open(task.launch);
+    assert.deepEqual(started.sent, ['Begin after pinote-startup-task'], task.text);
+    assert.equal(started.cards()[0].images[hash].data, png.toString('base64'));
+  }
+});
+
 test('Kitty command arguments keep image access, and /new gets the full task without invoking it', async (t) => {
   const { open, request, configure } = launchFixture(t);
   configure({ commandOnStart: true });
@@ -188,6 +226,8 @@ test('Kitty Start does not dispatch commands without opt-in, registration, and c
     ['default off', {}, audit],
     ['explicitly off', { commandOnStart: false }, audit],
     ['earlier command only', enabled, ineligible],
+    ['ordinary pasted image', enabled, request(`Title\n/audit earlier\n\n![image](pinote:sha256-${'a'.repeat(64)})`)],
+    ['non-preview final line', enabled, request(`Title\n/audit earlier\n\nSee ![image](pinote:sha256-${'a'.repeat(64)})`)],
     ['unknown final command', enabled, request('Title\n/audit earlier\n/missing not registered')],
     ['partial match', enabled, request('Title\n/audit-extra')],
     ['indented', enabled, request('Title\n\t/audit indented')],

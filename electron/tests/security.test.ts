@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
-import type { LegacyPerStateTaskActionSettings, LegacyTaskActionSettings } from '../src/protocol.ts';
+import type { LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
 test('Kitty autostart endings are a bounded list of literal, nonblank lines', () => {
@@ -20,7 +20,10 @@ test('delegation accepts only human actions with the appropriate message and a c
   for (const assign of [true, false]) assert.ok(validParams('add', { ...add, assign }));
   for (const assign of [null, 1, 'true']) assert.ok(!validParams('add', { ...add, assign }));
   assert.ok(mutating('agent_action'));
-  for (const action of ['assign','unassign','requeue','accept','undo_accept']) {
+  const merged = Array.from({ length: 512 }, (_, i) => `https://github.com/org/repo/pull/${i + 1}`);
+  assert.ok(validParams('pr_review', { ...target, database: '/notes.db', merged }));
+  assert.ok(!validParams('pr_review', { ...target, database: '/notes.db', merged: [...merged, merged[0]] }));
+  for (const action of ['assign','unassign','requeue','force_done','accept','undo_accept']) {
     assert.ok(validParams('agent_action', { ...target, action }));
     assert.ok(!validParams('agent_action', { ...target, action, message: 'unexpected' }));
   }
@@ -100,6 +103,15 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     notes: [{ ...task, pi_sessions }], tags: [],
     config: { maxVisibleNotes: 10, markdownPreview: true },
   } });
+  for (const workerCost of [null, 0, 0.123, -1, Infinity, NaN, '$4', {}]) {
+    const valid = workerCost === null || workerCost === 0 || workerCost === 0.123;
+    const envelope = snapshot([]);
+    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, workerCosts: { 1: workerCost } } }), valid);
+    assert.equal(validPreviewData({ ...data, workerCost }), valid);
+    const price = { usd: workerCost, partial: false };
+    const taskCosts = { 1: { manager: price, earlier: price, total: price } };
+    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, taskCosts } }), valid);
+  }
   const checkTask = (note: object, expected: boolean) => {
     const envelope = snapshot([]);
     assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes: [note] } }), expected);
@@ -107,6 +119,20 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   };
   for (const key of Object.keys(delegation)) checkTask(Object.fromEntries(Object.entries(task).filter(([k]) => k !== key)), false);
   checkTask({ ...task, agent_status: 'assigned' }, true);
+  const usage = { light: 2, standard: 0, cost: 0.043, partial: false, review: 'none', rounds: 0 };
+  const checkRun = (patch: object, expected: boolean, agent_status = 'working') => {
+    const envelope = snapshot([]);
+    const notes = [{ ...task, state: 'in_progress', agent_status }];
+    const agentRuns = { [task.id]: { started: 100, finished: null, usage, ...patch } };
+    assert.equal(validEnvelope('snapshot', { ...envelope, result: { ...envelope.result, notes, agentRuns } }), expected);
+  };
+  checkRun({}, true);
+  checkRun({ finished: 220 }, true, 'complete');
+  checkRun({}, false, 'complete');
+  for (const patch of [{ started: NaN }, { finished: 150 }, { launch_id: 'secret' }]) checkRun(patch, false);
+  for (const patch of [{ light: -1 }, { standard: 1.5 }, { cost: Infinity }, { review: 'bad' }, { rounds: 2 }, { prompt: 'private' }]) {
+    checkRun({ usage: { ...usage, ...patch } }, false);
+  }
   checkTask({ ...task, agent_origin: 'agent', creator_session: 's-1', related_task_id: 2 }, true);
   for (const agent_status of ['working','needs_input','complete']) {
     checkTask({ ...task, state: 'in_progress', agent_status, agent_report: 'Line 1\nLine 2', agent_feedback: 'feedback' }, true);
@@ -220,10 +246,9 @@ test('task action preferences accept exact old and new formats and reject malfor
   for (const value of [null, undefined, [], 'start', {},
     { ...defaults, extra: true }, { active: defaults.active, marked: defaults.marked },
     { ...defaults, ...legacy }, { ...defaults, in_progress: undefined },
-    { ...defaults, marked: old.marked }, { ...old, active: defaults.active },
+    { ...defaults, marked: old.marked }, { ...old, active: defaults.active }, { ...old, assigned: old.active },
   ]) assert.ok(!accepts(value), JSON.stringify(value));
-  for (const settings of [defaults, old]) for (const key of TASK_ACTION_STATES) {
-    const preferences = settings[key];
+  for (const settings of [defaults, old]) for (const [key, preferences] of Object.entries<TaskActionPreferences | LegacyTaskActionPreferences>(settings)) {
     const check = (value: unknown) => accepts({ ...settings, [key]: value });
     assert.ok(check({ ...preferences, order: [...preferences.order].reverse(), hidden: [...preferences.order] }));
     for (const value of [
@@ -275,6 +300,7 @@ test('task row validation requires unique tag and text and allows optional reord
     for (const row of [['task-text', 'task-tag'], ['actions', 'preview', 'task-text', 'copy', 'task-tag'], [...taskActionIds(key), 'actions', 'task-tag', 'task-text']]) assert.ok(accepts(row));
     for (const row of [null, undefined, 'task-tag', [], ['task-tag'], ['task-text'],
       ['task-tag', 'task-text', 'task-tag'], ['task-tag', 'task-text', 'task-text'],
+      ['task-tag', 'task-text', 'agent-status', 'agent-status'], ['task-tag', 'task-text', 'more-lines', 'more-lines'],
       ['task-tag', 'task-text', 'preview', 'preview'], ['task-tag', 'task-text', 'actions', 'actions'],
       ['task-tag', 'task-text', 'unknown'], ['task-tag', 'task-text', ...Array(1)],
       Object.assign(Array(3), { 0: 'task-tag', 2: 'task-text' }),
@@ -282,11 +308,47 @@ test('task row validation requires unique tag and text and allows optional reord
   }
 });
 
+test('row indicators migrate next to the title and keep independent positions outside the menu', () => {
+  const settings = defaultTaskActions();
+  settings.active.row = ['task-text', 'field:Notes', 'preview', 'task-tag'];
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings).active.row,
+    ['task-text', 'agent-status', 'more-lines', 'field:Notes', 'preview', 'task-tag']);
+  settings.active.row = ['more-lines', 'task-tag', 'task-text', 'preview', 'agent-status'];
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.in_progress.row, settings.active.row);
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  for (const id of ['agent-status', 'more-lines']) {
+    const active = { ...settings.active, order: [...settings.active.order, id] };
+    assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active } }));
+  }
+});
+
+test('agent origin visibility follows row settings without removing the status slot', () => {
+  const settings = defaultTaskActions();
+  settings.active.hideAgentOrigin = true;
+  assert.ok(validState({ ...initialState(), taskActions: settings }));
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+  const active = { ...settings.active, hideAgentOrigin: 'yes' };
+  assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active } }));
+  applyTaskActions(settings, 'active');
+  assert.equal(settings.in_progress.hideAgentOrigin, true);
+  assert.equal(settings.marked.hideAgentOrigin, true);
+  assert.equal(settings.assigned.hideAgentOrigin, undefined);
+  assert.ok(settings.in_progress.row.includes('agent-status'));
+  applyTaskActions(settings, 'assigned');
+  assert.equal(settings.active.hideAgentOrigin, true);
+  delete settings.active.hideAgentOrigin;
+  applyTaskActions(settings, 'active');
+  assert.equal(settings.in_progress.hideAgentOrigin, undefined);
+});
+
 test('row fields are bounded, independently placed and styled, and never become menu actions', () => {
   const settings = normalizeTaskActions(undefined, [], ['field:Notes', 'field:Child']);
   const active = settings.active;
-  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'field:Notes', 'field:Child', 'preview', 'actions']);
-  active.row = ['field:Child', 'start', 'task-text', 'field:Notes', 'task-tag'];
+  assert.deepEqual(active.row, ['start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'field:Child', 'preview', 'actions']);
+  active.row = ['field:Child', 'start', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag'];
   active.styles = { 'field:Child': 'icon', 'field:Notes': 'text', 'task-tag': 'both' };
   const accepts = (patch: object) => validState({ ...initialState(), taskActions: { ...settings, active: { ...active, ...patch } } });
   assert.ok(accepts({}));
@@ -299,23 +361,41 @@ test('row fields are bounded, independently placed and styled, and never become 
   assert.ok(!accepts({ hidden: ['field:Child'] }));
   assert.deepEqual(normalizeTaskActions(settings), settings, 'Inactive slots survive without field definitions');
   const updated = normalizeTaskActions(settings, [], ['field:Child', 'field:New']);
-  assert.deepEqual(updated.active.row, ['field:Child', 'field:New', 'start', 'task-text', 'field:Notes', 'task-tag']);
+  assert.deepEqual(updated.active.row, ['field:Child', 'field:New', 'start', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
   applyTaskActions(updated, 'active');
-  assert.deepEqual(updated.in_progress.row, ['field:Child', 'field:New', 'done', 'task-text', 'field:Notes', 'task-tag']);
+  assert.deepEqual(updated.in_progress.row, ['field:Child', 'field:New', 'done', 'task-text', 'agent-status', 'more-lines', 'field:Notes', 'task-tag']);
   assert.deepEqual(updated.in_progress.styles, active.styles);
   assert.notStrictEqual(updated.in_progress.styles, updated.active.styles);
   assert.notStrictEqual(updated.active.styles, active.styles);
 });
 
+test('queued tasks inherit the old active layout once, including styles and hidden actions', () => {
+  const { active, in_progress, marked } = defaultTaskActions();
+  active.order.reverse();
+  active.row.push('copy');
+  active.hidden.push('tag');
+  active.styles = { 'task-tag': 'icon' };
+  const previous = { active, in_progress, marked };
+  assert.ok(validState({ ...initialState(), taskActions: previous }));
+  const settings = normalizeTaskActions(previous);
+  assert.deepEqual(settings.assigned, settings.active);
+  settings.assigned.styles!['task-tag'] = 'both';
+  settings.assigned.row.pop();
+  settings.assigned.order.reverse();
+  settings.assigned.hidden.push('copy');
+  assert.deepEqual(settings.active, active);
+  assert.deepEqual(normalizeTaskActions(settings), settings);
+});
+
 test('task action defaults and normalization migrate both legacy formats without mutation or shared arrays', () => {
   assert.deepEqual(TASK_ACTION_IDS, ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview']);
-  assert.deepEqual(TASK_ACTION_STATES, ['active','in_progress','marked']);
+  assert.deepEqual(TASK_ACTION_STATES, ['active','assigned','in_progress','marked']);
   const defaults = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) {
     const ids = migratedOrder([...legacyIds, ...(state === 'marked' ? ['unmark'] : []), 'preview']);
     assert.deepEqual(taskActionIds(state), ids);
     assert.notStrictEqual(taskActionIds(state), taskActionIds(state));
-    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'active' ? 'start' : state === 'in_progress' ? 'done' : 'unmark', 'task-tag', 'task-text', 'preview', 'actions'] });
+    assert.deepEqual(defaults[state], { order: ids, hidden: [], row: [state === 'marked' ? 'unmark' : state === 'in_progress' ? 'done' : 'start', 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions'] });
   }
   assert.deepEqual(normalizeTaskActions(), defaults);
   const previous = defaultTaskActions();
@@ -328,14 +408,15 @@ test('task action defaults and normalization migrate both legacy formats without
     for (const state of TASK_ACTION_STATES) {
       assert.deepEqual(migrated[state].order, migratedOrder([...legacy.order, ...(state === 'marked' ? ['unmark'] : []), 'preview']));
       assert.deepEqual(migrated[state].hidden, legacy.hidden);
-      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'preview', 'actions']);
+      assert.deepEqual(migrated[state].row, [state === 'marked' ? 'unmark' : state === 'in_progress' && primary === 'start' ? 'done' : primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions']);
     }
     assert.ok(validState({ ...initialState(), taskActions: migrated }));
   }
   const old = legacyStates();
   const migrated = normalizeTaskActions(old);
   for (const state of TASK_ACTION_STATES) {
-    assert.deepEqual(migrated[state], { order: migratedOrder([...old[state].order, 'preview']), hidden: old[state].hidden, row: [old[state].primary, 'task-tag', 'task-text', 'preview', 'actions'] });
+    const source = old[state === 'assigned' ? 'active' : state];
+    assert.deepEqual(migrated[state], { order: migratedOrder([...source.order, 'preview']), hidden: source.hidden, row: [source.primary, 'task-tag', 'task-text', 'agent-status', 'more-lines', 'preview', 'actions'] });
   }
   assert.ok(validState({ ...initialState(), taskActions: migrated }));
   old.in_progress.primary = 'start';
@@ -344,7 +425,7 @@ test('task action defaults and normalization migrate both legacy formats without
   assert.equal(normalizeTaskActions(old).marked.row[0], 'unmark');
   defaults.active.order.reverse();
   defaults.in_progress.hidden.push('copy');
-  defaults.marked.row = ['task-text', 'edit', 'task-tag'];
+  defaults.marked.row = ['task-text', 'edit', 'more-lines', 'task-tag', 'agent-status'];
   assert.deepEqual(normalizeTaskActions(defaults), defaults);
   const before = defaultTaskActions();
   for (const state of TASK_ACTION_STATES) before[state].order = before[state].order.filter(id => id !== 'duplicate').reverse();
@@ -358,7 +439,7 @@ test('task action defaults and normalization migrate both legacy formats without
       for (const field of ['order', 'hidden', 'row'] as const) {
         for (const other of TASK_ACTION_STATES.filter(other => other !== state)) assert.notStrictEqual(result[state][field], result[other][field]);
         if (input) {
-          const source = 'order' in input ? input : input[state];
+          const source = 'order' in input ? input : 'assigned' in input ? input[state] : input[state === 'assigned' ? 'active' : state];
           if (field in source) assert.notStrictEqual(result[state][field], source[field as keyof typeof source]);
         }
       }
@@ -457,11 +538,35 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   assert.equal(shownCommand(['ls', 'a b', 'x\u202ey']), 'ls "a b" "x\\u202ey"');
   assert.deepEqual(splitArguments(' npm test -- {field:Ticket No|a b}  x{id} {title|no title} {a b}'), ['npm', 'test', '--', '{field:Ticket No|a b}', 'x{id}', '{title|no title}', '{a', 'b}']);
 });
+test('applying the queued layout preserves actions unavailable to the manager in their original slots', () => {
+  const custom = [{ ...KITTY_ACTION, id: 'a1', start: false }];
+  const settings = normalizeTaskActions(undefined, custom);
+  const { assigned, active, in_progress, marked } = settings;
+  assigned.row = ['start', 'task-text', 'copy', 'task-tag', 'archive'];
+  assigned.hidden = ['copy', 'done'];
+  assigned.order.reverse();
+  active.order.reverse();
+  active.hidden = ['duplicate'];
+  active.row = ['archive', 'start', 'task-tag', 'task-text', 'custom:a1'];
+  in_progress.row = ['task-tag', 'schedule', 'task-text', 'done'];
+  marked.row = ['task-tag', 'task-text'];
+  applyTaskActions(settings, 'assigned', custom);
+  assert.deepEqual(settings.active.row, ['archive', 'start', 'task-text', 'copy', 'custom:a1', 'task-tag']);
+  assert.deepEqual(settings.in_progress.row, ['task-text', 'schedule', 'copy', 'done', 'task-tag']);
+  assert.deepEqual(settings.marked.row, ['task-text', 'copy', 'task-tag']);
+  assert.deepEqual(settings.active.hidden, ['duplicate', 'copy']);
+  assert.deepEqual(settings.in_progress.hidden, ['copy']);
+  assert.equal(settings.in_progress.order.indexOf('duplicate'), in_progress.order.indexOf('duplicate'));
+  assert.ok(settings.in_progress.order.indexOf('preview') < settings.in_progress.order.indexOf('copy'));
+  assert.ok(validState({ ...initialState(), customActions: custom, taskActions: settings }));
+});
+
 test('one state\'s row and menu apply to the others, which keep their own first button and actions', () => {
   const settings = normalizeTaskActions(undefined, [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }]);
   settings.active = { order: ['custom:a1', ...settings.active.order.filter(id => id !== 'custom:a1')], hidden: ['copy'], row: ['task-text', 'start', 'custom:a1', 'task-tag'] };
   settings.marked.hidden = ['unmark'];
   applyTaskActions(settings, 'active');
+  assert.deepEqual(settings.assigned, settings.active);
   assert.deepEqual(settings.in_progress, { ...settings.active, row: ['task-text', 'done', 'custom:a1', 'task-tag'] });
   assert.deepEqual(settings.marked, { order: [...settings.active.order, 'unmark'], hidden: ['copy', 'unmark'], row: ['task-text', 'unmark', 'custom:a1', 'task-tag'] });
   assert.ok(validState({ ...initialState(), customActions: [{ id: 'a1', name: 'Run', icon: 'play', command: ['x'], mode: 'kitty', start: false, handoff: false }], taskActions: settings }));

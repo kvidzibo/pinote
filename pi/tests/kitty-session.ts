@@ -62,7 +62,7 @@ export function kittySession(t: TestContext) {
     const editor = { text: draft, writes: [] as string[] };
     const ctx: any = { cwd: temp, mode, hasUI: mode === 'tui', isIdle: () => idle, shutdown: () => { shutdowns++; },
       sessionManager: { getBranch: () => entries, buildSessionProjection: () => ({ messages: [] }), getSessionId: () => sessionId, getLeafId: () => 'leaf', getSessionFile: () => join(temp, `${sessionId}.jsonl`) },
-      ui: { setWidget() {}, setStatus() {}, getEditorComponent() {}, setEditorComponent() {},
+      ui: { theme: { fg: (_color: string, text: string) => text }, setWidget() {}, setStatus() {}, getEditorComponent() {}, setEditorComponent() {},
         notify: (message: string) => notices.push(message),
         custom: async (factory: any) => {
           let component: any;

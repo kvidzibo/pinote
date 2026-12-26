@@ -2,14 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, lstatSync, openSync, closeSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { disabledFieldNames, parseFooterConfig, readConfigDocument } from './footer-config.ts';
+import { disabledFieldNames, hiddenFields, parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
-import { parsePullRequests } from './pull-requests.js';
+import { watcherPullRequests, reviewLinks } from './pull-requests.js';
+import { recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
+import { LocalStore } from './extension/local-store.ts';
 import { getStateDir } from './config-path.js';
 import { fieldText, type FieldValue } from './field-values.ts';
 
@@ -23,38 +24,74 @@ const Event = z.object({ id: integer, taskId: integer.positive(), field,
 const Batch = z.object({ cursor: integer, events: z.array(Event).max(3200) }).strict();
 const TaskEventSchema = z.object({ id: integer, taskId: integer.positive(), event: z.enum(TASK_EVENTS), fields: z.record(z.string(), z.string()) }).strict();
 const TaskBatch = z.object({ cursor: integer, events: z.array(TaskEventSchema).max(1000) }).strict();
+const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/).optional();
+const digest = z.string().regex(/^[0-9a-f]{64}$/).optional();
+const observation = z.object({
+  head: sha, base: sha, target: z.string().max(256).optional(), draft: z.boolean().optional(),
+  mergeable: z.enum(['yes', 'no', 'unknown']).optional(), checks: digest, failures: digest,
+  pending: integer.optional(), failed: integer.optional(), passed: integer.optional(),
+  requests: digest, comments: digest, reviews: digest, inline: digest, hasFeedback: z.boolean().optional(),
+  decision: z.enum(['none', 'approved', 'changes_requested', 'review_required']).optional(),
+}).strict();
 const SingleFieldResult = z.object({
+  observation: observation.optional(),
   state: z.string().min(1).max(64).optional(), summary: z.string().max(1000).optional(),
   diff: z.object({ additions: integer, deletions: integer }).strict().optional(),
   display: z.object({ strikethrough: z.boolean().optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(),
   notification: z.object({ key: z.string().min(1).max(256), message: z.string().min(1).max(1000) }).strict().optional(),
   recheckAfterSeconds: z.number().int().min(10).max(86400).nullable().optional(),
 }).strict();
-export const FieldResult = SingleFieldResult.extend({
-  items: z.array(SingleFieldResult.extend({ url: z.string().url().max(2048) }).strict()).max(64).optional(),
-}).strict();
+const resultItems = z.array(SingleFieldResult.extend({ url: z.string().url().max(2048) }).strict());
+export const FieldResult = SingleFieldResult.extend({ items: resultItems.max(64).optional() }).strict();
+const PRFieldResult = FieldResult.extend({ items: resultItems.max(256).optional() });
 export type FieldResult = z.infer<typeof FieldResult>;
 type FieldEvent = z.infer<typeof Event>;
-type Job = { watcherId: string; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
+type Job = { watcherId: string; managerLaunch?: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
 /** `field` is `task:<event>` for a task event and `app:startup` (without a task) for the startup event; neither is retried. */
 export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; lastSuccess: string | null; retryAt: string | null };
 class FieldHandlerFailure extends Error {}
 export type FieldStatus = { watcherId: string; field: string; value: string; result: FieldResult; checkedAt?: string; stale: boolean };
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
 // Watchers see a list in its text form, as the CLI's field events report it.
-type Task = { id: number; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
-const noteText = (task: Task, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
+type Task = { id: number; worker_launch_id?: string; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
+export type PublishReview = (params: { database: string; id: number; revision: string; merged: string[] }) => Promise<void>;
+const noteText = (task: Pick<Task, 'agent_notes'>, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
+type PRResult = FieldResult | NonNullable<FieldResult['items']>[number];
+/** The newest usable watcher observation of one PR, else the newest recorded one. */
+export function prObservation(fieldStatuses: readonly FieldStatus[], url: string, usable = (result: PRResult) => result.state !== 'error'): { status?: FieldStatus; result?: PRResult } {
+  const candidates = ['PRs', 'PR'].flatMap((name) => fieldStatuses.filter((item) => item.field === name))
+    .filter((item) => watcherPullRequests(item.value).some((entry) => entry.url === url))
+    .sort((a, b) => (b.checkedAt ?? '').localeCompare(a.checkedAt ?? ''));
+  const observation = (status: FieldStatus) => status.result.items
+    ? status.result.items.find((item) => item.url === url)
+    : watcherPullRequests(status.value).length === 1 ? status.result : undefined;
+  const status = candidates.find((item) => !item.stale && observation(item) && usable(observation(item)!)) ?? candidates[0];
+  return { status, result: status && observation(status) };
+}
+const PR_COLORS = { merged: 'accent', closed: 'muted', error: 'muted', pending: 'warning', failed: 'error', conflict: 'error', passing: 'success' } as const;
+/** Display data only; don't expose watcher results or show counts for unavailable checks. */
+export function prDisplay(fieldStatuses: readonly FieldStatus[], url: string) {
+  const { status, result } = prObservation(fieldStatuses, url);
+  const state = status?.stale ? 'stale' : result?.state;
+  const color = status?.stale ? 'muted' : state && Object.hasOwn(PR_COLORS, state)
+    ? PR_COLORS[state as keyof typeof PR_COLORS] : result?.display?.color ?? 'muted';
+  const diff = !status?.stale && state !== 'error' ? result?.diff : undefined;
+  return { color, ...(state !== undefined ? { state } : {}), ...(diff ? { diff: { additions: diff.additions, deletions: diff.deletions } } : {}) };
+}
+
 type Row = { job: string };
 type PRNoticeRow = { url: string; notification_key: string; id: string; message: string };
 // By name, not install location: the desktop's bundled copy and a package checkout are the same watcher.
 const builtinPR = (watcher: FieldWatcher) => ['GitHub PR', 'Forgejo PR'].includes(watcher.name);
+const unboundGitHub = (watcher: FieldWatcher, job: Job) => watcher.name === 'GitHub PR'
+  && job.githubHost !== 'github.com' && (job.event.field === 'PR' || job.event.field === 'PRs');
 function prResults(watcher: FieldWatcher, field: string, value: string, result: FieldResult): FieldResult['items'] {
-  if (field === 'PRs' && result.items) {
-    const urls = new Set(parsePullRequests(value).map((item) => item.url));
+  if ((field === 'PRs' || field === 'PR' && builtinPR(watcher)) && result.items) {
+    const urls = new Set(watcherPullRequests(value).map((item) => item.url));
     return result.items.filter((item) => urls.has(item.url));
   }
   if (field === 'PR' && builtinPR(watcher) && !result.items) {
-    const urls = parsePullRequests(value);
+    const urls = watcherPullRequests(value);
     if (urls.length === 1) return [{ url: urls[0].url, ...result }];
   }
 }
@@ -80,8 +117,9 @@ const wantsTask = (watcher: FieldWatcher, event: TaskEvent) => watcher.taskEvent
   && (!watcher.fields.length || watcher.fields.some((name) => Object.hasOwn(event.fields, name)));
 
 /** One bounded invocation, no shell. Kill the process group on cancellation/overflow. */
-export function runFieldHandler(handler: string, input: unknown, signal: AbortSignal, timeoutMs = 30_000, env = process.env): Promise<FieldResult> {
+export function runFieldHandler(handler: string, input: unknown, signal: AbortSignal, timeoutMs = 30_000, env = process.env, prWatcher = false): Promise<FieldResult> {
   signal.throwIfAborted();
+  const limitKiB = prWatcher ? 512 : 64;
   return new Promise((resolve, reject) => {
     const child = spawn(handler, [], { cwd: dirname(handler), env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     let output = '', bytes = 0, failure: string | undefined;
@@ -104,8 +142,14 @@ export function runFieldHandler(handler: string, input: unknown, signal: AbortSi
     signal.addEventListener('abort', abort, { once: true });
     const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', abort); };
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => { bytes += Buffer.byteLength(chunk); if (bytes > 64 * 1024) kill('Watcher output exceeded 64 KiB'); else output += chunk; });
-    child.stderr.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > 64 * 1024) kill('Watcher output exceeded 64 KiB'); });
+    const exceedsLimit = (size: number) => {
+      bytes += size;
+      if (bytes <= limitKiB * 1024) return false;
+      kill(`Watcher output exceeded ${limitKiB} KiB`);
+      return true;
+    };
+    child.stdout.on('data', (chunk: string) => { if (!exceedsLimit(Buffer.byteLength(chunk))) output += chunk; });
+    child.stderr.on('data', (chunk: Buffer) => exceedsLimit(chunk.length));
     child.stdin.on('error', () => kill('Watcher input could not be delivered'));
     child.on('error', (error: NodeJS.ErrnoException) => {
       cleanup();
@@ -121,7 +165,7 @@ export function runFieldHandler(handler: string, input: unknown, signal: AbortSi
       clearTimeout(escalation);
       if (failure || code !== 0 || signal.aborted) return reject(new FieldHandlerFailure(failure ??
         (code === 127 ? 'Watcher exited with code 127; check interpreter and PATH' : 'Watcher exited unsuccessfully')));
-      try { resolve(FieldResult.parse(JSON.parse(output))); } catch { reject(new FieldHandlerFailure('Invalid watcher JSON or result schema')); }
+      try { resolve((prWatcher ? PRFieldResult : FieldResult).parse(JSON.parse(output))); } catch { reject(new FieldHandlerFailure('Invalid watcher JSON or result schema')); }
     });
     child.stdin.end(JSON.stringify(input));
   });
@@ -135,7 +179,8 @@ export class FieldAutomation {
   private lifetime = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private work?: Promise<void>;
-  private configuration: () => { watchers: FieldWatcher[]; disabled: Set<string> };
+  private configuration: () => { watchers: FieldWatcher[]; disabled: Set<string>; privatePR?: boolean };
+  private privatePR = false;
   private disabled = new Set<string>();
   private enabled: FieldWatcher[] = [];
   private signature = '';
@@ -150,7 +195,7 @@ export class FieldAutomation {
   // Watchers selected for the startup event when the scheduler started.
   private startup?: Set<string>;
   private ticking = false;
-  private notes = notesVersion();
+  private notes: ReturnType<typeof notesVersion>;
   private drained?: string;
   private drainDue = 0;
   // In memory only: task events run once, for changes made while this scheduler is running.
@@ -163,12 +208,15 @@ export class FieldAutomation {
   private taskTurn = new Set<string>();
   private taskEventsFailed = false;
   private noteCommand: string;
+  private publishReview?: PublishReview;
+  private reviewsDirty = false;
   private changed: () => void;
   private log: (failure?: WatcherFailureLog) => void;
   readonly path: string;
   /** Touched by the scheduler's host whenever saved results change; lease renewals do not count. */
   readonly changes: string;
-  private constructor(db: DatabaseSync, path: string, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure?: WatcherFailureLog) => void) {
+  private constructor(db: DatabaseSync, path: string, notes: ReturnType<typeof notesVersion>, configuration: FieldAutomation['configuration'], noteCommand: string, changed: () => void, log: (failure?: WatcherFailureLog) => void) {
+    this.notes = notes;
     this.db = db; this.path = path; this.changes = join(dirname(path), 'changed'); this.configuration = configuration; this.noteCommand = noteCommand; this.changed = changed; this.log = log;
     db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
     try {
@@ -186,7 +234,7 @@ export class FieldAutomation {
         const builtins = new Map(configuration().watchers.filter(builtinPR).map((watcher) => [watcher.id, watcher]));
         for (const row of db.prepare("SELECT job FROM fw_jobs WHERE field='PR'").all() as Row[]) {
           const job = JSON.parse(row.job) as Job, notification = job.result?.notification;
-          const urls = parsePullRequests(job.event.value ?? undefined);
+          const urls = watcherPullRequests(job.event.value ?? undefined);
           const receipt = db.prepare("SELECT id FROM fw_notices WHERE watcher_id=? AND task_id=? AND field='PR'")
             .get(job.watcherId, job.event.taskId) as { id: string } | undefined;
           const watcher = builtins.get(job.watcherId);
@@ -199,10 +247,9 @@ export class FieldAutomation {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
-  static async open(options: { watchers?: () => FieldWatcher[]; disabledFields?: () => Set<string>; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
-    const dataHome = process.env.XDG_DATA_HOME;
-    const database = join(dataHome && isAbsolute(dataHome) ? dataHome : join(homedir(), '.local/share'), 'pinote/notes.db');
-    const namespace = createHash('sha256').update(database).digest('hex').slice(0, 16);
+  static async open(options: { publishReview?: PublishReview; watchers?: () => FieldWatcher[]; disabledFields?: () => Set<string>; path?: string; noteCommand?: string; changed?: () => void; log?: (failure?: WatcherFailureLog) => void } = {}): Promise<FieldAutomation> {
+    const notes = notesVersion();
+    const namespace = createHash('sha256').update(notes.database).digest('hex').slice(0, 16);
     const path = options.path ?? join(getStateDir(), 'field-events', namespace, 'state.db');
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const directory = lstatSync(dirname(path));
@@ -215,13 +262,21 @@ export class FieldAutomation {
     const configuration = () => {
       if (options.watchers) return { watchers: options.watchers(), disabled: options.disabledFields?.() ?? new Set<string>() };
       const { value } = readConfigDocument();
-      return { watchers: discoverFieldWatchers(value), disabled: disabledFieldNames(parseFooterConfig(value)) };
+      const config = parseFooterConfig(value);
+      return { watchers: discoverFieldWatchers(value), disabled: disabledFieldNames(config), privatePR: hiddenFields(config).has('PRs') };
     };
-    try { return new FieldAutomation(db, path, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {})); }
+    try {
+      const automation = new FieldAutomation(db, path, notes, configuration, options.noteCommand ?? process.env.PINOTE_NOTE_COMMAND ?? 'note', options.changed ?? (() => {}), options.log ?? (() => {}));
+      automation.publishReview = options.publishReview;
+      return automation;
+    }
     catch (error) { db.close(); throw error; }
   }
   private async note(args: string[]): Promise<unknown> {
-    const { stdout } = await exec(this.noteCommand, ['--no-notify', ...args], { signal: this.lifetime.signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024 });
+    const { stdout } = await exec(this.noteCommand, ['--no-notify', ...args], {
+      env: { ...process.env, PINOTE_WATCHER_DATABASE: this.notes.database },
+      signal: this.lifetime.signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024,
+    });
     return JSON.parse(stdout);
   }
   private leased(): boolean {
@@ -240,7 +295,11 @@ export class FieldAutomation {
   /** Readers only filter by their enabled watchers. Saved state is cleaned up by the
    * scheduler alone (durable): a reader with another configuration must not erase it. */
   private reconcile(durable = false): void {
-    const { watchers, disabled } = this.configuration();
+    // A new CLI process resolves the profile again. Never use its cursor or
+    // results with this cache if a symlink changed while the desktop was open.
+    this.notes.assertProfile();
+    const { watchers, disabled, privatePR } = this.configuration();
+    this.privatePR = !!privatePR;
     const enabled = watchers.filter((watcher) => watcher.enabled && !watcher.problem);
     const disabledChanged = disabled.size !== this.disabled.size || [...disabled].some((name) => !this.disabled.has(name));
     this.disabled = disabled;
@@ -277,7 +336,24 @@ export class FieldAutomation {
           this.db.prepare('DELETE FROM fw_watchers WHERE id=?').run(row.id);
         }
       }
-      for (const watcher of enabled) this.db.prepare('INSERT OR IGNORE INTO fw_watchers(id,path,config) VALUES (?,?,?)').run(watcher.id, watcher.path, settings(watcher));
+      for (const watcher of enabled) {
+        this.db.prepare('INSERT OR IGNORE INTO fw_watchers(id,path,config) VALUES (?,?,?)').run(watcher.id, watcher.path, settings(watcher));
+        // Older gh lookups could follow GH_HOST. Start fresh, including
+        // terminal results and multi-observation checks for an open PR.
+        if (!builtinPR(watcher)) continue;
+        for (const row of this.db.prepare(`SELECT job FROM fw_jobs WHERE watcher_id=? AND field IN ('PR','PRs')
+          AND (json_extract(job,'$.fullPRs') IS NULL OR (? AND json_extract(job,'$.githubHost') IS NOT 'github.com'))`)
+          .all(watcher.id, Number(watcher.name === 'GitHub PR')) as Row[]) {
+          const job = JSON.parse(row.job) as Job;
+          if (!job.result) continue;
+          const { event } = job;
+          if (unboundGitHub(watcher, job)) this.save({ watcherId: watcher.id, event, attempts: 0, due: Date.now() });
+          // Older terminal results can omit the tail of a list or ignore a legacy link.
+          else if (job.due === null && (event.field === 'PR'
+            ? !job.result.state || event.value?.includes('\n')
+            : watcherPullRequests(event.value ?? undefined).length > 64)) this.save({ ...job, due: Date.now() });
+        }
+      }
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     this.stored = signature; this.drained = undefined; this.changed();
@@ -287,6 +363,7 @@ export class FieldAutomation {
     return { ...event, fields: Object.fromEntries(Object.entries(event.fields).filter(([name]) => !this.disabled.has(name))) };
   }
   private save(job: Job): void {
+    if (job.event.field === 'PRs' || job.event.field === 'PR') this.reviewsDirty = true;
     this.db.prepare('INSERT INTO fw_jobs(watcher_id,task_id,field,job) VALUES (?,?,?,?) ON CONFLICT(watcher_id,task_id,field) DO UPDATE SET job=excluded.job')
       .run(job.watcherId, job.event.taskId, job.event.field, JSON.stringify(job));
   }
@@ -315,7 +392,7 @@ export class FieldAutomation {
   }
   private prunePRNotices(watcherId: string, taskId: number): void {
     const rows = this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcherId, taskId) as Row[];
-    const urls = rows.flatMap(({ job }) => parsePullRequests((JSON.parse(job) as Job).event.value ?? undefined).map((item) => item.url));
+    const urls = rows.flatMap(({ job }) => watcherPullRequests((JSON.parse(job) as Job).event.value ?? undefined).map((item) => item.url));
     this.db.prepare('DELETE FROM fw_pr_notices WHERE watcher_id=? AND task_id=? AND url NOT IN (SELECT value FROM json_each(?))')
       .run(watcherId, taskId, JSON.stringify(urls));
   }
@@ -335,20 +412,49 @@ export class FieldAutomation {
       ? 'INSERT INTO owners(task_id,context_id) VALUES (?,?) ON CONFLICT(task_id) DO UPDATE SET context_id=excluded.context_id'
       : 'INSERT OR IGNORE INTO owners(task_id,context_id) VALUES (?,?)').run(taskId, contextId);
   }
-  statuses(task: Task): FieldStatus[] {
+  statuses(task: Pick<Task, 'id' | 'agent_notes'>): FieldStatus[] {
     this.reconcile();
     return this.enabled.flatMap((watcher) => (this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=?').all(watcher.id, task.id) as Row[]).flatMap(({ job: raw }) => {
       const job = JSON.parse(raw) as Job;
-      if (this.disabled.has(job.event.field) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
+      if (unboundGitHub(watcher, job) || this.disabled.has(job.event.field) || job.event.value === null || job.event.value !== noteText(task, job.event.field) || !job.result || Object.keys(job.result).length === 0) return [];
       return [{ watcherId: watcher.id, field: job.event.field, value: job.event.value, result: job.result, checkedAt: job.checkedAt, stale: job.stale ?? false }];
     }));
+  }
+  // Check the durable snapshot on startup too: every PR may have merged before
+  // the manager submitted the report, with no further watcher runs scheduled.
+  private async releaseReviews(valid: () => boolean): Promise<void> {
+    if (!this.publishReview) return;
+    this.reviewsDirty = false;
+    for (const row of this.notes.pendingReviews()) {
+      if (!valid()) return;
+      const task = { id: row.id, agent_notes: JSON.parse(row.agent_notes) };
+      const links = reviewLinks(task.agent_notes);
+      if (!links) continue;
+      // PR and PRs may refer to the same URL. A newer observation supersedes an older one.
+      const states = new Map<string, string | undefined>();
+      for (const status of this.statuses(task).sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? ''))) {
+        const watcher = this.enabled.find(w => w.id === status.watcherId);
+        if (!watcher || !builtinPR(watcher) || status.stale) continue;
+        const items = prResults(watcher, status.field, status.value, status.result) ?? [];
+        for (const item of items) states.set(item.url, item.state);
+        // Closed PRs can reopen. Keep checking even without a managed launch.
+        if (items.some(item => item.state === 'closed')) {
+          const due = status.checkedAt ? Date.parse(status.checkedAt) + recheckSeconds(watcher) * 1000 : Date.now();
+          this.db.prepare(`UPDATE fw_jobs SET job=json_set(job,'$.due',?)
+            WHERE watcher_id=? AND task_id=? AND field=? AND json_extract(job,'$.due') IS NULL`)
+            .run(due, watcher.id, task.id, status.field);
+        }
+      }
+      if (links.every(url => states.get(url) === 'merged')) await this.publishReview({ database: this.notes.database, id: row.id, revision: row.updated_at, merged: links });
+    }
   }
   /** Scheduler-wide health, separate from task results and worker alerts. */
   failures() {
     this.reconcile();
     return this.enabled.flatMap((watcher) => {
       const fields = [...new Set((this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=?').all(watcher.id) as Row[])
-        .map(({ job }) => JSON.parse(job) as Job).filter((job) => (job.stale || job.result?.items?.some((item) => item.state === 'error')) && job.event.value !== null && !this.disabled.has(job.event.field)).map((job) => job.event.field))].sort();
+        .map(({ job }) => JSON.parse(job) as Job).filter((job) => !unboundGitHub(watcher, job)
+          && (job.stale || job.result?.items?.some((item) => item.state === 'error')) && job.event.value !== null && !this.disabled.has(job.event.field)).map((job) => job.event.field))].sort();
       return fields.length ? [{ watcherId: watcher.id, name: watcher.name.slice(0, 256), fields: fields.slice(0, 8), moreFields: Math.max(0, fields.length - 8) }] : [];
     });
   }
@@ -356,7 +462,16 @@ export class FieldAutomation {
     this.claim(task.id, contextId);
     const owner = this.db.prepare('SELECT context_id FROM owners WHERE task_id=?').get(task.id);
     if (owner?.context_id !== contextId) return [];
-    const received = new Set(receipts), statuses = this.statuses(task);
+    const received = new Set(receipts);
+    let statuses = this.statuses(task);
+    // A selected worker tab (including a resumed tab) is not the owner of a
+    // managed PR alert. This also fences notices cached by older schedulers.
+    if (!this.privatePR && task.worker_launch_id && statuses.some(s => s.field === 'PR' || s.field === 'PRs')) {
+      this.notes.read();
+      if (this.notes.managedDispatches().get(task.id) === task.worker_launch_id) {
+        statuses = statuses.filter(s => !this.enabled.some(w => w.id === s.watcherId && builtinPR(w)) || (s.field !== 'PR' && s.field !== 'PRs'));
+      }
+    }
     const managed = new Set<string>(), result: FieldNotice[] = [];
     for (const watcher of this.enabled) {
       const observations = new Map<string, { field: string; item: NonNullable<FieldResult['items']>[number] }>();
@@ -453,7 +568,7 @@ export class FieldAutomation {
       // Read event history only after notes.db or the watcher set (see reconcile) changed.
       const subscribed = new Map(this.enabled.filter((watcher) => watcher.taskEvents.length).map((watcher) => [subscription(watcher), watcher]));
       let more = false;
-      if (!this.enabled.length) { this.notes.close(); return; }
+      if (!this.enabled.length && !this.publishReview) { this.notes.close(); return; }
       const version = this.notes.read();
       const room = (key: string) => 64 - this.taskQueue.filter((item) => item.subscription === key).length;
       let intake = version === undefined || version !== this.drained || Date.now() >= this.drainDue || [...this.taskBacklog].some((key) => room(key) > 0);
@@ -497,6 +612,7 @@ export class FieldAutomation {
           this.taskEventsFailed = false;
         } catch (error) {
           if (this.lifetime.signal.aborted) throw error;
+          this.notes.assertProfile();
           // A passing failure keeps the cursor, so changes made meanwhile still run. History that no longer
           // reaches it (a replaced database) starts again from the tail rather than replaying.
           if (/Invalid task event cursor|Cursor is ahead/.test(`${(error as Error).message} ${(error as { stderr?: unknown }).stderr ?? ''}`)) { this.taskCursors.clear(); this.taskBacklog.clear(); this.taskQueue = []; }
@@ -529,8 +645,22 @@ export class FieldAutomation {
       }
       if (drained) this.changed();
       else if (intake && !more) { this.drained = version; this.drainDue = Date.now() + RECHECK_MS; }
+      // A dispatch can inherit a PR with a terminal cached result and no
+      // field edit. Obtain fresh evidence for this launch before publication.
+      if (!drained && intake && !this.privatePR) {
+        const launches = this.notes.managedDispatches();
+        for (const [id, launch] of launches) {
+          const rows = this.db.prepare("SELECT job FROM fw_jobs WHERE task_id=? AND field IN ('PR','PRs')").all(id) as Row[];
+          for (const { job: raw } of rows) {
+            const job = JSON.parse(raw) as Job;
+            if (job.managerLaunch !== launch && job.result && this.enabled.some(w => w.id === job.watcherId && builtinPR(w)))
+              this.save({ watcherId: job.watcherId, event: job.event, due: Date.now(), attempts: 0 });
+          }
+        }
+      }
       // Superseded pending changes are coalesced before any field check runs; startup and task events need not wait.
       this.dispatch(!drained);
+      if (!drained && (intake || this.reviewsDirty)) await this.releaseReviews(valid);
     } finally {
       // Invocations in flight keep the lease; the last one to finish releases it.
       if (!this.running.size) this.release();
@@ -631,7 +761,17 @@ export class FieldAutomation {
       });
       return;
     }
+    if (unboundGitHub(watcher, job)) {
+      delete job.result;
+      delete job.checkedAt;
+      job.githubHost = 'github.com';
+    }
+    const managerLaunch = !this.privatePR && builtinPR(watcher) && (event.field === 'PR' || event.field === 'PRs') && task?.worker_launch_id
+      ? this.notes.managedDispatches().get(task.id) : undefined;
+    if (managerLaunch && task.worker_launch_id !== managerLaunch) return;
+    job.managerLaunch = managerLaunch;
     const run = await this.invoke(watcher, {
+      ...(managerLaunch ? { managerPR: true } : {}),
       version: 1, eventId: `${event.id}:${event.field}`, taskId: event.taskId, field: event.field,
       event: job.checkedAt ? 'check' : event.event, value: event.value, previousValue: event.previousValue,
       ...(job.result ? { previousResult: job.result } : {}),
@@ -657,6 +797,18 @@ export class FieldAutomation {
     const saved = this.transaction(() => {
       if (!unchanged()) return false;
       if (event.value === null) { this.clear(job.watcherId, event.taskId, event.field); this.prunePRNotices(job.watcherId, event.taskId); return true; }
+      const items = managerLaunch ? prResults(watcher, event.field, event.value, result) : undefined;
+      if (managerLaunch && items?.length) {
+        if (latest.worker_launch_id !== managerLaunch || this.notes.managedDispatches().get(task.id) !== managerLaunch) return false;
+        const local = LocalStore.open(this.notes.database);
+        if (!local) throw new Error('Manager inbox unavailable');
+        try { local.recordPRs(task.id, managerLaunch, items); } finally { local.close(); }
+        // Keep provider metadata out of the worker context and subsequent
+        // script inputs. A closed PR can reopen even before report submission.
+        delete result.observation;
+        for (const item of items) delete item.observation;
+        if (!result.recheckAfterSeconds && items.some(item => item.state === 'closed')) result.recheckAfterSeconds = recheckSeconds(watcher);
+      }
       const managed = this.recordPRNotices(watcher, job, latest, result);
       const notification = result.notification;
       if (managed || !notification) this.db.prepare('DELETE FROM fw_notices WHERE watcher_id=? AND task_id=? AND field=?').run(job.watcherId, event.taskId, event.field);
@@ -665,6 +817,7 @@ export class FieldAutomation {
           .run(job.watcherId, event.taskId, event.field, randomUUID(), notification.message);
       }
       this.save({ watcherId: job.watcherId, event, result, due: result.recheckAfterSeconds ? Date.now() + result.recheckAfterSeconds * 1000 : null,
+        managerLaunch, githubHost: job.githubHost, fullPRs: builtinPR(watcher) || undefined,
         attempts: 0, checkedAt: new Date().toISOString(), stale: false });
       return true;
     });
@@ -681,8 +834,9 @@ export class FieldAutomation {
     // The cooldown counts from launching the script, not from preparing the check.
     this.started.set(watcher.id, Date.now());
     let outcome: { result: FieldResult } | { error: unknown };
-    const env = watcher.name === 'GitHub PR' ? { ...process.env, PINOTE_WATCHER_STATE_DIR: resolve(dirname(this.path)) } : process.env;
-    try { outcome = { result: await runFieldHandler(watcher.path, { ...input, params: watcher.params }, signal, watcher.timeoutSeconds * 1000, env) }; }
+    // Also pin the host for saved paths to older copies of the GitHub watcher.
+    const env = watcher.name === 'GitHub PR' ? { ...process.env, GH_HOST: 'github.com', PINOTE_WATCHER_STATE_DIR: resolve(dirname(this.path)) } : process.env;
+    try { outcome = { result: await runFieldHandler(watcher.path, { ...input, params: watcher.params }, signal, watcher.timeoutSeconds * 1000, env, builtinPR(watcher)) }; }
     catch (error) { outcome = { error }; }
     return signal.aborted ? undefined : outcome;
   }

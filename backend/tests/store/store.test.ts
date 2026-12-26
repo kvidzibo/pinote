@@ -28,7 +28,8 @@ test('lifecycle, revisions, private creation, no-ops and transactional rollback'
  s.transition(id,'done'); assert.equal(s.notes().length,0); const archive=s.archived_notes()[0].archived_at;
  s.create_tag('Work'); s.connection.prepare('UPDATE notes SET tag=? WHERE id=?').run('Work',id); s.rename_tag('Work','Other');
  assert.equal(s.archived_notes()[0].archived_at,archive);
- s.transition(id,'restore'); assert.deepEqual(s.history(id).map(r=>r.action),['add','edit','done','tag','restore']);
+ s.transition(id,'restore'); assert.deepEqual(s.history(id).map(r=>[r.action,r.completion_kind]),
+  [['add',null],['edit',null],['done','normal'],['tag',null],['restore',null]]);
  assert.equal(s.add('second'),2n); assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]);
 });
 
@@ -189,14 +190,17 @@ for(let version=0;version<=8;version++) test(`migration schema/data/sequence mat
  assert.deepEqual(snapshot(path),after);
  const s=new Store(path); try {
   const migrated=snapshot(path);
-  assert.equal(migrated.version,13);
+  assert.equal(migrated.version,16);
   for(const n of migrated.data.notes) {
    assert.equal(n.agent_accepted,0); delete n.agent_accepted;
    for(const key of ['agent_status','agent_report','agent_feedback','agent_origin','creator_session','related_task_id']) {
     assert.equal(n[key],null); delete n[key];
    }
   }
-  migrated.data.events=s.connection.prepare('SELECT * FROM event_history ORDER BY id').all().map(r=>({...r}));
+  migrated.data.events=s.connection.prepare('SELECT * FROM event_history ORDER BY id').all().map(({completion_kind,...r})=>{
+   assert.equal(completion_kind,null);
+   return r;
+  });
   assert.deepEqual(migrated.data,(after as typeof migrated).data);
   assert.deepEqual(s.query('PRAGMA foreign_key_check'),[]); assert.equal(s.row('PRAGMA integrity_check')!.integrity_check,'ok');
   assert.equal(s.add('after'),version?41n:1n);

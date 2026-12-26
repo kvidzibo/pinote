@@ -1,3 +1,5 @@
+import { createEventHistoryView } from './history.ts';
+
 // Schema and migrations as released: existing databases depend on this SQL staying verbatim.
 export const SCHEMA = [
   "CREATE TABLE notes (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    text TEXT NOT NULL,\n    state TEXT NOT NULL CHECK (state IN ('active', 'in_progress', 'done', 'removed')),\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL\n)",
@@ -104,6 +106,43 @@ export function migrateQueue(db: import('node:sqlite').DatabaseSync) {
     ALTER TABLE agent_dispatches ADD COLUMN reply_revision TEXT;
     ALTER TABLE agent_limits ADD COLUMN capacity_epoch INTEGER NOT NULL DEFAULT 0;
     PRAGMA user_version=13;
+  `);
+}
+
+// Review outlives the dispatch reservation. Never reconstruct a launch from
+// historical session IDs for tasks already in review before this migration.
+export function migrateReviews(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    CREATE TABLE agent_reviews (
+      note_id INTEGER PRIMARY KEY REFERENCES notes(id),
+      launch_id TEXT NOT NULL UNIQUE,
+      pi_session_id TEXT NOT NULL
+    );
+    PRAGMA user_version=14;
+  `);
+}
+
+// Prior completions cannot reliably be classified from the current note.
+export function migrateCompletionKind(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    ALTER TABLE events ADD COLUMN completion_kind TEXT CHECK (
+      completion_kind IS NULL OR
+      (action='done' AND state='done' AND completion_kind IN ('normal','accepted','forced'))
+    );
+    DROP VIEW event_history;
+  `);
+  createEventHistoryView(db, true);
+  db.exec('PRAGMA user_version=15');
+}
+
+// Keep the report out of every task view until the watcher confirms all merges.
+export function migratePendingReviews(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+    CREATE TABLE pending_reviews (
+      note_id INTEGER PRIMARY KEY REFERENCES notes(id),
+      report TEXT
+    );
+    PRAGMA user_version=16;
   `);
 }
 

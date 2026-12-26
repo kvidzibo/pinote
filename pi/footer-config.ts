@@ -342,6 +342,13 @@ export function disabledFieldNames(config: FooterConfig): Set<string> {
     .flatMap(({ name }) => name === "PR" || name === "PRs" ? ["PR", "PRs"] : [name]));
 }
 
+/** Fields kept from agents: globally disabled or marked internal, saved or preset. PR goes with PRs, which a saved PR is
+ * shown as. Unreadable settings throw, so nothing is sent rather than a hidden value. */
+export function hiddenFields(config = readFooterDocument().config): Set<string> {
+  const names = [...(config.fields ?? []), ...footerCatalog(config)].filter((field) => field.internal).map((field) => field.name);
+  return new Set([...disabledFieldNames(config), ...names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name])]);
+}
+
 /** Bottom-bar names in display order. Layout edits retain globally disabled slots. */
 export function footerBarNames(config: FooterConfig, catalog: FooterField[], includeDisabled = false): string[] {
   const disabled = disabledFieldNames(config);

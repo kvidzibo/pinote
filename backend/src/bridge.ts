@@ -17,7 +17,7 @@ const invalid = (): never => { throw new BridgeError('invalid', 'Invalid bridge 
 const conflict = (): never => { throw new BridgeError('conflict', 'This task changed elsewhere. Refresh before trying again.'); };
 export const safe_id = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 const sources: Record<string, string[]> = { start: ['active'], reset: ['in_progress'], done: ['active', 'in_progress'], rm: ['active', 'in_progress'], restore: ['done', 'removed', 'scheduled'] };
-const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], duplicate: ['id', 'revision'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
+const fields: Record<string, string[]> = { handshake: [], snapshot: ['view'], add: ['text', 'tag'], agent_action: ['id', 'revision', 'action'], pr_review: ['id', 'revision', 'database', 'merged'], duplicate: ['id', 'revision'], edit: ['id', 'revision', 'text'], checkpoint: ['id', 'revision'], transition: ['id', 'revision', 'state', 'action'], tag: ['id', 'revision', 'tag'], agent: ['id', 'revision', 'fields'], schedule: ['id', 'revision', 'when'], create_tag: ['name', 'folder'], rename_tag: ['name', 'newName'], delete_tag: ['name'], tag_folder: ['name', 'folder'], completions: ['ids'], kitty: ['id', 'revision', 'directory', 'command', 'handoff'], action_command: ['id', 'revision', 'directory', 'command', 'handoff'], image_add: ['data'], image: ['hash'], image_prune: ['keep'], stats: [], manager: ['action'], phone_transfer: ['batch', 'tasks'] };
 const MAX_PHONE_TASKS = 20000;
 const phoneTask = (v: any) => isObject(v) && exact(v, ['id', 'text', 'tag', 'state']) && safe_id(v.id) && wellFormed(v.text) &&
   (v.tag === null || wellFormed(v.tag)) && ['open', 'in_progress', 'done'].includes(v.state);
@@ -81,7 +81,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'add' && Object.hasOwn(p, 'assign')) allowed = [...allowed, 'assign'];
   if (op === 'agent_action') {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
-    else if (!['assign', 'unassign', 'requeue', 'accept', 'undo_accept'].includes(p.action)) invalid();
+    else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command') {
@@ -93,6 +93,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (!exact(p, allowed)) invalid();
   for (const [key, v] of Object.entries(p)) {
     if (key === 'id') { if (!safe_id(v)) invalid(); }
+    else if (key === 'merged') { if (!Array.isArray(v) || v.length > 512 || !v.every(url => wellFormed(url) && url.length <= 2048)) invalid(); }
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
@@ -150,18 +151,15 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   return { ...note, agent_notes };
 }
 
-function resumeSession(store: Store, session: string | null) {
-  return session && store.hasManagerDispatch(session) ? session : null;
-}
-
 // Reserve under the same display lock as Stop and CLI dispatch. A toolbar
 // label describes resumable work, not whether the user stopped the manager.
 type ManagerLaunch = ReturnType<LocalStore['startManager']> & { reconnect: boolean };
 function reserveManager(store: Store, local: LocalStore, automatic: boolean): ManagerLaunch | undefined {
-  const { state, session, reconnect } = local.managerState();
+  const { reconnect } = local.managerState();
   if (automatic && !reconnect) return;
+  const { state, session } = local.managerStatus(store.connection);
   if (state === 'running' || state === 'starting') throw new BridgeError('busy', 'The queue manager is already running or starting.');
-  return { ...local.startManager(resumeSession(store, session)), reconnect };
+  return { ...local.startManager(session), reconnect };
 }
 
 async function launchManager(paths: Paths, launch: ManagerLaunch) {
@@ -187,8 +185,9 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
   const store = new Store(paths.database, { timeout: 0.1, readOnly: !create });
   let local: LocalStore | undefined;
   try {
-    const counts = store.managerCounts();
     local = LocalStore.open(paths.database, create);
+    local?.reap('');
+    const counts = store.managerCounts();
     if (action === 'start') {
       if (!local) throw new Error('Missing local database after creation.');
       const launch = await withDisplayLock(paths, false, () => reserveManager(store, local!, false));
@@ -200,9 +199,7 @@ async function manager(action: 'status' | 'start' | 'stop' | 'focus', paths: Pat
         await focus_manager_in_kitty(token);
       } else if (token) local!.stopManager(token);
     }
-    const current = local?.managerState();
-    const state = current?.state === 'running' || current?.state === 'starting' ? current.state
-      : resumeSession(store, current?.session ?? null) ? 'disconnected' : 'stopped';
+    const state = local?.managerStatus(store.connection).state ?? 'stopped';
     return { state, ...counts };
   } finally { local?.close(); store.close(); }
 }
@@ -218,10 +215,10 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   const model = new ReminderModel(paths);
   if (op === 'snapshot') {
     const config = GuiConfig.load();
-    const { notes, tags } = await model.snapshot(p.view);
+    const { notes, tags, agentRuns, workerCosts, taskCosts } = await model.snapshot(p.view);
     if (notes.some(n => n.id < 1n || n.id > BigInt(MAX_ID) || n.agent_event_id < 0n || n.agent_event_id > BigInt(MAX_ID) ||
       n.related_task_id !== null && (n.related_task_id < 1n || n.related_task_id > BigInt(MAX_ID)))) throw new BridgeError('internal', 'Database IDs exceed the supported range.');
-    return { notes, tags, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
+    return { notes, tags, agentRuns, workerCosts, taskCosts, config: { maxVisibleNotes: config.max_visible_notes, markdownPreview: config.markdown_preview,
       // Electron 0.23 requires this field; newer releases keep the start prompt in their own settings.
       kittyStartPrompt: DEFAULT_START_PROMPT } };
   }
@@ -257,19 +254,32 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
   if (op === 'phone_transfer') GuiConfig.load();
   let wake: ManagerLaunch | undefined;
   const result = await withDisplayLock(paths, false, async () => {
-    const store = new Store(paths.database, { timeout: 0.1 });
+    // A queued watcher request must still belong to this exact profile.
+    if (op === 'pr_review' && p.database !== resolvePath(paths.database)) conflict();
+    const store = new Store(op === 'pr_review' ? p.database : paths.database, { timeout: 0.1 });
     try {
       const id = Object.hasOwn(p, 'id') ? BigInt(p.id) : undefined;
       const target = id === undefined ? {} : { id }; const options = { expected_updated_at: p.revision, autosave: p.autosave };
       let changed: boolean;
       if (op === 'checkpoint') return { changed: store.checkpoint(id!, p.revision), ...target };
+      if (op === 'pr_review') {
+        const launch = store.get(id!).worker_launch_id;
+        const local = launch ? LocalStore.open(p.database) : undefined;
+        const publish = () => store.agentAction(id!, 'publish_review', p.revision, undefined,
+          { merged: p.merged, launchId: launch, inbox: local });
+        try {
+          const note = local && launch ? local.publishReview(launch, publish) : publish();
+          if (!note) throw new BridgeError('busy', 'The worker is still active.');
+          return { changed: true, ...target, revision: note.updated_at };
+        } finally { local?.close(); }
+      }
       if (op === 'add' || op === 'agent_action') {
         let saved;
         if (op === 'add') {
           saved = { changed: true, id: store.add(p.text, { tag: p.tag, assign: p.assign }) };
           if (!p.assign) return saved;
         } else {
-          const note = store.agentAction(id!, p.action, p.revision, p.message);
+          const note = store.agentAction(id!, p.action, p.revision, p.message, { desktop: true });
           saved = { changed: true, ...target, revision: note.updated_at };
           if (note.agent_status !== 'assigned') return saved;
         }

@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../../backend/src/store.ts';
 import { connectEngine } from './host.ts';
-import { FieldAutomation, runFieldHandler, type WatcherFailureLog } from '../field-events.ts';
+import { FieldAutomation, prDisplay, runFieldHandler, type FieldStatus, type WatcherFailureLog } from '../field-events.ts';
 import { discoverFieldWatchers } from '../field-watchers.ts';
 import { disabledFieldNames, parseFooterConfig, readConfigDocument } from '../footer-config.ts';
 import { ViewSchema } from '../extension/protocol.ts';
@@ -485,6 +485,25 @@ test('idle ticks start no CLI process; a committed change is read on the next ti
   }
 });
 
+test('PR display selects a usable observation and returns only display data', () => {
+  const url = 'https://github.com/example/repo/pull/1', other = `${url}2`, unchecked = `${url}3`;
+  const diff = { additions: 6, deletions: 0 };
+  const batch: FieldStatus = { watcherId: 'batch', field: 'PRs', value: `- [Review](https://github.com/Example/Repo/pull/1/)\n${other}\n${unchecked}`,
+    checkedAt: '2026-01-02T00:00:00Z', stale: false, result: { state: 'multiple', items: [
+      { url, state: 'error', diff },
+      { url: other, state: 'merged', diff, display: { color: 'warning' }, summary: 'Private summary', notification: { key: 'key', message: 'Private message' } },
+    ] } };
+  const legacy: FieldStatus = { watcherId: 'legacy', field: 'PR', value: url, checkedAt: '2026-01-01T00:00:00Z', stale: false,
+    result: { state: 'passing', diff } };
+  assert.deepEqual(prDisplay([batch, legacy], url), { state: 'passing', color: 'success', diff }, 'A fresh legacy result beats a newer error');
+  assert.deepEqual(prDisplay([batch, legacy], other), { state: 'merged', color: 'accent', diff });
+  assert.deepEqual(prDisplay([batch], url), { state: 'error', color: 'muted' });
+  assert.deepEqual(prDisplay([{ ...batch, stale: true }], other), { state: 'stale', color: 'muted' });
+  assert.deepEqual(prDisplay([batch], unchecked), { color: 'muted' }, 'A batch result is not an observation for an omitted URL');
+  assert.deepEqual(prDisplay([{ ...legacy, value: other }], url), { color: 'muted' }, 'A result for another URL is not displayed');
+  assert.deepEqual(prDisplay([{ ...legacy, result: { state: 'constructor', display: { color: 'text' } } }], url), { state: 'constructor', color: 'text' });
+});
+
 test('the tab PR status ignores newer observations without a PR state', () => {
   const url = 'https://github.com/example/repo/pull/1';
   const task: any = { id: 1, agent_notes: { PRs: url } };
@@ -501,4 +520,7 @@ test('the tab PR status ignores newer observations without a PR state', () => {
   const full: any = { id: 1, agent_notes: { PRs: passing.join('\n'), PR: url } };
   const batch = { watcherId: 'pr', field: 'PRs', value: full.agent_notes.PRs, result: { state: 'multiple', items: passing.map((item) => ({ url: item, state: 'passing' })) }, checkedAt: '2026-01-01T00:00:00Z', stale: false };
   assert.equal(prStatus({ task: full, fieldStatuses: [batch, { ...failed, field: 'PR' }] }), 'failing', 'A full PRs field never hides the legacy PR');
+  const value = [...passing, url].join('\n');
+  const extended = { ...batch, value, result: { ...batch.result, items: [...batch.result.items, { url, state: 'failed' }] } };
+  assert.equal(prStatus({ task: { ...full, agent_notes: { PRs: value } }, fieldStatuses: [extended] }), 'failing');
 });

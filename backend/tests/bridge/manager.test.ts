@@ -49,7 +49,10 @@ const managerState = () => {
 function fakeKitty() {
   writeFileSync(join(bin, 'kitty'), `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
-fs.appendFileSync(process.env.TEST_KITTY_LOG, JSON.stringify(args) + '\\n');
+const log = process.env.TEST_KITTY_LOG;
+fs.appendFileSync(log, JSON.stringify(args) + '\\n');
+// The bridge probes readiness in a separate process that can start before the detached window.
+if (args[3] === 'set-tab-title' && !fs.readFileSync(log, 'utf8').includes('"--session=none"')) process.exit(1);
 if (args[3] && args[3] === process.env.TEST_KITTY_FAIL) {
   process.stderr.write('Error: simulated failure\\n'); process.exit(1);
 }
@@ -95,6 +98,10 @@ test('start reserves once, launches fixed Pi argv in an existing Kitty and focus
   const { token } = managerState(); assert.ok(token);
   const launch = calls().find(args => args[3] === 'launch')!;
   assert.ok(launch.includes('--type=tab'));
+  assert.ok(launch.includes('--tab-title=Pinote Queue Manager'));
+  assert.ok(!launch.includes('--keep-focus'));
+  assert.ok(calls().some(args => args[3] === 'focus-window'));
+  assert.ok(launch.includes('--location=first'));
   assert.ok(launch.includes('--cwd=/'));
   assert.ok(launch.includes(`:PATH=${process.env.PATH}:${dirname(process.execPath)}`));
   assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
@@ -141,6 +148,119 @@ test('a disconnected manager starts fresh with only queued assignments', async (
   } finally { local.close(); }
 });
 
+function pastWorker(local: LocalStore, session: string, task: number) {
+  const key = { launch_id: randomUUID(), worker_session: randomUUID() };
+  local.reserve(key.launch_id, task, 'assigned', session);
+  assert.ok(local.bind(key, task, 'assigned'));
+  local.finish(key, 'response', 'Report', 'working');
+  local.finish(key, 'interrupted');
+  local.detached(key, 'busy');
+  local.detached(key, 'settled');
+  local.response(task, session);
+  local.retire(key.launch_id);
+  return key;
+}
+
+for (const queued of [false, true])
+test(`old exits with an ${queued ? 'unreserved assignment' : 'empty queue'} start a fresh Manager across restarts`, async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  await manager('start');
+  const local = LocalStore.open(paths.database)!, session = randomUUID();
+  try {
+    const token = managerState().token!;
+    assert.ok(local.connectManager(token, session));
+    const tasks = [1399, 1417, 1424, 1428];
+    const keys = tasks.map(id => pastWorker(local, session, id));
+    for (const key of keys) local.finish(key, 'exited');
+    assert.deepEqual(await manager('status'), status('running'));
+    assert.deepEqual(local.notifications(session).map(event => event.task_id), tasks);
+    local.disconnectManager(token, false);
+    if (queued) withStore(store => store.add('new assignment', { assign: true }));
+    // Start must reconcile even if no toolbar status was requested first.
+    if (!queued) {
+      assert.deepEqual(bridgeProcess('status'), status('stopped'));
+      assert.deepEqual(local.notifications(session), []);
+      assert.deepEqual(bridgeProcess('status'), status('stopped'));
+    }
+    assert.deepEqual(bridgeProcess('start'), status('starting'));
+    assert.equal(managerState().session, null);
+    assert.equal(calls().filter(args => args[3] === 'launch').at(-1)!.at(-1), `:${join(bin, 'pi')}`);
+    assert.deepEqual(local.notifications(session), []);
+    for (const key of keys) assert.equal(local.inspect(key.launch_id, session)?.last_outcome, 'exited');
+    assert.ok(local.connectManager(managerState().token!, randomUUID()));
+  } finally { local.close(); }
+});
+
+test('a late retired exit stays quiet across stop and replacement without releasing the new reservation', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  await manager('start');
+  const local = LocalStore.open(paths.database)!, session = randomUUID(), replacement = randomUUID();
+  try {
+    assert.ok(local.connectManager(managerState().token!, session));
+    const { id, launchId } = reserve(session);
+    const old = { launch_id: launchId, worker_session: randomUUID() };
+    local.reserve(launchId, Number(id), 'assigned', session);
+    assert.ok(local.bind(old, Number(id), 'assigned'));
+    withStore(store => {
+      store.agentAction(id, 'work', store.get(id).updated_at, undefined, { launchId, piSessionId: old.worker_session, boundManager: session });
+      store.agentAction(id, 'complete', store.get(id).updated_at, 'Done', { manager: session });
+    });
+    local.finish(old, 'error');
+    local.retire(launchId);
+    assert.deepEqual(await manager('stop'), status('disconnected'));
+    // Explicit replacement, not Request changes, releases this ownership.
+    withStore(store => store.agentAction(id, 'requeue', store.get(id).updated_at));
+    assert.deepEqual(await manager('status'), status('stopped'));
+    assert.equal(local.inspect(launchId, session)?.last_outcome, 'error');
+    assert.deepEqual(bridgeProcess('start'), status('starting'));
+    assert.ok(local.connectManager(managerState().token!, replacement));
+    const next = randomUUID();
+    withStore(store => {
+      store.reserveDispatch(id, store.get(id).updated_at, next, replacement);
+    });
+    local.finish(old, 'exited');
+    local.finish(old, 'exited');
+    assert.deepEqual(local.notifications(session).map(e => e.outcome), ['error']);
+    assert.equal(local.inspect(launchId, session)?.unread, 2);
+    assert.deepEqual(local.response(Number(id), session)?.events.map(e => e.outcome), ['error', 'exited']);
+    assert.deepEqual(bridgeProcess('stop'), status('disconnected', 1));
+    assert.deepEqual(bridgeProcess('start'), status('starting', 1));
+    assert.equal(managerState().session, replacement);
+    assert.equal(withStore(store => store.get(id).agent_status), 'assigned');
+  } finally { local.close(); }
+});
+
+test('mixed queue keeps current exits and other events, even when the old launch was for the same task', async () => {
+  fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
+  await manager('start');
+  const local = LocalStore.open(paths.database)!, session = randomUUID(), other = randomUUID();
+  try {
+    const token = managerState().token!;
+    assert.ok(local.connectManager(token, session));
+    const { id, launchId } = reserve(session);
+    local.finish(pastWorker(local, other, 42), 'exited');
+    local.finish(pastWorker(local, session, Number(id)), 'exited');
+    const key = { launch_id: launchId, worker_session: randomUUID() };
+    local.reserve(launchId, Number(id), 'assigned', session);
+    assert.ok(local.bind(key, Number(id), 'assigned'));
+    withStore(store => {
+      store.agentAction(id, 'work', store.get(id).updated_at, undefined, { launchId, piSessionId: key.worker_session, boundManager: session });
+      store.add('unreserved', { assign: true });
+    });
+    local.finish(key, 'interrupted', 'Paused', 'working');
+    assert.deepEqual(await manager('stop'), status('disconnected', 1));
+    assert.deepEqual(local.notifications(session).map(e => e.outcome), ['interrupted']);
+    local.finish(key, 'exited');
+    assert.deepEqual(bridgeProcess('status'), status('disconnected'));
+    assert.deepEqual(bridgeProcess('start'), status('starting'));
+    assert.equal(managerState().session, session);
+    assert.deepEqual(calls().filter(args => args[3] === 'launch').at(-1)!.slice(-2), [':--session-id', `:${session}`]);
+    assert.deepEqual(local.notifications(session).map(e => e.outcome), ['interrupted', 'exited']);
+    assert.deepEqual(local.notifications(other).map(e => e.outcome), ['exited']);
+    assert.equal(withStore(store => store.get(id).agent_status), 'working');
+  } finally { local.close(); }
+});
+
 test('a disconnected manager resumes its own worker waiting for input with a fresh token', async () => {
   fakeKitty(); process.env.KITTY_LISTEN_ON = 'unix:@existing';
   assert.deepEqual(await manager('start'), status('starting'));
@@ -162,6 +282,7 @@ test('a disconnected manager resumes its own worker waiting for input with a fre
     assert.equal(resumed.session, session);
     const launch = calls().filter(args => args[3] === 'launch').at(-1)!;
     assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${resumed.token}`));
+    assert.ok(launch.includes('--location=first'));
     assert.deepEqual(launch.slice(-3), [`:${join(bin, 'pi')}`, ':--session-id', `:${session}`]);
     assert.ok(local.connectManager(resumed.token, session));
     withStore(store => store.agentAction(id, 'reply', store.get(id).updated_at, 'Linux'));
@@ -242,6 +363,25 @@ test('assign on create after a missed heartbeat resumes the owner of a reserved 
   } finally { local.close(); }
 });
 
+for (const action of ['changes', 'requeue']) test(`${action} reconnects according to ownership after the assignment`, async () => {
+  const { local, token, session } = connected();
+  try {
+    const { id, launchId } = reserve(session);
+    const revision = withStore(store => {
+      store.agentAction(id, 'work', store.get(id).updated_at, undefined, { launchId, piSessionId: randomUUID(), boundManager: session });
+      return store.agentAction(id, 'complete', store.get(id).updated_at, 'Ready', { manager: session }).updated_at;
+    });
+    local.disconnectManager(token, false);
+    const saved = await respond({ protocol: 1, operation: 'agent_action',
+      params: { action, id: Number(id), revision, ...(action === 'changes' && { message: 'Please revise' }) } }, paths);
+    assert.equal(saved.result.managerWake, 'started');
+    assert.equal(withStore(store => store.get(id).agent_status), 'assigned');
+    assert.equal(launches().length, 1);
+    // Corrections keep the review worker; a reset detaches it.
+    assert.equal(managerState().session, action === 'changes' ? session : null);
+  } finally { local.close(); }
+});
+
 test('a failed reconnect leaves the assignment saved and a later assignment can reconnect', async () => {
   const { local, token } = connected();
   try {
@@ -307,13 +447,24 @@ test('a configured queue preset is resolved anew on start and resume, without a 
     assert.ok(!launch.includes(':OTHER=not forwarded'));
     const pi = `:${join(bin, 'pi')}`;
     assert.deepEqual(launch.slice(launch.indexOf(pi)), [pi, ...(index ? [':--session-id', ':' + session] : []),
-      ...args.map(arg => ':' + arg)]);
+      ...args.map(arg => ':' + arg), ':--models', ':']);
     const local = LocalStore.open(paths.database)!;
     try {
       assert.ok(local.connectManager(managerState().token!, session));
       local.disconnectManager(managerState().token!, false);
     } finally { local.close(); }
   }
+});
+
+test('a Manager preset with normal extension discovery keeps Pi’s configured model list', async () => {
+  const planner = setupPreset();
+  writeFileSync(planner, `console.log(JSON.stringify({
+    env: { PI_CONTEXT_PRESET: 'My Manager', PI_CONTEXT_FINGERPRINT: 'a'.repeat(64) },
+    args: ['-e', '/verify.ts', '--tools', 'read,bash']
+  }))`);
+  assert.deepEqual(await manager('start'), status('starting'));
+  const launch = calls().find(call => call[3] === 'launch')!;
+  assert.ok(!launch.includes(':--models'));
 });
 
 test('missing or invalid preset plans cancel the reservation instead of launching ordinary Pi', async () => {
@@ -333,8 +484,11 @@ test('a new Kitty window passes the handoff only to its first command', () => {
   fakeKitty();
   assert.deepEqual(bridgeProcess('start'), status('starting'));
   const { token } = managerState(); assert.ok(token);
-  const launch = calls().find(args => args[0] === '--session=none')!;
+  const launch = calls().find(args => args[0] === '--session=none');
+  assert.ok(launch, 'Kitty recorded the new window launch');
   assert.ok(launch.includes('--directory=/'));
+  assert.ok(launch.includes('--title=Pinote Queue Manager'));
+  assert.ok(!launch.includes('--start-as=minimized'));
   assert.ok(launch.includes(`:PINOTE_QUEUE_MANAGER=${token}`));
   assert.equal(launch.some(arg => arg.startsWith('--override=env=')), false);
 });

@@ -1,6 +1,6 @@
 import { NoteError } from './compat.ts';
 
-/** Stored image limits. Electron converts pastes to fit; other bytes are refused, never converted. */
+/** Stored image limits after Electron paste conversion or CLI preview rendering. */
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024, MAX_IMAGE_SIDE = 4096;
 /** Task text references a stored image as `![alt](pinote:sha256-<hex>)`. Any mention of a hash keeps it. */
 export const imageHashes = (text: string): string[] => Array.from(text.matchAll(/pinote:sha256-([0-9a-f]{64})/g), match => match[1]);

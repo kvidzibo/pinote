@@ -61,10 +61,11 @@ being written.
   below the title or in an empty bullet to make it a heading, **-** in a heading
   without text, and **Backspace** at the start of a bullet's text or after a
   heading's marker, which steps one level out.
-- Type `/` or tap **Slash command** (`/`) on the bottom bar to start a
-  command on the last line, even from the title. An empty final body line,
-  bullet or heading is reused. Slashes in HTTP(S) addresses, commands and
-  fenced code stay literal, as do slashes when the task ends inside a fence.
+- On the first line (the title), typing `/` or tapping **Slash command** (`/`)
+  inserts a slash at the cursor. Below the title, either starts a command on
+  the last line, reusing an empty final line, bullet or heading. Slashes in
+  HTTP(S) addresses, commands and fenced code stay literal, as do slashes
+  when the task ends inside a fence.
 - Swipe through the suggestions above the bar, or type to narrow them. Tap
   a name to insert it. **Enter** immediately after choosing a name at the
   end saves the task and starts the next one, like **+**. Otherwise, including
@@ -111,6 +112,11 @@ first line) and tag, the one changed last on top. Tasks in progress come first.
   and clear the tag filter. The app remembers this setting on this phone.
 - **Search** finds text anywhere in a task.
 - **More → Show completed** lists completed tasks too.
+- Tap **Select tasks** (stacked checkmark next to Search), then tap rows to
+  check or uncheck them. **Select all** checks every task matching the current
+  tag, search and completed-task settings, including rows offscreen.
+  **Clear all** unchecks everything without leaving selection mode.
+  Tap **×** or press Back to return to the same list without a selection.
 - **More → Keep running in background** keeps the app open after you leave it,
   so that it is back at once from the launcher. After the phone restarts or the
   app is updated it starts again in the background, which makes the next
@@ -152,8 +158,8 @@ where you set them; sending a task only sends a copy of the task.
    Android, open **Tasks → More → Pair with computer** and scan the QR code.
    Repeat once per computer. **More → Paired computers** lets you forget a
    computer and its sent history without deleting tasks.
-2. Check one or more tasks, tap **Send to PC** (up arrow) and choose a
-   computer by name, port and address. After success, the rows show where
+2. Tap **Select tasks**, check one or more tasks, then tap **Send to PC**
+   (up arrow). Choose a computer by name, port and address. The rows show where
    they went and stay checked. Send to another PC, or tap **Delete selected**
    and confirm to delete only the phone copies. Sending to the same PC again
    asks before making duplicates.

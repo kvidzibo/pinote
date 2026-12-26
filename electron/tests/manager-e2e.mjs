@@ -21,7 +21,7 @@ const data = join(env.XDG_DATA_HOME, 'pinote'), profile = join(data, 'electron')
 await mkdir(profile, { recursive: true });
 await writeFile(join(profile, 'window.json'), JSON.stringify({ startup: { size: { width: 568, height: 380 } } }));
 const stateFile = join(root, 'manager.json'), record = join(root, 'requests');
-const set = (state, occupied = 0, waiting = 0) => writeFile(stateFile, JSON.stringify({ state, occupied, waiting, max_parallel: 3 }));
+const set = (state, occupied = 0, waiting = 0, tasks) => writeFile(stateFile, JSON.stringify({ state, occupied, waiting, max_parallel: 3, tasks }));
 await set('stopped');
 await writeFile(record, '');
 await writeFile(env.PINOTE_BRIDGE_COMMAND, `#!${process.execPath}
@@ -35,24 +35,25 @@ switch (operation) {
     const task = { id: 1, text: 'Managed task', state: 'in_progress', created_at: '1', updated_at: '1', tag: null,
       remind_at: null, reminder_due_at: null, archived_at: null, agent_notes: {}, agent_event_id: 0, pi_sessions: [],
       agent_status: 'working', agent_report: null, agent_feedback: null, agent_origin: null, creator_session: null, related_task_id: null };
-    const notes = JSON.parse(fs.readFileSync(file, 'utf8')).occupied ? [task] : [];
-    if (fs.existsSync(path.join(root, 'assigned'))) notes.push({ ...task, id: 2, state: 'active', agent_status: 'assigned' });
+    const { occupied, tasks } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const notes = tasks ? tasks.map(fields => ({ ...task, ...fields })) : occupied ? [task] : [];
     success({ notes, tags: [], config: { maxVisibleNotes: 10, markdownPreview: false } }); break;
   }
+  case 'completions': success([]); break;
   case 'image_prune': success({ changed: false, removed: [] }); break;
   case 'add': {
     assert.equal(params.assign, true);
     const current = JSON.parse(fs.readFileSync(file, 'utf8'));
     current.state = 'starting';
+    current.tasks = [{ id: 2, state: 'active', agent_status: 'assigned' }];
     fs.writeFileSync(file, JSON.stringify(current));
-    fs.writeFileSync(path.join(root, 'assigned'), '');
     success({ changed: true, id: 2, managerWake: 'uncertain' }); break;
   }
   case 'manager': {
     assert.deepEqual(Object.keys(params), ['action']);
     assert.ok(['status', 'start', 'stop', 'focus'].includes(params.action));
     fs.appendFileSync(path.join(root, 'requests'), params.action + '\\n');
-    const current = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { tasks, ...current } = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (params.action === 'start') {
       assert.ok(['stopped', 'disconnected'].includes(current.state));
       setTimeout(() => { current.state = 'starting'; fs.writeFileSync(file, JSON.stringify(current)); success(current); }, 400);
@@ -160,11 +161,46 @@ try {
   await draft.fill('Reconnect the manager');
   await draft.press('Enter');
   await waitName('Queue manager: Connecting');
-  await waitName('Show task (clear filters)');
+  const clear = page.getByRole('button', { name: 'Show task (clear filters)' });
+  await clear.waitFor();
   assert.match(await page.locator('#notice').innerText(), /Check Kitty before retrying\.[\s\S]*hidden by the agent filter/);
+  await clear.click();
+  await page.locator('#ordinary [data-id="2"]').waitFor();
   assert.deepEqual((await calls()).filter(action => action !== 'status'), ['start', 'stop', 'start', 'focus', 'start', 'stop']);
+
+  // Only In Progress groups managed rows. Use snapshot order, not ID, origin or badge order.
+  // Keep the window clear of Xvfb's centered pointer, even on the 800×600 screen.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 20, y: 20, width: 360, height: 380 }));
+  await page.waitForFunction(() => innerWidth === 360 && innerHeight === 380);
+  await page.locator('#draft').hover();
+  await page.mouse.move(-20, -20);
+  const order = list => page.locator(`#${list} .task-row`).evaluateAll(rows => rows.map(row => Number(row.dataset.id)));
+  const queued = { id: 7, state: 'active', agent_status: 'assigned' }, ordinary = { id: 8, state: 'active', agent_status: null };
+  const show = progress => set('stopped', 0, 0, [queued, ...progress, ordinary]);
+  const reply = { id: 5, agent_status: 'needs_input' }, working = { id: 1, agent_status: 'working' }, review = { id: 3, agent_status: 'complete' };
+  const origin = { id: 6, agent_status: null, agent_origin: 'agent' }, manual = { id: 2, agent_status: null };
+  await show([reply, working, review]);
+  await page.locator('#pinned .complete').waitFor();
+  assert.deepEqual(await order('pinned'), [5, 1, 3]);
+  await show([reply, origin, working, manual, review]);
+  await page.locator('#pinned [data-id="6"]').waitFor();
+  assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3]);
+  assert.deepEqual(await order('ordinary'), [7, 8], 'Queued assignments stay in place');
+  await show([{ ...reply, agent_status: 'complete' }, origin, working, manual, review]);
+  await page.locator('#pinned [data-id="5"] .complete').waitFor();
+  assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3], 'A report does not reprioritize managed work');
+  await page.locator('#draft').hover();
+  const unassigned = { ...reply, agent_status: null };
+  await show([unassigned, origin, working, manual, review]);
+  await page.locator('#pinned [data-id="5"] .in-progress-check').waitFor();
+  assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3], 'Unassign updates controls without moving rows under the pointer');
+  await page.mouse.move(-20, -20);
+  assert.deepEqual(await order('pinned'), [5, 6, 2, 1, 3]);
+  await show([unassigned, origin, manual]);
+  await page.locator('#pinned [data-id="1"]').waitFor({ state: 'detached' });
+  assert.deepEqual(await order('pinned'), [5, 6, 2]);
   assert.deepEqual(errors, []);
-  passed = true; console.log('Queue manager states, keyboard, IPC, and foreground polling verified.');
+  passed = true; console.log('Queue manager states, keyboard, IPC, foreground polling and task ordering verified.');
 } finally {
   if (!passed && page) await saveFailure(app, root);
   const closed = await closeApp(app);

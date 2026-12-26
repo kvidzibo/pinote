@@ -1,12 +1,14 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { dirname, isAbsolute } from 'node:path';
-import { privateDirectory, privateFile, resolvePath, checkCancelled } from './runtime.ts';
+import { privateDirectory, privateFile, resolvePath, checkCancelled, log } from './runtime.ts';
 import { NoteError, validate_text, validate_tag, validate_folder, validate_new_folder, create_folder, timestamp, caseFold, codepointCompare, agentJSON, agentTexts, validateAgentPatch, type AgentNotes, validatePiSession, validateImportEntries } from './compat.ts';
-import { capacitySQL } from '../../pi/extension/local-store.ts';
-import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue } from './schema.ts';
+import { reviewLinks } from '../../pi/pull-requests.js';
+import { capacitySQL, LocalStore } from '../../pi/extension/local-store.ts';
+import { migrateToEight, migrateAgentTasks, migrateDispatch, migrateQueue, migrateReviews, migrateCompletionKind, migratePendingReviews } from './schema.ts';
 import { eventWriter, migrateHistory } from './history.ts';
 import { createHash } from 'node:crypto';
 import { decodeImage, imageHashes, imageInfo, type ImageInfo } from './images.ts';
+import type { Preview } from './preview.ts';
 export { NoteError, markdown } from './compat.ts';
 export type Id = bigint;
 export type NoteState = 'active'|'in_progress'|'done'|'removed'|'scheduled';
@@ -17,6 +19,9 @@ const delegated = 'Unassign this task before using ordinary task actions.';
 const reviewing = 'Return this task for changes or unassign it before editing.';
 export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[];
   worker_launch_id?:string;
+  review_launch_id?:string;
+  unassigned_worker?:{launch:string;session:string};
+  waiting_for_prs?:boolean;
   agent_status:AgentStatus; agent_report:string|null; agent_feedback:string|null;
   agent_origin:'agent'|null; creator_session:string|null; related_task_id:Id|null;
 }
@@ -44,9 +49,11 @@ export class FollowUpConflict extends NoteError {
 export class Store {
   public connection:DatabaseSync;
   private append:ReturnType<typeof eventWriter>;
+  private readonly database:string;
   private readonly folderForNewTag?: (tag:string)=>string|null;
   /** readOnly neither creates nor migrates the database: it must already be at the current schema. */
   constructor(path:string, options:{timeout?:number;readOnly?:boolean;folderForNewTag?:(tag:string)=>string|null}={}) {
+    this.database=path;
     this.folderForNewTag=options.folderForNewTag;
     if(!options.readOnly) { privateDirectory(dirname(path)); privateFile(path); }
     this.connection=new DatabaseSync(path,{readOnly:options.readOnly===true});
@@ -55,17 +62,20 @@ export class Store {
       if(!Number.isFinite(timeout)||timeout<0) throw new RangeError('timeout must be nonnegative');
       this.connection.exec(`PRAGMA busy_timeout = ${Math.min(2147483647,Math.floor(timeout*1000))}`);
       this.connection.exec('PRAGMA foreign_keys = ON');
-      if(this.row('PRAGMA user_version')!.user_version!==13n) {
+      if(this.row('PRAGMA user_version')!.user_version!==16n) {
         if(options.readOnly) throw new NoteError('This database is not at the current version yet.');
         this.transaction(()=>{
           const version=Number(this.row('PRAGMA user_version')!.user_version);
-          if(version===13) return;
-          if(version<0||version===10||version>13) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
+          if(version===16) return;
+          if(version<0||version===10||version>16) throw new NoteError(`Unsupported database version ${version}; update pinote.`);
           if(version<8) migrateToEight(this.connection,version);
           if(version<9) migrateHistory(this.connection);
           if(version<11) migrateAgentTasks(this.connection);
           if(version<12) migrateDispatch(this.connection);
-          migrateQueue(this.connection);
+          if(version<13) migrateQueue(this.connection);
+          if(version<14) migrateReviews(this.connection);
+          if(version<15) migrateCompletionKind(this.connection);
+          migratePendingReviews(this.connection);
         });
       }
       this.append=eventWriter(this.connection);
@@ -75,7 +85,7 @@ export class Store {
   query(sql:string,...params:SQLInputValue[]):Row[] { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.all(...params); }
   row(sql:string,...params:SQLInputValue[]):Row|undefined { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.get(...params); }
   private run(sql:string,...params:SQLInputValue[]) { const s=this.connection.prepare(sql); s.setReadBigInts(true); return s.run(...params); }
-  private transaction<T>(action:()=>T):T {
+  private transaction<T>(action:()=>T, fence?:{inbox:LocalStore;launch:string}):T {
     checkCancelled();
     // Acquire reader exclusion before work, so COMMIT cannot wait on another
     // reader and then succeed after cancellation. Journal mode stays unchanged.
@@ -83,9 +93,16 @@ export class Store {
     try {
       checkCancelled();
       const result=action();
-      // The main thread records signals even during synchronous SQLite/import work.
-      checkCancelled();
-      this.connection.exec('COMMIT'); return result;
+      const commit=()=>{
+        if(fence?.inbox.pendingActivity(fence.launch))
+          throw new NoteError('Worker activity changed. Wait for the next notification.');
+        // The main thread records signals even during synchronous SQLite/import work.
+        checkCancelled();
+        this.connection.exec('COMMIT');
+      };
+      if(fence) fence.inbox.withActivityLock(commit);
+      else commit();
+      return result;
     }
     catch(e) { this.connection.exec('ROLLBACK'); throw e; }
   }
@@ -100,10 +117,26 @@ export class Store {
     text=validate_text(text); const tag=validate_tag(options.tag??null);
     return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',options));
   }
-  addFollowUp(parent:Id,text:string,tag:string|null,creator?:string,launch?:string):Note {
+  addFollowUp(parent:Id,text:string,tag:string,options:{creator?:string;launch?:string;preview?:Preview;requestId?:string}={}):Note {
     text=validate_text(text);
-    const session=validatePiSession(creator);
+    const {creator,launch,preview,requestId}=options, session=validatePiSession(creator);
     return this.transaction(()=>{
+      // Recover a committed request, not a match against mutable task contents.
+      // Like images, this optional table needs no migration for older readers.
+      let fingerprint:string|undefined;
+      if(requestId!==undefined) {
+        this.connection.exec(`CREATE TABLE IF NOT EXISTS follow_up_requests (
+          request_id TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, note_id INTEGER NOT NULL REFERENCES notes(id)
+        )`);
+        const hash=createHash('sha256').update(JSON.stringify([String(parent),session,launch,text,tag,preview?.alt]));
+        if(preview) hash.update(preview.bytes);
+        fingerprint=hash.digest('hex');
+        const prior=this.row('SELECT fingerprint,note_id FROM follow_up_requests WHERE request_id=?',requestId);
+        if(prior) {
+          if(prior.fingerprint!==fingerprint) throw new NoteError('This request ID was used for a different follow-up.');
+          return this.get(prior.note_id);
+        }
+      }
       // Only the attached worker can follow up on a delegated task. A stale worker
       // must not fall back to ordinary selection after unassignment.
       const row=this.row(`SELECT n.state,n.agent_status,d.launch_id,d.pi_session_id
@@ -112,8 +145,10 @@ export class Store {
         !session||row.pi_session_id!==session||row.launch_id!==launch||!['working','needs_input'].includes(row.agent_status)))
         throw new FollowUpConflict('parent_changed');
       // Use the exact saved spelling. Never register a tag (or create a folder) here.
-      if(tag!==null&&!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new FollowUpConflict('tag_changed');
-      return this.get(this.insert(text,'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}}));
+      if(!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new FollowUpConflict('tag_changed');
+      const id=this.insert(this.withPreview(text,preview),'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}});
+      if(requestId!==undefined) this.run('INSERT INTO follow_up_requests VALUES (?,?,?)',requestId,fingerprint!,id);
+      return this.get(id);
     });
   }
   duplicate(id:Id,revision:string):Id {
@@ -126,13 +161,13 @@ export class Store {
       return this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(source.agent_notes));
     });
   }
-  add_note(text:string,options:{tag?:string|null;cwd?:string|null;origin?:Origin}={}):Note {
+  add_note(text:string,options:{tag?:string|null;cwd?:string|null;origin?:Origin;preview?:Preview}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
     if(cwd!==null&&!isAbsolute(cwd)) throw new NoteError('--cwd must be an absolute project directory.');
     return this.transaction(()=>{
       const related=options.origin?.related;
       if(related!=null && (related<1n || related>9007199254740991n || !this.row('SELECT 1 FROM notes WHERE id=?',related))) throw new NoteError('Invalid related task ID.');
-      const id=this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',{origin:options.origin});
+      const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),this.registerTag(tag),'{}',{origin:options.origin});
       if(cwd!==null) { this.changeState(id,'start','active','in_progress'); this.saveSelection(id,cwd); }
       return this.get(id);
     });
@@ -185,24 +220,35 @@ export class Store {
     }
   }
   edit(note_id:Id,text:string,options:Revision):boolean { return this.edit_with_revision(note_id,text,options)[0]; }
-  edit_with_revision(note_id:Id,text:string,options:Revision):[boolean,string] { return this.update(note_id,'edit',validate_text(text),options); }
+  edit_with_revision(note_id:Id,text:string,options:Revision):[boolean,string] {
+    const value=validate_text(text);
+    return this.transaction(()=>this.updateLocked(note_id,'edit',value,options));
+  }
   set_tag(note_id:Id,tag:string|null,options:Revision&{folder?:string|null}):boolean { return this.set_tag_with_revision(note_id,tag,options)[0]; }
-  set_tag_with_revision(note_id:Id,tag:string|null,options:Revision&{folder?:string|null;folderIfNew?:string|null}):[boolean,string] { return this.update(note_id,'tag',validate_tag(tag),options,validate_folder(options.folder??null),validate_new_folder(options.folderIfNew??null)); }
-  private update(id:Id,action:string,value:string|null,options:Revision,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
+  set_tag_with_revision(note_id:Id,tag:string|null,options:Revision&{folder?:string|null;folderIfNew?:string|null}):[boolean,string] {
+    const value=validate_tag(tag), folder=validate_folder(options.folder??null), folderIfNew=validate_new_folder(options.folderIfNew??null);
+    return this.transaction(()=>this.updateLocked(note_id,'tag',value,options,folder,folderIfNew));
+  }
+  attachPreview(id:Id,preview:Preview,revision:string):Note {
     return this.transaction(()=>{
-      const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==options.expected_updated_at) throw new NoteError(stale);
-      if(action==='edit'&&r.agent_status==='complete') throw new NoteError(reviewing);
-      const text=action==='edit'?value:r.text; let tag=action==='tag'?value:r.tag;
-      if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
-      if(text===r.text&&tag===r.tag) return [false,r.updated_at];
-      const defer=action==='edit'&&options.autosave;
-      if(defer) this.markPending(id); else this.flushPending(id);
-      const when=timestamp(r.updated_at);
-      this.run('UPDATE notes SET text=?,tag=?,updated_at=? WHERE id=?',text,tag,when,id);
-      if(!defer) this.append({note_id:id,action,previous_state:r.state,state:r.state,occurred_at:when,text,previous_text:r.text,
-        tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
-      return [true,when];
+      this.updateLocked(id,'edit',preview,{expected_updated_at:revision});
+      return this.get(id);
     });
+  }
+  private updateLocked(id:Id,action:'edit'|'tag',value:string|null|Preview,options:Revision,folder:string|null=null,folderIfNew:string|null=null):[boolean,string] {
+    const r=this.row('SELECT * FROM notes WHERE id=?',id); if(!r||!live(r.state)||r.updated_at!==options.expected_updated_at) throw new NoteError(stale);
+    if(action==='edit'&&r.agent_status==='complete') throw new NoteError(reviewing);
+    if(value!==null&&typeof value==='object') value=this.withPreview(r.text,value);
+    const text=action==='edit'?value:r.text; let tag=action==='tag'?value:r.tag;
+    if(action==='tag'&&tag!==null) { tag=this.registerTag(tag,folderIfNew); if(folder!==null) this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,tag); }
+    if(text===r.text&&tag===r.tag) return [false,r.updated_at];
+    const defer=action==='edit'&&options.autosave;
+    if(defer) this.markPending(id); else this.flushPending(id);
+    const when=timestamp(r.updated_at);
+    this.run('UPDATE notes SET text=?,tag=?,updated_at=? WHERE id=?',text,tag,when,id);
+    if(!defer) this.append({note_id:id,action,previous_state:r.state,state:r.state,occurred_at:when,text,previous_text:r.text,
+      tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
+    return [true,when];
   }
   private changeState(id:Id,action:string|null,previous:string,target:string,remind_at:string|null=null,review?:Review):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);
@@ -210,41 +256,66 @@ export class Store {
     this.flushPending(id);
     this.run(`UPDATE notes SET state=?,updated_at=?,remind_at=?,agent_status=?,agent_report=?,agent_feedback=?,agent_accepted=? WHERE id=?`,
       target,when,remind_at,review?.status??null,review?.report??null,review?.feedback??null,Number(!!review?.accepted),id);
+    if(r.agent_status==='working') this.run('DELETE FROM pending_reviews WHERE note_id=?',id);
+    // The archived report keeps its launch for the estimate even if forced
+    // Done, but changes, unassignment and ordinary restore drop the binding.
+    if((r.agent_status==='complete'||previous==='done')&&target!=='done'&&review?.status!=='complete')
+      this.run('DELETE FROM agent_reviews WHERE note_id=?',id);
     // Only real task transitions go to watchers. Status-only changes invalidate
     // the revision, not the user's handoff fields or their unread marker.
-    if(action) this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
-      remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
+    if(action) {
+      const completion_kind=action==='done'&&target==='done'
+        ? review?.accepted?'accepted':r.agent_status?'forced':'normal'
+        : null;
+      this.append({note_id:id,action,previous_state:previous,state:target,occurred_at:when,text:r.text,tag:r.tag,
+        remind_at,previous_remind_at:r.remind_at,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes,completion_kind});
+    }
     if(!live(target)||review?.status==='assigned') this.run('DELETE FROM agent_selections WHERE note_id=?',id);
     return when;
   }
   private capacity() {
     // Count reservations before Pi attaches, and include work started manually
     // or before migration. Waiting for a human still owns the worker.
-    return this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
+    const counts=this.row(capacitySQL) as {max_parallel:bigint;occupied:bigint;waiting:bigint};
+    counts.occupied-=BigInt(LocalStore.releasedSlots(this.connection,this.database));
+    return counts;
   }
   managerCounts() {
-    const {occupied,max_parallel,waiting}=this.capacity();
-    return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
-  }
-  hasManagerDispatch(session:string) {
-    // A reserved launch needs its owner too, even before the worker attaches.
-    return !!this.row('SELECT 1 FROM agent_dispatches WHERE manager_session=? LIMIT 1',session);
+    // Status is also read outside the display lock. Count reservations and
+    // identify the exact dispatches eligible for exit credit in one snapshot.
+    this.connection.exec('BEGIN');
+    try {
+      const {occupied,max_parallel,waiting}=this.capacity();
+      return {occupied:Number(occupied),max_parallel:Number(max_parallel),waiting:Number(waiting)};
+    } finally { this.connection.exec('ROLLBACK'); }
   }
   private requireCapacity() {
     const {occupied,max_parallel}=this.capacity();
     if(occupied>=max_parallel) throw new NoteError('Parallel task limit reached. Check pinote agent executions.');
   }
-  executions(maxParallel?:number) {
+  executions(maxParallel?:number, inbox?:LocalStore) {
     return this.transaction(()=>{
       if(maxParallel!==undefined) {
         if(!Number.isSafeInteger(maxParallel)||maxParallel<1) throw new NoteError('Maximum parallel tasks must be a positive safe integer.');
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+(max_parallel<?),max_parallel=?',maxParallel,maxParallel);
       }
+      // A change request can outlive the tab (including while at capacity).
+      // Only a durable exit for this dispatch can make it a fresh assignment.
+      if(inbox) for(const d of this.query(`SELECT d.* FROM agent_dispatches d JOIN notes n ON n.id=d.note_id
+        WHERE n.agent_status='assigned' AND d.pi_session_id IS NOT NULL`)) {
+        if(inbox.exited(Number(d.note_id),d.launch_id,d.manager_session,d.pi_session_id))
+          this.run('DELETE FROM agent_dispatches WHERE launch_id=?',d.launch_id);
+      }
       const tasks=this.query(`SELECT n.id,n.updated_at,n.agent_status,n.agent_report,n.agent_feedback,
+        EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=n.id) AS waiting_for_prs,
         d.launch_id,d.manager_session,d.revision AS launch_revision,d.pi_session_id,d.reply_revision,
         CASE WHEN d.pi_session_id IS NULL THEN d.outcome ELSE 'attached' END AS launch_state
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id
         WHERE n.agent_status IS NOT NULL ORDER BY n.id`);
+      for(const task of tasks) {
+        if(task.waiting_for_prs) task.waiting_for_prs=true;
+        else delete task.waiting_for_prs;
+      }
       const {occupied,max_parallel}=this.capacity();
       return {max_parallel,occupied,tasks};
     });
@@ -272,16 +343,17 @@ export class Store {
       else this.run('UPDATE agent_dispatches SET outcome=? WHERE launch_id=? AND pi_session_id IS NULL',outcome,launchId);
     });
   }
-  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string}={}):Note {
-    const {launchId,manager}=owner;
+  agentAction(id:Id,action:string,revision:string,message?:string,owner:{piSessionId?:string;launchId?:string;manager?:string;boundManager?:string;merged?:string[];worker?:string;inbox?:LocalStore;desktop?:boolean}={}):Note {
+    const {launchId,manager,merged}=owner;
     const session=validatePiSession(owner.piSessionId);
-    if(session!==null&&action!=='work') throw new NoteError('Pi sessions can only be recorded when starting work.');
-    return this.transaction(()=>{
+    if(session!==null&&!['work','force_done','accept'].includes(action)) throw new NoteError('Pi sessions can only be recorded when starting work.');
+    let retireLaunch:string|undefined;
+    const note=this.transaction(()=>{
       const r=this.row('SELECT * FROM notes WHERE id=?',id);
       if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
       const status:AgentStatus=r.agent_status;
       const dispatch=this.row('SELECT * FROM agent_dispatches WHERE note_id=?',id);
-      if(dispatch?.manager_session&&['needs_input','complete','release'].includes(action)&&dispatch.manager_session!==manager)
+      if(dispatch?.manager_session&&['needs_input','complete','release','resume'].includes(action)&&dispatch.manager_session!==manager)
         throw new NoteError('Resume the dispatching Pi manager session to manage this execution.');
       const change=(event:string|null,state:NoteState,review:Review)=>this.changeState(id,event,r.state,state,null,review);
       const feedback=r.agent_feedback, report=r.agent_report;
@@ -292,9 +364,27 @@ export class Store {
         case 'assign':
           if(status||!live(r.state)) throw invalid();
           change(r.state==='active'?null:'reset','active',{status:'assigned'}); break;
-        case 'unassign':
+        case 'unassign': {
           if(!status) throw invalid();
-          change(null,r.state,{status:null}); break;
+          // Standalone and older workers can have a review without a dispatch.
+          const worker=dispatch??(status==='complete'&&this.row('SELECT * FROM agent_reviews WHERE note_id=?',id));
+          change(null,r.state,{status:null});
+          if(worker) {
+            retireLaunch=worker.launch_id;
+            if(worker.pi_session_id) {
+              // Keep the selection across ordinary Start/Reset, but expire it on
+              // delegation or leaving the live list, even from an older client.
+              this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_handoffs (
+                note_id INTEGER PRIMARY KEY REFERENCES notes(id), launch TEXT NOT NULL, session TEXT NOT NULL
+              );
+              CREATE TRIGGER IF NOT EXISTS expire_agent_handoff AFTER UPDATE OF state,agent_status ON notes
+              WHEN NEW.agent_status IS NOT NULL OR NEW.state NOT IN ('active','in_progress')
+              BEGIN DELETE FROM agent_handoffs WHERE note_id=NEW.id; END`);
+              this.run('INSERT INTO agent_handoffs VALUES (?,?,?)',id,worker.launch_id,worker.pi_session_id);
+            }
+          }
+          break;
+        }
         case 'release':
           if(status!=='assigned'||!launchId||!this.run('DELETE FROM agent_dispatches WHERE note_id=? AND launch_id=? AND pi_session_id IS NULL',id,launchId).changes)
             throw new NoteError('This launch is no longer awaiting pickup.');
@@ -315,34 +405,102 @@ export class Store {
           break;
         }
         case 'needs_input':
-        case 'complete':
-          if(status!=='working'||action==='needs_input'&&!text) throw invalid();
+          if(status!=='working'||!text) throw invalid();
           change(null,'in_progress',{status:action,report:text,feedback}); break;
-        case 'reply':
-          if(status!=='needs_input'||!text) throw invalid();
-          this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',
-            change(null,'in_progress',{status:'working',feedback:text}),id);
+        case 'complete':
+        case 'publish_review': {
+          if(status!=='working') throw invalid();
+          const links=reviewLinks(JSON.parse(r.agent_notes));
+          let summary=text;
+          if(action==='publish_review') {
+            // Only the desktop watcher can release a previously submitted report.
+            const pending=this.row('SELECT report FROM pending_reviews WHERE note_id=?',id);
+            if(!pending||!merged||!links||!links.every(url=>merged.includes(url))) throw invalid();
+            summary=pending.report;
+            action='complete';
+          } else if(!links||links.length) {
+            change(null,'in_progress',{status:'working',feedback});
+            this.run('INSERT INTO pending_reviews(note_id,report) VALUES (?,?)',id,text);
+            this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
+            return this.get(id);
+          }
+          const finished=change(null,'in_progress',{status:'complete',report:summary,feedback});
+          // Completion is status-only, not a watcher event. Retain its exact
+          // time through retagging and undo, keyed to this pickup, not the task.
+          this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_finishes (
+            start_id INTEGER PRIMARY KEY REFERENCES events(id), finished TEXT NOT NULL
+          )`);
+          this.run(`INSERT INTO agent_finishes SELECT id,? FROM events
+            WHERE note_id=? AND action='start' ORDER BY id DESC LIMIT 1`,finished,id);
           break;
-        case 'changes':
-          if(status!=='complete'||!text) throw invalid();
-          change('reset','active',{status:'assigned',feedback:text}); break;
+        }
+        case 'reply':
+        case 'changes': {
+          if(!text) throw invalid();
+          if(manager!==undefined&&(!dispatch||dispatch.manager_session!==manager||dispatch.launch_id!==launchId||
+              dispatch.pi_session_id!==owner.worker)) throw invalid();
+          // Manager chat and Electron compete for the same review revision.
+          // Keep the worker attached while waiting for a new slot.
+          const correction=status==='complete'&&(action==='changes'||manager!==undefined);
+          if(!correction&&(action!=='reply'||status!=='needs_input')) throw invalid();
+          const pending=correction ? change('reset','active',{status:'assigned',feedback:text})
+            : change(null,'in_progress',{status:'working',feedback:text});
+          this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',pending,id);
+          break;
+        }
+        case 'resume':
+          if(status!=='assigned'||!dispatch?.reply_revision||dispatch.launch_id!==launchId||
+              dispatch.pi_session_id!==owner.worker||!owner.inbox) throw invalid();
+          this.requireCapacity();
+          change('start','in_progress',{status:'working',feedback});
+          break;
         case 'requeue':
           if(!status||status==='assigned') throw invalid();
           change('reset','active',{status:'assigned'}); break;
+        case 'force_done':
+          if(!status) throw invalid();
+          // Desktop can end any managed task. Pi must own the running dispatch.
+          if(!owner.desktop) {
+            if(status!=='working'&&status!=='needs_input') throw invalid();
+            if(!session||!launchId||dispatch?.launch_id!==launchId||dispatch.pi_session_id!==session) throw invalid();
+          }
+          retireLaunch=dispatch?.launch_id;
+          change('done','done',{status:null,report,feedback}); break;
         case 'accept':
           if(status!=='complete') throw invalid();
+          // Desktop reviews the task directly. The Pi footer belongs to one launch only.
+          if((launchId!==undefined||session!==null)&&!this.row(
+            'SELECT 1 FROM agent_reviews WHERE note_id=? AND launch_id=? AND pi_session_id=?',id,launchId??null,session)) throw invalid();
           change('done','done',{status:null,accepted:true,report,feedback}); break;
         case 'undo_accept':
           if(!r.agent_accepted) throw invalid();
           change('restore','in_progress',{status:'complete',report,feedback}); break;
         default: throw invalid();
       }
-      if(['unassign','requeue','complete'].includes(action)) this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
+      if(action==='complete'&&dispatch?.pi_session_id)
+        this.run('INSERT INTO agent_reviews(note_id,launch_id,pi_session_id) VALUES (?,?,?)',id,dispatch.launch_id,dispatch.pi_session_id);
+      if(action==='complete'&&dispatch?.manager_session&&(!owner.inbox||owner.inbox.supportsReview(dispatch.launch_id)))
+        this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
+      else if(['unassign','requeue','accept','complete','force_done'].includes(action)) {
+        if(status==='complete'||status==='assigned'&&dispatch?.pi_session_id) retireLaunch??=dispatch?.launch_id;
+        this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
+      }
       // A slot can be filled and freed while the manager is busy or offline.
-      if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete'].includes(action))
+      if((dispatch&&!dispatch.pi_session_id||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
       return this.get(id);
-    });
+    },owner.inbox && launchId ? {inbox:owner.inbox,launch:launchId} : undefined);
+    // Only retire the captured inbox after the task and dispatch have committed.
+    if(retireLaunch) {
+      try {
+        const local=LocalStore.open(this.connection.location()!);
+        try {
+          if(action==='unassign') local?.unassign(retireLaunch);
+          else local?.retire(retireLaunch);
+        } finally { local?.close(); }
+      } catch { log('warning','Could not retire the task’s worker inbox.'); }
+    }
+    return note;
   }
   schedule(note_id:Id,due:string,options:{expected_updated_at?:string|null}={}):boolean {
     if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/.test(due)) throw new NoteError('Reminder time must include a timezone.');
@@ -397,10 +555,19 @@ export class Store {
   get(note_id:Id):Note {
     const row=this.row(`SELECT notes.*,
       (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
+      EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting_for_prs,
+      (SELECT launch_id FROM agent_reviews WHERE note_id=notes.id AND notes.agent_status='complete') AS review_launch_id,
       COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id
       FROM notes WHERE id=?`,note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`);
+    if(!row.agent_status && live(row.state) && this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_handoffs'")) {
+      const worker=this.row('SELECT launch,session FROM agent_handoffs WHERE note_id=?',note_id);
+      if(worker) row.unassigned_worker=worker;
+    }
     if(!row.worker_launch_id) delete row.worker_launch_id;
+    if(!row.review_launch_id) delete row.review_launch_id;
+    if(row.waiting_for_prs) row.waiting_for_prs=true;
+    else delete row.waiting_for_prs;
     return noteFromRow(row);
   }
   // Read the task and its project in one SQLite snapshot, including for untagged tasks.
@@ -518,6 +685,12 @@ export class Store {
     for(const r of this.query('SELECT state,COUNT(*) AS count FROM notes GROUP BY state')) if(Object.hasOwn(tasks,r.state)) tasks[r.state as NoteState]=Number(r.count);
     const images=this.hasImages()?this.row('SELECT COUNT(*) AS count,COALESCE(SUM(LENGTH(bytes)),0) AS bytes FROM images')!:{count:0n,bytes:0n};
     return {tasks,images:{count:Number(images.count),bytes:Number(images.bytes)},events:Number(this.row('SELECT COUNT(*) AS count FROM events')!.count)};
+  }
+  // Called inside the task write: pruning must never see an unreferenced preview.
+  private withPreview(text:string,preview?:Preview):string {
+    if(!preview) return text;
+    const {hash}=this.insertImage(preview.bytes);
+    return preview.attach(text,hash);
   }
   /** Stores image bytes once by their SHA-256 hash. */
   add_image(bytes:Uint8Array):ImageInfo&{hash:string;changed:boolean} {

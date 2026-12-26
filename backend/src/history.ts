@@ -1,15 +1,18 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { checkCancelled } from './runtime.ts';
 
+export type CompletionKind = 'normal' | 'accepted' | 'forced';
+
 type Event = {
   id?: bigint; note_id: bigint; action: string; previous_state: string | null; state: string; occurred_at: string;
   text: string; previous_text?: string | null; tag: string | null; previous_tag?: string | null;
   remind_at?: string | null; previous_remind_at?: string | null; agent_notes: string; previous_agent_notes: string;
+  completion_kind?: CompletionKind | null;
 };
 
 // Only events own versions. A new value reuses the preceding reference when
 // unchanged; no text index, hashing or search through older versions needed.
-export function eventWriter(db: DatabaseSync) {
+export function eventWriter(db: DatabaseSync, withCompletionKind = true) {
   const prepare = (sql: string) => {
     const statement = db.prepare(sql);
     statement.setReadBigInts(true);
@@ -21,8 +24,8 @@ export function eventWriter(db: DatabaseSync) {
   const text = prepare('INSERT INTO text_versions(value) VALUES (?)');
   const fields = prepare('INSERT INTO field_versions(value) VALUES (?)');
   const insert = prepare(`INSERT INTO events(id,note_id,action,previous_state,state,occurred_at,
-    text_id,previous_text_id,tag,previous_tag,remind_at,previous_remind_at,fields_id,previous_fields_id,editor)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    text_id,previous_text_id,tag,previous_tag,remind_at,previous_remind_at,fields_id,previous_fields_id,editor${withCompletionKind ? ',completion_kind' : ''})
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${withCompletionKind ? ',?' : ''})`);
   return (event: Event, editor = false) => {
     const last = latest.get(event.note_id);
     const beforeText = event.previous_text == null ? null : event.previous_text === last?.text
@@ -34,8 +37,18 @@ export function eventWriter(db: DatabaseSync) {
     const fieldsId = event.agent_notes === event.previous_agent_notes ? beforeFields : fields.run(event.agent_notes).lastInsertRowid;
     insert.run(event.id ?? null, event.note_id, event.action, event.previous_state, event.state, event.occurred_at,
       textId, beforeText, event.tag, event.previous_tag ?? null, event.remind_at ?? null, event.previous_remind_at ?? null,
-      fieldsId, beforeFields, Number(editor));
+      fieldsId, beforeFields, Number(editor), ...(withCompletionKind ? [event.completion_kind ?? null] : []));
   };
+}
+
+export function createEventHistoryView(db: DatabaseSync, withCompletionKind: boolean) {
+  db.exec(`
+    CREATE VIEW event_history AS
+      SELECT e.id,e.note_id,e.action,e.previous_state,e.state,e.occurred_at,t.value AS text,p.value AS previous_text,
+        e.tag,e.previous_tag,e.remind_at,e.previous_remind_at,f.value AS agent_notes,b.value AS previous_agent_notes${withCompletionKind ? ',e.completion_kind' : ''}
+      FROM events e JOIN text_versions t ON t.id=e.text_id LEFT JOIN text_versions p ON p.id=e.previous_text_id
+      JOIN field_versions f ON f.id=e.fields_id JOIN field_versions b ON b.id=e.previous_fields_id;
+  `);
 }
 
 // Called inside the schema upgrade transaction. Preserve sparse IDs and the
@@ -58,13 +71,9 @@ export function migrateHistory(db: DatabaseSync) {
     CREATE INDEX task_history ON events(note_id);
     CREATE TABLE pending_edits(note_id INTEGER PRIMARY KEY REFERENCES notes(id), saved_at INTEGER NOT NULL,
       text TEXT NOT NULL, agent_notes TEXT NOT NULL);
-    CREATE VIEW event_history AS
-      SELECT e.id,e.note_id,e.action,e.previous_state,e.state,e.occurred_at,t.value AS text,p.value AS previous_text,
-        e.tag,e.previous_tag,e.remind_at,e.previous_remind_at,f.value AS agent_notes,b.value AS previous_agent_notes
-      FROM events e JOIN text_versions t ON t.id=e.text_id LEFT JOIN text_versions p ON p.id=e.previous_text_id
-      JOIN field_versions f ON f.id=e.fields_id JOIN field_versions b ON b.id=e.previous_fields_id;
   `);
-  const append = eventWriter(db);
+  createEventHistoryView(db, false);
+  const append = eventWriter(db, false);
   const old = db.prepare('SELECT * FROM legacy_events ORDER BY id');
   old.setReadBigInts(true);
   for (const row of old.iterate()) {
