@@ -319,7 +319,23 @@ test('unassigning a parked review retires it without false private activity', t 
   local.finish(key, 'interrupted');
   local.detached(key, 'busy');
   local.detached(key, 'settled');
+  local.finish(key, 'exited');
+  assert.ok(local.exited(1, key.launch_id, manager, key.worker_session));
   assert.deepEqual(local.notifications(manager), []);
+});
+
+test('unassigning a queued correction keeps the attached worker without reactivating the manager', t => {
+  const { key, command, complete, changes, snapshot, rev, wakes } = managedReview(t);
+  changes(complete().revision);
+  command('agent', 'unassign', '1', '--expected-updated-at', rev());
+  const task = command('agent', 'get', '1');
+  assert.equal(task.state, 'active');
+  assert.deepEqual(task.unassigned_worker, { launch: key.launch_id, session: key.worker_session });
+  assert.deepEqual(snapshot().tasks, []);
+  assert.deepEqual(wakes(), []);
+  command('agent', 'assign', '1', '--expected-updated-at', rev());
+  command('agent', 'unassign', '1', '--expected-updated-at', rev());
+  assert.equal(command('agent', 'get', '1').unassigned_worker, undefined);
 });
 
 test('ordinary owner wakes again when another task takes the last slot after notification', t => {
@@ -1185,7 +1201,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.68.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.69.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

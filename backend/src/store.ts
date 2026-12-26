@@ -366,18 +366,23 @@ export class Store {
           change(r.state==='active'?null:'reset','active',{status:'assigned'}); break;
         case 'unassign': {
           if(!status) throw invalid();
-          const worker=status==='complete'?this.row('SELECT * FROM agent_reviews WHERE note_id=?',id):dispatch;
-          retireLaunch=worker?.launch_id;
-          if(worker?.pi_session_id) {
-            // Keep only the selection, never dispatch or review authority. Key it
-            // to this pickup so a later start cannot revive an older worker.
-            this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_handoffs (
-              start_id INTEGER PRIMARY KEY REFERENCES events(id), launch TEXT NOT NULL, session TEXT NOT NULL
-            )`);
-            this.run(`INSERT INTO agent_handoffs SELECT id,?,? FROM events
-              WHERE note_id=? AND action='start' ORDER BY id DESC LIMIT 1`,worker.launch_id,worker.pi_session_id,id);
+          // Standalone and older workers can have a review without a dispatch.
+          const worker=dispatch??(status==='complete'&&this.row('SELECT * FROM agent_reviews WHERE note_id=?',id));
+          change(null,r.state,{status:null});
+          if(worker) {
+            retireLaunch=worker.launch_id;
+            if(worker.pi_session_id) {
+              // Retain selection only, not dispatch or review authority. Expire it
+              // on the next transition, even if written by an older client.
+              this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_handoffs (
+                note_id INTEGER PRIMARY KEY REFERENCES notes(id), launch TEXT NOT NULL, session TEXT NOT NULL
+              );
+              CREATE TRIGGER IF NOT EXISTS expire_agent_handoff AFTER UPDATE OF state,agent_status ON notes
+              BEGIN DELETE FROM agent_handoffs WHERE note_id=NEW.id; END`);
+              this.run('INSERT INTO agent_handoffs VALUES (?,?,?)',id,worker.launch_id,worker.pi_session_id);
+            }
           }
-          change(null,r.state,{status:null}); break;
+          break;
         }
         case 'release':
           if(status!=='assigned'||!launchId||!this.run('DELETE FROM agent_dispatches WHERE note_id=? AND launch_id=? AND pi_session_id IS NULL',id,launchId).changes)
@@ -476,7 +481,7 @@ export class Store {
       if(action==='complete'&&dispatch?.manager_session&&(!owner.inbox||owner.inbox.supportsReview(dispatch.launch_id)))
         this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
       else if(['unassign','requeue','accept','complete','force_done'].includes(action)) {
-        if(status==='complete'||status==='assigned'&&dispatch?.pi_session_id) retireLaunch=dispatch?.launch_id;
+        if(status==='complete'||status==='assigned'&&dispatch?.pi_session_id) retireLaunch??=dispatch?.launch_id;
         this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
       }
       // A slot can be filled and freed while the manager is busy or offline.
@@ -551,16 +556,13 @@ export class Store {
       (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
       EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting_for_prs,
       (SELECT launch_id FROM agent_reviews WHERE note_id=notes.id AND notes.agent_status='complete') AS review_launch_id,
-      CASE WHEN state='in_progress' AND agent_status IS NULL THEN
-        (SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='start') END AS ordinary_start,
       COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id
       FROM notes WHERE id=?`,note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`);
-    if(row.ordinary_start && this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_handoffs'")) {
-      const worker=this.row('SELECT launch,session FROM agent_handoffs WHERE start_id=?',row.ordinary_start);
+    if(!row.agent_status && live(row.state) && this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_handoffs'")) {
+      const worker=this.row('SELECT launch,session FROM agent_handoffs WHERE note_id=?',note_id);
       if(worker) row.unassigned_worker=worker;
     }
-    delete row.ordinary_start;
     if(!row.worker_launch_id) delete row.worker_launch_id;
     if(!row.review_launch_id) delete row.review_launch_id;
     if(row.waiting_for_prs) row.waiting_for_prs=true;

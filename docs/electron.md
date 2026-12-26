@@ -470,7 +470,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   queues work afresh. **Unassign** clears the report and feedback without
   changing active/in-progress state or stopping a running process. The manager
   releases the task, but the original Pi worker keeps it selected as an ordinary
-  task, including on **Resume in Kitty…** (backend 0.68.0+ and pi-note 0.104.0+).
+  task, including on **Resume in Kitty…** (backend 0.69.0+ and pi-note 0.105.0+).
 - **Force complete** is available in the Actions menu for every managed task,
   including **Assigned** and **Review**. It marks the task Done without waiting
   for PR merges or accepting a report. Confirming frees any reserved worker slot
