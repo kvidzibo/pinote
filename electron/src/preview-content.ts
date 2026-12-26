@@ -41,6 +41,13 @@ function previewLink(url: string, options: PreviewOptions, inline = true): HTMLA
   }
   return a;
 }
+// Markdown-it pads short rows and discards extra cells. In a report, stop before
+// a mismatched row so that adjacent prose or an unescaped pipe can't hide text.
+function reportColumns(line: string): number {
+  const cells = line.trim().split(/(?<!\\)\|/);
+  if (cells.length === 1) return 0;
+  return cells.length - Number(cells[0] === '') - Number(cells.at(-1) === '');
+}
 // Only task text shows stored images: they are kept while task text uses them, not agent fields.
 function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions, source: 'task' | 'field' | 'report' = 'task'): void {
   if (source === 'report' && (!options.markdown || !text.includes('|'))) { parent.append(reportText(text, options)); return; }
@@ -88,16 +95,19 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
   }
   const { heading, body } = parsePreview(markdown, text, source === 'task');
   if (source === 'report') {
-    // Only top-level tables are Markdown. Keep prose, fenced examples and PR URLs literal.
+    // Only top-level tables are Markdown. Keep prose and fenced examples literal.
     const lines = text.split(/\r\n?|\n/);
     let line = 0, start = 0;
     for (const [i, token] of body.entries()) {
       if (token.level !== 0) continue;
-      if (token.type === 'table_open' && token.map) {
-        const [from, to] = token.map;
-        if (from > line) parent.append(reportText(lines.slice(line, from).join('\n'), options));
-        line = to; start = i;
-      } else if (token.type === 'table_close') tokens(body.slice(start, i + 1));
+      if (token.type === 'table_open') start = i;
+      if (token.type !== 'table_close') continue;
+      const [from, to] = body[start].map!;
+      if (from > line) parent.append(reportText(lines.slice(line, from).join('\n'), options));
+      const columns = reportColumns(lines[from]);
+      line = from + 2;
+      while (line < to && reportColumns(lines[line]) === columns) line++;
+      tokens(line === to ? body.slice(start, i + 1) : markdown.parse(lines.slice(from, line).join('\n'), {}));
     }
     if (line < lines.length) parent.append(reportText(lines.slice(line).join('\n'), options));
     return;
