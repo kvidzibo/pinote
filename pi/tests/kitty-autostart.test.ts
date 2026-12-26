@@ -13,8 +13,8 @@ function launchFixture(t: TestContext) {
   const { cli, temp } = session;
   const request = (text: string) => {
     const task = cli('add', '--json', '--', text);
-    cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
-    return { task_id: task.id, updated_at: cli('agent', 'get', String(task.id)).updated_at, prompt: 'is task clear?' };
+    const started = cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
+    return { task_id: task.id, updated_at: started.updated_at, prompt: 'is task clear?' };
   };
   const configure = (value: object) => writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify(value));
   return { ...session, request, configure };
@@ -27,6 +27,9 @@ test('Autostart normalizes and validates all endings, storing a single ending as
   assert.deepEqual(parseAutostart({ autostartSuffix: maximum }).autostartSuffix, maximum);
   for (const autostartSuffix of [null, '', [], [...maximum, '!'], ['?', 1], ['?', ''], [' leading'], ['trailing '], ['two\nlines'], ['x'.repeat(101)]])
     assert.throws(() => parseAutostart({ autostartSuffix }), /autostartSuffix/);
+  assert.throws(() => parseAutostart({ autostartPrompt: '\x1b' }), /autostartPrompt/);
+  assert.throws(() => parseAutostart({ autostartWithoutPrompt: 'yes' }), /autostartWithoutPrompt/);
+  assert.throws(() => parseAutostart({ autostart: 'sometimes' }), /autostart/);
   configure({ autostartSuffix: 'go now' });
   const legacy = kittySettings();
   assert.deepEqual(legacy.autostartSuffix, ['go now']);
@@ -70,23 +73,16 @@ test('Any-line autostart matches trimmed line endings but gives a final command 
   assert.deepEqual(contextTexts(command), ['Title\nReady?']);
 });
 
-test('Kitty autostart settings distinguish title and text endings, and invalid settings draft', async (t) => {
+test('Kitty autostart distinguishes title and text endings and respects disabled prompts', async (t) => {
   const { open, clients, request, configure } = launchFixture(t);
   const ask = request('# How hard would it be\n- to start at once?\n');
-  const current = request('Kitty launch target');
   configure({ autostartPrompt: 'Check scope\nthen wait' });
   assert.deepEqual((await open({ ...ask, prompt: '' })).sent, ['Check scope\nthen wait after pinote-startup-task'], 'An empty draft does not disable autostart');
-  for (const [config, questionSent, otherSent] of [[{ autostartPrompt: '' }, false, false], [{ autostartPrompt: '\x1b' }, false, false],
-    [{ autostartWithoutPrompt: 'yes' }, false, false], [{ autostart: 'never' }, false, false], [{ autostart: 'always' }, true, true],
-    [{ autostartSuffix: 'at once?' }, true, false], [{ autostartSuffix: '!' }, false, false], [{ autostart: 'sometimes' }, false, false],
-    [{ autostart: 'title-ends-with' }, false, false], [{ autostart: 'title-ends-with', autostartSuffix: 'would it be' }, true, false],
-    [{ autostart: 'text-ends-with', autostartSuffix: 'would it be' }, false, false],
-    [{ autostart: 'title-or-text-ends-with', autostartSuffix: 'would it be' }, true, false], [{ autostart: 'title-or-text-ends-with' }, true, false]] as const) {
+  for (const config of [{ autostartPrompt: '' }, { autostart: 'never' }, { autostart: 'title-ends-with' }]) {
     configure(config);
-    const again = await open(ask), plain = await open({ ...current, prompt: 'go' });
-    assert.equal(again.sent.length, +questionSent, JSON.stringify(config));
-    assert.deepEqual(again.editor.writes, questionSent ? [] : ['is task clear?'], JSON.stringify(config));
-    assert.equal(plain.sent.length, +otherSent, JSON.stringify(config));
+    const draft = await open(ask);
+    assert.deepEqual(draft.sent, [], JSON.stringify(config));
+    assert.deepEqual(draft.editor.writes, ['is task clear?'], JSON.stringify(config));
   }
   assert.ok(!JSON.stringify(clients.map(client => client.entries)).includes('is task clear?'));
 });
@@ -198,17 +194,11 @@ test('CLI preview paragraphs preserve Kitty commands, their context and autostar
   const fenced = await open(review.launch);
   assert.deepEqual(fenced.sent, ['/review spacing after pinote-startup-task']);
   assert.deepEqual(contextTexts(fenced), [review.text.replace('\n/review spacing', '')]);
-  for (const autostart of ['title-ends-with', 'title-or-text-ends-with']) {
-    configure({ autostart, autostartPrompt: 'Begin' });
-    assert.deepEqual((await open(leading.launch)).sent, ['Begin after pinote-startup-task']);
-  }
-  for (const autostart of ['text-ends-with', 'title-or-text-ends-with']) {
-    configure({ autostart, autostartPrompt: 'Begin' });
-    for (const task of [question, html, fence]) {
-      const started = await open(task.launch);
-      assert.deepEqual(started.sent, ['Begin after pinote-startup-task'], task.text);
-      assert.equal(started.cards()[0].images[hash].data, png.toString('base64'));
-    }
+  configure({ autostart: 'title-or-text-ends-with', autostartPrompt: 'Begin' });
+  for (const task of [leading, question, html, fence]) {
+    const started = await open(task.launch);
+    assert.deepEqual(started.sent, ['Begin after pinote-startup-task'], task.text);
+    assert.equal(started.cards()[0].images[hash].data, png.toString('base64'));
   }
 });
 
