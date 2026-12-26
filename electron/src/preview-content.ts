@@ -42,19 +42,24 @@ function previewLink(url: string, options: PreviewOptions, inline = true): HTMLA
   return a;
 }
 // Only task text shows stored images: they are kept while task text uses them, not agent fields.
-function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions, firstLineHeading = true, images = true): void {
+function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions, source: 'task' | 'field' | 'report' = 'task'): void {
+  if (source === 'report' && (!options.markdown || !text.includes('|'))) { parent.append(reportText(text, options)); return; }
   if (!options.markdown) { parent.append(el('pre', text, 'literal')); return; }
   const stack: HTMLElement[] = [parent];
   function tokens(items: Token[]): void {
     for (const token of items) {
       const top = () => stack[stack.length - 1];
-      if (token.type === 'inline') { tokens(token.children ?? []); continue; }
+      if (token.type === 'inline') {
+        if (source === 'report') reportText(token.content, options, top());
+        else tokens(token.children ?? []);
+        continue;
+      }
       if (token.type === 'text' || token.type === 'html_inline' || token.type === 'html_block') { top().append(document.createTextNode(token.content)); continue; }
       if (token.type === 'softbreak' || token.type === 'hardbreak') { top().append(el('br')); continue; }
       if (token.type === 'image') {
         // Only images stored by Pinote load; other sources (such as the web) stay text.
-        const src = String(token.attrGet('src') ?? ''), source = images && text.includes(src) ? imageSource(src) : null;
-        top().append(source ? imageElement(source, token.content || 'image', 'note-image') : document.createTextNode(token.content || '(image)')); continue;
+        const src = String(token.attrGet('src') ?? ''), image = source === 'task' && text.includes(src) ? imageSource(src) : null;
+        top().append(image ? imageElement(image, token.content || 'image', 'note-image') : document.createTextNode(token.content || '(image)')); continue;
       }
       if (token.type === 'code_inline') { top().append(el('code', token.content)); continue; }
       if (token.type === 'fence' || token.type === 'code_block') { const pre = el('pre'); pre.append(el('code', token.content)); top().append(pre); continue; }
@@ -66,12 +71,37 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
       }
       if (token.type === 'link_close') { if (stack.length > 1) stack.pop(); continue; }
       if (allowed.has(token.tag)) {
-        if (token.nesting === 1) { const node = document.createElement(token.tag); top().append(node); stack.push(node); }
-        else if (token.nesting === -1 && stack.length > 1) stack.pop();
+        if (token.nesting === 1) {
+          const node = document.createElement(token.tag);
+          if (token.tag === 'th' || token.tag === 'td') {
+            const align = /^text-align:(left|center|right)$/.exec(String(token.attrGet('style') ?? ''));
+            if (align) node.style.textAlign = align[1];
+          }
+          if (token.tag === 'table') {
+            const scroll = el('div', undefined, 'table-scroll');
+            scroll.append(node); top().append(scroll);
+          } else top().append(node);
+          stack.push(node);
+        } else if (token.nesting === -1 && stack.length > 1) stack.pop();
       } else if (token.content) top().append(document.createTextNode(token.content));
     }
   }
-  const { heading, body } = parsePreview(markdown, text, firstLineHeading);
+  const { heading, body } = parsePreview(markdown, text, source === 'task');
+  if (source === 'report') {
+    // Only top-level tables are Markdown. Keep prose, fenced examples and PR URLs literal.
+    const lines = text.split(/\r\n?|\n/);
+    let line = 0, start = 0;
+    for (const [i, token] of body.entries()) {
+      if (token.level !== 0) continue;
+      if (token.type === 'table_open' && token.map) {
+        const [from, to] = token.map;
+        if (from > line) parent.append(reportText(lines.slice(line, from).join('\n'), options));
+        line = to; start = i;
+      } else if (token.type === 'table_close') tokens(body.slice(start, i + 1));
+    }
+    if (line < lines.length) parent.append(reportText(lines.slice(line).join('\n'), options));
+    return;
+  }
   if (heading) {
     const title = el('h1');
     parent.append(title); stack.push(title);
@@ -79,18 +109,17 @@ function markdownDOM(text: string, parent: HTMLElement, options: PreviewOptions,
   }
   tokens(body);
 }
-// Reports are literal text, not Markdown. Make only recognised PR URLs interactive.
-function reportText(text: string, options: PreviewOptions): HTMLElement {
-  if (!options.review) return el('p', text);
-  const p = el('p');
+// In report prose and cells, make only recognised PR URLs interactive.
+function reportText(text: string, options: PreviewOptions, container: HTMLElement = el('p')): HTMLElement {
+  if (!options.review) { container.append(text); return container; }
   for (const token of text.split(/(https?:\/\/[^\s<>()\[\]]+)/i)) {
     const url = token.replace(/[.,;:!?]+$/, '');
     const a = /^https?:\/\//i.test(url) ? previewLink(url, options) : undefined;
-    if (!a?.dataset.pr) { p.append(token); continue; }
+    if (!a?.dataset.pr) { container.append(token); continue; }
     a.textContent = url;
-    p.append(a, token.slice(url.length));
+    container.append(a, token.slice(url.length));
   }
-  return p;
+  return container;
 }
 
 /** Refresh watcher decorations without replacing the report, selection or focused links. */
@@ -147,7 +176,8 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
       // Older queue reports have a generated suffix. Don't repeat it alongside live data.
       const report = workerCost === undefined ? task.agent_report : task.agent_report.replace(
         /^([^\n]+) Estimated worker cost: (?:<?\$\d+\.\d+ USD|usage unavailable\.)(?=\n\nPreview:)/i, '$1');
-      review.append(el('h3', task.agent_status === 'needs_input' ? 'Agent question' : 'Agent summary'), reportText(report, options));
+      review.append(el('h3', task.agent_status === 'needs_input' ? 'Agent question' : 'Agent summary'));
+      markdownDOM(report, review, options, 'report');
     }
     if (workerCost !== undefined) review.append(el('p', workerCostLabel(workerCost), 'worker-cost'));
     if (task.agent_feedback) review.append(el('h3', 'Your feedback'), el('p', task.agent_feedback));
@@ -195,7 +225,7 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
         remaining = Array.isArray(value) ? notes : notes.join('\n');
       }
       const text = Array.isArray(remaining) ? remaining.map(item => `- ${item}`).join('\n') : remaining;
-      if (text) { const body = el('div'); markdownDOM(text, body, options, false, false); agent.append(body); }
+      if (text) { const body = el('div'); markdownDOM(text, body, options, 'field'); agent.append(body); }
     }
     sidebar.append(agent);
   }

@@ -453,6 +453,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Back** or **Escape** returns to the list. Wide windows show the report and
   task on the left, saved fields and Pi sessions on the right. In narrower
   windows they stack. Use the copy buttons for paths and session IDs.
+  Agent summaries and questions display Markdown tables when Markdown preview
+  is enabled. The rest of the report stays plain text.
 - With backend 0.66.0+, the review clock runs from pickup until **Agent
   complete**, including time waiting for answers or PR merges. Asking for
   changes starts a fresh clock on the next pickup. Older reports without a

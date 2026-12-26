@@ -449,7 +449,9 @@ try {
     const worktree = '/tmp/pinote-review';
     cli(['agent','update',String(review),'--expected-updated-at',task(review).updated_at,'--set-json',
       JSON.stringify({PRs:['- '+reviewPR,forgejoPR],Next:'Review the release branch',Worktrees:[worktree]})]);
-    worker(review,'complete','Patch verified on Linux.\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
+    const reportTable = '| Contributor | Average present per turn | New across sessions |\n|---|---:|---:|\n' +
+      '| Tool output | 11,150 (26.1%) | 108,517 (31.1%) |\n| Total | 42,666 | 348,432 |';
+    worker(review,'complete','Patch verified on Linux.\n\n'+reportTable+'\n\n'+reviewPR.replace('https://github.com','HTTPS://GitHub.com')+'\n'+
       forgejoPR.replace('https://forgejo.example','HTTPS://Forgejo.Example'));
     await checkBadge(review,'Working','orbit');
     await row(review).locator('.agent-status').click();
@@ -494,6 +496,10 @@ try {
     assert.equal(await pr.locator('a').textContent(),'#350 +128 −43');
     assert.equal(await pr.locator('a').evaluate(a=>getComputedStyle(a).color),'rgb(137, 180, 250)');
     assert.deepEqual(await pr.locator('em').allTextContents(),['+128','−43']);
+    const table = details.locator('.agent-review table');
+    assert.deepEqual(await table.locator('th').allTextContents(),['Contributor','Average present per turn','New across sessions']);
+    assert.deepEqual(await table.locator('td').allTextContents(),['Tool output','11,150 (26.1%)','108,517 (31.1%)','Total','42,666','348,432']);
+    assert.deepEqual(await table.locator('tbody tr:first-child td').evaluateAll(cells=>cells.map(c=>getComputedStyle(c).textAlign)),['left','right','right']);
     const reportLinks = details.locator('.agent-review a');
     assert.deepEqual(await reportLinks.evaluateAll(links=>links.map(a=>[a.href,a.dataset.color])),[[reviewPR,'accent'],[forgejoPR,'accent']]);
     for (const [name,value] of [['Copy worktree path',worktree],['Copy Pi session',sessions[0]]]) {
