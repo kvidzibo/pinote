@@ -85,7 +85,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   let checking = false, managed = false;
   let managerToken: string | undefined;
   let wake: { manager: string; token: string; session: ExtensionContext['sessionManager']; since: number; leaf?: string;
-    ids: string[]; tasks: Map<number, string> } | undefined;
+    ids: string[]; task: number } | undefined;
   let ownsLaunch: (() => boolean | undefined) | undefined;
   let usageTimer: ReturnType<typeof setTimeout> | undefined, pendingUsage: Usage | undefined;
 
@@ -421,14 +421,23 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   pi.on('tool_execution_start', measureTool);
   pi.on('tool_execution_update', measureTool);
   pi.on('tool_execution_end', measureTool);
-  function finishWake(ctx?: ExtensionContext) {
+  function saveWake(store: LocalStore, task: number, event: string, cost: number, retries = 24) {
+    if (listener !== store) return;
+    try { store.recordManagerCost(task, event, cost); }
+    catch (error) {
+      // Retry just this frozen price, never the Manager turn or its journal read.
+      if ((error as { errcode?: number }).errcode === 5 && retries > 0)
+        setTimeout(() => saveWake(store, task, event, cost, retries - 1), 250).unref();
+    }
+  }
+
+  function finishWake(ctx: ExtensionContext) {
     const pending = wake;
     wake = undefined;
     if (!pending || !listener) return;
-    const { manager, token, session, since, leaf, ids, tasks } = pending;
-    let cost: number | null = null;
+    const { manager, token, session, since, leaf, ids, task } = pending;
     try {
-      if (tasks.size === 1 && ctx?.sessionManager === session && session.getSessionId() === manager &&
+      if (ctx.sessionManager === session && session.getSessionId() === manager &&
           managerToken === token && listener.allowsManager(manager, token)) {
         // sendMessage queues delivery; only Pi's journal proves where this wake began.
         const branch = session.getBranch();
@@ -439,13 +448,11 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
         if (start >= 0 && !entries.some((entry, i) => entry.type === 'custom_message' && i !== start &&
             !(i < start && entry.customType === 'pinote-context' && !entry.display) ||
             entry.type === 'message' && entry.message.role === 'user')) {
-          cost = sessionCost(entries.slice(start + 1));
+          const cost = sessionCost(entries.slice(start + 1));
+          if (cost !== null) saveWake(listener, task, ids[0], cost);
         }
       }
     } catch { /* Missing journal or lease evidence leaves this wake unpriced. */ }
-    for (const [task, event] of tasks) {
-      try { listener.recordManagerCost(task, event, cost); } catch { /* Accounting must not interrupt settlement. */ }
-    }
   }
 
   pi.on('agent_settled', async (event, ctx) => {
@@ -527,7 +534,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
 
   function stopListening(reload = false) {
     clearInterval(listenerTimer);
-    finishWake();
+    wake = undefined;
     try {
       if (managerToken) {
         listener?.disconnectManager(managerToken, reload);
@@ -613,12 +620,10 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
         if (worker) worker.pending = Date.now();
         else busy();
         const details = fresh.map(e => e.event_id);
-        if (token) {
-          finishWake();
-          const tasks = new Map<number, string>();
-          for (const { task_id, event_id } of fresh) if (!tasks.has(task_id)) tasks.set(task_id, event_id);
-          wake = { manager, token, session: ctx.sessionManager, since: branch.length, leaf: branch.at(-1)?.id, ids: [...details], tasks };
-        }
+        const task = fresh[0].task_id;
+        wake = token && fresh.every(event => event.task_id === task)
+          ? { manager, token, session: ctx.sessionManager, since: branch.length, leaf: branch.at(-1)?.id, ids: [...details], task }
+          : undefined;
         pi.sendMessage({ customType: NOTICE, display: true, details,
           content: (token ? queuePrompt : fresh.some(e => e.outcome === 'reply')
             ? 'Human reply: check pinote agent executions and pinote response ID --json. For pending_human_reply use agent_feedback with the same worker via pinote message ID TEXT --reply-to EVENT --expected-updated-at REV, targeting its latest reviewed event.'

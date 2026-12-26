@@ -1867,7 +1867,8 @@ function taskTotal(panel: HTMLElement) {
     latest.textContent = costAmount(worker);
     child.textContent = costAmount(usage?.cost, usage?.partial);
     // Older bridges know only the current worker. Never call it the whole task.
-    value.textContent = total.textContent = costs ? costAmount(costs.total.usd, costs.total.partial, true) : costAmount(worker, true);
+    const estimate = costs?.total ?? { usd: worker, partial: true };
+    value.textContent = total.textContent = costAmount(estimate.usd, estimate.partial, true);
   }
   return { box, update };
 }

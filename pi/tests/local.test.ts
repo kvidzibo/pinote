@@ -630,7 +630,7 @@ function queueCosts(t: TestContext) {
     role: 'assistant', usage: { totalTokens: 12, cost: { total } },
   } });
   const settle = () => owner.emit('agent_settled', { aborted: false });
-  return { ...owner, tick, assign, costs, assistant, settle, store, token, worker };
+  return { ...owner, tick, assign, costs, assistant, settle, store, token, worker, db, database, notes };
 }
 
 test('queue Manager prices only delivered wakes, once per settlement, including free turns', async t => {
@@ -657,6 +657,25 @@ test('queue Manager prices only delivered wakes, once per settlement, including 
   assistant(0);
   await settle();
   assert.deepEqual(costs(), [[first, event, 0.375], [first, events[0], 0]]);
+});
+
+test('contended Manager settlement stays partial and retries only the original turn price', async t => {
+  const { branch, tick, assign, costs, assistant, settle, store, db, database, notes } = queueCosts(t);
+  const task = assign();
+  store.recordManagerCost(task, 'prior', 0.25);
+  const total = () => LocalStore.desktopCosts(notes.connection, database, false)?.taskCosts?.[task].total;
+  await tick();
+  const [event] = branch.at(-1).details;
+  assert.deepEqual(costs(), [[task, 'prior', 0.25], [task, event, null]]);
+  assistant(0.5);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    await settle();
+    assert.deepEqual(total(), { usd: 0.25, partial: true });
+  } finally { db.exec('ROLLBACK'); }
+  assistant(42);
+  await tick();
+  assert.deepEqual(total(), { usd: 0.75, partial: false });
 });
 
 test('a shared Manager wake records unknown cost for each task without splitting usage', async t => {

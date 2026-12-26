@@ -332,7 +332,8 @@ export class LocalStore {
 
   recordManagerCost(task: number, event: string, usd: number | null) {
     this.write(() => {
-      this.db.prepare('INSERT OR IGNORE INTO manager_costs(task_id,event_id,usd) VALUES(?,?,?)').run(task, event, usd);
+      this.db.prepare(`INSERT INTO manager_costs(task_id,event_id,usd) VALUES(?,?,?)
+        ON CONFLICT(task_id,event_id) DO UPDATE SET usd=excluded.usd WHERE manager_costs.usd IS NULL`).run(task, event, usd);
     }, true);
   }
 
@@ -846,6 +847,16 @@ export class LocalStore {
         AND launch_id IN (SELECT launch_id FROM executions WHERE manager_session=?)`);
       const fresh = events.filter(event => (event.outcome === 'pr' ? pr : event.outcome === 'assigned' || event.outcome === 'reply' ? wake : claim)
         .run(now + 30000, event.event_id, now, manager).changes);
+      // Reserve one unknown price per task in the claim transaction. Shared
+      // wakes, crashes and failed settlements must leave a partial total.
+      if (token && fresh.length) {
+        const reserve = this.db.prepare('INSERT OR IGNORE INTO manager_costs(task_id,event_id) VALUES(?,?)');
+        const seen = new Set<number>();
+        for (const { task_id, event_id } of fresh) {
+          if (!seen.has(task_id)) reserve.run(task_id, event_id);
+          seen.add(task_id);
+        }
+      }
       if (worker && fresh.length) this.db.prepare("UPDATE executions SET status='running' WHERE launch_id=?").run(worker.launch_id);
       return fresh;
     });
