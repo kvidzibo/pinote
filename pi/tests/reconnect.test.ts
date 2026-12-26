@@ -123,7 +123,7 @@ test('two sessions automatically recover from an unavailable CLI without replayi
     assert.deepEqual(after, before, 'Task contents and independent Pi session associations remain unchanged');
     assert.deepEqual(await cli('list', '--all', '--json'), listBefore, 'Recovery must not create or remove tasks');
     // A stale selection and an external completion are definite rejections, not uncertain writes.
-    const followUp = (task_id: number) => sessions[0].tool('create_follow_up', { task_id, task: { title: 'Follow-up' } });
+    const followUp = (task_id: number) => sessions[0].tool('create_follow_up', { task_id, task: { title: 'Follow-up', tag: 'Docs' } });
     assert.match(JSON.stringify(await followUp(tasks[1].id)), /No task created.*active Pinote task changed/);
     assert.equal(sessions[0].view?.state.selectedId, tasks[0].id);
     await cli('agent', 'done', String(tasks[0].id), '--expected-updated-at', after[0].updated_at);

@@ -438,7 +438,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   the breakdown. Pi Child is already included in its worker's session,
   not an extra charge. **—** means no estimate, **$0.000** a recorded zero
   and **≥** a partial sum. The total updates as turns settle.
-- With backend 0.70.0+ and pi-note 0.106.0+, only queue Manager turns
+- With backend 0.71.0+ and pi-note 0.107.0+, only queue Manager turns
   triggered by notices for a single task are attributable. Shared turns,
   private input and earlier unrecorded usage aren't split across tasks.
 - The separate task preview shows **Estimated worker cost** in USD for the queue

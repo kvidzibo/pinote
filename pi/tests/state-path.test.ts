@@ -72,7 +72,7 @@ for (const relative of [true, false]) test(`watchers and proposal receipts share
   const cwd = process.cwd(), previous = Object.keys(env).map(key => [key, process.env[key]] as const);
   Object.assign(process.env, env);
   try {
-    const proposal = { id: randomUUID(), text: 'Shared proposal' };
+    const proposal = { id: randomUUID(), text: 'Shared proposal', tag: 'Work' };
     const meta = { 'native-ui/context': { conversationId: 'test', state: { proposal } } };
     const signal = new AbortController().signal;
     let database: string | undefined;

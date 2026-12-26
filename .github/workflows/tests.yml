@@ -138,6 +138,7 @@ jobs:
       - name: Test shard
         env:
           SHARD: ${{ matrix.shard }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: |
           files=()
           for file in tests/*.test.ts test-load.ts; do
@@ -164,8 +165,12 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm --prefix backend ci --ignore-scripts --no-audit --no-fund
-      - run: npm --prefix backend run check && npm --prefix backend run build && npm --prefix backend test
-      - run: npm --prefix backend run test:package
+      # test:package builds the CLI used by the integration tests.
+      - run: npm --prefix backend run check && npm --prefix backend run test:package
+      - run: npm --prefix backend test
+        env:
+          PINOTE_TEST_WRAPPERS: "1"
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
   desktop:
     needs: changes
@@ -373,11 +378,12 @@ jobs:
       - name: Type and unit checks
         if: matrix.screen == '800x600x24'
         run: npm --prefix electron run check && npm --prefix electron test
-      # Only repeat the suites that depend on the display work area on the smaller screen.
+      # Exercise bounds, edge placement and image scaling on the smaller display.
       - name: Isolated desktop checks
         working-directory: electron
         env:
           SCREEN: ${{ matrix.screen }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           # Each suite logs its Playwright calls here; the sequence logs join them. Uploaded below.
           E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
         run: |
@@ -388,14 +394,14 @@ jobs:
           run() { timeout -s KILL 600 xvfb-run -n "$1" -s "-screen 0 $SCREEN" dbus-run-session -- sh -c "$2" > "$E2E_LOG_DIR/sequence-$1.log" 2>&1 || { code=$?; echo "Sequence on display :$1 exited with status $code (137: killed at the time limit)" >> "$E2E_LOG_DIR/sequence-$1.log"; return "$code"; }; }
           # The processes still running 30 seconds before that, to show what a hung sequence waits on.
           ( sleep 570; ps -eo pid,ppid,pgid,user,stat,etime,args > "$E2E_LOG_DIR/processes.log" ) < /dev/null > /dev/null 2>&1 & watchdog=$!
-          run 101 'node tests/e2e.mjs --part=1' & jobs=("$!")
           if [ "$SCREEN" = 800x600x24 ]; then
-            run 102 'node tests/e2e.mjs --part=2' & jobs+=("$!")
-            run 103 'node tests/images-e2e.mjs' & jobs+=("$!")
+            run 101 'node tests/e2e.mjs --part=1' & jobs=("$!")
+            run 102 'node tests/images-e2e.mjs' & jobs+=("$!")
           else
-            run 102 'node tests/custom-actions-e2e.mjs && node tests/e2e.mjs --part=2' & jobs+=("$!")
+            run 101 'node tests/e2e.mjs --part=2' & jobs=("$!")
+            run 102 'node tests/custom-actions-e2e.mjs && node tests/watchers-e2e.mjs' & jobs+=("$!")
             run 103 'node tests/autosave-e2e.mjs && node tests/e2e.mjs --part=3' & jobs+=("$!")
-            run 104 'node tests/images-e2e.mjs && node tests/watchers-e2e.mjs && node tests/fields-e2e.mjs && node tests/phone-e2e.mjs' & jobs+=("$!")
+            run 104 'node tests/fields-e2e.mjs && node tests/phone-e2e.mjs' & jobs+=("$!")
           fi
           status=0
           for job in "${jobs[@]}"; do wait "$job" || status=1; done
@@ -470,6 +476,9 @@ jobs:
       - run: npm --prefix electron run setup
       - name: Backend tests
         run: npm --prefix backend test
+        env:
+          PINOTE_TEST_WRAPPERS: "1"
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
       - name: Start in Kitty
         if: ${{ !cancelled() }}
         run: npm --prefix backend run test:kitty-macos

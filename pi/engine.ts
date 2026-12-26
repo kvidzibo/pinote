@@ -29,20 +29,21 @@ const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'network', 'e
 const glyphIcons: string[] = JSON.parse(readFileSync(new URL('./fonts/icons.json', import.meta.url), 'utf8'));
 const fieldGlyph = (icon?: string) => { const index = icon ? glyphIcons.indexOf(icon) : -1; return index < 0 ? undefined : String.fromCodePoint(0x100100 + index); };
 const TaskId = z.number().int().positive().safe();
-const NewProposal = z.object({ text: z.string().min(1).refine((value) => [...value].length <= 4000, 'Task text exceeds 4000 characters'), tag: z.string().trim().min(1).max(64).optional() }).strict();
 const TaskRead = z.object({ task_id: TaskId }).strict();
 const SingleLineTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value), 'tag must be a single line without control characters');
-const InputTag = SingleLineTag.transform((value) => value.trim().normalize('NFC'))
-  .refine((value) => value !== '' && [...value].length <= 64, 'tag must be 1–64 characters').optional();
-const SavedTag = SingleLineTag.refine((value) => /\P{Zs}/u.test(value) && [...value].length <= 64).optional();
+// Match the saved spelling exactly: even a leading U+FEFF is significant.
+const SavedTag = SingleLineTag.refine((value) => /\P{Zs}/u.test(value) && [...value].length <= 64);
 const TaskInput = z.object({ title: z.string(), description: z.string().optional(), tag: SavedTag }).strict();
-const ProposalInput = TaskInput.extend({ tag: InputTag })
+const ProposalInput = TaskInput.extend({ tag: z.string() })
   .transform(({ title, description, ...rest }) => ({ ...rest, text: proposalText(title, description) }));
 const PiSessionId = z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional();
-const Proposal = NewProposal.extend({ id: z.string().uuid(), creatorSession: PiSessionId });
+const Proposal = z.object({
+  id: z.string().uuid(), creatorSession: PiSessionId, tag: SavedTag,
+  text: z.string().min(1).refine((value) => [...value].length <= 4000, 'Task text exceeds 4000 characters'),
+}).strict();
 // Unknown keys, such as a former future-task suggestion, are dropped.
 const Context = z.object({ conversationId: z.string().min(1).max(256), piSessionId: PiSessionId, contextId: z.string().min(1).max(256).optional(), fieldReceipts: z.array(z.string().uuid()).max(4096).optional(), state: z.object({
-  // A saved suggestion of an existing task, which agents can no longer make, is ignored.
+  // Ignore legacy suggestions of existing tasks and untagged proposals.
   proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128), dispatch: z.literal(true).optional(), launch_id: z.string().uuid().optional() }).strict().optional(),
   dispatchedId: TaskId.optional(),
@@ -132,11 +133,13 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   return (await prepareNote(signal)).run(args);
 }
+async function savedTags(signal: AbortSignal): Promise<string[]> {
+  return z.array(z.string()).parse(JSON.parse(await note(['agent', 'tags'], signal)));
+}
 // Definite rejections return safe messages so the session can refresh normally.
 // A lost response or invalid receipt after launch is still an uncertain write.
 async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, signal: AbortSignal) {
   const { state, piSessionId } = caller;
-  // Don't run a saved tag through proposal normalization: e.g. U+FEFF is significant.
   const parsed = z.object({ task_id: TaskId, task: TaskInput }).strict().safeParse(input);
   if (!parsed.success) return { error: 'No task created. Invalid follow-up details.' };
   const { task_id, task } = parsed.data;
@@ -150,8 +153,7 @@ async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, s
   if (!cli) return { error: 'No task created. Could not check the note CLI version.' };
   if (!cli.followUp) return { error: 'No task created. Linked follow-ups require note 0.64.0+.' };
   // The CLI checks eligibility, worker ownership and exact saved tag in the insert transaction.
-  const args = ['agent', 'create', `--text=${text}`, '--follow-up-to', String(task_id)];
-  if (task.tag !== undefined) args.push(`--tag=${task.tag}`);
+  const args = ['agent', 'create', `--text=${text}`, '--follow-up-to', String(task_id), `--tag=${task.tag}`];
   if (piSessionId) args.push('--pi-session-id', piSessionId);
   const launch = dispatched ? state.worker!.launch : undefined;
   if (launch) args.push('--launch-id', launch);
@@ -167,7 +169,7 @@ async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, s
         const { outcome } = JSON.parse(stdout);
         if (outcome === 'parent_changed' || outcome === 'tag_changed') {
           local.acknowledgeFollowUp(id);
-          return outcome === 'parent_changed' ? stale : { error: 'No task created. Use a saved tag or omit tag.' };
+          return outcome === 'parent_changed' ? stale : { error: 'No task created. Choose a saved tag.' };
         }
       }
       throw error;
@@ -370,7 +372,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   } else if (state.proposal) {
     const acceptance = 'Create, start, and select this suggestion.';
     action('proposal:preview', 'Preview suggestion', { description: `${acceptance} Preview only; does not accept or select the suggestion.` });
-    const confirm = `${acceptance}\nTag: ${suggestion!.tag || 'No tag'}\n\n${suggestion!.text}`;
+    const confirm = `${acceptance}\nTag: ${suggestion!.tag}\n\n${suggestion!.text}`;
     if (confirm.length <= 20_000) action('proposal:accept', 'Accept suggestion', { icon: icons.add, description: `${acceptance} Review the complete task and tag before confirming.`, confirm });
     else body += '\nSuggestion exceeds the confirmation limit; review and select it through the Pinote CLI.';
     action('proposal:dismiss', 'Dismiss suggestion', { icon: icons.cross });
@@ -464,14 +466,14 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
   }
   if (features.footerNativeActions) {
     if (task) footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', ...(canFinish ? { doubleAction: managedAction } : features.footerDoubleActions && !task.agent_status ? { doubleAction: 'done' } : {}), width: config.config.titleWidth });
-    else if (state.proposal) footer.push({ text: `? ${suggestion!.tag ? `[${suggestion!.tag}] ` : ''}${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerDoubleActions ? { doubleAction: 'proposal:accept' } : {}), ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
+    else if (state.proposal) footer.push({ text: `? [${suggestion!.tag}] ${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerDoubleActions ? { doubleAction: 'proposal:accept' } : {}), ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
     else footer.push({ text: 'Pinote · No task', width: config.config.titleWidth });
   } else if (task) {
     if (!task.agent_status) footer.push({ text: `${icons.check} `, action: 'done', width: 3 });
     footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', width: config.config.titleWidth });
   } else if (state.proposal) {
     footer.push({ text: `${icons.add} `, action: 'proposal:accept', ...(secondary ? { secondaryAction: 'proposal:dismiss' } : {}), width: 3 });
-    footer.push({ text: `${suggestion!.tag ? `[${suggestion!.tag}] ` : ''}${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
+    footer.push({ text: `[${suggestion!.tag}] ${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
   } else footer.push({ text: 'Pinote · no task', width: config.config.titleWidth });
   const slots = 128;
   let fieldCount = 0;
@@ -707,12 +709,13 @@ return {
     const proposal = before.state.proposal;
     if (!proposal || before.task) throw new Error('Suggestion no longer available');
     const cli = action === 'proposal:accept' ? await prepareNote(signal, { forCreation: true }) : null;
+    if (cli && !(await savedTags(signal)).includes(proposal.tag)) throw new Error('Suggestion tag no longer saved. Choose a saved tag and propose again.');
     await consume(proposal.id); // Fail closed before any task mutation; never replay uncertain creation.
     next.proposal = null;
     if (cli) {
       // A fork may start a task proposed in a different session.
       const creator = cli.agentCreate && proposal.creatorSession ? ['--pi-session-id', proposal.creatorSession] : [];
-      const task: Task = JSON.parse(await cli.run(['agent', cli.agentCreate ? 'create' : 'add', `--text=${proposal.text}`, ...(proposal.tag ? [`--tag=${proposal.tag}`] : []), ...creator]));
+      const task: Task = JSON.parse(await cli.run(['agent', cli.agentCreate ? 'create' : 'add', `--text=${proposal.text}`, `--tag=${proposal.tag}`, ...creator]));
       await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
     }
   } else if (action.startsWith('screen:')) next.screen = action.slice(7) as State['screen'];
@@ -845,6 +848,7 @@ return {
       // A legacy review has no inbox left; proposing new work can leave it behind.
       if (task && (task.agent_status !== 'complete' || task.worker_launch_id)) throw new Error('A task is already selected');
       const args = ProposalInput.parse(input);
+      if (!(await savedTags(signal)).includes(args.tag)) return { result: { error: 'Choose a saved tag.' } };
       outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID(), creatorSession: caller.piSessionId } });
       if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);
       changed();
@@ -862,7 +866,7 @@ return {
       // The hash is already valid, so a usage error (exit 2) means a note CLI before 0.30.0, which is otherwise still usable.
       try { result = JSON.parse(await note(['agent', 'image', args.hash], signal)); }
       catch (error) { if ((error as { code?: unknown }).code !== 2) throw error; result = { unsupported: true }; }
-    } else if (name === 'tags') result = JSON.parse(await note(['agent', 'tags'], signal));
+    } else if (name === 'tags') result = await savedTags(signal);
     else if (name === 'update_field') {
       // A list type appends one entry; the others replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
