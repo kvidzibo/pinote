@@ -6,7 +6,7 @@ import { resolveAbsolutePath } from '../../pi/notes-version.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const VERSION = '0.69.1';
+export const VERSION = '0.70.0';
 export type Paths = { data: string; state: string; database: string; log: string };
 export class InputEncodingError extends Error {}
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });

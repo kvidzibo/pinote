@@ -117,7 +117,7 @@ export class Store {
     text=validate_text(text); const tag=validate_tag(options.tag??null);
     return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',options));
   }
-  addFollowUp(parent:Id,text:string,tag:string|null,options:{creator?:string;launch?:string;preview?:Preview;requestId?:string}={}):Note {
+  addFollowUp(parent:Id,text:string,tag:string,options:{creator?:string;launch?:string;preview?:Preview;requestId?:string}={}):Note {
     text=validate_text(text);
     const {creator,launch,preview,requestId}=options, session=validatePiSession(creator);
     return this.transaction(()=>{
@@ -145,7 +145,7 @@ export class Store {
         !session||row.pi_session_id!==session||row.launch_id!==launch||!['working','needs_input'].includes(row.agent_status)))
         throw new FollowUpConflict('parent_changed');
       // Use the exact saved spelling. Never register a tag (or create a folder) here.
-      if(tag!==null&&!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new FollowUpConflict('tag_changed');
+      if(!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new FollowUpConflict('tag_changed');
       const id=this.insert(this.withPreview(text,preview),'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}});
       if(requestId!==undefined) this.run('INSERT INTO follow_up_requests VALUES (?,?,?)',requestId,fingerprint!,id);
       return this.get(id);

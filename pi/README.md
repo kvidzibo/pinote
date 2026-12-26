@@ -312,8 +312,8 @@ command prefix for routine actions. The agent appends one of these commands:
 | Command | Direct tool without local Bash |
 | --- | --- |
 | `tags` | `pinote_list_tags` |
-| `propose TITLE [DESCRIPTION [TAG]]` (0.103.0+) | None |
-| `follow-up ID TITLE [DESCRIPTION [TAG]]` | `pinote_create_follow_up` |
+| `propose TITLE DESCRIPTION TAG` | None |
+| `follow-up ID TITLE DESCRIPTION TAG` | `pinote_create_follow_up` |
 | `pr ID URL` | `pinote_add_prs` |
 | `worktree ID ROOT` | `pinote_add_worktrees` |
 
@@ -329,6 +329,9 @@ you select a task mid-run, Pi offers the direct tools until the next run
 can include the task commands in its prompt. The CLI prompt always includes
 `propose` in case you deselect a task mid-run. The command rejects proposals
 while a task is selected.
+
+As of pi-note 0.106.0, proposals and follow-ups require a saved tag.
+Use `tags` to choose one. If none exist, save a tag in Pinote first.
 
 The available actions follow the selection:
 
@@ -349,7 +352,7 @@ The available actions follow the selection:
   not stop Pi.
 - **Task selected:** **`follow-up`** creates a user-approved
   follow-up without switching tasks. It takes the same title, description and
-  optional saved tag as a proposal. **`tags`** is available here
+  required saved tag as a proposal. **`tags`** is available here
   too. The new task is active and unassigned.
   Electron shows **Related task: #…** in its preview. The link comes from the
   selected task shown to the agent, not the working directory or session
