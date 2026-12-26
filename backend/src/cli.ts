@@ -214,7 +214,7 @@ export function arguments_(input: string[]): Arguments {
 export { arguments_ as arguments };
 export function agent_task(note: Note | null): unknown {
   if (note === null) return null;
-  const task = { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note) };
+  const task = { id: note.id, text: note.text, state: note.state, tag: note.tag, updated_at: note.updated_at, agent_notes: note.agent_notes, 'pi-sessions': note.pi_sessions, markdown: noteMarkdown(note), unassigned_worker: note.unassigned_worker };
   const { agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id } = note;
   if (!agent_status && !agent_origin && !agent_report && !agent_feedback) return task;
   return { ...task, agent_status, agent_report, agent_feedback, agent_origin, creator_session, related_task_id, worker_launch_id: note.worker_launch_id, review_launch_id: note.review_launch_id, waiting_for_prs: note.waiting_for_prs };

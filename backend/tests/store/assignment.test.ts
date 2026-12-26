@@ -331,6 +331,34 @@ test('pending reviews never survive a question, requeue or unassignment',t=>{
   assert.equal(run('complete','No links').agent_status,'complete');
 });
 
+test('unassignment hands off only the current pickup, including from review',t=>{
+  const s=new Store(fixture(t)); t.after(()=>s.close());
+  const id=s.add('Continue manually',{assign:true});
+  const rev=()=>s.get(id).updated_at;
+  for(const status of ['needs_input','complete']) {
+    s.reserveDispatch(id,rev(),status);
+    s.agentAction(id,'work',rev(),undefined,{launchId:status,piSessionId:'worker'});
+    s.agentAction(id,status,rev(),'Report');
+    const note=s.agentAction(id,'unassign',rev());
+    assert.deepEqual({...note.unassigned_worker},{launch:status,session:'worker'});
+    assert.equal(note.agent_status,null);
+    assert.equal(note.agent_report,null);
+    assert.equal(note.worker_launch_id,undefined);
+    assert.equal(note.review_launch_id,undefined);
+    assert.equal(s.managerCounts().occupied,0);
+    s.transition(id,'reset');
+    s.transition(id,'start');
+    assert.deepEqual(s.get(id).unassigned_worker,note.unassigned_worker);
+    if(status==='needs_input') {
+      s.transition(id,'done');
+      s.transition(id,'restore');
+      assert.equal(s.get(id).unassigned_worker,undefined);
+    }
+    s.agentAction(id,'assign',rev());
+  }
+  assert.equal(s.agentAction(id,'unassign',rev()).unassigned_worker,undefined);
+});
+
 test('requeue, unassignment, pending edits and mixed tag archive rollback',t=>{
   const s=new Store(fixture(t)); t.after(()=>s.close());
   const ordinary=s.add('one',{tag:'tag'}), id=s.add('two',{tag:'tag',assign:true});

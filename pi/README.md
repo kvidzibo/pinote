@@ -173,6 +173,8 @@ assigned revision with `agent work`, then uses promptless autostart once,
 regardless of the interactive draft, command or autostart settings. Reloading
 or resuming never repeats that turn. **Agent complete** leaves Pi open
 for review. Only the original worker session retains the task in its footer.
+**Unassign** (backend 0.69.0+ and pi-note 0.105.0+) ends management but keeps
+that worker's selection as an ordinary task, even if the session resumes later.
 Acceptance in Electron or the footer lets the original idle worker check
 its session, launch and dedicated
 Kitty tab before exiting normally. Taking over the
