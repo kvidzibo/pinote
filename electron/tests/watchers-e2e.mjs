@@ -27,7 +27,15 @@ const settingsFile = join(env.PI_CODING_AGENT_DIR,'pi-note.json');
 const saved = async () => JSON.parse(await readFile(settingsFile,'utf8'));
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const git = (...args) => execFileSync('git',args,{env,stdio:'pipe'});
-const until = async (check, text) => { for (let i=0;i<150;i++) { if (await check()) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
+const until = async (check, text, timeout = 15_000) => {
+  const deadline = Date.now() + timeout;
+  while (!await check()) {
+    if (Date.now() >= deadline) assert.fail(text);
+    await new Promise(r=>setTimeout(r,100));
+  }
+};
+// FieldAutomation backs off for 30s after a failed poll. Allow one retry plus the usual delivery time.
+const untilWatcher = (check, text) => until(check, text, 45_000);
 
 await writeFile(settingsFile, JSON.stringify({ handoffPrompt:'Keep me', forgejoInstances:[{url:'https://forgejo.example',tokenEnv:'FORGEJO_TOKEN'}], footer:{fields:[{name:'Deploy'}]} }));
 const repo = join(root,'repo'), worktrees = join(root,'worktrees'), worktree = join(worktrees,'task'), dirty = join(worktrees,'dirty');
@@ -104,7 +112,7 @@ try {
     note('agent','done',String(task.id),'--expected-updated-at',task.updated_at);
   };
   finishOrdinary(dirty); finishOrdinary(worktree);
-  await until(()=>!existsSync(worktree),'Completing the task must remove its clean worktree');
+  await untilWatcher(()=>!existsSync(worktree),'Completing the task must remove its clean worktree');
   assert.ok(existsSync(join(dirty,'unsaved.txt')),'A changed worktree is kept');
   assert.match(git('-C',repo,'branch','--list','task').toString(),/task/,'The branch is kept');
 
@@ -132,7 +140,7 @@ try {
     const barrier = join(worktrees,stage);
     git('-C',repo,'worktree','add','-q','--detach',barrier);
     finishOrdinary(barrier);
-    await until(()=>!existsSync(barrier),`Watcher must process the ordinary completion after ${stage}`);
+    await untilWatcher(()=>!existsSync(barrier),`Watcher must process the ordinary completion after ${stage}`);
     assert.ok(existsSync(join(delegated,'.git')),`The delegated worktree must survive ${stage}`);
     assert.deepEqual(completions(),[]);
     assert.deepEqual(archiveEvents(),[]);
@@ -148,7 +156,7 @@ try {
   report('Regression test added');
   await stillOpen('revised-report');
   await human('accept');
-  await until(()=>!existsSync(delegated),'Human acceptance must clean up the delegated worktree');
+  await untilWatcher(()=>!existsSync(delegated),'Human acceptance must clean up the delegated worktree');
   assert.equal(current().state,'done');
   const completed = completions();
   assert.equal(completed.length,1);
@@ -185,9 +193,9 @@ try {
   const changed = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({Deploy:'2',Other:'y'}));
   const received = async () => existsSync(calls) ? (await readFile(calls,'utf8')).trim().split('\n').map(line=>JSON.parse(line)) : [];
   // Field checks describe the current value: completing first would withdraw the pending one.
-  await until(async()=>(await received()).length>=1,'The custom script must receive the field change');
+  await untilWatcher(async()=>(await received()).length>=1,'The custom script must receive the field change');
   note('agent','done',String(changed.id),'--expected-updated-at',changed.updated_at);
-  await until(async()=>(await received()).length>=2,'The custom script must receive the completion');
+  await untilWatcher(async()=>(await received()).length>=2,'The custom script must receive the completion');
   const params = {environment:'production',timeout:45,recovery:true};
   assert.deepEqual((await received()).map(({eventId,previousValue,...rest})=>rest),[
     {version:1,taskId:task.id,field:'Deploy',event:'changed',value:'2',params},
