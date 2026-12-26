@@ -452,7 +452,6 @@ export class Store {
           // Desktop reviews the task directly. The Pi footer belongs to one launch only.
           if((launchId!==undefined||session!==null)&&!this.row(
             'SELECT 1 FROM agent_reviews WHERE note_id=? AND launch_id=? AND pi_session_id=?',id,launchId??null,session)) throw invalid();
-          retireLaunch=dispatch?.launch_id;
           change('done','done',{status:null,accepted:true,report,feedback}); break;
         case 'undo_accept':
           if(!r.agent_accepted) throw invalid();
@@ -461,10 +460,12 @@ export class Store {
       }
       if(action==='complete'&&dispatch?.pi_session_id)
         this.run('INSERT INTO agent_reviews(note_id,launch_id,pi_session_id) VALUES (?,?,?)',id,dispatch.launch_id,dispatch.pi_session_id);
-      if(action==='complete'&&dispatch?.manager_session)
+      if(action==='complete'&&dispatch?.manager_session&&(!owner.inbox||owner.inbox.supportsReview(dispatch.launch_id)))
         this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
-      else if(['unassign','requeue','accept','complete','force_done'].includes(action))
+      else if(['unassign','requeue','accept','complete','force_done'].includes(action)) {
+        if(status==='complete'||status==='assigned'&&dispatch?.pi_session_id) retireLaunch=dispatch?.launch_id;
         this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
+      }
       // A slot can be filled and freed while the manager is busy or offline.
       if((dispatch&&!dispatch.pi_session_id||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');

@@ -129,6 +129,8 @@ export class LocalStore {
       CREATE INDEX IF NOT EXISTS pr_history ON pr_events(launch_id,url);
       CREATE TABLE IF NOT EXISTS verified_reports (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, event_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS review_channels (
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, parked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS worker_processes (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, identity TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS last_messages (
@@ -368,12 +370,19 @@ export class LocalStore {
     });
   }
 
+  // Only the worker can advertise support. A new CLI can be managing an
+  // older Pi tab which will drop its listener as soon as review starts.
+  supportsReview(launch: string) {
+    return !!this.db.prepare('SELECT 1 FROM review_channels WHERE launch_id=?').get(launch);
+  }
+
   // Block watcher and nested turns without revoking the managed inbox.
   // A takeover is never reconnected, even after a verified settlement.
   private park(launch: string) {
-    if (!this.db.prepare(`UPDATE executions SET status='review'
+    if (this.supportsReview(launch) && this.db.prepare(`UPDATE executions SET status='review'
         WHERE launch_id=? AND manager_session<>'' AND status='idle'`).run(launch).changes)
-      this.retire(launch);
+      this.db.prepare('UPDATE review_channels SET parked=1 WHERE launch_id=?').run(launch);
+    else this.retire(launch);
   }
 
   // Connected completion suppresses the normal shutdown notice. After a
@@ -473,6 +482,7 @@ export class LocalStore {
       const bound = this.db.prepare(`UPDATE executions SET worker_session=?,pid=?,status='running'
         WHERE launch_id=? AND task_id=? AND revision=? AND status='starting' AND manager_session<>? AND started>=?`)
         .run(key.worker_session, process.pid, key.launch_id, task, revision, key.worker_session, Date.now() - START_MS).changes;
+      if (bound) this.db.prepare('INSERT INTO review_channels(launch_id) VALUES(?)').run(key.launch_id);
       if (bound && identity) this.db.prepare('INSERT INTO worker_processes VALUES(?,?)').run(key.launch_id, identity);
       return !!bound;
     });
@@ -600,9 +610,10 @@ export class LocalStore {
       AND (manager_session='' OR EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='response'))`);
     // A whole turn can finish before the busy write gets the lock.
     if (pendingId || phase === 'busy') {
-      // Private work invalidates usage even when no report exists to notify the Manager about.
+      // Private work invalidates active estimates, not a completed report.
       this.db.prepare(`UPDATE worker_costs SET usd=NULL WHERE launch_id=(
-        SELECT launch_id FROM executions WHERE ${current} AND status='closed')`).run(...binding);
+        SELECT launch_id FROM executions WHERE ${current} AND status='closed')
+        AND launch_id NOT IN (SELECT launch_id FROM review_channels WHERE parked=1)`).run(...binding);
       change.run('detached', ...binding, 'closed');
     }
     if (phase !== 'busy' && change.run('closed', ...binding, 'detached').changes)
@@ -692,7 +703,8 @@ export class LocalStore {
   // An attached assignment is review feedback, not a new launch. Unlike
   // a Needs input reply it has no slot until the owner resumes the worker.
   queueNotices(database: string, manager: string, token?: string): WakeNotice[] {
-    if (!token && !this.db.prepare("SELECT 1 FROM executions WHERE manager_session=? AND status IN ('idle','review','paused')").get(manager)) return [];
+    if (!token && !this.db.prepare(`SELECT 1 FROM executions WHERE manager_session=? AND
+        (status IN ('idle','review','paused') OR (status='closed' AND pid IS NULL))`).get(manager)) return [];
     const notes = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database, { readOnly: true });
     let free = 0, epoch = 0, pending: (Wake & { folder: string | null; needs_slot: number })[];
     try {
@@ -720,8 +732,8 @@ export class LocalStore {
       // A nested worker result can settle an unrelated turn at the new
       // revision. Only a queued follow-up is evidence of delivery.
       const waiting = this.db.prepare(`SELECT 1 FROM executions LEFT JOIN last_messages m USING(launch_id)
-        WHERE launch_id=? AND manager_session=? AND (m.revision IS NULL OR m.revision<?)
-          AND (status IN ('idle','review','paused') OR (? AND EXISTS
+        WHERE launch_id=? AND (m.revision IS NULL OR m.revision<?)
+          AND ((manager_session=? AND status IN ('idle','review','paused')) OR (? AND EXISTS
             (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')))`);
       const previous = new Map(this.db.prepare('SELECT * FROM wakes WHERE manager=?').all(manager)
         .map(row => [row.task_id, row]));
@@ -732,7 +744,7 @@ export class LocalStore {
         const prior = previous.get(item.task_id);
         previous.delete(item.task_id);
         if (needs_slot && !free) continue;
-        if (item.outcome === 'assigned' ? item.launch_id : !waiting.get(item.launch_id, manager, item.revision, needs_slot)) continue;
+        if (item.outcome === 'assigned' ? item.launch_id : !waiting.get(item.launch_id, item.revision, manager, needs_slot)) continue;
         const capacity = token && needs_slot && !prior?.failed && epoch !== owner?.capacity_epoch;
         if (!capacity && prior?.revision === item.revision && prior.outcome === item.outcome && prior.folder === folder) {
           if (!prior.notified) result.push({ ...item, event_id: String(prior.event_id) });
@@ -864,6 +876,7 @@ export class LocalStore {
       // Acquire the notes slot only after validating ownership, event and
       // exact feedback. A rollback here leaves the durable reply pending.
       if (target?.resume) revision = target.resume(run.worker_session);
+      if (run.status === 'review') this.db.prepare('UPDATE review_channels SET parked=0 WHERE launch_id=?').run(run.launch_id);
       this.db.prepare("UPDATE executions SET status='queued',revision=?,reply=?,reply_to=? WHERE launch_id=?")
         .run(revision, text, event, run.launch_id);
       this.db.prepare('INSERT OR REPLACE INTO last_messages(launch_id,revision) VALUES(?,?)').run(run.launch_id, revision);

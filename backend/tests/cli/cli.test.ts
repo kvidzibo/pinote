@@ -300,6 +300,42 @@ function managedReview(t: Parameters<typeof fixture>[0]) {
   return { f, store, local, manager, token, id, key, rev, command, snapshot, response, complete, feedback, reply, message, changes, wakes, block, unblock };
 }
 
+test('a pre-upgrade worker cannot be parked or receive an undeliverable correction', t => {
+  const { f, local, key, rev, command, response, snapshot, changes } = managedReview(t);
+  const inbox = new DatabaseSync(f.database + '.local.db');
+  try { inbox.exec('DELETE FROM review_channels'); } finally { inbox.close(); }
+  local.finish(key, 'response', 'Ready', rev());
+  response();
+  command('agent', 'complete', '1', '--expected-updated-at', rev(), '--message', 'Ready.\n\nPreview: Open it.');
+  assert.equal(response().status, 'closed');
+  changes(rev());
+  assert.equal(snapshot().tasks[0].launch_id, null);
+});
+
+test('unassigning a parked review retires it without false private activity', t => {
+  const { local, manager, key, command, complete } = managedReview(t);
+  const { revision } = complete();
+  command('agent', 'unassign', '1', '--expected-updated-at', revision);
+  local.finish(key, 'interrupted');
+  local.detached(key, 'busy');
+  local.detached(key, 'settled');
+  assert.deepEqual(local.notifications(manager), []);
+});
+
+test('an exited review wakes its ordinary owner and permits queue reconciliation', t => {
+  const { f, local, manager, token, key, complete, changes, snapshot } = managedReview(t);
+  const { revision } = complete();
+  local.finish(key, 'exited');
+  local.stopManager(token);
+  const next = local.startManager().token;
+  assert.ok(local.connectManager(next, 'other'));
+  Object.assign(f.env, { PI_SESSION_ID: 'other', PINOTE_MANAGER_LEASE: next });
+  changes(revision);
+  assert.equal(local.queueNotices(f.database, manager).length, 1);
+  assert.equal(local.queueNotices(f.database, 'other', next).length, 1);
+  assert.equal(snapshot().tasks[0].launch_id, null);
+});
+
 for (const source of ['Manager chat', 'Electron']) test(`${source} can request repeated corrections from the same parked review worker`, t => {
   const { f, store, local, manager, token, id, key, rev, command, snapshot, response, complete, feedback,
     reply, message, changes, wakes, block, unblock } = managedReview(t);
