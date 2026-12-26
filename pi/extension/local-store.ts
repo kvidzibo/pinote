@@ -130,7 +130,8 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS verified_reports (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, event_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS review_channels (
-        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, parked INTEGER NOT NULL DEFAULT 0);
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE,
+        parked INTEGER NOT NULL DEFAULT 0, wake_epoch INTEGER NOT NULL DEFAULT -1);
       CREATE TABLE IF NOT EXISTS worker_processes (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, identity TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS last_messages (
@@ -745,7 +746,11 @@ export class LocalStore {
         previous.delete(item.task_id);
         if (needs_slot && !free) continue;
         if (item.outcome === 'assigned' ? item.launch_id : !waiting.get(item.launch_id, item.revision, manager, needs_slot)) continue;
-        const capacity = token && needs_slot && !prior?.failed && epoch !== owner?.capacity_epoch;
+        // A different launch may have taken the last slot after notification.
+        // Ordinary owners have no queue lease, so remember their wake per launch.
+        const capacity = needs_slot && !prior?.failed && (token ? epoch !== owner?.capacity_epoch :
+          this.db.prepare('UPDATE review_channels SET wake_epoch=? WHERE launch_id=? AND wake_epoch<>?')
+            .run(epoch, item.launch_id, epoch).changes);
         if (!capacity && prior?.revision === item.revision && prior.outcome === item.outcome && prior.folder === folder) {
           if (!prior.notified) result.push({ ...item, event_id: String(prior.event_id) });
           continue;

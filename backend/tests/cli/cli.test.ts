@@ -322,8 +322,30 @@ test('unassigning a parked review retires it without false private activity', t 
   assert.deepEqual(local.notifications(manager), []);
 });
 
+test('ordinary owner wakes again when another task takes the last slot after notification', t => {
+  const { f, local, store, manager, token, complete, changes } = managedReview(t);
+  const { revision } = complete();
+  local.stopManager(token);
+  local.startManager(); // No lease for this worker’s owner.
+  changes(revision);
+  const wakes = () => local.queueNotices(f.database, manager);
+  const [first] = wakes();
+  assert.equal(first.outcome, 'reply');
+  local.notified(manager, first.event_id);
+  assert.deepEqual(wakes(), []);
+  const blocker = store.add('Other assignment', { assign: true });
+  store.agentAction(blocker, 'work', store.get(blocker).updated_at);
+  assert.deepEqual(wakes(), []);
+  store.agentAction(blocker, 'unassign', store.get(blocker).updated_at);
+  const [retry] = wakes();
+  assert.equal(retry.launch_id, first.launch_id);
+  assert.notEqual(retry.event_id, first.event_id);
+  local.notified(manager, retry.event_id);
+  assert.deepEqual(wakes(), []);
+});
+
 test('an exited review wakes its ordinary owner and permits queue reconciliation', t => {
-  const { f, local, manager, token, key, complete, changes, snapshot } = managedReview(t);
+  const { f, local, manager, token, key, complete, changes } = managedReview(t);
   const { revision } = complete();
   local.finish(key, 'exited');
   local.stopManager(token);
@@ -333,7 +355,7 @@ test('an exited review wakes its ordinary owner and permits queue reconciliation
   changes(revision);
   assert.equal(local.queueNotices(f.database, manager).length, 1);
   assert.equal(local.queueNotices(f.database, 'other', next).length, 1);
-  assert.equal(snapshot().tasks[0].launch_id, null);
+  assert.equal(JSON.parse(f.ok('agent', 'executions')).tasks[0].launch_id, null);
 });
 
 for (const source of ['Manager chat', 'Electron']) test(`${source} can request repeated corrections from the same parked review worker`, t => {
