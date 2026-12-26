@@ -52,7 +52,7 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
 type State = z.infer<typeof Context>['state'];
-type Task = { id: number; text: string; state: string; agent_status?: string | null; agent_feedback?: string | null; agent_report?: string | null; worker_launch_id?: string; review_launch_id?: string; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
+type Task = { id: number; text: string; state: string; agent_status?: string | null; agent_feedback?: string | null; agent_report?: string | null; worker_launch_id?: string; review_launch_id?: string; unassigned_worker?: { launch: string; session: string }; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
 type Scalar = string | number | boolean | null;
 type Control = { id: string; label: string; revision?: string; kind: 'action' | 'text' | 'number' | 'toggle' | 'select'; value?: Scalar; icon?: string; description?: string; multiline?: boolean; confirm?: string; options?: { label: string; value: Scalar }[] };
 const Action = z.object({
@@ -190,6 +190,10 @@ async function selected(state: State, signal: AbortSignal, includeWaiting = fals
   if (state.dispatchedId === state.selectedId) {
     if (!state.worker || !task) return null;
     const launch = state.worker.launch;
+    // Unassign converts this exact worker into an ordinary selection, including
+    // on a cold resume. Historical session IDs alone do not identify the launch.
+    if (selectable(task) && task.unassigned_worker?.launch === launch &&
+        task.unassigned_worker.session === state.worker.session) return task;
     // Older CLIs release the dispatch on completion but still identify its review.
     if (task.agent_status === 'complete')
       return includeWaiting && task.review_launch_id === launch && (!task.worker_launch_id || task.worker_launch_id === launch) ? task : null;
@@ -220,7 +224,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
   const config = settings();
   state = { ...state, selectedId: task?.id ?? null, proposal };
-  if (state.dispatchedId !== task?.id) { delete state.dispatchedId; delete state.worker; }
+  if (!task?.agent_status || state.dispatchedId !== task.id) { delete state.dispatchedId; delete state.worker; }
   if (state.launchCommandHash && (!task || state.launchCommandHash !== launchCommandHash(task))) delete state.launchCommandHash;
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
   state = Context.parse({ conversationId: 'canonical', state }).state;

@@ -20,6 +20,7 @@ const reviewing = 'Return this task for changes or unassign it before editing.';
 export interface Note { id:Id; text:string; state:NoteState; created_at:string; updated_at:string; tag:string|null; remind_at:string|null; reminder_due_at:string|null; reminder_event_at?:string|null; archived_at:string|null; agent_notes:AgentNotes; agent_event_id:bigint; pi_sessions:string[];
   worker_launch_id?:string;
   review_launch_id?:string;
+  unassigned_worker?:{launch:string;session:string};
   waiting_for_prs?:boolean;
   agent_status:AgentStatus; agent_report:string|null; agent_feedback:string|null;
   agent_origin:'agent'|null; creator_session:string|null; related_task_id:Id|null;
@@ -363,9 +364,21 @@ export class Store {
         case 'assign':
           if(status||!live(r.state)) throw invalid();
           change(r.state==='active'?null:'reset','active',{status:'assigned'}); break;
-        case 'unassign':
+        case 'unassign': {
           if(!status) throw invalid();
+          const worker=status==='complete'?this.row('SELECT * FROM agent_reviews WHERE note_id=?',id):dispatch;
+          retireLaunch=worker?.launch_id;
+          if(worker?.pi_session_id) {
+            // Keep only the selection, never dispatch or review authority. Key it
+            // to this pickup so a later start cannot revive an older worker.
+            this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_handoffs (
+              start_id INTEGER PRIMARY KEY REFERENCES events(id), launch TEXT NOT NULL, session TEXT NOT NULL
+            )`);
+            this.run(`INSERT INTO agent_handoffs SELECT id,?,? FROM events
+              WHERE note_id=? AND action='start' ORDER BY id DESC LIMIT 1`,worker.launch_id,worker.pi_session_id,id);
+          }
           change(null,r.state,{status:null}); break;
+        }
         case 'release':
           if(status!=='assigned'||!launchId||!this.run('DELETE FROM agent_dispatches WHERE note_id=? AND launch_id=? AND pi_session_id IS NULL',id,launchId).changes)
             throw new NoteError('This launch is no longer awaiting pickup.');
@@ -475,8 +488,11 @@ export class Store {
     if(retireLaunch) {
       try {
         const local=LocalStore.open(this.connection.location()!);
-        try { local?.retire(retireLaunch); } finally { local?.close(); }
-      } catch { log('warning','Could not retire the completed task’s worker inbox.'); }
+        try {
+          if(action==='unassign') local?.unassign(retireLaunch);
+          else local?.retire(retireLaunch);
+        } finally { local?.close(); }
+      } catch { log('warning','Could not retire the task’s worker inbox.'); }
     }
     return note;
   }
@@ -535,9 +551,16 @@ export class Store {
       (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,
       EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=notes.id) AS waiting_for_prs,
       (SELECT launch_id FROM agent_reviews WHERE note_id=notes.id AND notes.agent_status='complete') AS review_launch_id,
+      CASE WHEN state='in_progress' AND agent_status IS NULL THEN
+        (SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='start') END AS ordinary_start,
       COALESCE((SELECT MAX(id) FROM events WHERE note_id=notes.id AND action='agent' AND editor=0),0) AS agent_event_id
       FROM notes WHERE id=?`,note_id);
     if(!row) throw new NoteError(`No note with ID ${note_id}.`);
+    if(row.ordinary_start && this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_handoffs'")) {
+      const worker=this.row('SELECT launch,session FROM agent_handoffs WHERE start_id=?',row.ordinary_start);
+      if(worker) row.unassigned_worker=worker;
+    }
+    delete row.ordinary_start;
     if(!row.worker_launch_id) delete row.worker_launch_id;
     if(!row.review_launch_id) delete row.review_launch_id;
     if(row.waiting_for_prs) row.waiting_for_prs=true;

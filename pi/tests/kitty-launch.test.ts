@@ -180,6 +180,47 @@ if (process.argv[5] === 'kitten') {
   assert.equal(title, 'Different selection');
 });
 
+test('Electron Unassign keeps only the current worker selected, live and on resume, without its manager', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const { Store } = await import('../../backend/src/store.ts');
+  const database = join(temp, 'data/pinote/notes.db');
+  const notes = new Store(database), inbox = LocalStore.open(database, true)!;
+  t.after(() => { notes.close(); inbox.close(); });
+  const id = notes.add('Continue without the manager', { assign: true }), manager = crypto.randomUUID();
+  const revision = () => notes.get(id).updated_at;
+  const dispatch = async () => {
+    const launch_id = crypto.randomUUID(), updated_at = revision();
+    notes.reserveDispatch(id, updated_at, launch_id, manager);
+    inbox.reserve(launch_id, Number(id), updated_at, manager, true);
+    return open({ dispatch: true, task_id: Number(id), launch_id, updated_at });
+  };
+  const prior = await dispatch();
+  notes.agentAction(id, 'requeue', revision());
+  const current = await dispatch();
+  const worker = current.ctx.sessionManager.getSessionId();
+  const saved = structuredClone(current.entries);
+  const bridge = join(dirname(process.env.PINOTE_NOTE_COMMAND!), 'pinote-electron-backend');
+  const input = JSON.stringify({ protocol: 1, operation: 'agent_action', params: { id: Number(id), revision: revision(), action: 'unassign' } });
+  assert.equal(JSON.parse(execFileSync(bridge, { input, encoding: 'utf8' })).ok, true);
+  assert.deepEqual(cli('agent', 'executions').tasks, []);
+  assert.equal(notes.managerCounts().occupied, 0);
+  const unassigned = revision();
+  await current.choose(); // Refresh the open tab without selecting anything.
+  const check = (client: typeof current) => {
+    const { selectedId, dispatchedId, worker } = client.selection();
+    assert.deepEqual([selectedId, dispatchedId, worker], [Number(id), undefined, undefined]);
+    assert.equal(client.entries.filter(e => e.options?.triggerTurn).length, 1, 'no new turn');
+  };
+  check(current);
+  const resumed = await open(undefined, structuredClone(saved), 'startup', '', 'tui', worker);
+  check(resumed);
+  assert.equal(resumed.cards().at(-1)?.id, Number(id));
+  assert.equal(revision(), unassigned);
+  assert.equal(inbox.notifications(manager).some(e => e.launch_id === saved.find(e => e.customType === 'pinote-launch').data.launch_id), false);
+  assert.equal((await open(undefined, saved, 'fork')).selection().selectedId, null);
+  assert.equal((await open(undefined, prior.entries, 'startup', '', 'tui', prior.ctx.sessionManager.getSessionId())).selection().selectedId, null);
+});
+
 test('individual dispatch owners get chat answer and verification guidance without queue cost rules', async t => {
   const { cli, open, temp } = kittySession(t);
   cli('agent', 'create', '--text=Demo');
