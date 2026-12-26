@@ -324,13 +324,24 @@ test('a configured queue preset is resolved anew on start and resume, without a 
     assert.ok(!launch.includes(':OTHER=not forwarded'));
     const pi = `:${join(bin, 'pi')}`;
     assert.deepEqual(launch.slice(launch.indexOf(pi)), [pi, ...(index ? [':--session-id', ':' + session] : []),
-      ...args.map(arg => ':' + arg)]);
+      ...args.map(arg => ':' + arg), ':--models', ':']);
     const local = LocalStore.open(paths.database)!;
     try {
       assert.ok(local.connectManager(managerState().token!, session));
       local.disconnectManager(managerState().token!, false);
     } finally { local.close(); }
   }
+});
+
+test('a Manager preset with normal extension discovery keeps Pi’s configured model list', async () => {
+  const planner = setupPreset();
+  writeFileSync(planner, `console.log(JSON.stringify({
+    env: { PI_CONTEXT_PRESET: 'My Manager', PI_CONTEXT_FINGERPRINT: 'a'.repeat(64) },
+    args: ['-e', '/verify.ts', '--tools', 'read,bash']
+  }))`);
+  assert.deepEqual(await manager('start'), status('starting'));
+  const launch = calls().find(call => call[3] === 'launch')!;
+  assert.ok(!launch.includes(':--models'));
 });
 
 test('missing or invalid preset plans cancel the reservation instead of launching ordinary Pi', async () => {
