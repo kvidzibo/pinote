@@ -305,6 +305,12 @@ no Git commands, but an enabled watcher such as
 
 ### Agent tools and context
 
+As of pi-note 0.108.0, **Startup** in pi-context can preview Pinote’s
+instructions for the preset’s tools and current selection. This requires
+pi-context’s `promptGuidelines` preview support. Previewing does not refresh
+the task or start a CLI. Git-dependent offer rules and dispatch ownership
+not yet known to the session are checked on the real request.
+
 The selected task arrives automatically, independently of tools. With Pi's
 built-in Bash on Linux or macOS, pi-note 0.99.0+ supplies one session CLI
 command prefix for routine actions. The agent appends one of these commands:

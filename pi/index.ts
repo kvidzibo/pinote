@@ -1,10 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
-import { CONTEXT, RULES, latestContext, proposalGuidance, registerTools } from './extension/tools.ts';
-import { footerCatalog, parseAutostart, parseTaskContextUpdates, readConfigDocument, readFooterDocument } from './footer-config.ts';
+import { CONTEXT, RULES, hasGitHubRemote, latestContext, registerTools } from './extension/tools.ts';
+import { footerCatalog, parseAutostart, parseTaskContextUpdates, parseTaskOfferPolicy, readConfigDocument, readFooterDocument, type TaskOfferPolicy } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
@@ -22,6 +23,17 @@ const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
 
 const AUTOSTART = 'pinote-autostart';
+type CliGuide = 'none' | 'unselected' | 'all';
+
+function promptSettings() {
+  let policy: TaskOfferPolicy = 'never', latestOnly = false;
+  try {
+    const settings = readConfigDocument().value;
+    try { policy = parseTaskOfferPolicy(settings); } catch { /* Explicit requests only. */ }
+    latestOnly = parseTaskContextUpdates(settings) === 'latest-only';
+  } catch { /* Append-only for unreadable or invalid settings. */ }
+  return { policy, latestOnly };
+}
 
 function launchCommand(pi: ExtensionAPI, text: string, commandPrefix: string) {
   const line = text.slice(text.lastIndexOf('\n') + 1);
@@ -44,7 +56,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let cli: string | undefined;
   // A run's prompt can be frozen before the user selects a task. Keep direct
   // tools for actions the current prompt did not explain until the next run.
-  let cliGuide: 'none' | 'unselected' | 'all' = 'none';
+  let cliGuide: CliGuide = 'none';
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
@@ -386,30 +398,21 @@ export default function pinote(pi: ExtensionAPI): void {
     }
     if (!watcherDispatchPending) local.afterWatchers();
   });
-  // Fallback for context that changed since the last sync. Every failed read is reported: an earlier failure says nothing about this run.
-  // Sent during run preparation, Pi appends the message before the initiating prompt.
-  pi.on('before_agent_start', async (event, ctx) => {
-    // Read once per run, not on each model request within its tool loop.
-    let settings: Record<string, unknown> = { taskOfferPolicy: 'never' };
-    try {
-      settings = readConfigDocument().value;
-      latestContextOnly = parseTaskContextUpdates(settings) === 'latest-only';
-    } catch { latestContextOnly = false; } // Use append-only for unreadable or invalid settings.
-    // Selection can change mid-run, even after another extension freezes the rendered prompt.
-    // Keep both sets of rules independent of which tools were active at the start.
-    const options = event.systemPromptOptions;
-    const rules = [...RULES];
-    const proposal = await proposalGuidance(pi, ctx, settings);
-    if (proposal) rules.push(proposal);
-    cliGuide = 'none';
-    if (cli && pi.getActiveTools().includes('bash')) {
-      cliGuide = shownSelection == null ? 'unselected' : 'all';
+  // Selection can change mid-run, even after another extension freezes the rendered prompt.
+  // Keep task and proposal rules independent of which tools were active at the start.
+  function guidance(selectedTools: readonly string[], explicitOnly: boolean, managerRule?: string) {
+    const rules = [...RULES], sections: Record<string, string> = {};
+    const proposal = 'While no Pinote task is selected: Do not offer Pinote tasks unless the user explicitly asks.';
+    if (explicitOnly) rules.push(proposal);
+    let mode: CliGuide = 'none';
+    if (cli && selectedTools.includes('bash')) {
+      mode = shownSelection == null ? 'unselected' : 'all';
       // A task can be deselected mid-run and proposals have no direct tool fallback.
       const usage = [
         'tags (saved tags)',
         'propose TITLE DESCRIPTION TAG only without a selected task, for UI acceptance (single-line title ≤60, total ≤4000, use "" for no description, saved tag required)',
       ];
-      if (cliGuide === 'all') {
+      if (mode === 'all') {
         usage.push('follow-up ID TITLE DESCRIPTION TAG only with explicit user approval (active task ID, same limits)');
         let hidden: Set<string> | undefined;
         try { hidden = hiddenFields(); } catch { /* Do not advertise fields without settings. */ }
@@ -417,16 +420,45 @@ export default function pinote(pi: ExtensionAPI): void {
       }
       const guide = `Pinote: ${cli} COMMAND. ${usage.join('; ')}`;
       rules.push(guide);
-      if (options.customPrompt) (options.sections ??= {}).pinote_cli = guide;
+      sections.pinote_cli = guide;
     }
-    const managerRule = local.managerRule;
-    if (managerRule) rules.push(managerRule);
+    if (explicitOnly) sections.pinote_task_offers = proposal;
+    if (managerRule) {
+      rules.push(managerRule);
+      sections.pinote_manager = managerRule;
+    }
+    return { rules, sections, mode };
+  }
+
+  pi.events.on('system-prompt:preview-v1', (data) => {
+    const { selectedTools, customPrompt, reply } = data as {
+      selectedTools: readonly string[];
+      customPrompt?: boolean;
+      reply(value: { path: string } & ({ promptGuidelines: string[] } | { section: string; content: string })): void;
+    };
+    // Only the real run can resolve github-remote and commit the CLI tool fallback mode.
+    const { rules, sections } = guidance(selectedTools, promptSettings().policy === 'never', local.previewManagerRule);
+    const path = fileURLToPath(import.meta.url);
+    if (customPrompt) {
+      for (const [section, content] of Object.entries(sections)) reply({ path, section, content });
+    } else {
+      // v1 only accepts single-line bullets. Field instructions can contain newlines.
+      reply({ path, promptGuidelines: rules.map(rule => rule.replace(/\n/g, ' ')) });
+    }
+  });
+
+  // Fallback for context that changed since the last sync. Every failed read is reported: an earlier failure says nothing about this run.
+  // Sent during run preparation, Pi appends the message before the initiating prompt.
+  pi.on('before_agent_start', async (event, ctx) => {
+    const { policy, latestOnly } = promptSettings();
+    latestContextOnly = latestOnly;
+    const explicitOnly = policy === 'never' || policy === 'github-remote' && !await hasGitHubRemote(pi, ctx);
+    const options = event.systemPromptOptions;
+    const { rules, sections, mode } = guidance(cli ? pi.getActiveTools() : [], explicitOnly, local.managerRule);
+    cliGuide = mode;
     (options.promptGuidelines ??= []).push(...rules);
     // A custom prefix omits Pi's rules; a forced prompt omits all structured sections.
-    if (options.customPrompt) {
-      if (proposal) (options.sections ??= {}).pinote_task_offers = proposal;
-      if (managerRule) (options.sections ??= {}).pinote_manager = managerRule;
-    }
+    if (options.customPrompt) Object.assign(options.sections ??= {}, sections);
     const forced = options.forceSystemPrompt, missing = rules.filter((rule) => !forced?.includes(rule));
     if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {

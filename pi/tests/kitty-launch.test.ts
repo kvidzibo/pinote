@@ -271,7 +271,10 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   const owner = await open(undefined);
   const manager = owner.ctx.sessionManager.getSessionId();
   process.env.PI_SESSION_ID = manager;
+  const preview: any[] = [];
+  owner.events.emit('system-prompt:preview-v1', { selectedTools: [], customPrompt: true, reply: (value: unknown) => preview.push(value) });
   const rule = (await prompt(owner)).promptGuidelines.at(-1);
+  assert.deepEqual(preview, [{ path: join(import.meta.dirname, '../index.ts'), section: 'pinote_manager', content: rule }]);
   assert.match(rule, /Omit worker costs and usage notices from chat updates and completion reports.*30 words/);
   assert.doesNotMatch(rule, /worker_cost_label|usage unavailable|CLI adds/i);
   assert.match(rule, /Preview:.*Verification:/);

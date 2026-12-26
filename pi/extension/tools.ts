@@ -1,7 +1,7 @@
 import { Type, type TSchema } from 'typebox';
 import { proposalTitleOptions, proposalDescriptionOptions, proposalText } from '../proposal.ts';
 import { formatDimensionNote, resizeImage, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { defaultFieldInstructions, parseTaskOfferPolicy, type FooterField } from '../footer-config.ts';
+import { defaultFieldInstructions, type FooterField } from '../footer-config.ts';
 import { fieldOptions, fieldType, isListType, type FieldType } from '../field-values.ts';
 import type { PinoteSession } from './session.ts';
 
@@ -18,19 +18,13 @@ export const RULES = [
   'The latest Pinote context message is the active task.',
 ];
 /** Only unsolicited proposals depend on policy. Never send remote URLs (possibly with credentials) to the model. */
-export async function proposalGuidance(pi: ExtensionAPI, ctx: ExtensionContext, settings: Record<string, unknown>): Promise<string | undefined> {
-  let offer = false;
+export async function hasGitHubRemote(pi: ExtensionAPI, ctx: ExtensionContext): Promise<boolean> {
   try {
-    const policy = parseTaskOfferPolicy(settings);
-    offer = policy === 'always';
-    if (policy === 'github-remote') {
-      const git = await pi.exec('git', ['remote', '-v'], { cwd: ctx.cwd, signal: ctx.signal, timeout: 2000 });
-      // Git prints name<TAB>URL (fetch|push). Match the host, not a local path or another host's URL path.
-      offer = git.code === 0 && !git.killed && git.stdout.split('\n').some((line) =>
-        /^[^\s]+\t(?:(?:https|ssh):\/\/(?:[^\s/@?#\\]+@)?github\.com(?::\d+)?\/|(?:[\w.-]+@)?github\.com:)\S/i.test(line));
-    }
-  } catch { /* Invalid policy or no verified Git remote: explicit requests only. */ }
-  if (!offer) return 'While no Pinote task is selected: Do not offer Pinote tasks unless the user explicitly asks.';
+    const git = await pi.exec('git', ['remote', '-v'], { cwd: ctx.cwd, signal: ctx.signal, timeout: 2000 });
+    // Git prints name<TAB>URL (fetch|push). Match the host, not a local path or another host's URL path.
+    return git.code === 0 && !git.killed && git.stdout.split('\n').some((line) =>
+      /^[^\s]+\t(?:(?:https|ssh):\/\/(?:[^\s/@?#\\]+@)?github\.com(?::\d+)?\/|(?:[\w.-]+@)?github\.com:)\S/i.test(line));
+  } catch { return false; }
 }
 const CHANGED = 'The active Pinote task changed; wait for the updated Pinote context message.';
 /** The id of the task in the latest context message, if it shows one. */

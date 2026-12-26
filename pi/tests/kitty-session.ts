@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TestContext } from 'node:test';
-import { initTheme, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { createEventBus, initTheme, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { getKeybindings } from '@earendil-works/pi-tui';
 import pinote from '../index.ts';
 
@@ -48,7 +48,7 @@ export function kittySession(t: TestContext) {
         const previous = handlers.get(name);
         handlers.set(name, async (...args: any[]) => { await previous?.(...args); return handler(...args); });
       },
-      events: { on() {}, emit() {} }, registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
+      events: createEventBus(), registerTool() {}, registerCommand: (name: string, command: any) => commands.set(name, command), registerShortcut() {}, registerEntryRenderer() {},
       appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
       sendMessage: (message: any, options: any) => entries.push({ type: 'custom_message', ...message, options }),
       sendUserMessage: (...args: Parameters<ExtensionAPI['sendUserMessage']>) => {
@@ -106,7 +106,7 @@ export function kittySession(t: TestContext) {
         t.mock.timers.tick(1);
       } finally { t.mock.timers.reset(); }
     };
-    const client = { handlers, ctx, entries, notices, editor, sent, userMessages, cards, discover, activeTools: () => activeTools,
+    const client = { handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover, activeTools: () => activeTools,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };

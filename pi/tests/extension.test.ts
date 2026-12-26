@@ -805,13 +805,13 @@ async function extensionHarness(t: any, config: unknown, builtinBash = false) {
   const state = { selected: null as number | null, available: true, failContext: false, idle: true, deferAppend: false, notices: undefined as unknown[] | undefined,
     task: { id: 7, text: 'Task <b> & more', tag: 'job', state: 'in_progress', fields: { PRs: ['https://example.com/pull/1'] } } as any, checks: undefined as unknown };
   let session!: PinoteSession;
-  t.mock.method(PinoteSession.prototype, 'refresh', async function (this: PinoteSession) {
+  const refresh = t.mock.method(PinoteSession.prototype, 'refresh', async function (this: PinoteSession) {
     session = this;
     if (state.available) (this as any).apply({ ...view({ selectedId: state.selected }), fieldNotifications: state.notices });
     else { this.view = undefined; this.onChange(); }
   });
   const calls = t.mock.method(PinoteSession.prototype, 'tool', async () => []);
-  t.mock.method(PinoteSession.prototype, 'context', async () => {
+  const context = t.mock.method(PinoteSession.prototype, 'context', async () => {
     if (state.failContext) throw new PinoteFailure();
     return state.selected === null ? { task: null } : { task: state.task, ...(state.checks ? { checks: state.checks } : {}) };
   });
@@ -819,9 +819,10 @@ async function extensionHarness(t: any, config: unknown, builtinBash = false) {
   const handlers = new Map<string, (...args: any[]) => any>(), tools = new Map<string, any>(), notices: string[] = [];
   const messages: any[] = [], sent: any[] = [], entries: any[] = [];
   let active = ['read', 'bash'];
+  const events = createEventBus(), exec = t.mock.fn(async () => ({ code: 1 }));
   extension({
     registerTool: (tool: any) => tools.set(tool.name, tool), registerCommand() {}, registerEntryRenderer() {},
-    events: { on() { return () => {}; } },
+    events, exec,
     appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
     getActiveTools: () => [...active], setActiveTools: (names: string[]) => { active = [...names]; },
     getAllTools: () => builtinBash ? [{ name: 'bash', sourceInfo: { source: 'builtin' } }] : [],
@@ -846,8 +847,63 @@ async function extensionHarness(t: any, config: unknown, builtinBash = false) {
   // A selection change made elsewhere, seen on the next refresh.
   const select = async (id: number | null) => { state.selected = id; await session.refresh(); await settle(); };
   t.after(() => handlers.get('session_shutdown')!({ reason: 'quit' }));
-  return { calls, state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
+  const preview = (selectedTools = active, customPrompt = false) => {
+    const replies: any[] = [];
+    events.emit('system-prompt:preview-v1', { selectedTools: Object.freeze([...selectedTools]), customPrompt, reply: (value: unknown) => replies.push(value) });
+    return replies;
+  };
+  return { preview, refresh, context, exec, calls, state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
 }
+
+test('Startup previews follow task, preset tools and field visibility without preparing a turn', { skip: process.platform === 'win32' }, async t => {
+  const fields = [{ name: 'PRs', enabled: true, instructions: 'Save PRs.\nOne at a time.' }, { name: 'Worktrees', enabled: true }];
+  const h = await extensionHarness(t, { taskOfferPolicy: 'never', footer: { fields } }, true);
+  await h.emit('session_start', { reason: 'startup' });
+  const path = join(import.meta.dirname, '../index.ts');
+  const unselected = h.preview()[0].promptGuidelines;
+  assert.match(unselected.at(-1), /tags .*propose TITLE/);
+  assert.doesNotMatch(unselected.join('\n'), /follow-up ID|pr ID VALUE/);
+  assert.deepEqual(h.preview(['read']), [{ path, promptGuidelines: unselected.slice(0, -1) }]);
+
+  await h.select(7);
+  assert.deepEqual(h.active(), ['read', 'bash'], 'Previewing without bash did not change direct tool fallback');
+  const counts = () => [h.refresh.mock.callCount(), h.context.mock.callCount(), h.sent.length];
+  const before = counts();
+  h.state.task.text = 'Updated after selection';
+  const selected = h.preview()[0].promptGuidelines;
+  assert.match(selected.at(-1), /follow-up ID.*pr ID VALUE: Save PRs\. One at a time\..*worktree ID VALUE/);
+  const footer = { fields: [{ ...fields[0], internal: true }, fields[1]] };
+  writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ taskOfferPolicy: 'never', footer }));
+  const preview = h.preview();
+  const rules = preview[0].promptGuidelines;
+  assert.doesNotMatch(rules.join('\n'), /pr ID VALUE|Updated after selection/);
+  assert.match(rules.at(-1), /worktree ID VALUE/);
+  assert.match(rules.at(-2), /Do not offer Pinote tasks/);
+  assert.deepEqual(h.preview(h.active(), true), [
+    { path, section: 'pinote_cli', content: rules.at(-1) },
+    { path, section: 'pinote_task_offers', content: rules.at(-2) },
+  ]);
+  assert.deepEqual(counts(), before);
+  const options = { promptGuidelines: [] };
+  await h.emit('before_agent_start', { systemPromptOptions: options });
+  assert.deepEqual(preview, [{ path, promptGuidelines: options.promptGuidelines }]);
+  assert.equal(h.sent.length, before[2] + 1);
+  assert.equal(JSON.parse(h.sent.at(-1).message.content).task.text, h.state.task.text);
+});
+
+test('Startup does not probe Git or invent a CLI when no session CLI is available', async t => {
+  const h = await extensionHarness(t, { taskOfferPolicy: 'github-remote' });
+  await h.emit('session_start', { reason: 'startup' });
+  assert.deepEqual(h.preview(h.active(), true), []);
+  const rules = h.preview()[0].promptGuidelines;
+  assert.equal(rules.length, 2);
+  assert.equal(h.exec.mock.callCount(), 0);
+  const options = { promptGuidelines: [] as string[] };
+  await h.emit('before_agent_start', { systemPromptOptions: options });
+  assert.equal(h.exec.mock.callCount(), 1);
+  assert.deepEqual(options.promptGuidelines.slice(0, -1), rules);
+  assert.match(options.promptGuidelines.at(-1)!, /Do not offer Pinote tasks/);
+});
 
 test('custom and forced prompts keep the offer policy when a task is deselected mid-run', async (t) => {
   const h = await extensionHarness(t, { taskOfferPolicy: 'never' });
