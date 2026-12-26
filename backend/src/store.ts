@@ -292,11 +292,18 @@ export class Store {
     const {occupied,max_parallel}=this.capacity();
     if(occupied>=max_parallel) throw new NoteError('Parallel task limit reached. Check pinote agent executions.');
   }
-  executions(maxParallel?:number) {
+  executions(maxParallel?:number, inbox?:LocalStore) {
     return this.transaction(()=>{
       if(maxParallel!==undefined) {
         if(!Number.isSafeInteger(maxParallel)||maxParallel<1) throw new NoteError('Maximum parallel tasks must be a positive safe integer.');
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+(max_parallel<?),max_parallel=?',maxParallel,maxParallel);
+      }
+      // A change request can outlive the tab (including while at capacity).
+      // Only a durable exit for this dispatch can make it a fresh assignment.
+      if(inbox) for(const d of this.query(`SELECT d.* FROM agent_dispatches d JOIN notes n ON n.id=d.note_id
+        WHERE n.agent_status='assigned' AND d.pi_session_id IS NOT NULL`)) {
+        if(inbox.exited(Number(d.note_id),d.launch_id,d.manager_session,d.pi_session_id))
+          this.run('DELETE FROM agent_dispatches WHERE launch_id=?',d.launch_id);
       }
       const tasks=this.query(`SELECT n.id,n.updated_at,n.agent_status,n.agent_report,n.agent_feedback,
         EXISTS(SELECT 1 FROM pending_reviews WHERE note_id=n.id) AS waiting_for_prs,
@@ -345,7 +352,7 @@ export class Store {
       if(!r||r.updated_at!==revision) throw new NoteError('This task changed elsewhere. Refresh before trying again.');
       const status:AgentStatus=r.agent_status;
       const dispatch=this.row('SELECT * FROM agent_dispatches WHERE note_id=?',id);
-      if(dispatch?.manager_session&&['needs_input','complete','release'].includes(action)&&dispatch.manager_session!==manager)
+      if(dispatch?.manager_session&&['needs_input','complete','release','resume'].includes(action)&&dispatch.manager_session!==manager)
         throw new NoteError('Resume the dispatching Pi manager session to manage this execution.');
       const change=(event:string|null,state:NoteState,review:Review)=>this.changeState(id,event,r.state,state,null,review);
       const feedback=r.agent_feedback, report=r.agent_report;
@@ -409,15 +416,25 @@ export class Store {
           break;
         }
         case 'reply':
-          if(status!=='needs_input'||!text) throw invalid();
+        case 'changes': {
+          if(!text) throw invalid();
           if(manager!==undefined&&(!dispatch||dispatch.manager_session!==manager||dispatch.launch_id!==launchId||
               dispatch.pi_session_id!==owner.worker)) throw invalid();
-          this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',
-            change(null,'in_progress',{status:'working',feedback:text}),id);
+          // Manager chat and Electron compete for the same review revision.
+          // Keep the worker attached while waiting for a new slot.
+          const correction=status==='complete'&&(action==='changes'||manager!==undefined);
+          if(!correction&&(action!=='reply'||status!=='needs_input')) throw invalid();
+          const pending=correction ? change('reset','active',{status:'assigned',feedback:text})
+            : change(null,'in_progress',{status:'working',feedback:text});
+          this.run('UPDATE agent_dispatches SET reply_revision=? WHERE note_id=?',pending,id);
           break;
-        case 'changes':
-          if(status!=='complete'||!text) throw invalid();
-          change('reset','active',{status:'assigned',feedback:text}); break;
+        }
+        case 'resume':
+          if(status!=='assigned'||!dispatch?.reply_revision||dispatch.launch_id!==launchId||
+              dispatch.pi_session_id!==owner.worker||!owner.inbox) throw invalid();
+          this.requireCapacity();
+          change('start','in_progress',{status:'working',feedback});
+          break;
         case 'requeue':
           if(!status||status==='assigned') throw invalid();
           change('reset','active',{status:'assigned'}); break;
@@ -443,9 +460,14 @@ export class Store {
       }
       if(action==='complete'&&dispatch?.pi_session_id)
         this.run('INSERT INTO agent_reviews(note_id,launch_id,pi_session_id) VALUES (?,?,?)',id,dispatch.launch_id,dispatch.pi_session_id);
-      if(['unassign','requeue','complete','force_done'].includes(action)) this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
+      if(action==='complete'&&dispatch?.manager_session&&(!owner.inbox||owner.inbox.supportsReview(dispatch.launch_id)))
+        this.run('UPDATE agent_dispatches SET reply_revision=NULL WHERE note_id=?',id);
+      else if(['unassign','requeue','accept','complete','force_done'].includes(action)) {
+        if(status==='complete'||status==='assigned'&&dispatch?.pi_session_id) retireLaunch=dispatch?.launch_id;
+        this.run('DELETE FROM agent_dispatches WHERE note_id=?',id);
+      }
       // A slot can be filled and freed while the manager is busy or offline.
-      if((dispatch||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
+      if((dispatch&&!dispatch.pi_session_id||status==='working'||status==='needs_input')&&['release','unassign','requeue','complete','force_done'].includes(action))
         this.run('UPDATE agent_limits SET capacity_epoch=capacity_epoch+1');
       return this.get(id);
     },owner.inbox && launchId ? {inbox:owner.inbox,launch:launchId} : undefined);

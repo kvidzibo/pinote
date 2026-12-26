@@ -104,7 +104,7 @@ export function pendingPRs(db: DatabaseSync, notes: DatabaseSync, manager: strin
     AND e.seq=(SELECT max(seq) FROM executions WHERE task_id=e.task_id) ORDER BY p.seq`).all(manager) as
     (Row & { task_id: number; worker_session: string; status: string; latest: number })[];
   if (!rows.length) return [];
-  // Publication replaces the dispatch with an exact launch/worker review
+  // Publication records an exact launch/worker review
   // receipt. That receipt keeps the final merge deliverable after restart.
   const current = notes.prepare(`SELECT n.agent_notes,n.agent_status FROM notes n WHERE n.id=? AND (
     (n.agent_status IN ('working','needs_input') AND EXISTS (SELECT 1 FROM agent_dispatches d
