@@ -348,7 +348,12 @@ test('unassignment hands off only the current pickup, including from review',t=>
     assert.equal(s.managerCounts().occupied,0);
     s.transition(id,'reset');
     s.transition(id,'start');
-    assert.equal(s.get(id).unassigned_worker,undefined);
+    assert.deepEqual(s.get(id).unassigned_worker,note.unassigned_worker);
+    if(status==='needs_input') {
+      s.transition(id,'done');
+      s.transition(id,'restore');
+      assert.equal(s.get(id).unassigned_worker,undefined);
+    }
     s.agentAction(id,'assign',rev());
   }
   assert.equal(s.agentAction(id,'unassign',rev()).unassigned_worker,undefined);

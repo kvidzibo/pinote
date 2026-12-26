@@ -212,10 +212,14 @@ test('Electron Unassign keeps only the current worker selected, live and on resu
     assert.equal(client.entries.filter(e => e.options?.triggerTurn).length, 1, 'no new turn');
   };
   check(current);
+  assert.equal(revision(), unassigned);
+  notes.transition(id, 'reset');
+  notes.transition(id, 'start');
+  const restarted = revision();
   const resumed = await open(undefined, structuredClone(saved), 'startup', '', 'tui', worker);
   check(resumed);
   assert.equal(resumed.cards().at(-1)?.id, Number(id));
-  assert.equal(revision(), unassigned);
+  assert.equal(revision(), restarted);
   assert.equal(inbox.notifications(manager).some(e => e.launch_id === saved.find(e => e.customType === 'pinote-launch').data.launch_id), false);
   assert.equal((await open(undefined, saved, 'fork')).selection().selectedId, null);
   assert.equal((await open(undefined, prior.entries, 'startup', '', 'tui', prior.ctx.sessionManager.getSessionId())).selection().selectedId, null);

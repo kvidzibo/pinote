@@ -372,12 +372,13 @@ export class Store {
           if(worker) {
             retireLaunch=worker.launch_id;
             if(worker.pi_session_id) {
-              // Retain selection only, not dispatch or review authority. Expire it
-              // on the next transition, even if written by an older client.
+              // Keep the selection across ordinary Start/Reset, but expire it on
+              // delegation or leaving the live list, even from an older client.
               this.connection.exec(`CREATE TABLE IF NOT EXISTS agent_handoffs (
                 note_id INTEGER PRIMARY KEY REFERENCES notes(id), launch TEXT NOT NULL, session TEXT NOT NULL
               );
               CREATE TRIGGER IF NOT EXISTS expire_agent_handoff AFTER UPDATE OF state,agent_status ON notes
+              WHEN NEW.agent_status IS NOT NULL OR NEW.state NOT IN ('active','in_progress')
               BEGIN DELETE FROM agent_handoffs WHERE note_id=NEW.id; END`);
               this.run('INSERT INTO agent_handoffs VALUES (?,?,?)',id,worker.launch_id,worker.pi_session_id);
             }
