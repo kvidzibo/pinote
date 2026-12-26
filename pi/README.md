@@ -330,7 +330,7 @@ can include the task commands in its prompt. The CLI prompt always includes
 `propose` in case you deselect a task mid-run. The command rejects proposals
 while a task is selected.
 
-As of pi-note 0.105.0, proposals and follow-ups require a saved tag.
+As of pi-note 0.106.0, proposals and follow-ups require a saved tag.
 Use `tags` to choose one. If none exist, save a tag in Pinote first.
 
 The available actions follow the selection:

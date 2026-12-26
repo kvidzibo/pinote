@@ -18,7 +18,7 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
-**Upgrading to 0.69.0:** `pinote agent create` requires `--tag`, including
+**Upgrading to 0.70.0:** `pinote agent create` requires `--tag`, including
 for follow-ups. Manual tasks can still be created without a tag.
 
 **Upgrading to 0.52.0:** Replace `pinote agent add` with `pinote agent create`.
