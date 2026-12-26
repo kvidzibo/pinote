@@ -547,8 +547,12 @@ try {
     await copy(review).waitFor();
     assert.equal(task(review).agent_feedback,'Also verify macOS');
     await filter('all');
-    call('agent_action',{id:follow,revision:task(follow).updated_at,action:'unassign'});
+    await row(follow).locator('.agent-status').click();
+    await details.getByRole('button',{name:'Unassign',exact:true}).click();
+    await details.waitFor({state:'detached'});
     await row(follow).locator('[data-row-element="edit"]').waitFor();
+    const manual = task(follow);
+    assert.deepEqual([manual.state,manual.agent_status,manual.agent_feedback],['in_progress',null,null]);
     assert.equal(await copy(follow).count(),0);
     worker(review,'work');
     await row(review).locator('.agent-status.working').waitFor();
