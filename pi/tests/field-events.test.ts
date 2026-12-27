@@ -516,6 +516,7 @@ test('merge conflicts alert one PR per repository until it merges, closes or is 
   await writeFile(handler, `#!/usr/bin/env node
 import {readFileSync} from 'node:fs';
 const {value}=JSON.parse(readFileSync(0,'utf8')), states=JSON.parse(readFileSync(${JSON.stringify(states)},'utf8'));
+if(value.split('\\n').some(url=>states[url]==='crash')) process.exit(1);
 const items=value.split('\\n').map(url=>{const [state,head]=states[url].split(' ');
   return {url,state,...(['conflict','failed'].includes(state)&&{notification:{key:url+state+head,message:state}})};});
 console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
@@ -537,7 +538,7 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
       await writeFile(states, JSON.stringify(current));
       await automation.tick();
       sql("UPDATE fw_jobs SET job=json_set(job, '$.due', 0)");
-      for (let index = 0; index < 5; index++) await automation.tick();
+      for (let index = 0; index < 8; index++) await automation.tick();
     };
     /** PR numbers whose sessions are alerted now, each delivered once. */
     const alerted = () => tasks.flatMap((task, index) => automation.notices(task, `session-${index}`, receipts).map((notice) => { receipts.push(notice.id); return index + 1; }));
@@ -570,6 +571,28 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
     await exec(command, ['--no-notify', 'done', String(tasks[2].id)]);
     for (let index = 0; index < 3; index++) await automation.tick();
     assert.deepEqual(alerted(), [2], 'Completing the task releases its turn');
+
+    for (const [index, state] of ['passing', 'pending'].entries()) {
+      // PR 2 holds the turn, was last seen ready to merge, and then its whole check fails.
+      const waiting = await note('add', '--json', '--', `waiting ${state}`), url = `https://github.com/example/repo/pull/${5 + index}`;
+      current[url] = 'conflict a';
+      await check('merged', state);
+      tasks.push(await note('agent', 'update', String(waiting.id), '--expected-updated-at', waiting.updated_at, '--set-json', JSON.stringify({ PRs: url })));
+      sql('UPDATE fw_conflict_turns SET since=0');
+      await check('merged', 'crash');
+      const [held] = automation.statuses(tasks[1]);
+      assert.deepEqual([held.stale, held.result.items![0].state], [true, state]);
+      assert.deepEqual(alerted(), [], 'The hour counts from the last successful check, not from the older alert');
+      const age = (ms: number) => sql(`UPDATE fw_conflict_turns SET since=0; UPDATE fw_jobs SET job=json_set(job,'$.checkedAt','${new Date(Date.now() - ms).toISOString()}') WHERE task_id=${tasks[1].id}`);
+      age(59 * 60_000);
+      assert.deepEqual(alerted(), [], 'Unavailable checks keep the turn within the hour');
+      age(61 * 60_000);
+      assert.deepEqual(alerted(), [5 + index], 'and release it afterwards');
+      // Return the turn to PR 2 for the next state.
+      await exec(command, ['--no-notify', 'done', String(waiting.id)]);
+      await check('merged', `conflict ${state}`);
+      assert.deepEqual(alerted(), [2]);
+    }
   } finally {
     await automation.close();
     names.forEach((n, i) => { if (previous[i] === undefined) delete process.env[n]; else process.env[n] = previous[i]; });

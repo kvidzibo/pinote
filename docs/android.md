@@ -144,7 +144,8 @@ Pinote. **1 hour** and **3 hours** count from the tap. **Tomorrow** uses the
 original scheduled time on the next local calendar day, even if the notification
 arrived late. For example, snoozing a 14:30 reminder at 14:45 gives you
 14:30 tomorrow. Each time you swipe the notification away, Pinote reminds
-you again one hour later.
+you again one hour later. A notification still showing when the phone restarts
+appears again afterwards.
 
 Reminders work without **Keep running in background**. For precise timing,
 enable **Settings → Apps → Special app access → Alarms & reminders → Pinote**.

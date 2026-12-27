@@ -73,7 +73,8 @@ internal abstract class ReminderDelivery {
             val shown = visible[id]
             when {
                 !active(id) -> cancel(id)
-                at < 0 -> if (shown == null) cancel(id) else disarm(id, -at)
+                // Android drops notices on reboot. Every handled one has changed the entry, so remind again.
+                at < 0 -> if (shown == null) schedule(id, -at) else disarm(id, -at)
                 shown == at -> posted(id, at)
                 else -> {
                     if (shown != null) removeNotice(id)

@@ -470,17 +470,21 @@ export class FieldAutomation {
       .get(watcher.id, repository) as { task_id: number; url: string; since: number } | undefined;
     if (turn && (turn.task_id !== taskId || turn.url !== url)) {
       // An edited field has no result yet and a failed lookup reports an error: neither shows that the PR is done.
-      const states = (this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, turn.task_id) as Row[])
+      const items = (this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, turn.task_id) as Row[])
         .map(({ job }) => JSON.parse(job) as Job)
         .filter(({ event }) => watcherPullRequests(event.value ?? undefined).some((item) => item.url === turn.url))
-        .map(({ event, result }) => prResults(watcher, event.field, event.value ?? '', result ?? {})?.find((item) => item.url === turn.url)?.state ?? 'error');
+        .map(({ event, result, stale, checkedAt }) => ({ stale, checkedAt,
+          state: prResults(watcher, event.field, event.value ?? '', result ?? {})?.find((item) => item.url === turn.url)?.state ?? 'error' }));
       // An updated PR keeps its turn until it merges; an abandoned conflict or failure does not.
-      if (states.some((state) => state === 'passing' || state === 'pending')) {
-        this.db.prepare('UPDATE fw_conflict_turns SET since=? WHERE watcher_id=? AND repository=? AND task_id=? AND url=?')
-          .run(Date.now(), watcher.id, repository, turn.task_id, turn.url);
+      // While its checks fail, the time limit counts from the last successful one.
+      const now = Date.now();
+      const since = Math.max(turn.since, ...items.filter(({ state }) => state === 'passing' || state === 'pending')
+        .map(({ stale, checkedAt }) => stale ? Date.parse(checkedAt ?? '') || 0 : now));
+      if (items.some(({ state }) => state !== 'merged' && state !== 'closed') && now - since < CONFLICT_TURN_MS) {
+        if (since > turn.since) this.db.prepare('UPDATE fw_conflict_turns SET since=? WHERE watcher_id=? AND repository=? AND task_id=? AND url=?')
+          .run(since, watcher.id, repository, turn.task_id, turn.url);
         return false;
       }
-      if (states.some((state) => state !== 'merged' && state !== 'closed') && Date.now() - turn.since < CONFLICT_TURN_MS) return false;
     }
     // Sessions read concurrently: only the one that replaces the turn it saw gets it. Reading its own
     // undelivered alert again renews the turn, so the time limit counts from delivery.
