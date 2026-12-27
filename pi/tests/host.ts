@@ -14,7 +14,10 @@ export function connectEngine(options: EngineOptions = {}) {
       } catch (error) { return { isError: true, content: [{ type: 'text', text: String(error) }] }; }
     },
     readView: async (_meta?: Meta) => JSON.stringify(await engine.view(_meta, signal)),
-    readContext: async (_meta?: Meta) => JSON.stringify(await engine.context(_meta, signal)),
+    readContext: async (_meta?: Meta) => {
+      const { task, checks } = await engine.context(_meta, signal);
+      return JSON.stringify({ task, checks });
+    },
     act: async (params: Record<string, unknown>) => JSON.parse(JSON.stringify(await engine.action(params, signal))),
     onChanged(listener: () => unknown) { notify = listener; },
     close: async () => engine.close(),

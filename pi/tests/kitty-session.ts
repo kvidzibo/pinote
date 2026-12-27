@@ -61,7 +61,8 @@ export function kittySession(t: TestContext) {
     assert.equal(process.env.PINOTE_LAUNCH_TASK, undefined);
     const editor = { text: draft, writes: [] as string[] };
     const ctx: any = { cwd: temp, mode, hasUI: mode === 'tui', isIdle: () => idle, shutdown: () => { shutdowns++; },
-      sessionManager: { getBranch: () => entries, buildSessionProjection: () => ({ messages: [] }), getSessionId: () => sessionId, getLeafId: () => 'leaf', getSessionFile: () => join(temp, `${sessionId}.jsonl`) },
+      sessionManager: { getBranch: () => entries, getSessionId: () => sessionId, getLeafId: () => 'leaf', getSessionFile: () => join(temp, `${sessionId}.jsonl`),
+        buildSessionProjection: () => ({ messages: entries.filter(entry => entry.type === 'custom_message').map(entry => ({ ...entry, role: 'custom' })) }) },
       ui: { theme: { fg: (_color: string, text: string) => text }, setWidget() {}, setStatus() {}, getEditorComponent() {}, setEditorComponent() {},
         notify: (message: string) => notices.push(message),
         custom: async (factory: any) => {

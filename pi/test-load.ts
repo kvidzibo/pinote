@@ -52,7 +52,10 @@ test('default package loads through Pi and two sessions share real local notes',
       loaded.runtime.getActiveTools = () => [...active];
       loaded.runtime.setActiveTools = (names: string[]) => { active = [...names]; };
       // Pi appends an idle message at once.
-      loaded.runtime.sendMessage = (message: any) => { (branch === entries ? modelMessages : otherMessages).push({ role: 'custom', ...message }); };
+      loaded.runtime.sendMessage = (message: any) => {
+        branch.push({ type: 'custom_message', ...message });
+        (branch === entries ? modelMessages : otherMessages).push({ role: 'custom', ...message });
+      };
       activeTools.set(branch, () => active);
       const extension = loaded.extensions[0]; extensions.push(extension); buses.set(extension, bus);
       return { extension, setActive: loaded.runtime.setActiveTools, runner: new ExtensionRunner(loaded.extensions, loaded.runtime, temp, {} as any, {} as any) };
@@ -142,7 +145,8 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(child.creator_session, ctx.sessionManager.getSessionId());
     assert.equal(child.text, 'Check backups\n\nKeep **Markdown**');
     assert.deepEqual([child.tag, child.state, child.agent_origin, child.agent_status], ['Later', 'active', 'agent', null]);
-    assert.equal(entries.at(-1).data.state.selectedId, task.id, 'Creating a follow-up keeps the parent selected');
+    const selection = () => entries.filter(entry => entry.customType === ENTRY_TYPE).at(-1).data.state.selectedId;
+    assert.equal(selection(), task.id, 'Creating a follow-up keeps the parent selected');
     // BOM is part of the tag name in Pinote even though JavaScript trim() would drop it.
     const exact = '\uFEFFWork';
     execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Exact tag', '--tag=' + exact, '--pi-session-id=fixture']);
@@ -164,6 +168,7 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.equal(restored.customType, 'pinote-context');
     assert.equal(restored.display, false);
     assert.equal(JSON.parse(restored.content).task.id, task.id);
+    assert.equal(JSON.parse(restored.content).task.text, undefined, 'Compaction does not replay the request');
 
     // The field tool writes without a revision; the change is stored once the run settles.
     assert.equal(parsed(await call(first, 'set_next', { value: 'Continue elsewhere' }, ctx)), 'Continue elsewhere');
@@ -171,6 +176,7 @@ test('default package loads through Pi and two sessions share real local notes',
     await event(first, 'agent_settled', ctx, { aborted: false });
     assert.equal(modelMessages.length, 2);
     assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere');
+    assert.equal(JSON.parse(modelMessages[1].content).task.text, undefined);
     assert.deepEqual(await runner.emitContext(modelMessages), modelMessages, 'Pi keeps earlier snapshots by default');
     writeFileSync(settingsPath, JSON.stringify({ ...settings, taskContextUpdates: 'latest-only' }));
     assert.deepEqual(await runner.emitContext(modelMessages), modelMessages, 'The mode stays fixed within a run');
@@ -271,7 +277,7 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.equal(get(receipt.id).creator_session, ctx.sessionManager.getSessionId());
       assert.equal(get(receipt.id).tag, exact);
       assert.equal(get(receipt.id).text, 'Test shell\n\nLine one\nLine two');
-      assert.equal(entries.at(-1).data.state.selectedId, task.id);
+      assert.equal(selection(), task.id);
       const url = 'https://example.org/pull/2';
       await assert.rejects(run(['pr', id, 'a\nb']), /single|one nonblank line/);
       await run(['pr', id, url]);
@@ -293,6 +299,21 @@ test('default package loads through Pi and two sessions share real local notes',
       await assert.rejects(run(['tags']), /unavailable/);
       extensions.pop();
     }
+    // Growing a field moves the cut point, but only a real edit (even beyond it) is a new request.
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    const editLong = (suffix: string) => execFileSync(process.env.PINOTE_NOTE_COMMAND!,
+      ['--no-notify', 'edit', String(task.id), '<'.repeat(12_000) + suffix]);
+    editLong('A');
+    const long = await turnContext();
+    assert.ok(JSON.parse(long.content).task.textTruncated);
+    assert.doesNotMatch(long.content, /requestHash/);
+    await call(first, 'set_next', { value: 'Longer handoff to move the text cutoff' }, ctx);
+    modelMessages = [];
+    const metadata = JSON.parse((await turnContext()).content).task;
+    assert.equal(metadata.text, undefined);
+    assert.equal(metadata.fields.Next, 'Longer handoff to move the text cutoff');
+    editLong('B');
+    assert.ok(JSON.parse((await turnContext()).content).task.textTruncated);
     process.env.PINOTE_NOTE_COMMAND = join(temp, 'missing-note');
     const unavailable = await turnContext();
     assert.match(unavailable.content, /UNAVAILABLE/);

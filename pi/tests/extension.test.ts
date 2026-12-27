@@ -1131,6 +1131,38 @@ for (const mode of [undefined, 'latest-only'] as const) test(`${mode ?? 'default
   await check();
 });
 
+for (const mode of ['append-only', 'latest-only']) test(`${mode}: metadata never replays the request after a follow-up`, async t => {
+  const h = await extensionHarness(t, { taskContextUpdates: mode });
+  await h.emit('session_start', { reason: 'startup' });
+  h.state.task.text = 'Preview only';
+  await h.select(7);
+  const run = () => h.emit('before_agent_start', { systemPromptOptions: {} });
+  const request = async () => (await h.emit('context_with_system', { messages: h.messages }))?.messages ?? h.messages;
+  const followUp = { role: 'user', content: 'Implement 3, 5, 2' };
+  h.messages.push(followUp);
+  h.state.task.fields = { Worktrees: ['/tmp/drift-1488-app'] };
+  await run();
+  const [original, user, update] = await request();
+  assert.equal(JSON.parse(original.content).task.text, 'Preview only');
+  if (mode === 'latest-only') assert.equal(JSON.parse(original.content).task.fields, undefined);
+  assert.equal(user, followUp);
+  const metadata = { id: 7, tag: 'job', state: 'in_progress', fields: h.state.task.fields };
+  assert.deepEqual(JSON.parse(update.content).task, metadata);
+  await run();
+  assert.equal(h.sent.length, 2, 'No duplicate metadata');
+  const summary = { role: 'compactionSummary', summary: 'Implement 3, 5, 2' };
+  h.messages.splice(0, h.messages.length, summary);
+  await h.emit('session_compact');
+  assert.deepEqual(await request(), [summary, { role: 'custom', ...h.sent[2].message }]);
+  assert.deepEqual(JSON.parse(h.sent[2].message.content).task, metadata);
+  h.state.task.text = 'Also implement 4';
+  await run();
+  assert.deepEqual(JSON.parse(h.sent.at(-1).message.content).task, h.state.task);
+  await h.select(null);
+  await h.select(7);
+  assert.deepEqual(JSON.parse(h.sent.at(-1).message.content).task, h.state.task, 'Reselection restores instructions');
+});
+
 test('context sync: selected task only, nothing in a fresh unselected session, task:null after deselect, deduplicated', async (t) => {
   const h = await extensionHarness(t, {});
   await h.emit('session_start', { reason: 'startup' });
@@ -1154,7 +1186,8 @@ test('context sync: selected task only, nothing in a fresh unselected session, t
   h.state.checks = { fields: [{ watcherId: 'w', field: 'PRs', result: { state: 'conflict' }, stale: false }], omitted: 0 };
   await h.emit('agent_settled', { aborted: false });
   assert.equal(h.sent.length, 2);
-  assert.deepEqual(JSON.parse(h.sent[1].message.content), { service: 'pinote', task: h.state.task, checks: h.state.checks });
+  const { text: _text, ...metadata } = h.state.task;
+  assert.deepEqual(JSON.parse(h.sent[1].message.content), { service: 'pinote', task: metadata, checks: h.state.checks });
   await h.emit('agent_settled', { aborted: false });
   assert.equal(h.sent.length, 2, 'Settling again sends nothing new');
   // Compaction drops the message; two compactions in a row restore it once.
@@ -1228,7 +1261,8 @@ test('a context message appended mid-run and then dropped by compaction is sent 
   h.messages.length = 0; // A compaction before the run settles drops it again.
   await h.emit('session_compact', {}); await h.emit('session_compact', {});
   assert.equal(h.sent.length, 2, 'Sent again, once');
-  assert.equal(h.sent[1].message.content, h.sent[0].message.content);
+  const { text: _text, ...metadata } = h.state.task;
+  assert.deepEqual(JSON.parse(h.sent[1].message.content).task, metadata);
   h.flush();
   const calls = t.mock.method(h.session, 'tool', async (name: string, args: unknown) => ({ name, args }));
   const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/2' }, undefined, undefined, h.ctx);

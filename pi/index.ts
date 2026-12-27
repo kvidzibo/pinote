@@ -15,7 +15,7 @@ import { taskCompleted } from './extension/completion.ts';
 import { localSessions } from './extension/local.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext, selectable } from './engine.ts';
+import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -24,6 +24,32 @@ const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map
 
 const AUTOSTART = 'pinote-autostart';
 type CliGuide = 'none' | 'unselected' | 'all';
+type Snapshot = { content: string; details?: { requestHash: string } };
+
+function instructions({ id, text, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated }: AgentTask): TaskRequest {
+  return { id, text, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated };
+}
+
+// Look through metadata updates, never past a switch, deselection or failed read.
+// Use branch history to recognize a compacted request, but only the live messages
+// when deciding what the model can still see.
+function lastRequest(entries: readonly { type?: string; role?: string; customType?: string; content?: unknown; details?: unknown }[], pending?: Snapshot) {
+  let id: number | undefined;
+  for (let index = pending ? entries.length : entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry && ((entry.type !== 'custom_message' && entry.role !== 'custom') || entry.customType !== CONTEXT)) continue;
+    const { content, details } = entry ?? pending!;
+    if (typeof content !== 'string') return;
+    let task: AgentTask | undefined;
+    try { task = JSON.parse(content)?.task; } catch { return; }
+    if (!task || (id !== undefined && id !== task.id)) return;
+    if (typeof task.text === 'string') {
+      const hash = details && typeof details === 'object' && 'requestHash' in details ? details.requestHash : undefined;
+      return { index, request: instructions(task), hash };
+    }
+    id = task.id;
+  }
+}
 
 function promptSettings() {
   let policy: TaskOfferPolicy = 'never', latestOnly = false;
@@ -59,7 +85,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let cliGuide: CliGuide = 'none';
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
-  let deferred: { content: string; since: number } | undefined, syncs = Promise.resolve();
+  let deferred: (Snapshot & { since: number }) | undefined, syncs = Promise.resolve();
   const live = liveSession(pi), local = localSessions(pi, kitty);
   let phone: { token: string; revision: string } | undefined;
   let queueRequest = process.env.PINOTE_QUEUE_MANAGER;
@@ -93,7 +119,7 @@ export default function pinote(pi: ExtensionAPI): void {
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
   const dueContext = async (ctx: ExtensionContext, signal?: AbortSignal) => {
     try {
-      const { task, checks, commandHasImage } = await getSession().context(signal);
+      const { task, checks, commandHasImage, requestHash: hash } = await getSession().context(signal);
       const last = latestContext(ctx), pending = deferred;
       if (pending && (ctx.isIdle() || ctx.sessionManager.getBranch().slice(pending.since).some((entry) =>
         entry.type === 'custom_message' && entry.customType === CONTEXT && entry.content === pending.content))) deferred = undefined; // Appended by now.
@@ -101,22 +127,33 @@ export default function pinote(pi: ExtensionAPI): void {
       // Unselected: say so only to replace an earlier context message. That includes an UNAVAILABLE notice:
       // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
       // agentMessage measures the delivered string; an oversized task throws like a failed read.
-      const content = task ? agentMessage({ task, checks }) : seen === undefined ? undefined : agentMessage({ task: null });
       imageTask = task && (commandHasImage || hasImage(task.text)) ? task.id : undefined;
-      return content === seen ? undefined : content;
+      if (!task && seen === undefined) return;
+      const content = agentMessage({ task, checks });
+      if (!hash && content === seen) return;
+      if (!task) return { content };
+      const previous = lastRequest(ctx.sessionManager.getBranch(), deferred);
+      if (!previous || (previous.hash ?? requestHash(previous.request)) !== (hash ?? requestHash(task))) {
+        // Only truncated requests need a fingerprint in Pi's non-model details.
+        return hash ? { content, details: { requestHash: hash } } : { content };
+      }
+      if (content === seen) return;
+      const { id, tag, state, fields } = task;
+      const update = agentMessage({ task: { id, tag, state, fields }, checks });
+      return update === seen ? undefined : { content: update };
     } finally { applyTools(); } // Once, after the read: removing a tool only to add it back drops the tools Pi is still restoring.
   };
   /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
-  const deliver = (ctx: ExtensionContext, content: string) => {
+  const deliver = (ctx: ExtensionContext, snapshot: Snapshot) => {
     const since = ctx.sessionManager.getBranch().length;
     // Never steer: a steered message after an end-of-run compaction would start another model call.
-    pi.sendMessage({ customType: CONTEXT, content, display: false }, { triggerTurn: false });
-    deferred = ctx.isIdle() ? undefined : { content, since };
+    pi.sendMessage({ customType: CONTEXT, ...snapshot, display: false }, { triggerTurn: false });
+    deferred = ctx.isIdle() ? undefined : { ...snapshot, since };
   };
   const sync = (ctx: ExtensionContext) => syncs = syncs.then(async () => {
-    let content: string | undefined;
-    try { content = await dueContext(ctx); } catch { return; } // before_agent_start reports unavailable context.
-    if (content !== undefined) deliver(ctx, content);
+    let snapshot: Snapshot | undefined;
+    try { snapshot = await dueContext(ctx); } catch { return; } // before_agent_start reports unavailable context.
+    if (snapshot) deliver(ctx, snapshot);
   }).catch(() => {});
   /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
@@ -377,12 +414,17 @@ export default function pinote(pi: ExtensionAPI): void {
     let hidden: Set<string> | undefined;
     try { hidden = hiddenFields(); } catch { /* Redact all fields until settings are readable. */ }
     let changed = false;
+    // Keep the current request at its original position, before any user follow-ups.
+    const original = latestContextOnly ? lastRequest(messages) : undefined;
     const filtered = messages.flatMap((message, index) => {
       // The launch marker starts Pi but is not part of the model's input.
       if (message.role === 'custom' && message.customType === AUTOSTART) { changed = true; return []; }
-      if (!isSnapshot(message)) return [message];
-      if (latestContextOnly && index !== last) { changed = true; return []; }
-      if (hidden?.size === 0 || message.role !== 'custom' || typeof message.content !== 'string') return [message];
+      if (message.role !== 'custom' || !isSnapshot(message)) return [message];
+      if (latestContextOnly && index !== last) {
+        changed = true;
+        return index === original?.index ? [{ ...message, content: agentMessage({ task: original.request }) }] : [];
+      }
+      if (hidden?.size === 0 || typeof message.content !== 'string') return [message];
       const content = redactDisabledContext(message.content, hidden);
       if (content === message.content) return [message];
       changed = true;
@@ -462,10 +504,10 @@ export default function pinote(pi: ExtensionAPI): void {
     const forced = options.forceSystemPrompt, missing = rules.filter((rule) => !forced?.includes(rule));
     if (forced !== undefined && missing.length) options.forceSystemPrompt = `${forced}\n\n${missing.map((rule) => `- ${rule}`).join('\n')}`;
     const run = syncs.then(async () => {
-      let content: string | undefined;
-      try { content = await dueContext(ctx, ctx.signal); }
-      catch { content = agentMessage({ error: 'UNAVAILABLE: fresh Pinote context could not be read. Do not infer no task, reuse stale task context, or replay uncertain writes. Ask the user.' }); }
-      if (content !== undefined) deliver(ctx, content);
+      let snapshot: Snapshot | undefined;
+      try { snapshot = await dueContext(ctx, ctx.signal); }
+      catch { snapshot = { content: agentMessage({ error: 'UNAVAILABLE: fresh Pinote context could not be read. Do not infer no task, reuse stale task context, or replay uncertain writes. Ask the user.' }) }; }
+      if (snapshot) deliver(ctx, snapshot);
     });
     syncs = run.catch(() => {});
     return run;

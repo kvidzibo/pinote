@@ -141,7 +141,7 @@ test('Kitty Start invokes only the last line and omits it from agent context, no
   assert.equal(cli('agent', 'get', String(start.task_id)).text, text);
   assert.equal(launched.cards()[0].text, text);
   await launched.handlers.get('before_agent_start')!({ systemPromptOptions: {} }, launched.ctx);
-  assert.deepEqual(contextTexts(launched), [body, body]);
+  assert.deepEqual(contextTexts(launched), [body], 'The first run reuses the launch request');
   await launched.handlers.get('session_start')!({ reason: 'reload' }, launched.ctx);
   await launched.discover('reload');
   assert.equal(launched.userMessages.length, 1, 'Reload does not dispatch the command again');

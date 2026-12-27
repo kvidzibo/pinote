@@ -345,8 +345,7 @@ test('replacement workers get only the claimed Request changes feedback in their
     return response.result.revision;
   };
   const contents = (entries: any[]): string[] => entries.filter(entry => entry.customType === 'pinote-context').map(entry => entry.content);
-  const prepareRun = async ({ entries, handlers, ctx }: Awaited<ReturnType<typeof open>>) => {
-    ctx.sessionManager.buildSessionProjection = () => ({ messages: entries.filter(entry => entry.type === 'custom_message').map(entry => ({ ...entry, role: 'custom' })) });
+  const prepareRun = async ({ handlers, ctx }: Awaited<ReturnType<typeof open>>) => {
     await handlers.get('before_agent_start')!({ systemPromptOptions: {} }, ctx);
   };
   const launch = async (feedback: string) => {
@@ -389,6 +388,13 @@ test('replacement workers get only the claimed Request changes feedback in their
   assert.match(cut.requestChangesFeedbackTruncated, new RegExp(`first ${[...cut.requestChangesFeedback].length} of ${[...large].length} characters.*note agent get ${id}`));
   assert.ok(JSON.stringify(replacement.selection()).length < 8192);
   assert.doesNotMatch(JSON.stringify(replacement.selection()), /🌱/, 'Worker state does not hold feedback text');
+
+  cli('agent', 'update', id, '--expected-updated-at', revision(), '--set-json', JSON.stringify({ Next: 'Check the handoff' }));
+  await prepareRun(replacement);
+  const update = JSON.parse(contents(replacement.entries).at(-1)!).task;
+  assert.equal(update.fields.Next, 'Check the handoff');
+  assert.equal(update.requestChangesFeedback, undefined, 'A changed truncation notice is not new feedback');
+  assert.equal(update.text, undefined);
 
   const fork = await open(undefined, structuredClone(replacement.entries), 'fork');
   await prepareRun(fork);
@@ -443,9 +449,8 @@ test('GUI launch consent selects exactly one revision, persists, and never repla
   const sessions = [launchSession, custom.ctx.sessionManager.getSessionId()];
   assert.deepEqual(cli('agent', 'get', String(task.id))['pi-sessions'], sessions);
   const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
-  const stored = custom.entries.length;
-  assert.equal(await custom.handlers.get('before_agent_start')!(event, custom.ctx), undefined, 'Sent, not returned: it precedes the prompt');
-  const [message, ...more] = custom.entries.slice(stored);
+  assert.equal(await custom.handlers.get('before_agent_start')!(event, custom.ctx), undefined);
+  const [message, ...more] = custom.entries.filter(entry => entry.customType === 'pinote-context');
   assert.equal(more.length, 0);
   assert.equal(message.customType, 'pinote-context');
   assert.equal(message.display, false);

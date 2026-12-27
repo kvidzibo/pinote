@@ -402,16 +402,18 @@ fields and checks. This does not erase session history, past tool results or
 compaction summaries. The CLI and trusted local integrations can still read the
 stored values.
 
-The selected task (text, tag, state, field values and [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability))
-is stored as a hidden conversation message when a session starts, the
-selection changes, a run settles or context is compacted, and before a run's
-prompt if the model's copy is outdated. By default (`taskContextUpdates`:
-`"append-only"` in `pi-note.json`), model requests keep all Pinote snapshots
-still in context. Set `"latest-only"` in **Electron → Settings → Kitty → Task
-context updates** to send only the newest snapshot. Changes apply at the start
-of the next run. The latest snapshot is authoritative in either mode, including
-deselection or an unavailable notice. Neither mode edits session history or
-prevents Pi from compacting it.
+Selecting a task or changing its instructions sends the full task in a hidden
+conversation message. Updates to the tag, state, fields or [checks needing attention](FIELD_EVENTS.md#delivery-and-reliability)
+send only the task ID and current metadata. After compaction Pinote restores
+missing metadata without repeating the original request over your follow-ups.
+The summary carries the earlier instructions.
+
+By default (`taskContextUpdates`: `"append-only"` in `pi-note.json`), model
+requests keep all Pinote messages still in context. Set `"latest-only"` in
+**Electron → Settings → Kitty → Task context updates** to keep only the newest
+metadata and the current instructions at their original position, if still in
+context. Deselection or an unavailable notice replaces both. Changes apply at
+the start of the next run. Neither mode edits session history.
 The message is at most 64,000
 characters as sent, with markup characters escaped: watcher results are
 omitted first, then task text is cut from its end, with a `textTruncated` note
