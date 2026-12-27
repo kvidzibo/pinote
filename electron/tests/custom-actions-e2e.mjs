@@ -27,7 +27,14 @@ await mkdir(bin); await mkdir(project);
 await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');\n`);
 await chmod(join(bin,'kitty'),0o700);
 // Programs named without a folder are found on Pinote's PATH before the tab is asked for.
-for (const name of ['pi','show']) await writeFile(join(bin,name),'#!/bin/sh\n',{mode:0o700});
+await writeFile(join(bin,'show'),'#!/bin/sh\n',{mode:0o700});
+await writeFile(join(bin,'pi'),`#!/bin/sh
+[ "$*" = "--list-models" ] && [ "$PWD" = "$HOME" ] && [ -z "$PINOTE_LAUNCH_TASK" ] || exit 1
+echo 'extension diagnostic'
+echo 'provider   model       context  max-out  thinking  images'
+echo 'example    org/astra   200K     32K      yes       no'
+echo 'other      mini        100K     16K      no        yes'
+`,{mode:0o700});
 const iconFile = join(root,'own.svg');
 await writeFile(iconFile,'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#f38ba8"/></svg>');
 // A narrow fixed size, like the window in use: the saved geometry disables the content-height fit.
@@ -42,7 +49,7 @@ const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
 call('create_tag',{name:'work',folder:project});
 let task = note('agent','create','--text=Run me','--tag=work');
-task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1', Hidden:'saved value' }));
+task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1', Hidden:'saved value', Model:'one/opus:high' }));
 const current = () => note('agent','get',String(task.id));
 const elsewhereProject = join(root,'elsewhere'); await mkdir(elsewhereProject);
 call('create_tag',{name:'misc',folder:elsewhereProject});
@@ -230,7 +237,17 @@ try {
   // A persistent launch preference, not a field of the already-created task or an option for other actions.
   await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
   await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'Review this task.');
-  const startCommand = page.locator('#toolbar .start-command');
+  const startCommand = page.getByRole('button',{name:/^Start command:/});
+  const launchModel = page.getByRole('button',{name:/^Launch model:/});
+  const thinking = page.getByRole('button',{name:/^Launch thinking:/});
+  assert.equal(await page.locator('#toolbar [data-field="Model"]').count(),0,'New profiles hide the task Model picker');
+  await launchModel.click();
+  const models = page.getByRole('dialog',{name:'Launch model',exact:true});
+  await models.getByRole('searchbox').fill('astra');
+  await models.getByRole('button',{name:'example/org/astra',exact:true}).waitFor();
+  await page.keyboard.press('Enter');
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'low',exact:true}).click();
   await startCommand.click();
   const commandPicker = page.getByRole('dialog',{name:'Start command',exact:true});
   await commandPicker.getByRole('searchbox').fill('/rev');
@@ -239,6 +256,11 @@ try {
   await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   assert.equal(await startCommand.textContent(),'/review');
+  assert.equal(await launchModel.textContent(),'org/astra');
+  assert.equal(await thinking.textContent(),'low');
+  const example = await page.evaluate(target=>window.pinote.previewAction(
+    ['pi','--model','{launch:model}','--thinking','{launch:thinking}','{field:Model}'],target),{id:task.id,revision:current().updated_at});
+  assert.deepEqual(example.command,['pi','--model','example/org/astra','--thinking','low','one/opus:high']);
   await selectTaskAction(page,task.id,'Fail loudly');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab');
   const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
@@ -263,17 +285,23 @@ try {
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
   const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.equal(shipped.at(-1),`:${join(bin,'pi')}`); assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
+  assert.deepEqual(shipped.slice(-5),[`:${join(bin,'pi')}`,':--model',':example/org/astra',':--thinking',':low']);
+  assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
   const shippedRequest = JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.equal(shippedRequest.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
   assert.equal(shippedRequest.startCommand,'review');
   assert.equal(current().text,'Run me');
   await writeFile(kittyLog,'');
+  assert.equal(current().agent_notes.Model,'one/opus:high');
+  await launchModel.click({button:'right'});
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'None',exact:true}).click();
   await startCommand.click({button:'right'});
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
   assert.equal((await saved()).kittyStartCommand,undefined,'Start flushes a right-click clear before launching');
   const restored = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.deepEqual(restored.slice(-3),[`:${join(bin,'pi')}`,':--model',':one/opus:high'],'Clearing restores the task model and its thinking suffix');
   assert.equal(JSON.parse(restored.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
@@ -313,7 +341,7 @@ try {
   // Start in Kitty is edited like a custom action: it keeps its place, runs its own command and prompt, and resets to Pi.
   await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   const kitty = page.getByRole('region',{name:'Edit Start in Kitty',exact:true});
-  assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi\n--model\n{field:Model}');
+  assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi\n--model\n{launch:model}\n--thinking\n{launch:thinking}');
   assert.match(await kitty.getByRole('button',{name:'Choose icon…',exact:true}).locator('img').getAttribute('src'),/icons\/kitty\.svg$/);
   assert.equal(await kitty.getByRole('button',{name:/^Reset Start in Kitty/}).count(),0);
   // Saved as shipped, it stays the built-in: nothing is stored or confirmed.
@@ -376,6 +404,7 @@ try {
   await editorTab.click();
   const showChild = page.getByLabel('Show Pi child (Child) in the toolbar',{exact:true});
   await showChild.waitFor();
+  await page.getByLabel('Show Model in the toolbar',{exact:true}).check();
   for (const width of [900,420]) {
     await resize(width);
     // Polling replaces the preview's children, so find and measure the label in one browser call.
@@ -402,7 +431,7 @@ try {
   await editorTab.click();
   await showChild.check();
   await page.getByLabel('Show Model in the toolbar',{exact:true}).uncheck();
-  await page.getByRole('button',{name:'Reorder Pi child (Child)',exact:true}).press('ArrowUp');
+  for (let i=0;i<2;i++) await page.getByRole('button',{name:'Reorder Pi child (Child)',exact:true}).press('ArrowUp');
   await settingsSaved(page,'Editor');
   assert.equal(await toolbarPreview.locator('[data-field="Model"]').count(),0);
   assert.equal(await toolbarPreview.locator('.composer-check').count(),1);
@@ -505,6 +534,8 @@ try {
     call('transition',{id:item.id,revision:item.updated_at,state:item.state,action:'reset'});
     return note('agent','get',String(item.id));
   };
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'high',exact:true}).click();
   const single = resumeTask(one), multiple = resumeTask(one,two);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   // A poll during the external fixture writes can show a still-working

@@ -215,6 +215,26 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   assert.equal(tools.calls().slice(3).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
+test('launch arguments override task defaults independently without changing fields or prompts', async () => {
+  const id = await model.add('Launch');
+  const note = store(s => s.update_agent(id, { Model: 'one/opus:high' }, [], { expected_updated_at: s.get(id).updated_at }));
+  const command = ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'];
+  const expand = (options: object) => respond({ protocol: 1, operation: 'action_command', params: {
+    id: Number(id), revision: note.updated_at, directory: root, command, handoff: true, prompt: '{field:Model}', ...options,
+  } }, paths);
+  const launchModel = 'two/org/astra', launchThinking = 'off';
+  assert.deepEqual((await expand({})).result.command, ['pi', '--model', 'one/opus:high']);
+  assert.deepEqual((await expand({ launchModel })).result.command, ['pi', '--model', launchModel]);
+  assert.deepEqual((await expand({ launchThinking })).result.command, ['pi', '--model', 'one/opus:high', '--thinking', 'off']);
+  const both = await expand({ launchModel, launchThinking });
+  assert.deepEqual(both.result.command, ['pi', '--model', launchModel, '--thinking', 'off']);
+  assert.equal(JSON.parse(both.result.launch).prompt, 'one/opus:high');
+  assert.deepEqual((await expand({ disabledFields: ['Model'] })).result.command, ['pi']);
+  assert.deepEqual((await expand({ disabledFields: ['Model'], launchThinking })).result.command, ['pi', '--thinking', 'off']);
+  assert.deepEqual((await expand({ launchModel, command: ['run', '--use={launch:model}', '{field:Model}'] })).result.command,
+    ['run', '--use=two/org/astra', 'one/opus:high']);
+  for (const bad of [{ launchModel: 'missing-provider' }, { launchThinking: 'none' }]) assert.equal((await expand(bad)).ok, false);
+});
 test('custom action commands expand to literal arguments, drop empty ones with their flag and run in the tab or come back', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
   const id = await model.add('# Fix; $(touch bad)\nbody', { tag: 'work' });

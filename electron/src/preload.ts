@@ -6,6 +6,7 @@ const api: PinoteApi = {
   ...backend,
   manager: params => ipcRenderer.invoke('manager', params),
   piPromptNames: () => ipcRenderer.invoke('pi-prompt-names'),
+  piModels: () => ipcRenderer.invoke('pi-models'),
   agentFields: () => ipcRenderer.invoke('agent-fields'),
   fieldSettings: () => ipcRenderer.invoke('field-settings'),
   saveFieldSettings: (footer, raw) => ipcRenderer.invoke('save-field-settings', footer, raw),

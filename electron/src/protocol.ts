@@ -1,4 +1,5 @@
 import type { FieldOption, FieldType, FieldValue } from '../../pi/field-values.ts';
+import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { TaskCosts } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -21,7 +22,7 @@ export type Snapshot = { notes: Task[]; tags: Tag[]; agentRuns?: Record<number, 
 export type Target = { id: number; revision: string };
 export type Mutation = { changed: boolean; id?: number; tag?: string; revision?: string; agentEvent?: number; managerWake?: 'started' | 'failed' | 'uncertain' };
 // Saved actions include the original tag and configured folder; directory may be a native pick.
-type ActionParams = Target & {
+type ActionParams = Target & LaunchOptions & {
   tag?: string | null; folder?: string | null; directory: string;
   disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean;
 };
@@ -77,9 +78,9 @@ export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean; prompt?: string; tags?: string[] };
 export type CustomActionId = `custom:${string}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
-/** Start in Kitty as shipped: Pi with the task's Model, where it has one. A saved action with this identifier, which no other action can have, takes its place
+/** Start in Kitty as shipped: Pi with the launch overrides, falling back to the task's Model. A saved action with this identifier, which no other action can have, takes its place
  * wherever `kitty` is placed. */
-export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi', '--model', '{field:Model}'], mode: 'kitty', start: true, handoff: true };
+export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'], mode: 'kitty', start: true, handoff: true };
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;
@@ -248,13 +249,13 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'startCommand', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Built-ins with a style selector. Field pickers also support `compact`. */
-export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'filter'];
+export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'filter'];
 export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: ToolbarItemId[] };
 // Older layouts have a single movable, hideable slot for all the pickers.
 type SavedToolbar = ToolbarSettings<ToolbarItemId | 'fields'>;
@@ -265,9 +266,10 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields:
   const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current));
   // Built-ins added since this layout was saved follow the saved ones, with their default visibility.
   const defaults = defaultToolbar();
-  for (const id of TOOLBAR_ITEMS) if (!order.includes(id)) {
-    if (id === 'manager') order.splice(order.indexOf('assign') + 1, 0, id);
-    else if (id === 'startCommand') order.splice(order.indexOf('manager') + 1, 0, id);
+  for (const [index, id] of TOOLBAR_ITEMS.entries()) if (!order.includes(id)) {
+    // Keep the manager and launch pickers beside their default predecessor, even on a reordered toolbar.
+    if (['manager', 'startCommand', 'launchModel', 'launchThinking'].includes(id))
+      order.splice(order.indexOf(TOOLBAR_ITEMS[index - 1]) + 1, 0, id);
     else order.push(id);
     if (defaults.hidden.includes(id)) hidden.add(id);
   }
@@ -301,7 +303,7 @@ export function retainToolbarFields(layout: ToolbarSettings, prior?: SavedToolba
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
-export type UIState = {
+export type UIState = LaunchOptions & {
   draft: string; filters: string[] | null; read: Record<string, number>;
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
@@ -336,7 +338,13 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   }
   return undefined;
 }
-export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '' });
+// Only new profiles and explicit resets hide the task picker. Older state without a toolbar keeps its layout.
+export function freshToolbar(): ToolbarSettings {
+  const toolbar = normalizeToolbar(undefined, ['field:Model']);
+  toolbar.hidden.push('field:Model');
+  return toolbar;
+}
+export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '', toolbar: freshToolbar() });
 export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer' | 'manager' | 'pr_review'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
@@ -431,6 +439,7 @@ export type BackupInfo = {
 export type PinoteApi = BackendApi & {
   manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
+  piModels(): Promise<string[] | null>;
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;
   fieldSettings(): Promise<FieldSettings>; saveFieldSettings(footer: FooterInput, raw: string | null): Promise<string>;

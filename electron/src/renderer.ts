@@ -3,8 +3,9 @@ import { base64, convertImage } from './image-convert';
 import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
+import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, freshToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -512,20 +513,14 @@ tagControl.addEventListener('contextmenu', e => { e.preventDefault(); creationTa
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
-// Unlike creation fields, this is a preference for every Start in Kitty, including existing tasks.
-const startIcon = { src: 'icons/lucide-square-terminal.svg' };
-const startControl = button(startIcon, 'Start command', startCommandMenu);
-startControl.className = 'start-command composer-field';
-startControl.setAttribute('aria-haspopup', 'dialog');
-const startLabel = el('span');
-startControl.append(startLabel);
-startControl.addEventListener('contextmenu', e => { e.preventDefault(); pickStartCommand(); });
-function pickStartCommand(name?: string): void {
-  if (readonly || closing || name === state.kittyStartCommand) return;
-  if (name) state.kittyStartCommand = name; else delete state.kittyStartCommand;
-  renderToolbar();
-  saveSoon();
-}
+const launchPickers = {
+  startCommand: launchPicker('kittyStartCommand', 'Start command', 'square-terminal', 'personal prompts',
+    'Applies to every Start in Kitty instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
+  launchModel: launchPicker('launchModel', 'Launch model', 'cpu', 'Pi models',
+    'Overrides the task model for Start in Kitty. None uses the task’s Model field or Pi’s default.', () => api.piModels()),
+  launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
+    'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
+};
 // Composer choices and checkboxes, including the unsaved Model preset. A new task gets the selected values.
 let creationFields: Record<string, string> = {};
 let toolbarFields: LayoutFieldId[] = [];
@@ -623,7 +618,7 @@ const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
-  startCommand: { icon: startIcon, label: 'Start command', node: startControl },
+  ...launchPickers,
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
@@ -694,12 +689,7 @@ function placeToolbar(): void {
   fitWindow();
 }
 function renderToolbar(): void {
-  const start = state.kittyStartCommand;
-  startControl.disabled = readonly;
-  startControl.classList.toggle('chosen', !!start);
-  startLabel.textContent = start ? `/${start}` : '';
-  startControl.title = start ? `Start command: /${start} · Right-click to clear` : 'Start command: None';
-  startControl.setAttribute('aria-label', startControl.title);
+  for (const picker of Object.values(launchPickers)) picker.render();
   assignControl.disabled = readonly || adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   showTag(tagControl, tagLabel, creationTag);
@@ -996,7 +986,7 @@ function configureComposer(modal: Pane): void {
     reset.disabled = locked;
     if (focus && control) list.querySelector<HTMLElement>(`[data-element="${CSS.escape(focus)}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
   }
-  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(defaultToolbar()); }, readonly);
+  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(freshToolbar()); }, readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
     el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. To add a picker, turn on Show in composer in Fields. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
@@ -2826,7 +2816,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const start = checkbox('Start the task first', from?.start ?? false), handoff = checkbox('Pass PINOTE_LAUNCH_TASK (for Pi commands)', from?.handoff ?? false);
   const status = el('p', undefined, 'warning'); status.setAttribute('role', 'alert');
   panel.append(header, name.wrapper, iconGroup, commandLabel, spaces,
-    el('p', 'Placeholders: {id} {tag} {title} {text} {folder} {state} {field:Name}. Each stays inside its argument. An empty value drops its argument and the flag before it, unless it names a default: {field:Name|default}.', 'settings-hint'),
+    el('p', 'Placeholders: {id} {tag} {title} {text} {folder} {state} {field:Name}. Command only: {launch:model} {launch:thinking}. Each stays inside its argument. An empty value drops its argument and the flag before it, unless it names a default: {field:Name|default}.', 'settings-hint'),
     previewGroup, group('Run in', modes), group('Only for tags', tagList), group('Show in row', rowLine), start.label, handoff.label, promptLabel,
     el('p', 'Pi\'s draft when not autostarting. Takes the same placeholders. Empty uses the Kitty setting.', 'settings-hint'), unknown, status);
   const action = (id: string): CustomAction => ({ id, name: name.input.value.trim(), icon, command: commandLines(command.value), mode, start: start.input.checked, handoff: handoff.input.checked,
@@ -3867,32 +3857,63 @@ function insertTemplate(template: Template): void {
   composer.focus();
   confirmAction('Replace draft?', `The input already has text. Replace it with “${template.name}”?`, async () => apply(), 'Replace');
 }
-async function startCommandMenu(): Promise<void> {
-  const menu = layer('Start command', 'start-command');
-  const search = el('input'); search.type = 'search'; search.placeholder = 'Search personal prompts…'; search.setAttribute('aria-label', 'Search personal prompts');
-  const list = el('div', undefined, 'tag-list scroll');
-  list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Start commands');
-  menu.panel.append(search, list, el('p', 'Applies to every Start in Kitty instead of a task command or autostart. Choose None to restore normal behavior.', 'tag-hint'));
-  const add = (name?: string) => {
-    const label = name ? `/${name}` : 'None';
-    const b = button(startIcon, label, () => { pickStartCommand(name); menu.close(); });
-    b.className = name === state.kittyStartCommand ? 'tag-choice chosen' : 'tag-choice';
-    b.setAttribute('aria-pressed', String(name === state.kittyStartCommand));
-    b.append(el('span', label)); list.append(b);
-  };
-  let names: string[] | undefined;
-  const draw = () => {
-    const query = search.value.trim().replace(/^\//, '').toLocaleLowerCase();
-    list.replaceChildren();
-    if (!query) add();
-    if (!names) return;
-    const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
-    for (const name of matches) add(name);
-    if (!matches.length) list.append(el('p', names.length ? 'No matching prompts.' : 'No personal Pi prompts found.', 'empty'));
-  };
-  searchableList(search, list, draw);
-  names = await api.piPromptNames();
-  if (menu.panel.isConnected) draw();
+// Unlike creation fields, launch preferences apply to existing tasks too.
+type LaunchKey = 'kittyStartCommand' | 'launchModel' | 'launchThinking';
+function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: string, searchFor: string, hint: string,
+  load: () => Promise<readonly NonNullable<UIState[K]>[] | null>) {
+  const icon = { src: `icons/lucide-${iconName}.svg` };
+  const node = button(icon, label, open);
+  node.className = 'launch-picker composer-field';
+  node.setAttribute('aria-haspopup', 'dialog');
+  const caption = el('span'); node.append(caption);
+  node.addEventListener('contextmenu', e => { e.preventDefault(); pick(); });
+  function pick(value?: UIState[K]) {
+    if (readonly || closing || value === state[key]) return;
+    if (value) state[key] = value; else delete state[key];
+    renderToolbar(); saveSoon();
+  }
+  function display(value?: string) {
+    return value ? key === 'kittyStartCommand' ? `/${value}` : value : 'None';
+  }
+  function render() {
+    const value = state[key];
+    node.disabled = readonly;
+    node.classList.toggle('chosen', !!value);
+    caption.textContent = !value ? '' : key === 'launchModel' ? value.slice(value.indexOf('/') + 1) : display(value);
+    node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : ''}`;
+    node.setAttribute('aria-label', node.title);
+  }
+  async function open() {
+    const menu = layer(label, 'launch-picker');
+    const search = el('input'); search.type = 'search'; search.placeholder = `Search ${searchFor}…`; search.setAttribute('aria-label', `Search ${searchFor}`);
+    const list = el('div', undefined, 'tag-list scroll');
+    list.setAttribute('role', 'group'); list.setAttribute('aria-label', searchFor);
+    menu.panel.append(search, list, el('p', hint, 'tag-hint'));
+    const add = (name?: UIState[K]) => {
+      const label = display(name);
+      const b = button(icon, label, () => { pick(name); menu.close(); });
+      b.className = name === state[key] ? 'tag-choice chosen' : 'tag-choice';
+      b.setAttribute('aria-pressed', String(name === state[key]));
+      b.append(el('span', label)); list.append(b);
+    };
+    let names: readonly NonNullable<UIState[K]>[] | null | undefined;
+    const draw = () => {
+      const query = search.value.trim().replace(/^\//, '').toLocaleLowerCase();
+      list.replaceChildren();
+      if (!query) add();
+      if (!names) {
+        list.append(el('p', names === null ? 'Could not run pi --list-models. Check Pi on PATH.' : 'Loading…', 'empty'));
+        return;
+      }
+      const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
+      for (const name of matches) add(name);
+      if (!matches.length) list.append(el('p', names.length ? 'No matches.' : `No ${searchFor} found.`, 'empty'));
+    };
+    searchableList(search, list, draw);
+    names = await load();
+    if (menu.panel.isConnected) draw();
+  }
+  return { icon, label, node, render };
 }
 function templatesMenu(): void {
   const menu = layer('Template', 'templates');
