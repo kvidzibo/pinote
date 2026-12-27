@@ -1266,6 +1266,24 @@ try {
     }
     await save(); assert.deepEqual(await load(),defaults);
     await openSettings(); await tab('Not started').click();
+    // The task ID is optional: it joins before the tag, shows in both list modes and gives way on narrow rows.
+    assert.equal(await inRow('Task ID').isChecked(),false);
+    await add('Task ID');
+    assert.deepEqual(await rowOrder(),['start','task-id',...defaultRow('start').slice(1)]);
+    await page.screenshot({path:join(root,'task-id-settings.png')});
+    await save();
+    assert.equal(await action('task-id').textContent(),`#${first}`);
+    await page.screenshot({path:join(root,'task-id-row.png')});
+    await row.locator('.task-title').click({modifiers:['Control']});
+    assert.equal(await row.locator('.bulk-task .task-id').textContent(),`#${first}`);
+    await page.getByRole('button',{name:'Cancel selection',exact:true}).click();
+    await row.locator('.task-content').evaluate(n=>n.style.maxWidth='110px'); await resize(280);
+    await action('task-id').waitFor({state:'hidden'});
+    await row.locator('.task-content').evaluate(n=>n.style.maxWidth=''); await resize(580);
+    await action('task-id').waitFor();
+    await openSettings(); await tab('Not started').click(); await remove('Task ID');
+    await save(); assert.deepEqual(await load(),defaults); await openSettings(); await tab('Not started').click();
+    assert.deepEqual(await rowOrder(),defaultRow('start'));
     // Tag and task text cannot leave the row. Row elements are dragged in the preview, or moved with the arrow keys.
     for(const label of ['Tag','Task text']) assert.equal(await inRow(label).count(),0);
     await settings.getByRole('button',{name:'Reorder Tag in row',exact:true}).dragTo(settings.locator('.layout-preview [data-row-element="start"]'),{targetPosition:{x:2,y:10}});

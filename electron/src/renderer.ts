@@ -1389,6 +1389,7 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     if (!sample && limited && !actionForTag(limited, task.tag)) continue;
     let node: HTMLElement;
     if (id === 'task-text') node = title;
+    else if (id === 'task-id') node = el('span', `#${sample ? 1234 : task.id}`, 'task-id');
     else if (id === 'agent-status') {
       if (!sample && !showAgentBadge(task, preferences)) continue;
       node = agentBadge(sample ? { ...task, agent_status: sample.badgeStatus } : task, !sample);
@@ -1458,6 +1459,8 @@ function fitTaskRows(): void {
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
     const characterCount = content.querySelector<HTMLElement>('.character-count');
     if (characterCount) characterCount.hidden = false;
+    const taskId = content.querySelector<HTMLElement>('.task-id');
+    if (taskId) taskId.hidden = false;
     for (const item of [...actions, ...labels]) item.hidden = false;
     if (overflow) overflow.hidden = true;
     const row = content.closest<HTMLElement>('.task-row')!;
@@ -1487,9 +1490,10 @@ function fitTaskRows(): void {
     }
     // A tag and a Reply or Review badge can still crowd out the menu at minimum width.
     if (characterCount && content.scrollWidth > content.clientWidth) characterCount.hidden = true;
+    if (taskId && content.scrollWidth > content.clientWidth) taskId.hidden = true;
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
-    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-field:not([hidden])'), node => node.getBoundingClientRect());
+    const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-id:not([hidden]), .task-field:not([hidden])'), node => node.getBoundingClientRect());
     row.style.setProperty('--separator-left', `${Math.min(...fields.map(r => r.left)) - bounds.left - row.clientLeft}px`);
     row.style.setProperty('--separator-right', `${bounds.right - Math.max(...fields.map(r => r.right)) - row.clientLeft}px`);
     if (content.contains(document.activeElement) && (document.activeElement as HTMLElement).hidden) {
@@ -1626,6 +1630,7 @@ function selectableTask(task: Task, preferences: TaskActionPreferences): HTMLEle
   label.append(box);
   for (const id of preferences.row) {
     if (id === 'task-text') label.append(el('span', compactTitle(task.text), 'task-title'));
+    else if (id === 'task-id') label.append(el('span', `#${task.id}`, 'task-id'));
     else if (id === 'agent-status' && showAgentBadge(task, preferences)) label.append(agentBadge(task, false));
     else if (id === 'task-tag' || isLayoutField(id)) {
       const item = taskRowLabel(task, id, preferences);
@@ -2335,7 +2340,8 @@ function focusHandle(container: HTMLElement, id?: string): void {
 }
 const placeInRow = (row: TaskRowElementId[], id: TaskRowElementId, shown: boolean) => {
   if (shown === row.includes(id)) return;
-  if (shown) row.push(id); else row.splice(row.indexOf(id), 1);
+  if (shown && id === 'task-id') row.splice(row.indexOf('task-tag'), 0, id);
+  else if (shown) row.push(id); else row.splice(row.indexOf(id), 1);
 };
 /** One page: each state's row and menu, and beside or over them the editor of a custom action. */
 function configureTaskActions(modal: Pane): void {
@@ -2410,7 +2416,7 @@ function configureTaskActions(modal: Pane): void {
   page.append(tabLine, panel, createLine, status);
   modal.panel.append(page);
   const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
-    : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
+    : id === 'task-id' ? { icon: { src: 'icons/lucide-hash.svg' }, label: 'Task ID' } : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
     : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body character count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
   const name = (id: TaskRowElementId, title = choice(id).label) => {
@@ -2448,6 +2454,9 @@ function configureTaskActions(modal: Pane): void {
       label.append(field ? withFieldIcon(el('span', field.name, 'action-name'), field) : name(id), select);
       styles.append(label);
     }
+    const taskId = el('label');
+    taskId.append(name('task-id'), inRow('task-id'));
+    styles.append(taskId);
     if (selected !== 'assigned') {
       const label = el('label');
       label.title = 'Show the robot on agent-created tasks. Agent status stays visible.';
