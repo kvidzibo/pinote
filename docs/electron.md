@@ -746,8 +746,11 @@ externally only on explicit activation.
 
 **Resume in Kitty…** appears next to **Start in Kitty…** when the task has
 recorded Pi sessions. One session opens directly. With several, pick a session
-by ID, most recently linked first. The action runs `pi --session <id>` without
-changing task progress, sending a start prompt or applying any launch pickers.
+by ID, most recently linked first. The action runs `pi --session <id>` and
+selects the task there, marking it in progress, if the session no longer has it selected (for example,
+after completing it or switching tasks). This needs pi-note 0.116.2+. An agent task stays with
+its own worker. Resume sends no start prompt and applies no launch pickers. As with any
+selected task, a pending alert from an enabled field watcher can start a turn.
 
 Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to

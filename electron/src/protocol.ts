@@ -50,7 +50,7 @@ export type Operations = {
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string }; result: Mutation };
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };

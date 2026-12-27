@@ -180,6 +180,44 @@ if (process.argv[5] === 'kitten') {
   assert.equal(title, 'Different selection');
 });
 
+test('Resume in Kitty selects its task only in the resumed session, without a turn', async t => {
+  const { cli, open } = kittySession(t);
+  const create = (text: string) => cli('agent', 'create', `--text=${text}`, '--tag=Project');
+  const get = (id: number) => cli('agent', 'get', String(id));
+  const task = create('Resume me?'), other = create('Other');
+  const first = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const session = first.ctx.sessionManager.getSessionId();
+  const request = (extra = {}) => ({ task_id: task.id, updated_at: get(task.id).updated_at, resume: session, ...extra });
+  const resume = (entries: any[], launch: unknown, id = session) => open(launch, structuredClone(entries), 'startup', '', 'tui', id);
+  // Already restored: nothing is written.
+  const before = get(task.id);
+  const kept = await resume(first.entries, request());
+  assert.equal(kept.selection().selectedId, task.id);
+  assert.deepEqual(get(task.id), before);
+  // Completed, then restored: the session has nothing selected.
+  await kept.choose('Clear');
+  const cleared = structuredClone(kept.entries);
+  for (const action of ['done', 'restore']) execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', action, String(task.id)]);
+  assert.equal((await resume(cleared, undefined)).selection().selectedId, null);
+  for (const [bad, id] of [[request(), undefined], [request({ prompt: 'go' }), session], [request({ updated_at: 'stale' }), session]] as const) {
+    const ignored = await resume(cleared, bad, id ?? crypto.randomUUID());
+    assert.equal(ignored.selection().selectedId, null);
+    assert.equal(ignored.notices.length, 1);
+    assert.equal(get(task.id).state, 'active');
+  }
+  const turns = (client: typeof first) => client.entries.filter(entry => entry.options?.triggerTurn).length + client.sent.length;
+  const resumed = await resume(cleared, request());
+  assert.equal(resumed.selection().selectedId, task.id);
+  assert.equal(get(task.id).state, 'in_progress');
+  assert.deepEqual([resumed.notices, resumed.editor.writes, resumed.cards().at(-1)?.id], [[], [], task.id]);
+  assert.equal(turns(resumed), cleared.filter((entry: any) => entry.options?.triggerTurn).length);
+  // Another task selected since gives way, and is kept when the handoff is stale.
+  await resumed.choose('Clear'); await resumed.choose('Other');
+  assert.equal(resumed.selection().selectedId, other.id);
+  assert.equal((await resume(resumed.entries, request({ updated_at: 'stale' }))).selection().selectedId, other.id);
+  assert.equal((await resume(resumed.entries, request())).selection().selectedId, task.id);
+});
+
 test('Electron Unassign keeps only the current worker selected, live and on resume, without its manager', async t => {
   const { cli, temp, open } = kittySession(t);
   const { Store } = await import('../../backend/src/store.ts');

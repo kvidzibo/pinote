@@ -235,6 +235,19 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   assert.equal(tools.calls().slice(3).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
+test('Resume hands the task to its session, except for an agent task', async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const id = add('Resume me'), resume = 'a1234567-89ab-4cde-8fab-0123456789ab';
+  const run = (extra = {}) => respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: store(s => s.get(id)).updated_at,
+    directory: root, command: ['pi', '--session', resume], handoff: true, resume, ...extra } }, paths);
+  const handoff = () => tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1).find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK='));
+  assert.equal((await run()).ok, true);
+  assert.deepEqual(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)), { task_id: Number(id), updated_at: store(s => s.get(id)).updated_at, resume });
+  for (const bad of [{ resume: '' }, { handoff: false }, { prompt: 'go' }]) assert.equal((await run(bad)).ok, false);
+  store(s => s.agentAction(id, 'assign', s.get(id).updated_at));
+  assert.equal((await run()).ok, true);
+  assert.equal(handoff(), undefined);
+});
 test('launch arguments fill placeholders independently without changing fields or prompts', async () => {
   const id = add('Launch');
   const note = store(s => s.update_agent(id, { Model: 'one/opus:high' }, [], { expected_updated_at: s.get(id).updated_at }));

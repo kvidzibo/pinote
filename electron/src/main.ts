@@ -772,7 +772,7 @@ async function boot() {
       const resume = id && typeof id === 'object' && 'session' in id ? id.session : undefined;
       if (typeof resume === 'string') {
         if (!settled.sessions.includes(resume) || resume.endsWith('.jsonl')) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid Pi session for this task.'} };
-        return callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: false,
+        return callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
