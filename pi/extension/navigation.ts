@@ -15,14 +15,14 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
     case 'tasks':
       title = 'Pinote'; body = view.body ?? '';
       controls = [...take('add'), ...view.controls.filter((c) => c.id.startsWith('select:')),
-        ...take('preview', 'proposal:preview', 'proposal:accept', 'proposal:dismiss', 'continue', 'done', 'clear')];
+        ...take('preview', 'continue', 'done', 'clear')];
       if (!controls.some((c) => c.id.startsWith('select:'))) body = view.state.search ? 'No tasks match this search.' : 'No active tasks. Create one with + New task.';
       break;
     case 'settings':
       title = 'Pinote / Settings'; body = 'Shared settings · affects every Pi session. Task values are unchanged.';
       controls = [group('prompts', 'Prompts', 'Edit shared task prompts.'),
         group('fields', 'Fields', 'Manage global field visibility, display settings and automatic agent instructions.'),
-        ...take('agentInterface', 'taskOfferPolicy', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, field icons, and which fields appear in the bottom bar.')];
+        ...take('agentInterface', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, field icons, and which fields appear in the bottom bar.')];
       break;
     case 'prompts':
       title = 'Pinote / Settings / Prompts'; body = 'Shared prompts · each change requires review and confirmation.';

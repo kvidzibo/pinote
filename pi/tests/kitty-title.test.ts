@@ -81,15 +81,15 @@ test('only acknowledged task acceptance renames the originating Kitty tab, best 
   } };
   const dispatch = (id: string) => ui.dispatch(ctx, session.view, { id, kind: 'action', label: id });
   try {
-    await dispatch('proposal:dismiss');
+    await dispatch('clear');
     assert.equal(calls.length, 0);
     next = selected;
     failAction = true;
-    assert.equal(await dispatch('proposal:accept'), false);
-    assert.equal(calls.length, 0, 'Uncertain acceptance must not rename');
+    assert.equal(await dispatch('add'), false);
+    assert.equal(calls.length, 0, 'Uncertain creation must not rename');
     notices.length = 0;
     failAction = false;
-    assert.equal(await dispatch('proposal:accept'), true);
+    assert.equal(await dispatch('add'), true);
     assert.deepEqual(calls[0], ['kitty', ['@', '--to', process.env.KITTY_LISTEN_ON, 'set-tab-title', '--match=window_id:42', '--', '[pinote] Fix 日本語 title extra'], { signal, timeout: 1500 }]);
     await dispatch('preview');
     next = unselected;

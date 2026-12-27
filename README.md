@@ -47,7 +47,7 @@ existing reminders.
   Both the link and Android’s
   [Google Drive backups](docs/android.md#google-drive-backups) are off by default.
 - **Pi:** `pi install npm:pi-note`, then open **`/pinote`**. The
-  [pi-note extension](pi/README.md) adds task menus, footer status, suggestions
+  [pi-note extension](pi/README.md) adds task menus, footer status
   and handoff fields. It needs Pi 1.4.0+ and uses the `note` alias on
   `PATH`. Completing a task from Pi closes Pi by default. Former HTTP-service users: follow the [migration steps](pi/README.md#migration).
 

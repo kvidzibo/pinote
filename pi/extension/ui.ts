@@ -136,10 +136,9 @@ export class PinoteUI {
         if (await ctx.ui.select(`Pinote / ${accept} #${view.state.selectedId}\n${summary}\n${completion === 'close-pane' ? 'Closes Pi and its Kitty pane.' : exits ? 'Closes this Pi session.' : 'Clears selection; keeps this conversation and editor.'}`,
           ['Cancel', accept], { signal }) !== accept) return false;
       }
-      if (control.confirm && !(footerConfirmed && control.id === 'proposal:accept')) {
+      if (control.confirm) {
         const details = control.kind === 'action' ? control.confirm : `${control.confirm}\n\n${control.id === 'add' || control.id === 'add-field' || control.id === 'add-watcher' ? '' : `Before:\n${disclosure(control.value)}\n\n`}After:\n${disclosure(value)}`;
-        const accept = control.id === 'add' ? 'Create, start and select' : control.id === 'proposal:accept' ? 'Accept suggestion' :
-          control.id === 'remove-field' ? 'Remove display field' : control.id === 'add-field' ? 'Add field' : 'Save change';
+        const accept = control.id === 'add' ? 'Create, start and select' :  control.id === 'remove-field' ? 'Remove display field' : control.id === 'add-field' ? 'Add field' : 'Save change';
         if (!await review(ctx, line(control.label), details, signal, accept)) return false;
       }
       if (!current() || signal.aborted) return false;
@@ -147,12 +146,12 @@ export class PinoteUI {
         ctx.ui.notify('Draft not inserted: your editor already contains text. Clear or save it first.', 'warning'); return false;
       }
       if (control.id === 'accept-done') this.session.acceptingReview = true;
-      const result = await working(ctx, control.id === 'preview' || control.id.endsWith(':preview') ? 'Loading preview…' : 'Applying Pinote action…',
+      const result = await working(ctx, control.id === 'preview' ? 'Loading preview…' : 'Applying Pinote action…',
         () => this.session.action(view, control, value, () => control.id !== 'done' || ctx.isIdle()), signal);
       if (!current() || !result) return false;
       const selected = this.session.view;
       // An explicit selection, even of the current task (e.g. to retry a skipped move), names the Kitty tab.
-      if (selected && typeof selected.state.selectedId === 'number' && (control.id.startsWith('select:') || control.id === 'add' || control.id === 'proposal:accept')) {
+      if (selected && typeof selected.state.selectedId === 'number' && (control.id.startsWith('select:') || control.id === 'add')) {
         const title = line(selected.footer?.find((item) => item.action === 'preview')?.text ?? '').trim();
         let oneTaskPerTab = false;
         try { oneTaskPerTab = parseKittyOneTaskPerTab(readConfigDocument().value); } catch { /* Invalid settings: rename only. */ }
@@ -167,7 +166,7 @@ export class PinoteUI {
         arm?.();
         this.closing = true; ctx.shutdown(); return true;
       }
-      if (result.preview) await document(ctx, `Pinote / ${control.id === 'proposal:preview' ? 'Suggestion' : 'Task preview'}`, result.preview, signal);
+      if (result.preview) await document(ctx, 'Pinote / Task preview', result.preview, signal);
       if (result.draft && await review(ctx, 'Pinote / Insert task prompt', `Insert into the editor only; never submit.\n\n${disclosure(result.draft)}`, signal, 'Insert draft') && current()) {
         if (ctx.ui.getEditorText().length) ctx.ui.notify('Draft not inserted: clear the editor first.', 'warning');
         else ctx.ui.setEditorText(editorText(result.draft));
@@ -301,11 +300,11 @@ export class PinoteUI {
           if (option && current()) applied = await this.dispatch(ctx, view, control, option.value);
         } else applied = await this.dispatch(ctx, view, control);
         if (applied) {
-          if (control.id.startsWith('select:') || ['add', 'proposal:accept', 'continue'].includes(control.id)) return;
+          if (control.id.startsWith('select:') || ['add', 'continue'].includes(control.id)) return;
           if (control.id === 'remove-field') screen = 'fields';
           notice = control.id === 'agentInterface' ? 'Saved. Use /reload or start a new session to apply.' :
             control.id === 'clear' ? 'Selection cleared; task progress is unchanged.' : control.id === 'done' ? 'Task completed.' :
-            control.id === 'proposal:dismiss' ? 'Suggestion dismissed; tasks are unchanged.' : control.confirm ? `Saved: ${line(control.label)}.` : '';
+            control.confirm ? `Saved: ${line(control.label)}.` : '';
         }
       }
     } finally { this.opening = false; this.menuChanged = undefined; }

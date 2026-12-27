@@ -39,13 +39,6 @@ export function parseAgentInterface(root: Record<string, unknown>): AgentInterfa
   if (value !== "cli" && value !== "tools") throw new Error("agentInterface in pi-note.json must be cli or tools.");
   return value;
 }
-export const taskOfferPolicies = ["always", "github-remote", "never"] as const;
-export type TaskOfferPolicy = typeof taskOfferPolicies[number];
-export function parseTaskOfferPolicy(root: Record<string, unknown>): TaskOfferPolicy {
-  const value = Object.hasOwn(root, "taskOfferPolicy") ? root.taskOfferPolicy : "always";
-  if (!taskOfferPolicies.includes(value as TaskOfferPolicy)) throw new Error("Invalid taskOfferPolicy in pi-note.json");
-  return value as TaskOfferPolicy;
-}
 /** Whether model requests retain all Pinote snapshots still in context, or just the latest. */
 export function parseTaskContextUpdates(root: Record<string, unknown>): "append-only" | "latest-only" {
   const value = Object.hasOwn(root, "taskContextUpdates") ? root.taskContextUpdates : "append-only";
@@ -247,8 +240,7 @@ export function saveAgentInterface(value: unknown, expectedRaw: string | null) {
   const agentInterface = parseAgentInterface({ agentInterface: value });
   return replaceConfigDocument(expectedRaw, (root) => ({ ...root, agentInterface }));
 }
-export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, taskOfferPolicy?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
-  if (taskOfferPolicy !== undefined) parseTaskOfferPolicy({ taskOfferPolicy });
+export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
   if (kittyOneTaskPerTab !== undefined) parseKittyOneTaskPerTab({ kittyOneTaskPerTab });
   const checked = parseFooterConfig({ footer: config });
   if (checked.bar == null) delete checked.bar;
@@ -261,8 +253,7 @@ export function saveFooterConfig(config: FooterConfig, expectedRaw: string | nul
       root.fieldWatchers = parseFieldWatchers({ fieldWatchers });
       delete root.fieldHandler;
     }
-    return { ...root, ...prompts, ...(taskOfferPolicy === undefined ? {} : { taskOfferPolicy }),
-      ...(kittyOneTaskPerTab === undefined ? {} : { kittyOneTaskPerTab }), footer: checked };
+    return { ...root, ...prompts, ...(kittyOneTaskPerTab === undefined ? {} : { kittyOneTaskPerTab }), footer: checked };
   });
   return { config: checked, raw };
 }

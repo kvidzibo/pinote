@@ -243,20 +243,6 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
   }
 });
 
-test('tool state is applied before the next serialized call', async () => {
-  const seen: unknown[] = [];
-  const h = harness({ tool: async (_name, _args, meta) => {
-    seen.push(structuredClone((meta[UI_CONTEXT] as any).state));
-    await sleep(10);
-    return { result: 'ok', state: { selectedId: 19 } };
-  } });
-  await h.session.start([], 'conversation');
-  await Promise.all([h.session.tool('propose', { title: 'task' }), h.session.tool('get_current', {})]);
-  assert.deepEqual(seen, [{}, { selectedId: 19 }]);
-  assert.equal(h.session.snapshot()?.state.selectedId, 19);
-  await h.session.stop();
-});
-
 test('mutations never replay; read-only recovery preserves selection and shows disconnected status', async (t) => {
   const { PinoteUI } = await import('../extension/ui.ts');
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -441,7 +427,7 @@ test('managed footer double-click confirms early completion but accepts a review
     for (let i = 0; i < 300 && footer.render(80)[0].includes('Working…'); i++) await sleep(20);
     assert.deepEqual(notices, []);
   };
-  for (const kind of ['forced', 'accepted', 'proposal']) {
+  for (const kind of ['forced', 'accepted']) {
     const id = store.add('Managed task', { assign: true }), launch = crypto.randomUUID(), worker = crypto.randomUUID();
     const rev = () => store.get(id).updated_at;
     store.reserveDispatch(id, rev(), launch);
@@ -474,17 +460,6 @@ test('managed footer double-click confirms early completion but accepts a review
       await session.refresh();
       assert.equal(icon().style?.color, 'success');
       assert.equal((await session.context()).task, null, 'review does not reassign work to the model');
-      if (kind === 'proposal') {
-        const before = rev();
-        store.create_tag('Work');
-        await session.tool('propose', { title: 'New work', tag: 'Work' });
-        assert.equal(session.view!.state.selectedId, null);
-        assert.equal(session.view!.state.worker, undefined);
-        assert.ok(session.view!.footer!.some(item => item.action === 'proposal:preview' && item.text.includes('New work')));
-        assert.equal(store.get(id).agent_status, 'complete');
-        assert.equal(rev(), before);
-        continue;
-      }
       const view = session.view!;
       const result = await session.action(view, view.controls.find(c => c.id === 'preview')!);
       assert.match(result.preview!, /Agent report:\nReviewed successfully/);
@@ -499,57 +474,6 @@ test('managed footer double-click confirms early completion but accepts a review
   }
   assert.deepEqual(completed, [1, 2]);
   footer.dispose();
-});
-
-test('footer double-click accepts suggestions once while preserving menu review and stale/failure guards', async (t) => {
-  const { PinoteUI } = await import('../extension/ui.ts');
-  for (const scenario of ['ordinary', 'busy', 'stale', 'failed']) {
-    const current = view({ selectedId: null });
-    current.controls = [
-      { id: 'proposal:accept', kind: 'action', label: 'Accept suggestion', revision: 'proposal-1', confirm: 'Create, start and select this suggestion?' },
-      { id: 'proposal:preview', kind: 'action', label: 'Preview suggestion', revision: 'proposal-1' },
-    ];
-    current.footer = [{ text: '? Suggested task', action: 'proposal:preview', doubleAction: 'proposal:accept' }];
-    const actions: string[] = [];
-    const h = harness({ view: async () => current, action: async (params) => {
-      actions.push(params.action as string);
-      if (scenario === 'failed' && params.action === 'proposal:accept') throw new Error('Unavailable');
-      return { view: params.action === 'proposal:accept' ? view({ selectedId: 7 }) : structuredClone(current) };
-    } });
-    await h.session.start([], 'conversation');
-    let footer: any, reviews = 0;
-    const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text } as any;
-    const ctx = { mode: 'tui', isIdle: () => scenario !== 'busy', ui: {
-      theme, setStatus() {}, notify() {}, custom: async () => { reviews++; return false; },
-      setWidget: (_key: string, factory: any) => {
-        footer = factory({ mode: 'fullscreen', requestRender() {} }, theme);
-      },
-      select: () => assert.fail('Footer acceptance must not ask again'),
-      setEditorText: () => assert.fail('Acceptance must preserve the editor'),
-    } } as any;
-    const ui = new PinoteUI({} as any, h.session);
-    ui.attach(ctx);
-    try {
-      assert.equal(await ui.dispatch(ctx, h.session.view!, current.controls[0]), false);
-      assert.equal(reviews, 1, 'Menu acceptance still requires review');
-      assert.deepEqual(actions, []);
-      ctx.ui.custom = loader;
-      footer.render(80);
-      const click = (clickCount: number) => footer.handleMouse({ type: 'click', button: 'left', x: 1, y: 0, clickCount });
-      await settleClick(t, () => click(1));
-      assert.deepEqual(actions, ['proposal:preview'], 'Single-click only previews');
-      footer.render(80);
-      if (scenario === 'stale') {
-        current.controls[0].revision = 'proposal-2';
-        await h.session.refresh(); // Leave the old rendered hit region until repaint.
-      }
-      click(1); click(2); click(3); await sleep(30);
-      assert.deepEqual(actions, scenario === 'stale' ? ['proposal:preview'] : ['proposal:preview', 'proposal:accept'], scenario);
-      assert.equal(reviews, 1);
-      if (scenario === 'ordinary' || scenario === 'busy') assert.equal(h.session.view?.state.selectedId, 7);
-      if (scenario === 'failed') assert.equal(h.session.view, undefined, 'Uncertain acceptance is not replayed');
-    } finally { footer.dispose(); await h.session.stop(); }
-  }
 });
 
 test('tool errors throw, failed fresh context is unavailable rather than cached/no-task', async () => {
@@ -571,16 +495,15 @@ test('session epoch cancels queued and in-flight work without state contaminatio
   const began = new Promise<void>((resolve) => { started = resolve; });
   const waiting = new Promise<void>((resolve) => { release = resolve; });
   let calls = 0;
-  const h = harness({ tool: async () => { calls++; started(); await waiting; return { result: null, state: { selectedId: 99 } }; } });
+  const h = harness({ tool: async () => { calls++; started(); await waiting; return { result: null }; } });
   await h.session.start([], 'old');
-  const first = h.session.tool('propose', { title: 'old' });
-  const second = h.session.tool('propose', { title: 'queued' });
+  const first = h.session.tool('update_field', { value: 'old' });
+  const second = h.session.tool('update_field', { value: 'queued' });
   const rejected = Promise.all([assert.rejects(first, PinoteFailure), assert.rejects(second, PinoteFailure)]);
   await began;
   await h.session.start([], 'new');
   release(); await rejected;
   assert.equal(calls, 1); assert.deepEqual(h.session.snapshot()?.state, {});
-  assert.ok(!h.saved.some((state) => state.state.selectedId === 99));
   await h.session.stop();
 });
 
@@ -646,8 +569,8 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
     assert.deepEqual(footer.handleMouse({ type: 'click', button: 'right', x: 3, y: 0 } as any), { handled: true, render: false });
   });
   assert.equal(calls.length, 4, 'Right-click cancels a pending single click and runs nothing');
-  // A proposal has no single-click mutation, only a separately negotiated double action.
-  current.footer = [{ text: '? Proposal', doubleAction: 'complete' }]; footer.render(80);
+  // An item can have only a separately negotiated double action.
+  current.footer = [{ text: 'Double only', doubleAction: 'complete' }]; footer.render(80);
   await settleClick(t, () => click(1, 1)); assert.equal(calls.length, 4);
   click(1, 1); click(1, 2); await sleep(5); assert.equal(calls.length, 5);
   footer.dispose();
@@ -881,7 +804,7 @@ async function extensionHarness(t: any, config: unknown, builtinBash = false) {
 }
 
 test('context sources label existing messages, sections and exact rules without preparing a turn', async t => {
-  const h = await extensionHarness(t, { taskOfferPolicy: 'never', footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } });
+  const h = await extensionHarness(t, { footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } });
   await h.emit('session_start', { reason: 'startup' });
   await h.select(7);
   const [preview] = h.preview();
@@ -891,8 +814,8 @@ test('context sources label existing messages, sections and exact rules without 
   assert.equal(source.messages[h.sent.at(-1).message.customType], 'Task context');
   assert.deepEqual(source, { id: 'pinote', name: 'Pinote', path: preview.path,
     messages: { 'pinote-context': 'Task context', 'pinote-field-watcher': 'Field watcher', 'pinote-response': 'Child report', 'pinote-autostart': 'Autostart' },
-    sections: { pinote_cli: 'CLI instructions', pinote_task_offers: 'Task offers', pinote_manager: 'Manager instructions' } });
-  assert.deepEqual(preview.promptGuidelines.map((rule: string) => rules[rule]), ['Rules', 'Rules', 'Task offers']);
+    sections: { pinote_cli: 'CLI instructions', pinote_manager: 'Manager instructions' } });
+  assert.deepEqual(preview.promptGuidelines.map((rule: string) => rules[rule]), ['Rules', 'Rules']);
   assert.equal(rules[h.tools.get('pinote_set_next').promptGuidelines[0]], 'Rules');
   assert.ok(Object.keys(rules).every(rule => !rule.startsWith('- ') && !rule.includes('\n') && !rule.includes(h.state.task.text)));
   assert.ok(!Object.values(rules).includes('CLI instructions'));
@@ -901,13 +824,13 @@ test('context sources label existing messages, sections and exact rules without 
 
 test('Startup previews follow task, preset tools and field visibility without preparing a turn', { skip: process.platform === 'win32' }, async t => {
   const fields = [{ name: 'PRs', enabled: true, instructions: 'Save PRs.\nOne at a time.' }, { name: 'Worktrees', enabled: true }];
-  const h = await extensionHarness(t, { taskOfferPolicy: 'never', footer: { fields } }, true);
+  const h = await extensionHarness(t, { footer: { fields } }, true);
   await h.emit('session_start', { reason: 'startup' });
   const path = join(import.meta.dirname, '../index.ts');
   const initial = h.sources();
   const unselected = h.preview()[0].promptGuidelines;
   assert.equal(initial.rules[unselected.at(-1)], 'CLI instructions');
-  assert.match(unselected.at(-1), /tags .*propose TITLE.*only with a selected task.*pr ID VALUE: Save PRs\. One at a time\..*worktree ID VALUE/);
+  assert.match(unselected.at(-1), /COMMAND\. Only with a selected task.*: pr ID VALUE: Save PRs\. One at a time\..*worktree ID VALUE/);
   assert.deepEqual(h.preview(['read']), [{ path, promptGuidelines: unselected.slice(0, -1) }]);
 
   await h.select(7);
@@ -919,7 +842,7 @@ test('Startup previews follow task, preset tools and field visibility without pr
   assert.equal(h.sources().rules[selected.at(-1)], 'CLI instructions');
   assert.deepEqual(selected, unselected);
   const footer = { fields: [{ ...fields[0], internal: true }, fields[1]] };
-  writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ taskOfferPolicy: 'never', footer }));
+  writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer }));
   const preview = h.preview();
   const rules = preview[0].promptGuidelines;
   assert.doesNotMatch(rules.join('\n'), /pr ID VALUE|Updated after selection/);
@@ -928,10 +851,8 @@ test('Startup previews follow task, preset tools and field visibility without pr
   assert.equal(current[selected.at(-1)], undefined);
   assert.doesNotMatch(JSON.stringify(current), /Save PRs/);
   assert.match(rules.at(-1), /worktree ID VALUE/);
-  assert.match(rules.at(-2), /Do not offer Pinote tasks/);
   assert.deepEqual(h.preview(h.active(), true), [
     { path, section: 'pinote_cli', content: rules.at(-1) },
-    { path, section: 'pinote_task_offers', content: rules.at(-2) },
   ]);
   assert.deepEqual(counts(), before);
   const options = { promptGuidelines: [] };
@@ -941,59 +862,36 @@ test('Startup previews follow task, preset tools and field visibility without pr
   assert.equal(JSON.parse(h.sent.at(-1).message.content).task.text, h.state.task.text);
 });
 
-test('Startup does not probe Git or invent a CLI when no session CLI is available', async t => {
-  const h = await extensionHarness(t, { taskOfferPolicy: 'github-remote' });
+test('Startup does not invent a CLI when no session CLI is available', async t => {
+  const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } });
   await h.emit('session_start', { reason: 'startup' });
   assert.deepEqual(h.preview(h.active(), true), []);
   const rules = h.preview()[0].promptGuidelines;
   assert.equal(h.exec.mock.callCount(), 0);
   const options = { promptGuidelines: [] as string[] };
   await h.emit('before_agent_start', { systemPromptOptions: options });
-  assert.equal(h.exec.mock.callCount(), 1);
-  assert.deepEqual(options.promptGuidelines.slice(0, -1), rules);
-  assert.match(options.promptGuidelines.at(-1)!, /Do not offer Pinote tasks/);
-});
-
-test('custom and forced prompts keep the offer policy when a task is deselected mid-run', async (t) => {
-  const h = await extensionHarness(t, { taskOfferPolicy: 'never' });
-  await h.emit('session_start', { reason: 'startup' });
-  for (const prompt of ['customPrompt', 'forceSystemPrompt']) {
-    await h.select(7);
-    const options = { selectedTools: h.active(), sections: {} as Record<string, string>, [prompt]: 'Earlier prompt.' };
-    await h.emit('before_agent_start', { systemPromptOptions: options });
-    await h.select(null);
-    const rule = prompt === 'customPrompt' ? options.sections.pinote_task_offers : options.forceSystemPrompt;
-    assert.match(String(rule), /While no Pinote task is selected: Do not offer Pinote tasks.*explicitly/);
-  }
+  assert.deepEqual(options.promptGuidelines, rules);
 });
 
 test('Direct tools ignore the selection and match previews; switching interfaces waits for session start', async t => {
   const footer = { fields: [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true },
     { name: 'Next', instructions: 'Save the next step.' }] };
-  const config = { agentInterface: 'tools', taskOfferPolicy: 'never', footer };
+  const config = { agentInterface: 'tools', footer };
   const h = await extensionHarness(t, config, true);
   await h.emit('session_start', { reason: 'startup' });
-  const direct = ['read', 'bash', 'pinote_propose', 'pinote_list_tags', 'pinote_add_prs', 'pinote_add_worktrees', 'pinote_set_next'];
+  const direct = ['read', 'bash', 'pinote_add_prs', 'pinote_add_worktrees', 'pinote_set_next'];
   assert.deepEqual(h.active(), direct);
-  const propose = h.tools.get('pinote_propose');
-  assert.match(propose.description, /accepts or declines/);
-  assert.deepEqual(propose.parameters.required, ['title', 'tag']);
-  assert.equal(propose.parameters.additionalProperties, false);
-  assert.equal(propose.defaultActive, false);
   const checkDirect = async () => {
     const preview = h.preview()[0].promptGuidelines;
     const options = { promptGuidelines: [] };
     await h.emit('before_agent_start', { systemPromptOptions: options });
     assert.deepEqual(options.promptGuidelines, preview);
-    assert.match(preview.join('\n'), /Do not offer Pinote tasks/);
-    assert.deepEqual(h.preview(h.active(), true).map(item => item.section), ['pinote_task_offers']);
-    assert.doesNotMatch(JSON.stringify([preview, h.sources()]), /pinote_cli|propose TITLE|COMMAND/);
+    assert.deepEqual(h.preview(h.active(), true), []);
+    assert.doesNotMatch(JSON.stringify([preview, h.sources()]), /pinote_cli|COMMAND/);
   };
   await checkDirect();
   await h.select(7);
   assert.deepEqual(h.active(), direct);
-  await assert.rejects(propose.execute('call', { title: 'Wrong selection', tag: 'Work' }), /already selected/);
-  assert.equal(h.calls.mock.callCount(), 0);
   await checkDirect();
   const save = (agentInterface: string) => writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ ...config, agentInterface }));
   save('cli');
@@ -1008,11 +906,22 @@ test('Direct tools ignore the selection and match previews; switching interfaces
     assert.match(h.preview()[0].promptGuidelines.join('\n'), /pr ID VALUE.*worktree ID VALUE/);
   }
   await h.select(null);
-  assert.ok(!h.active().includes('pinote_propose'));
   save('tools');
   await h.emit('session_start', { reason: 'new' });
   await checkDirect();
   assert.deepEqual([...h.active()].sort(), [...direct].sort());
+});
+
+test('no session CLI line without visible commands', { skip: process.platform === 'win32' }, async t => {
+  for (const fields of [[], [{ name: 'PRs', enabled: true, internal: true }]]) await t.test(`${fields.length} fields`, async t => {
+    const h = await extensionHarness(t, { footer: { fields } }, true);
+    await h.emit('session_start', { reason: 'startup' });
+    const options = { promptGuidelines: [] as string[] };
+    await h.emit('before_agent_start', { systemPromptOptions: options });
+    assert.deepEqual(h.preview()[0].promptGuidelines, options.promptGuidelines);
+    assert.doesNotMatch(JSON.stringify([options, h.sources().rules]), /COMMAND/);
+    assert.deepEqual(h.active(), ['read', 'bash']);
+  });
 });
 
 test('the same setup gives the same prompt and tools with or without a task', { skip: process.platform === 'win32' }, async t => {
@@ -1027,9 +936,9 @@ test('the same setup gives the same prompt and tools with or without a task', { 
         return { rules: systemPromptOptions.promptGuidelines, tools: h.active(), preview: h.preview(), sources: h.sources() };
       };
       const initial = await setup();
-      assert.deepEqual(initial.tools, agentInterface === 'tools' ? ['read', 'bash', 'pinote_propose', 'pinote_list_tags', 'pinote_add_prs', 'pinote_set_next']
+      assert.deepEqual(initial.tools, agentInterface === 'tools' ? ['read', 'bash', 'pinote_add_prs', 'pinote_set_next']
         : shell ? ['read', 'bash', 'pinote_set_next'] : ['read', 'bash', 'pinote_add_prs', 'pinote_set_next']);
-      assert.equal(/propose TITLE.*only with a selected task.*pr ID VALUE/.test(initial.rules.join('\n')), agentInterface === 'cli' && shell);
+      assert.equal(/Only with a selected task.*pr ID VALUE/.test(initial.rules.join('\n')), agentInterface === 'cli' && shell);
       assert.doesNotMatch(JSON.stringify(initial), /worktree/i, 'Hidden fields stay hidden');
       for (const id of [7, null, 7]) {
         // Mid-run too: the frozen prompt already explains every command.
@@ -1058,7 +967,7 @@ test('tool sets ignore the selection; field tools come from the configuration fr
   assert.deepEqual([...h.tools.keys()], ['pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`]);
   assert.ok([...h.tools.values()].every((tool) => tool.defaultActive === false && tool.namespace.name === 'pinote'));
   assert.deepEqual(h.notices, ['Pinote: no agent tool for field "A b", "a-b", "!!!", "' + 'x'.repeat(54) + '". Use names that give distinct, short tool names in letters and digits.'], 'Skipped fields are reported once');
-  assert.equal(h.calls.mock.callCount(), 0, 'Registering tools does not fetch saved tags');
+  assert.equal(h.calls.mock.callCount(), 0);
   // The rules about task data belong to no tool: every run gets them, whichever tools are active.
   const prompt = { systemPromptOptions: { promptGuidelines: ['Other rule.'] } };
   await h.emit('before_agent_start', prompt);

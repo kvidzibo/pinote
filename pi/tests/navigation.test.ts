@@ -13,7 +13,6 @@ const view = (): NativeView => ({ version: 1, title: 'Pinote', revision: 'server
   { id: 'titleWidth', kind: 'number', label: 'Title width', value: 60, revision: 'width-revision', confirm: 'Shared change' },
   { id: 'agentInterface', kind: 'select', label: 'Agent interface', value: 'cli', revision: 'interface-revision',
     options: [{ label: 'CLI', value: 'cli' }, { label: 'Direct tools', value: 'tools' }] },
-  { id: 'taskOfferPolicy', kind: 'select', label: 'Suggestions', value: 'off', revision: 'policy-revision', options: [{ label: 'Off', value: 'off' }] },
   { id: 'kittyOneTaskPerTab', kind: 'toggle', label: 'One task per Kitty tab', value: false, revision: 'kitty-revision' },
   { id: 'field:Owner', kind: 'action', label: 'Owner', revision: 'field-revision' },
 ] });
@@ -35,7 +34,7 @@ test('grouped navigation, plain editors, cancellation, preview and pending searc
   initTheme('dark', false);
   await t.test('local groups retain server control identity and revisions', () => {
     const current = view();
-    assert.deepEqual(menuView(current, 'settings').controls.map((c) => c.id), ['__prompts', '__fields', 'agentInterface', 'taskOfferPolicy', 'kittyOneTaskPerTab', '__footer']);
+    assert.deepEqual(menuView(current, 'settings').controls.map((c) => c.id), ['__prompts', '__fields', 'agentInterface', 'kittyOneTaskPerTab', '__footer']);
     for (const [screen, id] of [['prompts', 'handoffPrompt'], ['footer', 'titleWidth'], ['fields', 'field:Owner']] as const) {
       const grouped = menuView(current, screen);
       assert.equal(grouped.revision, current.revision);

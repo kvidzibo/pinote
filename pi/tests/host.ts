@@ -9,10 +9,10 @@ export function connectEngine(options: EngineOptions = {}) {
   const engine = createPinoteEngine({ ...options, onChanged: () => { void notify(); } });
   const signal = new AbortController().signal;
   return {
-    async callTool({ name, arguments: args, _meta }: { name: string; arguments: unknown; _meta?: Meta }): Promise<{ content: { type: 'text'; text: string }[]; isError?: true; state?: Record<string, unknown> }> {
+    async callTool({ name, arguments: args, _meta }: { name: string; arguments: unknown; _meta?: Meta }): Promise<{ content: { type: 'text'; text: string }[]; isError?: true }> {
       try {
-        const { result, state } = await engine.tool(name, args, _meta, signal);
-        return { content: [{ type: 'text', text: JSON.stringify(result) }], ...(state ? { state: JSON.parse(JSON.stringify(state)) } : {}) };
+        const { result } = await engine.tool(name, args, _meta, signal);
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (error) { return { isError: true, content: [{ type: 'text', text: String(error) }] }; }
     },
     readView: async (_meta?: Meta) => JSON.stringify(await engine.view(_meta, signal)),

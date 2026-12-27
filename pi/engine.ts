@@ -6,14 +6,13 @@ import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFileSync, watchFile, unwatchFile } from 'node:fs';
-import { getAgentDir, getStateDir } from './config-path.js';
+import { getAgentDir } from './config-path.js';
 import { z } from 'zod';
 import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pull-requests.js';
 import { fieldItems, fieldTexts, fieldType, fieldTypes, isListType, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, hiddenFields, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveAgentInterface, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
-import { proposalText } from './proposal.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, hiddenFields, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, readFooterDocument, saveAgentInterface, saveFooterConfig } from './footer-config.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
@@ -30,20 +29,9 @@ const glyphIcons: string[] = JSON.parse(readFileSync(new URL('./fonts/icons.json
 const fieldGlyph = (icon?: string) => { const index = icon ? glyphIcons.indexOf(icon) : -1; return index < 0 ? undefined : String.fromCodePoint(0x100100 + index); };
 const TaskId = z.number().int().positive().safe();
 const TaskRead = z.object({ task_id: TaskId }).strict();
-const SingleLineTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value), 'tag must be a single line without control characters');
-// Match the saved spelling exactly: even a leading U+FEFF is significant.
-const SavedTag = SingleLineTag.refine((value) => /\P{Zs}/u.test(value) && [...value].length <= 64);
-const ProposalInput = z.object({ title: z.string(), description: z.string().optional(), tag: z.string() }).strict()
-  .transform(({ title, description, ...rest }) => ({ ...rest, text: proposalText(title, description) }));
 const PiSessionId = z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional();
-const Proposal = z.object({
-  id: z.string().uuid(), creatorSession: PiSessionId, tag: SavedTag,
-  text: z.string().min(1).refine((value) => [...value].length <= 4000, 'Task text exceeds 4000 characters'),
-}).strict();
-// Unknown keys, such as a former future-task suggestion, are dropped.
+// Unknown keys, such as former suggestions, are dropped.
 const Context = z.object({ conversationId: z.string().min(1).max(256), piSessionId: PiSessionId, contextId: z.string().min(1).max(256).optional(), fieldReceipts: z.array(z.string().uuid()).max(4096).optional(), state: z.object({
-  // Ignore legacy suggestions of existing tasks and untagged proposals.
-  proposal: Proposal.nullable().optional().catch(null),
   launch: z.object({ task_id: TaskId, updated_at: z.string().min(1).max(128), dispatch: z.literal(true).optional(), launch_id: z.string().uuid().optional() }).strict().optional(),
   dispatchedId: TaskId.optional(),
   worker: z.object({ launch: z.string().uuid(), session: z.string(), reviewFeedbackHash: z.string().regex(/^[a-f0-9]{64}$/).optional() }).optional(),
@@ -72,24 +60,8 @@ function context(meta: Record<string, unknown> | undefined) {
   if (caller.state.worker?.session !== caller.piSessionId) delete caller.state.worker;
   return caller;
 }
-// Consent receipts are not selection storage. Tombstones prevent old branch state
-// or a reconnect from creating the same proposed task twice, even after a crash.
-// The directory name predates the in-process engine; existing tombstones stay valid.
-const receiptDir = () => join(getStateDir(), 'mcp-proposals');
-async function consumed(id: string): Promise<boolean> {
-  try { await fs.lstat(join(receiptDir(), id)); return true; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-}
-async function consume(id: string): Promise<void> {
-  const dir = receiptDir();
-  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  const stat = await fs.lstat(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o700) throw new Error('Unsafe proposal receipt directory');
-  const file = await fs.open(join(dir, id), 'wx', 0o600);
-  try { await file.writeFile('consumed\n'); await file.sync(); } finally { await file.close(); }
-}
 function boundedState(state: State): State {
-  if (JSON.stringify(state).length > 8192) throw new Error('Proposal exceeds the host state budget; shorten it');
+  if (JSON.stringify(state).length > 8192) throw new Error('Selection exceeds the host state budget');
   return state;
 }
 // Absolute executables that already reported a supported version, by file
@@ -106,12 +78,12 @@ async function executable(command: string): Promise<string | null> {
 async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
   signal.throwIfAborted();
   // Sized for task lists whose notes hold up to 32768 characters each, as the desktop does.
-  // A parent shell's Pi session is not the creator of this conversation's suggestions.
+  // Never inherit a parent shell's Pi session.
   const options = { signal, timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PI_SESSION_ID: undefined } };
   const command = noteCommand(), identity = await executable(command);
   // The same wrapper can point to a rebuilt CLI. Check its creation commands
   // before writing rather than retrying a possibly successful creation.
-  let capabilities;
+  let addJson: boolean | undefined;
   let managedFooter = identity === null ? undefined : supported.get(identity);
   if (forCreation || managedFooter === undefined) {
     const version = (await exec(command, ['--version'], options)).stdout.trim();
@@ -120,20 +92,15 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     const supports = (minor: number) => Number(match[1]) > 0 || Number(match[2]) >= minor;
     managedFooter = supports(58);
     if (identity !== null) supported.set(identity, managedFooter);
-    if (forCreation) {
-      capabilities = { addJson: supports(52), savedTag: supports(73), openNotes: supports(82) };
-    }
+    if (forCreation) addJson = supports(52);
   }
   return {
-    ...capabilities, managedFooter,
+    addJson, managedFooter,
     run: async (args: string[]) => (await exec(command, ['--no-notify', ...args], options)).stdout,
   };
 }
 async function note(args: string[], signal: AbortSignal): Promise<string> {
   return (await prepareNote(signal)).run(args);
-}
-async function savedTags(signal: AbortSignal): Promise<string[]> {
-  return z.array(z.string()).parse(JSON.parse(await note(['agent', 'tags'], signal)));
 }
 // The picker and Kitty pickup both run ordinary Start. A selection is also
 // released if the task is delegated from Electron during the conversation.
@@ -168,8 +135,7 @@ function settings() {
   const root = document.raw === null ? {} : JSON.parse(document.raw);
   const handoffPrompt = 'handoffPrompt' in root ? parseHandoffPrompt(root.handoffPrompt) : defaultHandoffPrompt;
   const newSessionPrompt = 'newSessionPrompt' in root ? parseNewSessionPrompt(root.newSessionPrompt) : defaultNewSessionPrompt;
-  const policy = parseTaskOfferPolicy(root);
-  return { ...document, handoffPrompt, newSessionPrompt, policy, agentInterface: parseAgentInterface(root), oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
+  return { ...document, handoffPrompt, newSessionPrompt, agentInterface: parseAgentInterface(root), oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
 }
 async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
   const cli = await prepareNote(signal);
@@ -179,9 +145,8 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
     : JSON.parse(await cli.run(['list', '--json']));
   const task = await selected(state, signal, true);
   const managedFooter = !!task?.agent_status && task.agent_status !== 'assigned' && cli.managedFooter;
-  const proposal = task || state.proposal && await consumed(state.proposal.id) ? null : state.proposal ?? null;
   const config = settings();
-  state = { ...state, selectedId: task?.id ?? null, proposal };
+  state = { ...state, selectedId: task?.id ?? null };
   if (!task?.agent_status || state.dispatchedId !== task.id) { delete state.dispatchedId; delete state.worker; }
   if (state.launchCommandHash && (!task || state.launchCommandHash !== launchCommandHash(task))) delete state.launchCommandHash;
   if (state.screen === 'field' && !fields(config.config, task?.agent_notes).some((f) => f.name === state.field)) state.screen = 'settings';
@@ -190,7 +155,7 @@ async function snapshot(state: State, signal: AbortSignal, automation?: FieldAut
   const fieldNotifications = task && !awaitingWork(task) && contextId ? automation?.notices(task, contextId, receipts, groupReceipts) ?? [] : [];
   const watcherFailures = automation?.failures() ?? [];
   const revision = createHash('sha256').update(JSON.stringify({ state, tasks, task, raw: config.raw, fieldStatuses, fieldNotifications, watcherFailures })).digest('hex');
-  return { state, tasks, task, managedFooter, suggestion: proposal, config, revision, fieldStatuses, fieldNotifications, watcherFailures };
+  return { state, tasks, task, managedFooter, config, revision, fieldStatuses, fieldNotifications, watcherFailures };
 }
 type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 function scopedActions(meta: Record<string, unknown> | undefined): boolean {
@@ -201,19 +166,13 @@ function actionRevision(data: Snapshot, control: Control): string {
   let dependency: unknown = null;
   if (id === 'done' || id === 'force-done' || id === 'accept-done') dependency = data.task && { id: data.task.id, updated_at: data.task.updated_at };
   else if (id.startsWith('select:')) dependency = data.tasks.find((task) => task.id === Number(id.slice(7)));
-  else if (!['preview', 'continue', 'clear', 'search', 'add', 'proposal:accept', 'proposal:preview', 'proposal:dismiss'].includes(id) && !id.startsWith('screen:') && !id.startsWith('field:')) {
+  else if (!['preview', 'continue', 'clear', 'search', 'add'].includes(id) && !id.startsWith('screen:') && !id.startsWith('field:')) {
     dependency = { raw: data.config.raw, ...(['add-field', 'remove-field', 'label', 'format', 'width', 'link', 'enabled', 'instructions'].includes(id) ? { fields: fields(data.config.config, data.task?.agent_notes) } : {}) };
   }
   return createHash('sha256').update(JSON.stringify({ action: id, semantics, state: data.state, dependency })).digest('hex');
 }
 /** The displayed view no longer matches storage; nothing was written. */
 export class StaleAction extends Error { constructor() { super('View changed; refresh before acting'); } }
-export class ProposalRejected extends Error {
-  constructor(reason: 'unsupported' | 'tag_changed') {
-    super(reason === 'unsupported' ? 'No task created. Accepting suggestions requires note 0.73.0+.' :
-      'No task created. Suggestion tag no longer saved. Choose a saved tag and propose again.');
-  }
-}
 function staleAction(): never { throw new StaleAction(); }
 function footerFeatures(meta: Record<string, unknown> | undefined) {
   return {
@@ -316,12 +275,12 @@ function fullPreview(task: { text: string; agent_report?: string | null; agent_n
   return document.length <= 20_000 ? document : 'Full preview exceeds the 20000-character display limit. Nothing has been truncated here: read the complete task and handoff notes through the Pinote CLI.';
 }
 function view(data: Snapshot, scoped = false, features: { footerNativeActions?: boolean; footerStyles?: boolean; footerDoubleActions?: boolean; fieldReceiptGroups?: boolean; fieldEvents?: boolean; fieldWatchers?: boolean; watcherDiagnostics?: boolean } = {}, watcherLogPath?: string) {
-  const { tasks, task, suggestion, config, revision } = data;
+  const { tasks, task, config, revision } = data;
   const state = Context.parse({ conversationId: 'outgoing-state', state: { ...data.state, selectedId: task?.id ?? null } }).state;
   const controls: Control[] = [];
   const action = (id: string, label: string, extra: Partial<Control> = {}) => controls.push({ id, label: label.slice(0, 2000), kind: 'action', ...extra });
   let title = 'Pinote · Tasks';
-  let body = task ? `#${task.id} · ${task.tag || 'No tag'} · ${humanStatus(task.state)} · CURRENT\n${taskTitle(task.text)}` : state.proposal ? `Suggestion only; no task is selected for this conversation.\n${taskTitle(suggestion!.text)}` : 'Select a task or create one. No task is selected for this conversation.';
+  let body = task ? `#${task.id} · ${task.tag || 'No tag'} · ${humanStatus(task.state)} · CURRENT\n${taskTitle(task.text)}` : 'Select a task or create one. No task is selected for this conversation.';
   const managedAction = task?.agent_status === 'complete' ? 'accept-done' : 'force-done';
   const canFinish = data.managedFooter && features.footerNativeActions && features.footerDoubleActions;
   // Footer actions remain valid on every screen, including Settings.
@@ -329,16 +288,9 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     action('preview', 'Preview full task', { description: 'Display only; never sent to the model' });
     if (canFinish) action(managedAction, managedAction === 'accept-done' ? 'Accept & mark Done' : 'Force complete');
     if (!task.agent_status) action('done', 'Complete task', { icon: icons.check, ...(features.footerNativeActions ? { description: 'Complete the selected task' } : {}) });
-  } else if (state.proposal) {
-    const acceptance = 'Create, start, and select this suggestion.';
-    action('proposal:preview', 'Preview suggestion', { description: `${acceptance} Preview only; does not accept or select the suggestion.` });
-    const confirm = `${acceptance}\nTag: ${suggestion!.tag}\n\n${suggestion!.text}`;
-    if (confirm.length <= 20_000) action('proposal:accept', 'Accept suggestion', { icon: icons.add, description: `${acceptance} Review the complete task and tag before confirming.`, confirm });
-    else body += '\nSuggestion exceeds the confirmation limit; review and select it through the Pinote CLI.';
-    action('proposal:dismiss', 'Dismiss suggestion', { icon: icons.cross });
   }
   action('screen:tasks', 'Tasks', { icon: icons.note });
-  action('screen:settings', 'Settings', { description: 'Prompts, agent interface, task offers, Kitty tabs and footer fields; affects every Pi session using this configuration' });
+  action('screen:settings', 'Settings', { description: 'Prompts, agent interface, Kitty tabs and footer fields; affects every Pi session using this configuration' });
   if (state.screen === 'settings') {
     title = 'Pinote · Settings'; body = 'Shared pi-note.json · changes affect every Pi session using this configuration.';
     for (const [id, label, value] of [['handoffPrompt', 'Task prompt', config.handoffPrompt], ['newSessionPrompt', 'New session prompt', config.newSessionPrompt]] as const) {
@@ -347,7 +299,6 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     controls.push({ id: 'agentInterface', label: 'Agent interface', kind: 'select', value: config.agentInterface,
       description: 'Saves immediately. Use /reload or start a new session to apply.',
       options: [{ label: 'CLI', value: 'cli' }, { label: 'Direct tools', value: 'tools' }] });
-    controls.push({ id: 'taskOfferPolicy', label: 'Task offers', kind: 'select', value: config.policy, options: taskOfferPolicies.map((value) => ({ label: value, value })), confirm: 'Save this global task-offer policy?' });
     controls.push({ id: 'kittyOneTaskPerTab', label: 'One task per Kitty tab', kind: 'toggle', value: config.oneTaskPerTab, description: 'When another pane in the Kitty tab has a different task, selecting a task moves this pane to a new tab beside it. Off renames the shared tab.', confirm: 'Save this global Kitty tab setting?' });
     for (const [key, label, description] of [['titleWidth', 'Task title width', '3–1000 terminal cells.'], ['fieldWidth', 'Default field width', '3–1000 terminal cells; inherited by fields without a width override.'], ['maxFields', 'Maximum visible fields', '0–64 fields; 0 hides all task fields.']] as const) controls.push({ id: key, label, description, kind: 'number', value: config.config[key], confirm: 'Save this global footer setting?' });
     controls.push({ id: 'fieldIcons', label: 'Field icons', kind: 'toggle', value: config.config.fieldIcons === true, description: 'Show the desktop icon of a field that has one instead of its label. Needs the Pinote Icons font; see pi-note\'s README.', confirm: 'Save this global footer setting?' });
@@ -427,14 +378,10 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
   }
   if (features.footerNativeActions) {
     if (task) footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', ...(canFinish ? { doubleAction: managedAction } : features.footerDoubleActions && !task.agent_status ? { doubleAction: 'done' } : {}), width: config.config.titleWidth });
-    else if (state.proposal) footer.push({ text: `? [${suggestion!.tag}] ${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerDoubleActions ? { doubleAction: 'proposal:accept' } : {}), ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
     else footer.push({ text: 'Pinote · No task', width: config.config.titleWidth });
   } else if (task) {
     if (!task.agent_status) footer.push({ text: `${icons.check} `, action: 'done', width: 3 });
     footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', width: config.config.titleWidth });
-  } else if (state.proposal) {
-    footer.push({ text: `${icons.add} `, action: 'proposal:accept', width: 3 });
-    footer.push({ text: `[${suggestion!.tag}] ${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
   } else footer.push({ text: 'Pinote · no task', width: config.config.titleWidth });
   const slots = 128;
   let fieldCount = 0;
@@ -666,7 +613,7 @@ export interface EngineOptions { fieldAutomation?: FieldAutomation; watcherLogPa
 export function createPinoteEngine(options: EngineOptions = {}) {
 // Observe shared storage, including writes by the CLI, desktop and other Pi sessions.
 // Stat polling survives missing files and atomic config replacement.
-const paths = [database(), `${database()}-wal`, join(getAgentDir(), 'pi-note.json'), receiptDir(), ...(options.fieldAutomation ? [options.fieldAutomation.changes] : [])];
+const paths = [database(), `${database()}-wal`, join(getAgentDir(), 'pi-note.json'), ...(options.fieldAutomation ? [options.fieldAutomation.changes] : [])];
 let timer: ReturnType<typeof setTimeout> | undefined;
 let closed = false;
 const changed = () => {
@@ -707,33 +654,14 @@ return {
   if (!control || (control.revision ?? before.revision) !== params.revision) staleAction();
   const next: State = { ...before.state };
   // A launcher filter is one-shot; read-only previews preserve it.
-  if (action !== 'preview' && action !== 'proposal:preview') delete next.launch;
+  if (action !== 'preview') delete next.launch;
   let draft: string | undefined, preview: string | undefined;
-  if (action === 'proposal:accept' || action === 'proposal:dismiss') {
-    const proposal = before.state.proposal;
-    if (!proposal || before.task) throw new Error('Suggestion no longer available');
-    const cli = action === 'proposal:accept' ? await prepareNote(signal, { forCreation: true }) : null;
-    if (cli && !cli.savedTag) throw new ProposalRejected('unsupported');
-    if (cli && !(await savedTags(signal)).includes(proposal.tag)) throw new ProposalRejected('tag_changed');
-    await consume(proposal.id); // Fail closed before any task mutation; never replay uncertain creation.
-    next.proposal = null;
-    if (cli) {
-      // A fork may start a task proposed in a different session.
-      const creator = proposal.creatorSession ? ['--pi-session-id', proposal.creatorSession] : [];
-      const receipt = await cli.run(['agent', 'create', '--require-saved-tag', `--text=${proposal.text}`, `--tag=${proposal.tag}`, ...creator]).catch(error => {
-        if (error.code === 1 && error.stdout && JSON.parse(error.stdout).outcome === 'tag_changed') throw new ProposalRejected('tag_changed');
-        throw error;
-      });
-      const task: Task = JSON.parse(receipt);
-      await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
-    }
-  } else if (action.startsWith('screen:')) next.screen = action.slice(7) as State['screen'];
+  if (action.startsWith('screen:')) next.screen = action.slice(7) as State['screen'];
   else if (action.startsWith('field:')) { next.screen = 'field'; next.field = action.slice(6); }
   else if (action === 'search') next.search = z.string().max(256).parse(value);
   else if (action === 'clear') next.selectedId = null;
   else if (action === 'continue') draft = before.config.handoffPrompt;
   else if (action === 'preview') preview = fullPreview(before.task!);
-  else if (action === 'proposal:preview') preview = fullPreview(before.suggestion!);
   else if (action.startsWith('select:')) {
     const id = Number(action.slice(7));
     const candidate = before.tasks.find((task) => task.id === id);
@@ -741,13 +669,12 @@ return {
     const target: Task = JSON.parse(await note(['agent', 'get', String(id)], signal));
     if (!selectable(target, state.launch) || target.text !== candidate.text || target.state !== candidate.state || target.tag !== candidate.tag || state.launch && target.updated_at !== state.launch.updated_at) staleAction();
     if (state.launch && value === 'consume-command') next.launchCommandHash = launchCommandHash(target);
-    if (next.proposal) await consume(next.proposal.id);
     const dispatch = state.launch?.dispatch;
     const launchId = state.launch?.launch_id;
     if (dispatch && (!launchId || !caller.piSessionId)) staleAction();
     await note(['agent', dispatch ? 'work' : 'start', String(id), '--expected-updated-at', target.updated_at, ...sessionArgs,
       ...(dispatch ? ['--launch-id', launchId!] : [])], signal);
-    next.selectedId = id; next.proposal = null;
+    next.selectedId = id;
     if (dispatch) {
       next.dispatchedId = id;
       // Feedback on the claimed assigned revision can only come from Request changes.
@@ -759,8 +686,6 @@ return {
   } else if (action === 'add') {
     const text = z.string().min(1).parse(value);
     const cli = await prepareNote(signal, { forCreation: true });
-    if (next.proposal) await consume(next.proposal.id);
-    next.proposal = null;
     // The user typed this task. Before 0.52, only the legacy agent command returned its revision.
     const task: Task = JSON.parse(await cli.run(cli.addJson ? ['add', '--json', '--', text] : ['agent', 'add', `--text=${text}`]));
     await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
@@ -776,7 +701,7 @@ return {
     saveAgentInterface(value, before.config.raw);
   } else {
     const cfg = structuredClone(before.config.config);
-    let handoff = before.config.handoffPrompt, newSession = before.config.newSessionPrompt, policy = before.config.policy;
+    let handoff = before.config.handoffPrompt, newSession = before.config.newSessionPrompt;
     let oneTaskPerTab: boolean | undefined;
     let watchers: FieldWatcherConfig[] | undefined, reset: string | undefined;
     if (action === 'add-watcher' || action.startsWith('watcher:') || action.startsWith('remove-watcher:')) {
@@ -799,7 +724,6 @@ return {
       watchers = parseFieldWatchers({ fieldWatchers: watchers });
     } else if (action === 'handoffPrompt') handoff = z.string().parse(value);
     else if (action === 'newSessionPrompt') newSession = z.string().parse(value);
-    else if (action === 'taskOfferPolicy') policy = z.enum(taskOfferPolicies).parse(value);
     else if (action === 'kittyOneTaskPerTab') oneTaskPerTab = z.boolean().parse(value);
     else if (action === 'fieldIcons') cfg.fieldIcons = z.boolean().parse(value);
     else if (['titleWidth', 'fieldWidth', 'maxFields'].includes(action)) cfg[action as 'titleWidth'] = z.number().int().parse(value);
@@ -835,11 +759,11 @@ return {
       }
     }
     signal.throwIfAborted();
-    saveFooterConfig(cfg, before.config.raw, handoff, newSession, policy, watchers, oneTaskPerTab);
+    saveFooterConfig(cfg, before.config.raw, handoff, newSession, watchers, oneTaskPerTab);
     // The desktop may be closed: forget a disabled watcher's results now, so re-enabling checks afresh.
     if (reset) options.fieldAutomation?.reset(reset);
   }
-  if (next.selectedId && (action.startsWith('select:') || action === 'proposal:accept' || action === 'add')) options.fieldAutomation?.claim(next.selectedId, owner, true);
+  if (next.selectedId && (action.startsWith('select:') || action === 'add')) options.fieldAutomation?.claim(next.selectedId, owner, true);
   const result = { view: view(await snapshot(next, signal, options.fieldAutomation, owner, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups), scoped, footerFeatures(params._meta), options.watcherLogPath), ...(draft ? { draft } : {}), ...(preview ? { preview } : {}) };
   changed();
   return result;
@@ -847,30 +771,15 @@ return {
   /** Agent tools and their internal reads. Throws on invalid input or a rejected write; only a rejected field revision is retried. */
   tool: (name: string, input: unknown, meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
     const caller = context(meta), state = caller.state;
-    let result: unknown, outgoing: State | undefined;
-    if (name === 'propose') {
-      const task = await selected(state, signal, true);
-      // A legacy review has no inbox left; proposing new work can leave it behind.
-      if (task && (task.agent_status !== 'complete' || task.worker_launch_id)) throw new Error('A task is already selected');
-      const args = ProposalInput.parse(input);
-      if (!(await savedTags(signal)).includes(args.tag)) return { result: { error: 'Choose a saved tag.' } };
-      outgoing = boundedState({ ...state, selectedId: null, proposal: { ...args, id: randomUUID(), creatorSession: caller.piSessionId } });
-      if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);
-      changed();
-      result = { status: 'Proposal pending the user\'s decision: the user can accept or decline it in the UI. No task is created or selected until accepted. Continue working without asking again.' };
-    } else if (name === 'get_task') {
+    let result: unknown;
+    if (name === 'get_task') {
       const args = TaskRead.parse(input);
       result = JSON.parse(await note(['agent', 'get', String(args.task_id)], signal));
     } else if (name === 'get_current') result = await selected(state, signal);
     else if (name === 'get_image') {
       const args = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/) }).strict().parse(input);
       result = await storedImage(args.hash, signal);
-    } else if (name === 'open_notes') {
-      // An unusable tag has no notes; the creation that follows reports it.
-      const { success, data: tag } = SavedTag.safeParse((input as { tag?: unknown }).tag);
-      const cli = success ? await prepareNote(signal, { forCreation: true }) : null;
-      result = cli?.openNotes ? JSON.parse(await cli.run(['agent', 'open', `--tag=${tag}`])) : null;
-    } else if (name === 'tags') result = await savedTags(signal);
+    }
     else if (name === 'update_field') {
       // A list type appends one entry; the others replace the value: the semantics of the type the tool was registered with,
       // written only to the task the model was shown.
@@ -910,7 +819,7 @@ return {
         break;
       }
     } else throw new Error('Unknown tool');
-    return { result, ...(outgoing ? { state: outgoing } : {}) };
+    return { result };
   }),
   close,
 };

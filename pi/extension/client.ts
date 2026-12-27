@@ -1,12 +1,12 @@
 import { dirname, join } from 'node:path';
-import { createPinoteEngine, ProposalRejected, StaleAction, type AgentContext } from '../engine.ts';
+import { createPinoteEngine, StaleAction, type AgentContext } from '../engine.ts';
 import { FieldAutomation } from '../field-events.ts';
 
 export class PinoteFailure extends Error {
   readonly uncertain: boolean;
   readonly stale: boolean;
-  constructor(uncertain = false, stale = false, rejected?: ProposalRejected) {
-    super(rejected ? rejected.message : stale ? 'Action not applied: state changed. Refresh and review before retrying.' :
+  constructor(uncertain = false, stale = false) {
+    super(stale ? 'Action not applied: state changed. Refresh and review before retrying.' :
       `Pinote request failed.${uncertain ? ' The write may have committed; refresh before retrying.' : ' Context unavailable; retrying in the background.'}`);
     this.uncertain = uncertain && !stale; this.stale = stale;
   }
@@ -16,7 +16,7 @@ export type { AgentContext };
 export interface Peer {
   view(meta: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
   context(meta: Record<string, unknown>, signal: AbortSignal): Promise<AgentContext>;
-  tool(name: string, args: Record<string, unknown>, meta: Record<string, unknown>, signal: AbortSignal): Promise<{ result: unknown; state?: unknown }>;
+  tool(name: string, args: Record<string, unknown>, meta: Record<string, unknown>, signal: AbortSignal): Promise<{ result: unknown }>;
   action(params: Record<string, unknown>, signal: AbortSignal): Promise<{ view: unknown; draft?: string; preview?: string }>;
   /** Ask the desktop's scheduler to check this task's PRs soon; absent without watcher results. */
   recheckPRs?(taskId: number): void;
@@ -33,6 +33,5 @@ export const connectPeer: PeerFactory = async (changed) => {
 };
 /** Stable errors only: CLI output and task data never reach notices. */
 export function failure(error: unknown, mutation: boolean): PinoteFailure {
-  if (error instanceof ProposalRejected) return new PinoteFailure(false, true, error);
   return new PinoteFailure(mutation, error instanceof StaleAction);
 }
