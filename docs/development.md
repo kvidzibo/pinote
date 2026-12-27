@@ -160,6 +160,32 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- npm --prefix electron
 `ci --ignore-scripts` installs locked npm packages without lifecycle scripts;
 `setup` prepares the bundled backend and downloads Electron.
 
+For a faster local check after setup, build once and run all 10 suites (including
+manager) on both screens concurrently. On constrained hosts, run the two
+`test:e2e` commands above sequentially instead. Never run them concurrently in
+one checkout: both builds replace `backend/dist`. Use five workers per screen;
+with ten per screen, Xvfb failed to start in local testing.
+
+```sh
+(
+  cd electron || exit 1
+  npm run build || exit 1
+  logs=$(mktemp -d) || exit 1
+  echo "E2E logs: $logs"
+  export E2E_JOBS=5
+  unset E2E_LOG_DIR  # Don't share per-suite trace files across screens.
+  E2E_SCREEN=1280x900x24 node tests/run-e2e.mjs >"$logs/1280x900x24.log" 2>&1 &
+  large=$!
+  E2E_SCREEN=800x600x24 node tests/run-e2e.mjs >"$logs/800x600x24.log" 2>&1 &
+  small=$!
+
+  rc=0
+  wait "$large" || { echo "FAILED: $logs/1280x900x24.log" >&2; rc=1; }
+  wait "$small" || { echo "FAILED: $logs/800x600x24.log" >&2; rc=1; }
+  exit "$rc"
+)
+```
+
 - Always use Xvfb and a private D-Bus session, never the actual desktop. The
   harness uses its own HOME/XDG directories and private i3 socket, and clears
   inherited i3/Kitty sockets.
