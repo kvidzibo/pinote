@@ -50,6 +50,12 @@ test('settings with the removed field types and disabled flag still load, keepin
   const catalog = footerCatalog(config);
   assert.deepEqual(fieldTools(catalog).tools, []);
   assert.deepEqual(footerDisplayFields(config, catalog).map(({ name }) => name), ['Model', 'Notes']);
+  // A disabled flag that cannot be read never makes a field public.
+  for (const disabled of ['true', 0, null]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', disabled }] } }), /disabled must be a boolean/);
+  for (const fields of [[{ name: 'PRs' }, { name: 'PR', disabled: true }], [{ name: 'PR' }, { name: 'PRs', disabled: true }]]) {
+    const saved = footerCatalog(parseFooterConfig({ footer: { fields } })).filter(({ name }) => name === 'PRs');
+    assert.deepEqual([...hiddenFields(parseFooterConfig({ footer: { fields: saved } }))], ['PRs', 'PR'], 'Either spelling keeps both hidden once saved');
+  }
 });
 
 test('the desktop reads every definition with effective values and saves only the footer', async (t) => {

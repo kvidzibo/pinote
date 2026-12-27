@@ -154,6 +154,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
       // Settings saved by earlier versions: a choice or checkbox value is plain text, and a disabled field stays hidden from agents and Pi's default bar.
       const type = field.type === "choice" || field.type === "checkbox" ? "text" : field.type;
       if (type !== undefined && !fieldTypes.includes(type as FieldType)) throw new Error("type must be text, list or unique-list");
+      if (field.disabled !== undefined && typeof field.disabled !== "boolean") throw new Error("disabled must be a boolean");
       const disabled = field.disabled === true;
       for (const key of ["taskList", "taskListIcon", "taskListSmall"]) {
         if (field[key] !== undefined && typeof field[key] !== "boolean") throw new Error(`${key} must be a boolean`);
@@ -310,6 +311,8 @@ export function footerCatalog(config: FooterConfig, notes: Record<string, string
   const configured = config.fields === null
     ? effectiveFooterFields(config, notes).filter((entry) => entry.name !== "PR" || Boolean(notes.PR))
     : config.fields;
+  // Either spelling hides the one definition shown, so saving that keeps both hidden.
+  const hidePRs = configured.some((field) => (field.name === "PR" || field.name === "PRs") && field.internal);
   const checked = configured.flatMap((entry) => {
     const field = entry.name === "PR"
       ? { ...entry, name: "PRs", label: entry.label === "PR" ? "PRs" : entry.label } : entry;
@@ -317,7 +320,7 @@ export function footerCatalog(config: FooterConfig, notes: Record<string, string
     try {
       const parsed = parseFooterConfig({ footer: { fields: [field] } }).fields!;
       seen.add(field.name);
-      return parsed;
+      return field.name === "PRs" && hidePRs ? [{ ...parsed[0], internal: true }] : parsed;
     } catch { return []; }
   }).slice(0, 64);
   return [...checked, ...defaultFieldPresets().filter((preset) => !checked.some((field) => field.name === preset.name))];

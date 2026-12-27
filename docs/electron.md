@@ -312,7 +312,9 @@ last tabs. Settings reopens on the tab used last.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
   A green dot means **Maintained by agents** is on and the field isn't hidden
   from agents. Choice and checkbox fields saved by earlier versions become text
-  and keep their task values; disabled ones become **Hide from agents**. The
+  and keep their task values; disabled ones become **Hide from agents**.
+  Saved commands and prompts that name a formerly disabled field with
+  `{field:Name}` now get its task values; remove the placeholder if unwanted. The
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews and these settings; with none
   only the name shows, and the picker keeps its list icon.

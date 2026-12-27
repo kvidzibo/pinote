@@ -1654,7 +1654,7 @@ function bulkEdit(): void {
     if (input instanceof HTMLSelectElement) {
       const empty = new Option('#', ''); empty.title = 'No tag'; empty.setAttribute('aria-label', empty.title);
       input.add(empty);
-      for (const option of options ?? []) input.add(new Option(option));
+      for (const option of options ?? []) input.add(new Option(option, option));
       if (mixed || !Array.from(input.options).some(o => o.value === values[0])) {
         const placeholder = new Option(mixed ? 'Mixed values' : values[0] + ' (removed)', '', true, true);
         placeholder.disabled = true; input.add(placeholder, 0);
