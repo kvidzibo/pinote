@@ -123,7 +123,7 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     managedFooter = supports(58);
     if (identity !== null) supported.set(identity, managedFooter);
     if (forCreation) {
-      capabilities = { addJson: supports(52), followUp: supports(64), savedTag: supports(73) };
+      capabilities = { addJson: supports(52), followUp: supports(64), savedTag: supports(73), openNotes: supports(82) };
     }
   }
   return {
@@ -914,6 +914,11 @@ return {
     else if (name === 'get_image') {
       const args = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/) }).strict().parse(input);
       result = await storedImage(args.hash, signal);
+    } else if (name === 'open_notes') {
+      // An unusable tag has no notes; the creation that follows reports it.
+      const { success, data: tag } = SavedTag.safeParse((input as { tag?: unknown }).tag);
+      const cli = success ? await prepareNote(signal, { forCreation: true }) : null;
+      result = cli?.openNotes ? JSON.parse(await cli.run(['agent', 'open', `--tag=${tag}`])) : null;
     } else if (name === 'tags') result = await savedTags(signal);
     else if (name === 'update_field') {
       // A list type appends one entry; the others replace the value: the semantics of the type the tool was registered with,

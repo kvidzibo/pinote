@@ -62,11 +62,16 @@ export interface CommandField { command: string; field: string; instructions: st
 const taskParameters = Type.Object({
   title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
   tag: Type.String({ minLength: 1, maxLength: 64, description: 'Choose a saved tag from pinote_list_tags.' }),
+  checked: Type.Optional(Type.Boolean({ description: 'Set only after comparing the open notes that the first call returns.' })),
 }, { additionalProperties: false });
 
-async function submitTask(current: PinoteSession, task_id: number | null, task: Static<typeof taskParameters>, signal?: AbortSignal) {
+async function submitTask(current: PinoteSession, task_id: number | null, { checked, ...task }: Static<typeof taskParameters>, signal?: AbortSignal) {
   if (task_id === null && current.view?.state.selectedId != null) throw new Error('A task is already selected.');
   proposalText(task.title, task.description);
+  if (!checked) {
+    const open = await current.tool('open_notes', { tag: task.tag }, signal);
+    if (open) return open;
+  }
   const value = task_id === null
     ? await current.tool('propose', task, signal)
     : await current.tool('create_follow_up', { task_id, task }, signal);
@@ -80,18 +85,20 @@ function updateField(current: PinoteSession, task_id: number, field: string, typ
 }
 
 export async function runCommand(current: PinoteSession, ctx: ExtensionContext, fields: CommandField[], args: string[], signal: AbortSignal) {
+  const checked = args[1] === '--checked' && ['propose', 'follow-up'].includes(args[0]);
+  if (checked) args = [args[0], ...args.slice(2)];
   if (args[0] === 'tags' && args.length === 1) return current.tool('tags', {}, signal);
   if (args[0] === 'propose') {
-    if (args.length !== 4) throw new Error('Usage: propose TITLE DESCRIPTION TAG');
+    if (args.length !== 4) throw new Error('Usage: propose [--checked] TITLE DESCRIPTION TAG');
     const [, title, description, tag] = args;
-    return submitTask(current, null, { title, description, tag }, signal);
+    return submitTask(current, null, { title, description, tag, checked }, signal);
   }
   const [command, id, value, description, tag] = args;
   const task_id = writeTarget(current, ctx);
   if (String(task_id) !== id) throw new Error(CHANGED);
   if (command === 'follow-up') {
-    if (args.length !== 5) throw new Error('Usage: follow-up ID TITLE DESCRIPTION TAG');
-    return submitTask(current, task_id, { title: value, description, tag }, signal);
+    if (args.length !== 5) throw new Error('Usage: follow-up [--checked] ID TITLE DESCRIPTION TAG');
+    return submitTask(current, task_id, { title: value, description, tag, checked }, signal);
   }
   const field = fields.find(item => item.command === command);
   if (!field || args.length !== 3) throw new Error('Unknown or unavailable Pinote command or wrong argument count.');

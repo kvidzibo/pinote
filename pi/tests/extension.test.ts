@@ -1138,7 +1138,7 @@ test('a write prepared for one task never targets the task selected meanwhile', 
   await h.select(8);
   assert.equal(JSON.parse(h.sent.at(-1).message.content).task.id, 8);
   await assert.rejects(add(), /The active Pinote task changed; wait for the updated Pinote context message\./);
-  const followUp = () => h.tools.get('pinote_create_follow_up').execute('call', { title: 'Check this', tag: 'Work' }, undefined, undefined, h.ctx);
+  const followUp = () => h.tools.get('pinote_create_follow_up').execute('call', { title: 'Check this', tag: 'Work', checked: true }, undefined, undefined, h.ctx);
   await assert.rejects(followUp(), /active Pinote task changed/);
   assert.equal(calls.mock.callCount(), 0, 'Task 8 is unchanged');
   // Once the model has the new context message, writes go to task 8.
