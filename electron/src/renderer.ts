@@ -3960,6 +3960,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   };
   const store = async () => {
     if (saving || readonly || stopped() || !stateLoaded || editing === undefined) return storing;
+    if (editing && !dirty()) return;
     const title = text.view.state.doc.line(1).text;
     const name = /^ {0,3}#{1,6}$/.test(title) ? '' : compactTitle(title).trim();
     const entry: Template = { name, text: text.value }, next = [...templates()];

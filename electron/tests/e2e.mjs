@@ -1648,7 +1648,8 @@ try {
     // A hand-edited CRLF template is inserted with the editor's line endings.
     await composer.fill('');
     for(let i=0;i<200&&(await page.evaluate(()=>window.pinote.loadState())).draft!=='';i++) await page.waitForTimeout(10);
-    await page.evaluate(async text=>{ const state=await window.pinote.loadState(); await window.pinote.saveState({...state,templates:[{name:'Bug report',text}]}); },'# Bug:\r\n- Steps to reproduce');
+    const legacy = {name:'Bug report',text:'# Bug:\r\n- Steps to reproduce'};
+    await page.evaluate(async template=>{ const state=await window.pinote.loadState(); await window.pinote.saveState({...state,templates:[template]}); },legacy);
     await page.reload(); await page.waitForFunction(()=>document.querySelector('#draft')?.getAttribute('aria-readonly')==='false');
     await page.getByRole('button',{name:'Insert template',exact:true}).click(); await page.keyboard.press('Enter');
     await menu.waitFor({state:'detached'}); await page.keyboard.type(' crash');
@@ -1658,6 +1659,8 @@ try {
     await menu.getByRole('button',{name:bug.name,exact:true}).click({button:'right'});
     await pane.getByRole('heading',{name:bug.name,exact:true}).waitFor();
     assert.equal(await sourceValue(text),'# Bug:\n- Steps to reproduce');
+    await text.press('Control+s'); await settingsSaved(page,'Templates');
+    assert.deepEqual(await saved(),[legacy],'Saving without edits preserves the old name and line endings');
     await text.press('Control+End'); await text.press('Enter'); await page.keyboard.type('Expected');
     await pane.getByRole('button',{name:'Save template',exact:true}).click();
     await settingsSaved(page,'Templates');
