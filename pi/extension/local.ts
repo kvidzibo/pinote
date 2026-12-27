@@ -601,9 +601,15 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
           detached = { key, session: restored, ctx, task: key.task_id, store,
             exitOnly: !!restored.view && restored.view.state.selectedId !== key.task_id };
           const pending = store.deferred(key);
-          if (pending) activity(pending);
+          // After /tree the wake-up is still coming.
+          const waiting = backgroundWork();
+          if (waiting) hold(ctx);
+          if (pending) activity(waiting && pending === 'settled' ? 'busy' : pending);
           const shell = shells.get(key.launch_id);
-          if (shell) trackShell(shell);
+          if (shell) {
+            if (waiting) shell.ready = undefined;
+            trackShell(shell);
+          }
         }
       } catch { ctx.ui.notify('Pinote could not restore worker exit tracking.', 'warning'); }
       finally { if (!detached) store?.close(); }

@@ -989,6 +989,24 @@ test('background work that ends without a wake-up releases the held turn; Escape
   assert.ok(!c.read().detached_busy);
 });
 
+test('tree navigation keeps holding a private turn until its background work ends', async t => {
+  const { database, dispatch, open, tick, jobs } = reviews(t);
+  const w = await dispatch();
+  w.read();
+  jobs.busy = true;
+  w.emit('input', { text: 'private', source: 'interactive' });
+  w.emit('agent_start');
+  await w.settle();
+  w.local.stop();
+  const tab = open(w.key.worker_session, w.branch);
+  tab.local.listen(database, tab.ctx, undefined, w.session);
+  await tick(); await tick();
+  assert.equal(w.read().detached_busy, true);
+  jobs.busy = false;
+  await tick();
+  assert.ok(!w.read().detached_busy);
+});
+
 test('reloading a held private turn still waits for its manual shell command', async t => {
   const { database, dispatch, open, tick, jobs } = reviews(t);
   const w = await dispatch();

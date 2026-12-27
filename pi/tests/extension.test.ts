@@ -759,7 +759,7 @@ test('extension registers no tools before startup and returns hidden unavailable
     registerTool: (tool: any) => tools.push(tool.name),
     registerCommand: (name: string) => commands.push(name),
     registerEntryRenderer() {},
-    events: { on() { return () => {}; }, emit() {} },
+    events: { on() { return () => {}; } },
     sendMessage: (message: any, options: any) => sent.push({ message, options }),
     on: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler),
   } as any);
@@ -791,7 +791,7 @@ test('an unselected session reports unavailable context on every run when the no
   const handlers = new Map<string, (...args: any[]) => any>(), sent: any[] = [], entries: any[] = [], messages: any[] = [];
   extension({
     registerTool() {}, registerCommand() {}, registerEntryRenderer() {},
-    events: { on() { return () => {}; }, emit() {} },
+    events: { on() { return () => {}; } },
     appendEntry: (customType: string, data: unknown) => entries.push({ type: 'custom', customType, data }),
     getActiveTools: () => [], setActiveTools() {},
     sendMessage: (message: any, options: any) => { sent.push({ message, options }); messages.push({ role: 'custom', ...message }); },
