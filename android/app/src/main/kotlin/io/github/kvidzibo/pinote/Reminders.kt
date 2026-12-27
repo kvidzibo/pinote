@@ -65,7 +65,8 @@ internal class Reminders(private val app: PinoteApp, private val storage: String
     }
 
     override fun removeNotice(id: Long) = notices.cancel(id.toString(), 0)
-    override fun visible() = notices.activeNotifications.filter { it.tag != null }.associate { it.tag to it.notification.`when` }
+    override fun visible() = notices.activeNotifications.filter { it.notification.channelId == CHANNEL }
+        .mapNotNull { notice -> notice.tag?.toLongOrNull()?.let { it to notice.notification.`when` } }.toMap()
 
     fun restore() {
         if (!app.model.unreadable) restore { app.model.reminderTask(it) != null }

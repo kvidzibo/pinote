@@ -32,7 +32,7 @@ class ReminderDeliveryTest {
             }
             override fun disarm(id: Long, due: Long, exact: Boolean) =
                 transition(if (exact) "exact" else "fallback") { alarms.remove(due to exact) }
-            override fun visible() = notice?.let { mapOf(id.toString() to it) }.orEmpty()
+            override fun visible() = notice?.let { mapOf(id to it) }.orEmpty()
             override fun removeNotice(id: Long) { notice = null }
 
             fun restart(active: Boolean = true) = restore { active }
@@ -104,6 +104,22 @@ class ReminderDeliveryTest {
             Process().restart()
             Process().deliver()
             assertEquals(next, saved)
+            assertEquals(1, posts)
+        }
+    }
+
+    @Test fun interruptedCancellationClearsTheOrphanedNoticeAndAlarms() {
+        for (exact in listOf(false, true)) with(Device(exact)) {
+            interrupt("after post")
+            stop = "after write"
+            assertThrows(Interrupted::class.java) { Process().cancel(id) }
+            stop = ""
+            assertNull(saved)
+            assertEquals(due, notice)
+            Process().restart()
+            Process().deliver()
+            assertNull(notice)
+            assertTrue(alarms.isEmpty())
             assertEquals(1, posts)
         }
     }

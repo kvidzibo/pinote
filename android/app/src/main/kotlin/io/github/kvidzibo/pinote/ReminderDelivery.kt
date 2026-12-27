@@ -11,7 +11,7 @@ internal abstract class ReminderDelivery {
     protected abstract fun persist(id: Long, at: Long?)
     protected abstract fun arm(id: Long, due: Long)
     protected abstract fun disarm(id: Long, due: Long, exact: Boolean)
-    protected abstract fun visible(): Map<String, Long>
+    protected abstract fun visible(): Map<Long, Long>
     protected abstract fun removeNotice(id: Long)
 
     fun scheduled(id: Long) = entries[id]?.takeIf { it > 0 }
@@ -25,8 +25,8 @@ internal abstract class ReminderDelivery {
         val old = entries[id] ?: return
         persist(id, null)
         entries.remove(id)
-        removeNotice(id)
         disarm(id, abs(old))
+        removeNotice(id)
     }
 
     fun schedule(id: Long, due: Long) {
@@ -58,15 +58,19 @@ internal abstract class ReminderDelivery {
         if (scheduled(id) != due) return
         // Until notify succeeds the durable schedule is the retry record. If it already
         // succeeded, adopt the visible notice instead of alerting again on the second alarm.
-        if (visible()[id.toString()] != due) post()
+        if (visible()[id] != due) post()
         posted(id, due)
     }
 
     protected fun restore(active: (Long) -> Boolean) {
-        if (entries.isEmpty()) return
         val visible = visible()
+        // Cancellation can stop after deleting the entry but before clearing the notice.
+        for ((id, due) in visible) if (id !in entries) {
+            disarm(id, due)
+            removeNotice(id)
+        }
         for ((id, at) in entries.toMap()) {
-            val shown = visible[id.toString()]
+            val shown = visible[id]
             when {
                 !active(id) -> cancel(id)
                 at < 0 -> if (shown == null) cancel(id) else disarm(id, -at)
