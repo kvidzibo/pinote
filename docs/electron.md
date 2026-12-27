@@ -760,7 +760,7 @@ An amber plug marks a started task that no open Pi session has selected: Pi
 was closed, crashed or moved to another task. Click it to resume the task's most
 recently used session, without the picker. It disappears once a session has
 the task again. An idle session still counts as open. The plug needs backend
-0.79.0+ and pi-note 0.117.0+ and tracks interactive sessions only. Restart Pi
+0.79.0+ and pi-note 0.118.0+ and tracks interactive sessions only. Restart Pi
 sessions opened before the update. Tasks never opened in a tracked session, and
 reports waiting for **Review**, show no plug. A session closed before its
 first reply can't be reopened, so it isn't offered. Resuming an exited agent worker
