@@ -8,6 +8,12 @@
       "type": "number",
       "default": 60,
       "help": "Time between status checks of an open PR, 10 to 86400 seconds."
+    },
+    {
+      "key": "wakeOnMerge",
+      "label": "Wake agent when all PRs merge",
+      "type": "boolean",
+      "help": "Starts one agent turn for follow-up work once every linked PR is merged. Managed tasks alert their Manager instead."
     }
   ]
 }

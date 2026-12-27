@@ -263,6 +263,13 @@ must be executable (`chmod u+x`).
   scripts; an older saved path may provide only aggregate states.
 - Otherwise each PR has its own durable acknowledgement. New failures, and recovery
   followed by failure, alert again; adding or removing other URLs does not.
+- **Wake agent when all PRs merge** (`wakeOnMerge`, off by default,
+  pi-note 0.120.0+) starts one worker turn once every linked PR is merged, for
+  remaining follow-up work. The [alert rules](#delivery-and-reliability) apply.
+  With links to both providers, both watchers must be enabled; the setting in
+  either is enough. Changing the set of links allows another alert, as does
+  selecting the task in another conversation. Managed tasks and reports
+  waiting for merges are excluded.
 - **Passing** means reported checks passed, not that review or protection rules did.
 - A mergeable PR without checks is pending on the first check and passing once
   the next check of the same head still finds none.
