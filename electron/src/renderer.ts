@@ -524,7 +524,7 @@ function pickStartCommand(name?: string): void {
   if (readonly || closing || name === state.kittyStartCommand) return;
   if (name) state.kittyStartCommand = name; else delete state.kittyStartCommand;
   renderToolbar();
-  void persist().catch(() => undefined); // Queue before a subsequent launch, not on the draft debounce.
+  saveSoon();
 }
 // Composer choices and checkboxes, including the unsaved Model preset. A new task gets the selected values.
 let creationFields: Record<string, string> = {};
@@ -2979,7 +2979,6 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
   if (runningActions.has(key)) return;
   await launch(task, action.start, action.name, async launchTask => {
     const params = target(launchTask);
-    if (action.id === KITTY_ACTION.id && action.handoff) await persistChain;
     if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
     if (readonly || closing) return;
     runningActions.add(key);

@@ -268,11 +268,11 @@ try {
   assert.equal(shippedRequest.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
   assert.equal(shippedRequest.startCommand,'review');
   assert.equal(current().text,'Run me');
-  await startCommand.click({button:'right'});
-  await until(async()=>(await saved()).kittyStartCommand===undefined,'Right-click clears the persistent launch command');
   await writeFile(kittyLog,'');
+  await startCommand.click({button:'right'});
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
+  assert.equal((await saved()).kittyStartCommand,undefined,'Start flushes a right-click clear before launching');
   const restored = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.equal(JSON.parse(restored.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
