@@ -852,15 +852,42 @@ async function extensionHarness(t: any, config: unknown, builtinBash = false) {
     events.emit('system-prompt:preview-v1', { selectedTools: Object.freeze([...selectedTools]), customPrompt, reply: (value: unknown) => replies.push(value) });
     return replies;
   };
-  return { preview, refresh, context, exec, calls, state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
+  const sources = () => {
+    const replies: any[] = [];
+    events.emit('context:sources-v1', { reply: (value: unknown) => replies.push(value) });
+    assert.equal(replies.length, 1);
+    return replies[0];
+  };
+  return { sources, preview, refresh, context, exec, calls, state, tools, notices, messages, sent, emit, select, flush, ctx, active: () => active, setActive: (names: string[]) => { active = [...names]; }, get session() { return session; } };
 }
+
+test('context sources label existing messages, sections and exact rules without preparing a turn', async t => {
+  const h = await extensionHarness(t, { taskOfferPolicy: 'never', footer: { fields: [{ name: 'Next', enabled: true, instructions: 'Save the next step.' }] } });
+  await h.emit('session_start', { reason: 'startup' });
+  await h.select(7);
+  const [preview] = h.preview();
+  const counts = () => [h.refresh.mock.callCount(), h.context.mock.callCount(), h.exec.mock.callCount(), h.sent.length, h.active()];
+  const before = counts();
+  const { rules, ...source } = h.sources();
+  assert.equal(source.messages[h.sent.at(-1).message.customType], 'Task context');
+  assert.deepEqual(source, { id: 'pinote', name: 'Pinote', path: preview.path,
+    messages: { 'pinote-context': 'Task context', 'pinote-field-watcher': 'Field watcher', 'pinote-response': 'Child report', 'pinote-autostart': 'Autostart' },
+    sections: { pinote_cli: 'CLI instructions', pinote_task_offers: 'Task offers', pinote_manager: 'Manager instructions' } });
+  assert.deepEqual(preview.promptGuidelines.map((rule: string) => rules[rule]), ['Rules', 'Rules', 'Task offers']);
+  for (const name of ['pinote_create_follow_up', 'pinote_set_next']) assert.equal(rules[h.tools.get(name).promptGuidelines[0]], 'Rules');
+  assert.ok(Object.keys(rules).every(rule => !rule.startsWith('- ') && !rule.includes('\n') && !rule.includes(h.state.task.text)));
+  assert.ok(!Object.values(rules).includes('CLI instructions'));
+  assert.deepEqual(counts(), before);
+});
 
 test('Startup previews follow task, preset tools and field visibility without preparing a turn', { skip: process.platform === 'win32' }, async t => {
   const fields = [{ name: 'PRs', enabled: true, instructions: 'Save PRs.\nOne at a time.' }, { name: 'Worktrees', enabled: true }];
   const h = await extensionHarness(t, { taskOfferPolicy: 'never', footer: { fields } }, true);
   await h.emit('session_start', { reason: 'startup' });
   const path = join(import.meta.dirname, '../index.ts');
+  const initial = h.sources();
   const unselected = h.preview()[0].promptGuidelines;
+  assert.equal(initial.rules[unselected.at(-1)], 'CLI instructions');
   assert.match(unselected.at(-1), /tags .*propose TITLE/);
   assert.doesNotMatch(unselected.join('\n'), /follow-up ID|pr ID VALUE/);
   assert.deepEqual(h.preview(['read']), [{ path, promptGuidelines: unselected.slice(0, -1) }]);
@@ -871,12 +898,17 @@ test('Startup previews follow task, preset tools and field visibility without pr
   const before = counts();
   h.state.task.text = 'Updated after selection';
   const selected = h.preview()[0].promptGuidelines;
+  assert.equal(h.sources().rules[selected.at(-1)], 'CLI instructions');
   assert.match(selected.at(-1), /follow-up ID.*pr ID VALUE: Save PRs\. One at a time\..*worktree ID VALUE/);
   const footer = { fields: [{ ...fields[0], internal: true }, fields[1]] };
   writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ taskOfferPolicy: 'never', footer }));
   const preview = h.preview();
   const rules = preview[0].promptGuidelines;
   assert.doesNotMatch(rules.join('\n'), /pr ID VALUE|Updated after selection/);
+  const current = h.sources().rules;
+  assert.equal(current[rules.at(-1)], 'CLI instructions');
+  assert.equal(current[selected.at(-1)], undefined);
+  assert.doesNotMatch(JSON.stringify(current), /Save PRs/);
   assert.match(rules.at(-1), /worktree ID VALUE/);
   assert.match(rules.at(-2), /Do not offer Pinote tasks/);
   assert.deepEqual(h.preview(h.active(), true), [

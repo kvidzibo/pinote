@@ -7,6 +7,7 @@ import type { PinoteSession } from './session.ts';
 
 const namespace = { name: 'pinote', description: 'Pinote tasks and handoff fields.' };
 const result = (current: PinoteSession, text: string) => ({ content: [{ type: 'text' as const, text }], details: { state: current.snapshot()?.state } });
+export const followUpRule = 'Use pinote_create_follow_up for explicitly approved follow-ups to the selected task.';
 export const CONTEXT = 'pinote-context';
 /** The latest Pinote context message still in the model context (compaction, context edits and branches drop them).
  * A message Pi has not appended yet is not here: the model has not seen it. */
@@ -100,6 +101,7 @@ export async function runCommand(current: PinoteSession, ctx: ExtensionContext, 
 /** Registers tools for the configuration read at session start. Returns the tool names for each selection state;
  * `image` joins the selected set only while the task shown to the model references an image. */
 export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[]) {
+  const fieldRules = new Map<string, string>();
   const taskParameters = Type.Object({
     title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
     tag: Type.String({ minLength: 1, maxLength: 64, description: 'Choose a saved tag from pinote_list_tags.' }),
@@ -108,7 +110,7 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     name: 'pinote_create_follow_up', label: 'Pinote create follow-up', namespace, defaultActive: false,
     description: 'Create a follow-up linked to the active task without switching tasks. Use only after explicit user approval.',
     promptSnippet: 'Create a user-approved Pinote follow-up linked to the current task',
-    promptGuidelines: ['Use pinote_create_follow_up for explicitly approved follow-ups to the selected task.'],
+    promptGuidelines: [followUpRule],
     parameters: taskParameters,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async execute(_id, args, signal, _update, ctx) {
@@ -147,13 +149,15 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
       commands.push({ field: field.name, command: field.name === 'PRs' ? 'pr' : 'worktree', instructions });
       routine.add(name);
     }
+    const guideline = `${name}: ${instructions}`;
+    fieldRules.set(field.name, guideline);
     pi.registerTool<TSchema>({
       name, label: `Pinote ${add ? 'add' : 'set'} ${field.name}`, namespace, defaultActive: false,
       description: add ? `Add one entry to ${field.name}.${type === 'unique-list' ? ' Existing entries are skipped.' : ''}`
         : type === 'checkbox' ? `Check ${field.name}.`
         : options ? `Set ${field.name} to one of its options, replacing its current value.` : `Set ${field.name}, replacing its current value.`,
       promptSnippet: add ? `Add an entry to the active task's ${field.name} field` : `Set the active task's ${field.name} field`,
-      promptGuidelines: [`${name}: ${instructions}`],
+      promptGuidelines: [guideline],
       parameters: Type.Object({ value: add
         ? Type.String({ minLength: 1, pattern: '^[^\\r\\n]*\\S[^\\r\\n]*(?![\\s\\S])', description: 'One entry: a single nonblank line.' })
         : options ? Type.Unsafe<string>({ type: 'string', enum: options.map((option) => option.value),
@@ -170,5 +174,5 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     });
   }
   return { unselected: ['pinote_list_tags'], selected: ['pinote_create_follow_up', 'pinote_list_tags', ...tools.map((tool) => tool.name)],
-    image: 'pinote_get_image', skipped, routine, commands, toolFields: new Map(tools.map(({ name, field }) => [name, field.name])) };
+    image: 'pinote_get_image', fieldRules, skipped, routine, commands, toolFields: new Map(tools.map(({ name, field }) => [name, field.name])) };
 }

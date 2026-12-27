@@ -311,6 +311,11 @@ pi-context’s `promptGuidelines` preview support. Previewing does not refresh
 the task or start a CLI. Git-dependent offer rules and dispatch ownership
 not yet known to the session are checked on the real request.
 
+Since 0.109.0, pi-note answers `context:sources-v1` synchronously with labels
+for Pinote’s custom messages, prompt sections and rules, including the live
+session CLI guideline. This adds no model input, reads no task data and
+requires no pi-context dependency.
+
 The selected task arrives automatically, independently of tools. With Pi's
 built-in Bash on Linux or macOS, pi-note 0.99.0+ supplies one session CLI
 command prefix for routine actions. The agent appends one of these commands:
