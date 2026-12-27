@@ -42,6 +42,7 @@ const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= 
 const disabledFields = (v: unknown) => v === undefined || Array.isArray(v) && v.length <= 65 &&
   [...v].every(name => typeof name === 'string' && /^[^\x00-\x1f\x7f-\x9f\p{Cs}]{1,64}$/u.test(name));
 const actionOptions = {
+  piLaunch: (v: unknown) => v === undefined || v === true,
   launchModel: (v: unknown) => v === undefined || validLaunchModel(v),
   launchThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
   tag: (v: unknown) => v === undefined || nullable(v), folder: (v: unknown) => v === undefined || nullable(v) };

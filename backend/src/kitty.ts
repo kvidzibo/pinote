@@ -138,10 +138,25 @@ function fill(template: string, note: Note, folder: string, each?: (value: strin
     return text;
   });
 }
+// Keep the first occurrence, collapse duplicates and add missing flags before positional-only arguments.
+function mergeArguments(command: string[], overrides: Map<string, string | null>): string[] {
+  const result = [command[0]], seen = new Set<string>();
+  let i = 1;
+  for (; i < command.length && command[i] !== '--'; i++) {
+    const part = command[i], flag = part.split('=', 1)[0], value = overrides.get(flag);
+    if (value === undefined) { result.push(part); continue; }
+    if (part === flag && i + 1 < command.length && !command[i + 1].startsWith('-')) i++;
+    if (value !== null && !seen.has(flag)) result.push(flag, value);
+    seen.add(flag);
+  }
+  for (const [flag, value] of overrides) if (value !== null && !seen.has(flag)) result.push(flag, value);
+  result.push(...command.slice(i));
+  return result;
+}
 // A custom action's command: placeholders expand inside an argument, and the result stays one argument whatever it
 // contains. An argument holding an empty value is dropped, together with a flag just before it: an argument other than
 // `--` that starts with `-` and has no placeholder.
-export function expand_command(command: string[], note: Note, folder: string, launch: LaunchOptions = {}): string[] {
+export function expand_command(command: string[], note: Note, folder: string, launch: LaunchOptions & { piLaunch?: boolean } = {}): string[] {
   const out: string[] = []; let flag = false;
   command.forEach((part, index) => {
     let used = false, empty = false;
@@ -151,7 +166,17 @@ export function expand_command(command: string[], note: Note, folder: string, la
     if (empty) { if (flag) out.pop(); flag = false; return; }
     out.push(value); flag = !used && index > 0 && value.startsWith('-') && value !== '--';
   });
-  return out;
+  // Apply overrides only after empty fields and their own flags have been removed. Otherwise
+  // dropping a provider or duplicate option could leave a different flag next to an empty field.
+  if (!launch.piLaunch) return out;
+  const overrides = new Map<string, string | null>();
+  if (launch.launchModel) {
+    // The picker already supplies a provider-qualified ID.
+    overrides.set('--provider', null);
+    overrides.set('--model', launch.launchModel);
+  }
+  if (launch.launchThinking) overrides.set('--thinking', launch.launchThinking);
+  return mergeArguments(out, overrides);
 }
 // The prompt takes the same placeholders. What a value brings is held to the prompt's own rules: no control characters
 // except tabs and newlines, at most 4000 characters.

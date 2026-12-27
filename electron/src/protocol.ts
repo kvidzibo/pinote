@@ -24,7 +24,7 @@ export type Mutation = { changed: boolean; id?: number; tag?: string; revision?:
 // Saved actions include the original tag and configured folder; directory may be a native pick.
 type ActionParams = Target & LaunchOptions & {
   tag?: string | null; folder?: string | null; directory: string;
-  disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean;
+  disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean; piLaunch?: boolean;
 };
 export type ManagerAction = 'status' | 'start' | 'stop' | 'focus';
 export type ManagerStatus = { state: 'stopped' | 'starting' | 'running' | 'disconnected'; occupied: number; max_parallel: number; waiting: number };
@@ -477,7 +477,7 @@ export type PinoteApi = BackendApi & {
   runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
    * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
-  previewAction(command: string[], target: Target): Promise<{ command: string[] | null; directory: string | null }>;
+  previewAction(command: string[], target: Target, startInKitty?: boolean): Promise<{ command: string[] | null; directory: string | null }>;
   /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
   exportNote(note: ExportNote): Promise<string | null>;
   openLink(url: string): Promise<void>;

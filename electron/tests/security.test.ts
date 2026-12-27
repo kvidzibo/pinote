@@ -535,6 +535,7 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   // Only the main process may send a command to the backend; both operations are well-formed there.
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));
   assert.equal(validParams('action_command', { id: 1, revision: 'r', directory: '/x', command: [], handoff: true }), false);
+  assert.equal(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['pi'], handoff: true, piLaunch: 'yes' }), false);
   assert.equal(mutating('action_command'), false);
   // Only the whole command is bounded: one argument may take all of it.
   assert.ok(validCustomActions([{ ...action, command: ['x'.repeat(2000)] }]));

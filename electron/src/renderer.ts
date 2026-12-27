@@ -2774,7 +2774,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     previewHeading.textContent = task ? `Preview with task #${task.id}` : 'Preview';
     if (!task) { show('', tags.length ? 'No open task has one of these tags.' : 'No open task to preview with.'); return; }
     if (!lines.length) { show('', 'No command yet.'); return; }
-    previewTimer = setTimeout(() => void api.previewAction(lines, target(task)).then(
+    previewTimer = setTimeout(() => void api.previewAction(lines, target(task), existing?.id === KITTY_ACTION.id).then(
       result => { if (run === previews) { previewed = asked; offerTest(); } show(result.command ? shownCommand(result.command) : '', `${result.command ? '' : '{folder} is known once it runs: '}in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}${start.input.checked && task.state !== 'in_progress' ? ' · for the task as it is, not started' : ''}`); },
       error => show('', ipcMessage(error))), wait);
   };
@@ -2971,6 +2971,8 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
   await launch(task, action.start, action.name, async launchTask => {
     const params = target(launchTask);
     if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
+    // Like submit() for Kitty, flush picker changes before the main process expands the command.
+    await persist();
     if (readonly || closing) return;
     runningActions.add(key);
     void api.runAction(action.id, params).then(result => {

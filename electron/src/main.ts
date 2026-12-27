@@ -465,11 +465,17 @@ async function boot() {
   };
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
-  const actionOptions = async (command: string[], prompt?: string) => {
+  const actionOptions = async (action: CustomAction) => {
+    const { command } = action, start = action.id === KITTY_ACTION.id;
+    const startCommand = start && action.mode === 'kitty' && action.handoff ? state.kittyStartCommand : undefined;
+    const piLaunch = start && /(?:^|\/)pi$/.test(command[0]) && !!(state.launchModel || state.launchThinking);
+    const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? state.kittyStartPrompt;
     const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
     const options = {
-      ...(model && state.launchModel && { launchModel: state.launchModel }),
-      ...(state.launchThinking && command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part)) && { launchThinking: state.launchThinking }),
+      command, ...(startCommand && { startCommand }), ...(prompt === undefined ? {} : { prompt }),
+      ...(piLaunch && { piLaunch }),
+      ...(state.launchModel && (piLaunch || model) && { launchModel: state.launchModel }),
+      ...(state.launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking: state.launchThinking }),
     };
     // Don't require readable fields settings unless the expansion can use task fields.
     if ((!model || options.launchModel) && !prompt?.includes('{field:') && !command.some(part => part.includes('{field:'))) return options;
@@ -740,12 +746,10 @@ async function boot() {
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
-      const startCommand = id === KITTY_ACTION.id && action.mode === 'kitty' && action.handoff ? state.kittyStartCommand : undefined;
-      const prompt = startCommand ? undefined : action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle;
-      const options = await actionOptions(action.command, action.handoff ? prompt : undefined);
+      const tabTitle = state.kittyTabTitle, options = await actionOptions(action);
       if (closing) throw new Error('Invalid action');
-      const run = { ...target as { id: number; revision: string }, tag, folder, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }), ...options };
-      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }), ...(startCommand && { startCommand }) });
+      const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
+      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
       if (!expanded.ok) return expanded;
@@ -753,15 +757,17 @@ async function boot() {
       return await runBackground(result.command, result.directory, result.launch) ?? { protocol:1,ok:true,result:{ changed: false, id: run.id } };
     },
     // The editor's preview of an unsaved command: expanded like a run, in the folder a run would use, and not run.
-    'expand-action': async (_event, command: unknown, target: unknown) => {
+    'expand-action': async (_event, command: unknown, target: unknown, startInKitty: unknown) => {
       const id = (target as { id?: unknown } | null)?.id;
       if (closing || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new Error('Invalid task');
       // A command is held to what could be saved.
-      if (!validCustomActions([{ ...KITTY_ACTION, id: 'preview', command }])) throw new Error('This command cannot be saved: check its length and characters.');
-      const { directory } = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
-      if (!directory && (command as string[]).some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
+      const preview = [{ ...KITTY_ACTION, id: startInKitty === true ? KITTY_ACTION.id : 'preview', command, handoff: false }];
+      if (!validCustomActions(preview)) throw new Error('This command cannot be saved: check its length and characters.');
+      const { directory } = await tagFolder(id), options = await actionOptions(preview[0]);
+      if (!directory && options.command.some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
+      const params = { ...target as object, directory: directory ?? homedir(), handoff: false, ...options };
       if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');
-      const expanded = await backend.call('action_command', { ...params, ...await actionOptions(command as string[]) });
+      const expanded = await backend.call('action_command', params);
       if (!expanded.ok) throw new Error(expanded.error.message);
       return { command: (expanded.result as Operations['action_command']['result']).command, directory };
     },
