@@ -58,8 +58,8 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "test:unit": "node --test --experimental-strip-types tests/*.test.ts",
-    "test:load": "node --test --experimental-strip-types test-load.ts",
+    "test:unit": "node --import ./tests/clean-env.mjs --test --experimental-strip-types tests/*.test.ts",
+    "test:load": "node --import ./tests/clean-env.mjs --test --experimental-strip-types test-load.ts",
     "test": "npm run check && npm run test:unit && npm run test:load"
   },
   "peerDependencies": {

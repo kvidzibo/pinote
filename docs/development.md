@@ -84,9 +84,10 @@ tests then use the shipped wrappers instead of loading TypeScript on every call.
 Local tests default to source so they never pick up a stale build. Node's compile
 cache is shared by subprocesses within a test job, not between runners.
 
-In `pi/`, shard 1 runs `node --test --experimental-strip-types tests/{engine,kitty-launch,kitty-autostart}.test.ts`
+In `pi/`, shard 1 runs `node --import ./tests/clean-env.mjs --test --experimental-strip-types tests/{engine,kitty-launch,kitty-autostart}.test.ts`
 in Bash. Shard 2 uses the same command with the other `tests/*.test.ts` files
-and `test-load.ts`. Each Kitty scenario has its own process and temporary data.
+and `test-load.ts`. The import drops inherited `PI_*` and `PINOTE*` variables, so
+keep it when running single files inside a Pi session. Each Kitty scenario has its own process and temporary data.
 
 Electron E2E parts each use their own Xvfb server and D-Bus session: `--part=1`
 is lifecycle/recovery, `--part=2` the agent queue and `--part=3` layout,
