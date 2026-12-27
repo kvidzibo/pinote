@@ -317,6 +317,54 @@ try {
   assert.equal(directLaunch.length,1);
   assert.equal(JSON.parse(directLaunch[0].find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,direct.id);
   assert.equal(await draft.textContent(),'Add a task…');
+  // A right-click makes Enter add and start, also after a restart; another returns Enter to only adding.
+  const launches = async () => (await readFile(kittyLog,'utf8')).split('\n').filter(line=>line.includes('"launch"')).length;
+  const enter = async text => {
+    await draft.fill(text); await page.keyboard.press('Enter');
+    await until(async()=>tasks().some(note=>note.text===text),`Enter adds ${text}`);
+    await until(async()=>await draft.textContent()==='Add a task…' && !await page.getByRole('button',{name:'Assign next task to agent',exact:true}).isDisabled(),'The add is finished');
+    return tasks().find(note=>note.text===text);
+  };
+  const beforeToggle = tasks().length;
+  await writeFile(kittyLog,'');
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  await addStart.click({button:'right'});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds and starts · Shift+Enter newline');
+  assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the right-click');
+  assert.equal(tasks().length,beforeToggle,'A right-click adds nothing');
+  await shot('enter-starts');
+  await until(async()=>(await saved()).enterStarts===true,'The Enter choice is saved');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  await page.locator('.task-row').first().waitFor(); // Adding needs the loaded tasks.
+  const entered = await enter('Started with Enter');
+  await until(async()=>await launches()===1,'Enter asked Kitty for a tab');
+  await until(async()=>tasks().find(note=>note.id===entered.id).state==='in_progress','Enter started the task');
+  // While the button is off, Enter only adds.
+  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  await enter('Assigned with Enter');
+  assert.equal(await addStart.getAttribute('aria-pressed'),'true','The choice returns after the assigned task');
+  await addStart.click({button:'right'});
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  assert.equal((await enter('Only added with Enter')).state,'active');
+  assert.equal(await launches(),1,'Only one Enter started a task');
+  await until(async()=>(await saved()).enterStarts===false,'The cleared Enter choice is saved');
+  // Hiding the button turns the choice off for good.
+  await addStart.click({button:'right'});
+  const showAddStart = async shown => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Editor',exact:true}).click();
+    await page.getByLabel('Show Add and start in Kitty in the toolbar',{exact:true}).setChecked(shown);
+    await until(async()=>await addStart.count()===(shown?1:0),'The toolbar follows Settings');
+    assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds · Shift+Enter newline');
+    await page.keyboard.press('Escape'); await page.locator('#settings-pane-editor').waitFor({state:'detached'});
+  };
+  await showAddStart(false);
+  assert.equal((await enter('Added with the button hidden')).state,'active');
+  await showAddStart(true);
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  assert.equal(await launches(),1);
   // Another client's edit right after the add is not launched.
   await app.evaluate(({ipcMain})=>{
     const backend = ipcMain._invokeHandlers.get('backend');

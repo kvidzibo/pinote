@@ -180,6 +180,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   for (const composerAtTop of [false, true]) assert.ok(validState({ ...initialState(), composerAtTop }));
   for (const slashOnLastLine of [false, true]) assert.ok(validState({ ...initialState(), slashOnLastLine }));
   for (const autosave of [false, true]) assert.ok(validState({ ...initialState(), autosave }));
+  for (const enterStarts of [false, true]) assert.ok(validState({ ...initialState(), enterStarts }));
+  for (const enterStarts of [null, 1, 'true']) assert.ok(!validState({ ...initialState(), enterStarts }));
   assert.ok(validState({ ...initialState(), launchModel: 'provider/org/name:free', launchThinking: 'off' }));
   for (const launchModel of [null, 'x', 'a/', 'a/\n', '--foo/bar', 'a/{field:Model}', 'a/' + 'x'.repeat(511)])
     assert.ok(!validState({ ...initialState(), launchModel }));

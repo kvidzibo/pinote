@@ -21,12 +21,12 @@ const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist')
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
   state.draft = composerEditor.value; draftVersion++; resizeComposer(); saveSoon();
-}, () => { void track(addTask()); }, slashOnLastLine, file => storeImage(file));
+}, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
 $('draft-host').addEventListener('load', () => fitWindow(), true);
-{ const hint = el('span', 'Enter adds · Shift+Enter newline', 'composer-hint'); hint.setAttribute('aria-hidden', 'true'); $('draft-host').append(hint); }
+const composerHint = el('span', undefined, 'composer-hint'); composerHint.setAttribute('aria-hidden', 'true'); $('draft-host').append(composerHint);
 const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
 new ResizeObserver(() => document.documentElement.style.setProperty('--notice-height', `${notice.hidden ? 0 : notice.getBoundingClientRect().height + 6}px`)).observe(notice);
 let state: UIState = initialState();
@@ -362,7 +362,7 @@ function setComposerDraft(text: string): void {
   draftVersion++; resizeComposer(); saveSoon();
 }
 /** Adds the draft as a task; `start` then runs Start in Kitty on it. */
-async function addTask(start = false): Promise<void> {
+async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
   await composerEditor.imagesSettled();
   // The tag or assignment can change during that wait.
@@ -427,7 +427,7 @@ let adding = false;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';
 let taskActions: { task: Task; source: HTMLElement; syncOverflow: () => void } | undefined;
-$('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask()); });
+$('composer').addEventListener('submit', e => { e.preventDefault(); void track(addTask(enterStarts())); });
 
 // Each layer owns its callbacks. Escape removes only the topmost layer.
 type Layer = { overlay: HTMLElement; panel: HTMLElement; close: () => void; update?: () => void; taskId?: number; kind?: string };
@@ -619,6 +619,14 @@ const addStartIcon = { src: customIconUrl('kitty') };
 /** Why the next task cannot be started in Kitty as it is added, or an empty string. */
 const startBlocked = () => assignNext ? 'turn off Assign next task to agent first' : actionForTag(customAction('kitty')!, creationTag) ? '' : 'Start in Kitty is not available for this tag';
 const addStartControl = button(addStartIcon, 'Add and start in Kitty', () => { composer.focus(); return addTask(true); });
+addStartControl.id = 'add-start';
+/** Enter adds normally while the button is off. */
+const enterStarts = () => !!state.enterStarts && !startBlocked();
+addStartControl.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (addStartControl.disabled || closing) return;
+  state.enterStarts = !state.enterStarts; saveSoon(); renderToolbar(); composer.focus();
+});
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
 const phoneIcon = { src: customIconUrl('smartphone') };
@@ -712,6 +720,7 @@ function placeToolbar(): void {
   const focused = document.activeElement;
   const nodes = toolbarNodes(toolbarLayout(state.toolbar));
   if (!nodes.includes(assignControl)) assignNext = false;
+  if (state.enterStarts && !nodes.includes(addStartControl)) { state.enterStarts = false; saveSoon(); renderToolbar(); }
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
   toolbar.replaceChildren(...nodes); manager.sync();
@@ -727,7 +736,9 @@ function renderToolbar(): void {
   assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
   addStartControl.disabled = readonly || adding || !!blocked;
-  addStartControl.title = `Add and start in Kitty${blocked && `: ${blocked}`}`;
+  addStartControl.setAttribute('aria-pressed', String(enterStarts()));
+  addStartControl.title = `Add and start in Kitty${blocked ? `: ${blocked}` : enterStarts() ? ' · Enter does this too; right-click to turn off' : ' · Right-click to make Enter do this'}`;
+  composerHint.textContent = `Enter adds${enterStarts() ? ' and starts' : ''} · Shift+Enter newline`;
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
   phoneControl.title = `Allow phone connection: ${phoneProblem || (phoneEnabled ? 'On' : 'Off')} · Pair in Settings → Phone`;
