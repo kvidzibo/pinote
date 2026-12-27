@@ -933,7 +933,6 @@ test('a worker waiting for a background job settles only after its wake-up turn,
     await tab.emit('agent_settled', { aborted: false });
     await tick();
   };
-  w.local.listen(database, w.ctx);
   assert.ok(w.local.beginWatcher(1, true));
   w.emit('agent_start');
   jobs.busy = true;
@@ -966,6 +965,8 @@ test('a worker waiting for a background job settles only after its wake-up turn,
 test('background work that ends without a wake-up releases the held turn; Escape never waits for it', async t => {
   const { worker, tick, jobs } = setup(t);
   const a = worker(1), b = worker(2), c = worker(3);
+  c.assistant('Report');
+  await c.settle();
   jobs.busy = true;
   a.assistant('Started it');
   await a.settle();
@@ -976,6 +977,8 @@ test('background work that ends without a wake-up releases the held turn; Escape
   c.emit('agent_start');
   await c.settle();
   assert.equal(c.read().detached_busy, true);
+  await c.local.observeSubmit(async () => {})('!true');
+  assert.equal(c.read().detached_busy, true, 'a finished shell command does not end the job');
   jobs.busy = false;
   a.state.queued = true; // The wake-up is about to start.
   await tick();
@@ -984,6 +987,29 @@ test('background work that ends without a wake-up releases the held turn; Escape
   await tick();
   assert.deepEqual(a.read().events.map(e => e.text), ['Started it']);
   assert.ok(!c.read().detached_busy);
+});
+
+test('reloading a held private turn still waits for its manual shell command', async t => {
+  const { database, dispatch, open, tick, jobs } = reviews(t);
+  const w = await dispatch();
+  w.read();
+  jobs.busy = true;
+  w.emit('input', { text: 'private', source: 'interactive' });
+  w.emit('agent_start');
+  let finish!: () => void;
+  const running = new Promise<void>(resolve => { finish = resolve; });
+  const command = w.local.observeSubmit(() => running as never)('!make');
+  await w.settle();
+  w.local.stop('interrupted', true);
+  jobs.busy = false;
+  const tab = open(w.key.worker_session, w.branch);
+  tab.local.listen(database, tab.ctx, undefined, w.session);
+  await tick(); await tick();
+  assert.equal(w.read().detached_busy, true);
+  finish();
+  await command;
+  await tick();
+  assert.ok(!w.read().detached_busy);
 });
 
 test('standalone dispatch protects watcher turns without creating a manager reply', async t => {

@@ -345,7 +345,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
     busy();
     const d = detached;
     if (!d || d.exitOnly) return;
-    const ready = d.ctx.isIdle() ? 'settled' : undefined;
+    const ready = d.ctx.isIdle() && !held ? 'settled' : undefined;
     const shell = d.shell ?? { since: d.ctx.sessionManager.getEntries().length, count: 0, returned: 0 };
     shell.count++;
     shell.ready = ready;
@@ -371,7 +371,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
         // before Pi becomes idle, but the editor awaits the entire operation.
         try { await submit(text); }
         finally {
-          if (detached?.shell && detached.ctx.isIdle()) {
+          if (detached?.shell && detached.ctx.isIdle() && !held) {
             detached.shell.ready ??= 'settled';
             shellChanged();
           }
@@ -716,6 +716,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
         if (outcome === 'exited' && detached) detached.store.finish(detached.key, 'exited');
         else if (detached?.afterReconnect) detached.store.defer(detached.key, detached.afterReconnect, true);
         // The next runtime cannot tell whether a wake-up is still coming.
+        else if (detached?.shell && held) detached.shell.ready ??= 'settled';
         else if (detached && held) detached.store.defer(detached.key, 'settled', true);
       } catch { /* The Manager reaps missed shutdowns by PID. */ }
       finally {
