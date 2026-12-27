@@ -1474,7 +1474,8 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
       if (titleEnd < 0) continue;
       const characters = Array.from(task.text.slice(titleEnd + 1).trim()).length;
       if (!characters) continue;
-      node = el('span', `+${characters}`, 'character-count');
+      const count = characters < 1000 ? characters : `${Math.round(characters / 100) / 10}k`;
+      node = el('span', `+${count}`, 'character-count');
       node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
