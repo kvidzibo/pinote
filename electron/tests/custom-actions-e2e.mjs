@@ -548,7 +548,7 @@ try {
   // Start in Kitty is edited like a custom action: it keeps its place, runs its own command and prompt, and resets to Pi.
   await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   const kitty = page.getByRole('region',{name:'Edit Start in Kitty',exact:true});
-  assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi\n--model\n{launch:model}\n--thinking\n{launch:thinking}');
+  assert.equal(await kitty.getByRole('textbox',{name:/^Command/}).inputValue(),'pi');
   assert.match(await kitty.getByRole('button',{name:'Choose icon…',exact:true}).locator('img').getAttribute('src'),/icons\/kitty\.svg$/);
   assert.equal(await kitty.getByRole('button',{name:/^Reset Start in Kitty/}).count(),0);
   // Saved as shipped, it stays the built-in: nothing is stored or confirmed.
