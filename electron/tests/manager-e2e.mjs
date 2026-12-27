@@ -1,6 +1,6 @@
 // Exercise the real sandboxed UI and IPC through a one-request bridge fixture. No Kitty or Pi is started.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -21,13 +21,18 @@ const data = join(env.XDG_DATA_HOME, 'pinote'), profile = join(data, 'electron')
 await mkdir(profile, { recursive: true });
 await writeFile(join(profile, 'window.json'), JSON.stringify({ startup: { size: { width: 568, height: 380 } } }));
 const stateFile = join(root, 'manager.json'), record = join(root, 'requests');
-const set = (state, occupied = 0, waiting = 0, tasks) => writeFile(stateFile, JSON.stringify({ state, occupied, waiting, max_parallel: 3, tasks }));
+// The test and bridge processes read this file while the other writes it, so replace it atomically.
+const set = async (state, occupied = 0, waiting = 0, tasks) => {
+  await writeFile(`${stateFile}.tmp`, JSON.stringify({ state, occupied, waiting, max_parallel: 3, tasks }));
+  await rename(`${stateFile}.tmp`, stateFile);
+};
 await set('stopped');
 await writeFile(record, '');
 await writeFile(env.PINOTE_BRIDGE_COMMAND, `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const root = process.env.TEST_MANAGER_ROOT, file = path.join(root, 'manager.json');
 const { operation, params } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const save = state => { const temp = file + '.' + process.pid; fs.writeFileSync(temp, JSON.stringify(state)); fs.renameSync(temp, file); };
 const success = result => console.log(JSON.stringify({ protocol: 1, ok: true, result }));
 switch (operation) {
   case 'handshake': success({ version: '0.91.0', database: ${JSON.stringify(join(data, 'notes.sqlite'))}, protocol: 1 }); break;
@@ -46,7 +51,7 @@ switch (operation) {
     const current = JSON.parse(fs.readFileSync(file, 'utf8'));
     current.state = 'starting';
     current.tasks = [{ id: 2, state: 'active', agent_status: 'assigned' }];
-    fs.writeFileSync(file, JSON.stringify(current));
+    save(current);
     success({ changed: true, id: 2, managerWake: 'uncertain' }); break;
   }
   case 'manager': {
@@ -56,11 +61,11 @@ switch (operation) {
     const { tasks, ...current } = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (params.action === 'start') {
       assert.ok(['stopped', 'disconnected'].includes(current.state));
-      setTimeout(() => { current.state = 'starting'; fs.writeFileSync(file, JSON.stringify(current)); success(current); }, 400);
+      setTimeout(() => { current.state = 'starting'; save(current); success(current); }, 400);
     } else if (params.action === 'stop') {
       assert.ok(['running', 'starting'].includes(current.state));
       current.state = current.occupied ? 'disconnected' : 'stopped';
-      fs.writeFileSync(file, JSON.stringify(current)); success(current);
+      save(current); success(current);
     } else success(current);
     break;
   }
