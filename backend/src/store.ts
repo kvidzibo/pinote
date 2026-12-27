@@ -576,7 +576,7 @@ export class Store {
   /** Open notes by ID, tag and title, narrowed to the saved tag that a new note would get. */
   open_notes(tag:string|null):{id:Id;tag:string|null;title:string}[] {
     if(tag!==null) { const tags=this.tags(); if(!tags.includes(tag)) tag=tags.find(n=>caseFold(n)===caseFold(tag!))??tag; }
-    return this.query("SELECT id,tag,substr(text,1,instr(text||char(10),char(10))-1) AS title FROM notes WHERE state IN ('active','in_progress','scheduled') AND (?1 IS NULL OR tag=?1) ORDER BY id",tag)
+    return this.query("SELECT id,tag,substr(text,1,instr(text||char(10),char(10))-1) AS title FROM notes WHERE state IN ('active','in_progress','scheduled')"+(tag===null?'':' AND tag=?')+' ORDER BY id',...(tag===null?[]:[tag]))
       .map(({id,tag,title})=>({id,tag,title:[...title as string].slice(0,200).join('')}));
   }
   get(note_id:Id):Note {
