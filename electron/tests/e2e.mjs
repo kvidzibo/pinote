@@ -275,7 +275,7 @@ try {
     // Assignment applies to one submission; creation by an agent is independent of assignment.
     await draft.waitFor();
     await page.locator('#assign-agent').click();
-    const review = await create('Review the patch');
+    const review = await create('Review the patch for jumping to the last line when typing');
     const follow = await create('Check the build');
     assert.equal(task(review).agent_status,'assigned');
     assert.equal(task(review).agent_origin,null);
@@ -517,7 +517,7 @@ try {
     }
     await back.focus();
     await details.locator('.review-content').evaluate(n=>n.scrollTop=0);
-    for (const width of [280,420,Math.min(997,await page.evaluate(()=>screen.width))]) {
+    for (const width of [280,420,Math.min(1024,await page.evaluate(()=>screen.width))]) {
       await resize(width);
       assert.deepEqual(await details.boundingBox(),{x:0,y:0,width,height:360});
       assert.ok(await details.evaluate(n=>[n,...n.querySelectorAll('.controls,.review-content,aside,.review-report')].every(el=>el.scrollWidth<=el.clientWidth)));
@@ -526,6 +526,9 @@ try {
       const shown = await accept.boundingBox();
       assert.ok(shown.y > 0 && shown.y + shown.height <= 360,'Actions stay pinned');
       assert.ok(await details.locator('header').evaluate(h => h.scrollWidth <= h.clientWidth));
+      const title = details.locator('header h2'), heading = await title.boundingBox();
+      assert.ok((await metrics.boundingBox()).y >= heading.y + heading.height,'Metrics below the title');
+      if (width >= 720) assert.ok(await title.evaluate(t => t.scrollWidth <= t.clientWidth),'Full title fits');
       if (width >= 420) assert.ok(await metrics.evaluate(m => m.offsetHeight < 40),'One row of metrics');
       await page.screenshot({path:join(root,`agent-complete-${width}.png`)});
       await chip.hover();
