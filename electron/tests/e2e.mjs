@@ -30,8 +30,8 @@ env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 const reviewPR = 'https://github.com/example/pinote/pull/350';
 const forgejoPR = 'https://forgejo.example/Owner/Repo/pulls/43';
-const runLayout = !handoffOnly && (part === undefined || part === '2');
-if (runLayout || handoffOnly) {
+// Both the agent queue and layout checks use fixed widths and shared Pi settings.
+if (part !== '1') {
   // Local stand-ins for both providers, without credentials or network access.
   const fieldWatchers = [];
   await mkdir(env.PI_CODING_AGENT_DIR,{recursive:true});
@@ -177,13 +177,6 @@ try {
   wm = spawn('i3',['-a','-c',config],{env,stdio:'ignore'});
   for(let i=0;i<100;i++) { if(spawnSync('i3-msg',['-s',socket,'-t','get_tree'],{env,stdio:'ignore'}).status===0) break; await new Promise(r=>setTimeout(r,30)); }
   env.I3SOCK = socket;
-  // Part 2 measures explicit widths. A late content fit after clearing the draft
-  // can otherwise restore the startup width during the 280 px layout checks.
-  if (part === '2') {
-    const dir = join(env.XDG_DATA_HOME,'pinote/electron');
-    await mkdir(dir,{recursive:true,mode:0o700});
-    await writeFile(join(dir,'window.json'),JSON.stringify({width:420,height:360}));
-  }
   const started = performance.now();
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   app.process().stderr.on('data',b=>logs.push(b.toString()));
@@ -808,9 +801,8 @@ try {
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
   assert.deepEqual(await page.locator('.tag-choice').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Work: 101 tasks, 1 in progress','Empty filter: 0 tasks','No tag: 2 tasks']);
   await page.keyboard.press('Escape');
-  // CI runs these self-contained workflow checks (part 2) and the editor sequence (part 3)
-  // beside the lifecycle sequence (part 1).
-  if (runLayout) {
+  // Run layout and editor checks together in part 3, in parallel with the agent queue (part 2).
+  if (part === undefined || part === '3') {
   // Waits for `count` observed idle refreshes (each one renders the rows, then rewrites the toolbar count),
   // so a check that polling keeps something spans real redraws, not an assumed sleep duration.
   const refreshes = async count => {
@@ -1866,14 +1858,13 @@ try {
     assert.deepEqual(await names(),before,'Restoring the default brings the toolbar back');
     assert.equal(await page.locator('#toolbar .compact').count(),0);
   }
-  await checkAgentQueue();
+  }
+  if (part === undefined || part === '2') await checkAgentQueue();
   if (part === '2') {
     // Part 1 checks these invariants later, in its own processes.
     assert.equal(outgoing.length,0,`Unexpected remote resources: ${outgoing}`);
     assert.deepEqual(pageErrors,[]);
-  }
-  }
-  if (part !== '2') {
+  } else {
   await page.getByRole('textbox',{name:'Add a task…',exact:true}).fill('Electron lifecycle ☘\nsecond line');
   await page.keyboard.press('Enter');
   await page.locator('.task-title').filter({hasText:/^Electron lifecycle ☘$/}).waitFor();
