@@ -307,7 +307,7 @@ test('duplicate_open copies only a task a running Pi in Kitty holds, with only t
     listed(String(id), '/bin/sh'); assert.deepEqual(await send(), unchanged, 'A crashed Pi leaves its marker behind');
     listed(String(id), '/bin/sh', 'pi');
     // The same ID in another database, told apart by the environment of the Pi holding it.
-    for (const [data, open] of [[join(root, 'other'), false], [process.env.XDG_DATA_HOME!, true]] as const) {
+    if (existsSync('/proc/self/environ')) for (const [data, open] of [[join(root, 'other'), false], [process.env.XDG_DATA_HOME!, true]] as const) {
       const pi = spawn('sleep', ['60'], { env: { ...process.env, XDG_DATA_HOME: data } });
       try {
         await once(pi, 'spawn'); listed(String(id), '/bin/sh', 'pi');

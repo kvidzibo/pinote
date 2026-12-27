@@ -2975,7 +2975,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
-    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty' && custom.handoff); }
+    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
 async function resumeSession(task: Task): Promise<void> {
@@ -3022,6 +3022,7 @@ async function runCustomAction(task: Task, action: CustomAction, duplicate = fal
  * The main process resolves the folder and keeps it. */
 async function launch(task: Task, start: boolean, what: string, run: (task: Task) => Promise<void>, duplicate = false): Promise<void> {
   if (readonly || busyTasks.has(task.id)) return;
+  const busy = [task.id];
   busyTasks.add(task.id); renderTasks();
   try {
     // The main process settles the folder: the tag's, or one picked in its native dialog.
@@ -3042,6 +3043,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
       const copied = await submit(true, () => api.duplicateOpen(target(task)));
       if (!copied || readonly) return;
       if (copied.changed) {
+        busy.push(copied.id); busyTasks.add(copied.id);
         const copy = await reread(copied.id, copied.revision);
         if (!copy) return;
         launchTask = copy;
@@ -3056,7 +3058,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
     }
     // Progress is already saved and visible, even if launching fails.
     await run(launchTask);
-  } finally { busyTasks.delete(task.id); renderTasks(); await refresh(); }
+  } finally { for (const id of busy) busyTasks.delete(id); renderTasks(); await refresh(); }
 }
 
 let previewToken = 0;
