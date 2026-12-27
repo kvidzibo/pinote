@@ -12,7 +12,7 @@ type PreviewOptions = {
   markdown: boolean; workerCost?: number | null; openLink: (url: string) => void; fields?: FieldDisplay[];
   review?: { sidebar: HTMLElement; copy: (label: string, value: string) => HTMLButtonElement };
 };
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;

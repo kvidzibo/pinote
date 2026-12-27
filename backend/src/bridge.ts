@@ -367,6 +367,7 @@ export async function respond(request: unknown, paths?: Paths): Promise<any> {
   try { const [op, params] = validate(request); return { protocol: PROTOCOL, ok: true, result: await dispatch(op, params, paths ?? discoverPaths()) }; }
   catch (error) { return failure(error); }
 }
+/** The launcher always reads the input, except when there are arguments. */
 export async function main(argv = process.argv.slice(2), input?: Uint8Array): Promise<number> {
   if (argv.length) {
     if (argv.length === 1 && ['--help', '-h', '--version'].includes(argv[0])) { process.stdout.write(argv[0] === '--version' ? VERSION + '\n' : 'Usage: pinote-electron-backend [--help] [--version]\n\nOne-request JSON boundary for Electron.\n'); return 0; }
@@ -374,13 +375,8 @@ export async function main(argv = process.argv.slice(2), input?: Uint8Array): Pr
   }
   let response: any;
   try {
-    if (input === undefined) {
-      const chunks: Buffer[] = []; let size = 0;
-      for await (const chunk of process.stdin) { const bytes = Buffer.from(chunk); size += bytes.length; if (size > MAX_REQUEST) invalid(); chunks.push(bytes); }
-      input = Buffer.concat(chunks);
-    }
     checkCancelled();
-    const request = decode(input); const [op, params] = validate(request); const paths = discoverPaths();
+    const request = decode(input!); const [op, params] = validate(request); const paths = discoverPaths();
     const reportOnly = op === 'stats' || op === 'manager' && params.action === 'status';
     if (op !== 'handshake') {
       checkProfileIdentity(paths);

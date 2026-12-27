@@ -623,6 +623,9 @@ test('native fullscreen footer keeps preview and double completion/acceptance di
   assert.deepEqual(calls, ['complete', 'preview']);
   for (const x of [0, 1]) { click(x, 1); await sleep(5); }
   assert.deepEqual(calls, ['complete', 'preview', 'open', 'open']);
+  click(3, 1);
+  assert.deepEqual(footer.handleMouse({ type: 'click', button: 'right', x: 3, y: 0 } as any), { handled: true, render: false });
+  await sleep(520); assert.equal(calls.length, 4, 'Right-click cancels a pending single click and runs nothing');
   // A proposal has no single-click mutation, only a separately negotiated double action.
   current.footer = [{ text: '? Proposal', doubleAction: 'complete' }]; footer.render(80);
   click(1, 1); await sleep(520); assert.equal(calls.length, 4);

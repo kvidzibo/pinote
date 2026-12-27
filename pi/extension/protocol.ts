@@ -26,15 +26,12 @@ export const ViewSchema = z.object({
       ctx.addIssue({ code: 'custom', message: 'Receipt IDs must be unique and include the notice ID' });
     }
   })).max(64).optional(),
-  footer: z.array(z.object({ text, compact: text.optional(), managed: text.optional(), openApp: z.literal(true).optional(), url: z.string().max(2048).optional(), action: z.string().min(1).max(256).optional(), secondaryAction: z.string().min(1).max(256).optional(), doubleAction: z.string().min(1).max(256).optional(), style: z.object({ italic: z.boolean().optional(), strikethrough: z.boolean().optional(), strikeFrom: z.number().int().nonnegative().optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(), width: z.number().int().min(3).max(1000).optional() }).strict()).max(128).optional(),
+  footer: z.array(z.object({ text, compact: text.optional(), managed: text.optional(), openApp: z.literal(true).optional(), url: z.string().max(2048).optional(), action: z.string().min(1).max(256).optional(), doubleAction: z.string().min(1).max(256).optional(), style: z.object({ italic: z.boolean().optional(), strikethrough: z.boolean().optional(), strikeFrom: z.number().int().nonnegative().optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(), width: z.number().int().min(3).max(1000).optional() }).strict()).max(128).optional(),
 }).strict().superRefine((view, ctx) => {
   if (new Set(view.controls.map((c) => c.id)).size !== view.controls.length) ctx.addIssue({ code: 'custom', message: 'Duplicate control IDs' });
   for (const item of view.footer ?? []) {
-    if (item.openApp && (item.url !== undefined || item.action || item.secondaryAction || item.doubleAction)) {
+    if (item.openApp && (item.url !== undefined || item.action || item.doubleAction)) {
       ctx.addIssue({ code: 'custom', message: 'App launchers cannot also contain URLs or actions' });
-    }
-    if (item.secondaryAction && (!item.action || !view.controls.some((c) => c.id === item.secondaryAction && c.kind === 'action'))) {
-      ctx.addIssue({ code: 'custom', message: 'Secondary footer actions require a primary action and an action control' });
     }
     if (item.doubleAction && (item.url !== undefined || !view.controls.some((c) => c.id === item.doubleAction && c.kind === 'action'))) {
       ctx.addIssue({ code: 'custom', message: 'Double footer actions must reference an action control and cannot have a URL' });

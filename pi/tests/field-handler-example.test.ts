@@ -18,10 +18,15 @@ test('published watchers run from node_modules, where Node refuses to strip type
   // Through a symlink, as with macOS /var or linked installs: Node runs the real path.
   symlinkSync(join(directory, 'node_modules'), join(directory, 'linked'));
   for (const name of ['github-pr.mjs', 'forgejo-pr.mjs']) {
-    const result = spawnSync(join(directory, 'linked/pi-note/watchers', name), [], { encoding: 'utf8', timeout: 5000,
-      input: JSON.stringify({ version: 1, event: 'added', taskId: 1, field: 'Build', value: 'x', previousValue: null, eventId: 'event-1' }) });
+    const run = (value: string) => spawnSync(join(directory, 'linked/pi-note/watchers', name), [], { encoding: 'utf8', timeout: 5000,
+      input: JSON.stringify({ version: 1, event: 'added', taskId: 1, field: 'Build', value, previousValue: null, eventId: 'event-1' }) });
+    const result = run('x');
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), {}, 'Other fields are ignored');
+    assert.deepEqual(JSON.parse(run('é'.repeat(500_000)).stdout), {}, 'Just under 1 MiB');
+    const oversized = run('é'.repeat(524_288));
+    assert.equal(oversized.stderr, `${name === 'github-pr.mjs' ? '' : 'Forgejo '}PR field handler failed\n`);
+    assert.equal(JSON.parse(oversized.stdout).state, 'error', 'Over 1 MiB');
   }
 });
 
