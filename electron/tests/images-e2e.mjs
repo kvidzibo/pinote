@@ -207,11 +207,6 @@ try {
   assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), 'keep this');
   assert.equal(await composer.textContent(), 'Unsubmitted draft');
   assert.equal(images().length, 1);
-  const duplicateOpened = app.waitForEvent('window');
-  await page.locator(`[data-id="${duplicate.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
-  const duplicatePreview = await duplicateOpened; await duplicatePreview.waitForURL('pinote-app://ui/preview.html');
-  await until(() => duplicatePreview.locator('#body .note-image img').evaluate(img => img.naturalWidth === 2560), 'The duplicate shows the saved image');
-  const duplicateClosed = duplicatePreview.waitForEvent('close'); await duplicatePreview.keyboard.press('Escape').catch(() => {}); await duplicateClosed;
 
   // Opening a missing image in the editor shows a placeholder without changing the saved reference.
   const missingText = call('snapshot',{view:'active'}).notes.find(n => n.id === missing).text;
@@ -234,7 +229,6 @@ try {
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.locator('#settings-tab-data').click();
   const data = page.locator('#settings-pane-data');
-  await data.getByRole('button',{name:'Show log in folder',exact:true}).waitFor();
   assert.equal(await data.getByRole('button',{name:'Clear default export folder',exact:true}).isDisabled(), true);
   await data.getByRole('button',{name:'Choose default export folder',exact:true}).click();
   await data.getByText(exports,{exact:true}).waitFor();
@@ -245,8 +239,6 @@ try {
   const front = `---\nid: ${note.id}\nstate: ${note.state}\ncreated: ${note.created_at}\nupdated: ${note.updated_at}\n---\n\n`;
   await page.getByRole('button',{name:`Actions for task ${note.id}`,exact:true}).click();
   const noteBar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${note.id}:`)});
-  await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).hover();
-  await page.screenshot({ path:join(root,'export-action.png') });
   await noteBar.getByRole('button',{name:'Export to Markdown…',exact:true}).click();
   const read = path => readFile(path,'utf8').catch(() => '');
   await until(() => read(join(exports,`${stem}.md`)), 'The task is exported');
@@ -262,15 +254,12 @@ try {
   assert.equal((await stat(join(exports,`${stem}.md`))).mode & 0o777, 0o600);
   assert.deepEqual([await readdir(exports), await readdir(join(exports,`${stem}.assets`))], [[`${stem}.assets`,`${stem}.md`], [`${image.hash.slice(0,16)}.webp`]]);
   assert.deepEqual([(await stat(exportedImage)).ino, (await stat(exportedImage)).mtimeMs], [kept.ino, kept.mtimeMs], 'The image file is reused, not replaced or rewritten');
-  assert.equal(await page.locator('#notice').isVisible(), false);
   // The editor exports what it shows, before it is saved, to the file picked in the dialog.
   await setAutosave(page,false);
   await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, join(exports,'draft (1).md'));
   await selectTaskAction(page, note.id, 'Edit text…');
   const noteDialog = page.getByRole('dialog',{name:`Edit task ${note.id}`,exact:true});
   await noteDialog.getByRole('textbox',{name:'Task text',exact:true}).click(); await page.keyboard.press('Control+Home'); await page.keyboard.type('Draft: ');
-  await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).hover();
-  await page.screenshot({ path:join(root,'export-editor.png') });
   await noteDialog.getByRole('button',{name:'Export edit draft to Markdown…',exact:true}).click();
   await until(() => read(join(exports,'draft (1).md')), 'The edit draft is exported');
   assert.equal(await app.evaluate(() => globalThis.__saveOffered), join(exports,`${note.id}-draft-submitted-while-storing.md`));

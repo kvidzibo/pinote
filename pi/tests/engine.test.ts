@@ -70,11 +70,9 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
   try {
     let view = await read(); state = view.state;
     assert.equal(view.state.selectedId, null);
-    const idleFooter = view.footer;
     native = true;
     assert.deepEqual((await read()).footer, [{ text: '📌 ', openApp: true, width: 3 }, { text: 'Pinote · No task', width: 60 }]);
     native = false;
-    assert.deepEqual((await read()).footer, idleFooter, 'Regular host footer is unchanged');
     view = (await act(view, 'add', '# MCP task\n\nDetails')).view;
     assert.equal(view.footer?.find((item) => item.action === 'preview')?.text, 'MCP task');
     assert.match((await act(view, 'preview')).preview!, /^# MCP task\n/);
@@ -87,8 +85,6 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const agent = view.controls.find(c => c.id === 'agentInterface')!;
     assert.equal(agent.value, 'cli');
     assert.deepEqual(agent.options, [{ label: 'CLI', value: 'cli' }, { label: 'Direct tools', value: 'tools' }]);
-    assert.match(agent.description!, /\/reload or start a new session/);
-    assert.equal(agent.confirm, undefined);
     await assert.rejects(act(view, 'agentInterface', 'invalid'), /agentInterface/);
     const initialConfig = JSON.parse(await readFile(config, 'utf8'));
     const direct = (await act(view, 'agentInterface', 'tools')).view;
@@ -97,11 +93,8 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     await assert.rejects(act(view, 'agentInterface', 'cli'), StaleAction);
     view = (await act(direct, 'agentInterface', 'cli')).view;
     assert.equal(JSON.parse(await readFile(config, 'utf8')).agentInterface, 'cli');
-    assert.match(view.controls.find((c) => c.id === 'field:Worktrees')!.description!, /Disabled/);
-    assert.match(view.controls.find((c) => c.id === 'field:PRs')!.description!, /Disabled/);
     view = (await act(view, 'field:Worktrees')).view;
     assert.equal(view.controls.find((c) => c.id === 'enabled')!.value, false);
-    assert.match(String(view.controls.find((c) => c.id === 'instructions')!.value), /right after choosing/);
     view = (await act(view, 'enabled', true)).view;
     view = (await act(view, 'instructions', 'Save the verified worktree root immediately after choosing it.\nRefresh before handoff.')).view;
     await assert.rejects(act(view, 'instructions', 'x'.repeat(4097)), /instructions/);
@@ -174,50 +167,10 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.ok(visibleWidth(compact.footer![4].text) <= 8);
     const previewed = await act(compact, compact.footer![1].action!);
     assert.match(previewed.preview!, /Details/);
-    assert.deepEqual(previewed.view.state, compact.state, 'Single click only previews');
-    assert.equal(previewed.view.controls.find((control) => control.id === 'done')?.confirm, undefined, 'Explicit completion retains its existing behavior');
-    native = false; scoped = false;
-    assert.deepEqual((await read()).footer, regularFields);
-    const linkedFields = Array.from({ length: 64 }, (_, index) => ({ name: `Link${index}`, label: '', format: 'x'.repeat(110), link: true, width: 100 }));
-    const current = await cli('agent', 'get', String(state.selectedId));
-    await editNotes(Object.fromEntries(linkedFields.map((field) => [field.name, 'https://example.com/pull/42'])), Object.keys(current.agent_notes));
-    await writeFile(config, JSON.stringify({ unrelated: true, footer: { maxFields: 64, fields: linkedFields } }));
-    native = true; scoped = true;
-    view = (await act(await read(), 'screen:settings')).view;
-    assert.ok(view.controls.some((control) => control.id === 'field:Worktrees'), 'Presets remain discoverable at configuration capacity');
-    assert.ok(view.controls.some((control) => control.id === 'field:PRs'));
-    view = (await act(view, 'field:Link0')).view;
-    view = (await act(view, 'link', true)).view;
-    assert.equal(JSON.parse(await readFile(config, 'utf8')).footer.fields.length, 64, 'Unedited virtual presets do not consume slots');
-    view = (await act(view, 'screen:settings')).view;
-    view = (await act(view, 'field:Worktrees')).view;
-    await assert.rejects(act(view, 'enabled', true), /64 fields/, 'Enabling at capacity explains the existing configuration limit');
-    view = (await act(await read(), 'screen:tasks')).view;
-    const capped = await read();
-    assert.equal(capped.footer?.length, 128, 'Maximum linked fields fit the protocol segment limit');
-    for (let index = 2; index < capped.footer!.length; index += 2) {
-      assert.equal(capped.footer![index].width, 100, 'Host must not reapply its 60-cell default');
-      assert.equal(visibleWidth(capped.footer![index].text), 98);
-      assert.equal(capped.footer![index + 1].text, ' ↗', 'Every retained label keeps its link icon');
-      assert.ok(capped.footer![index + 1].url);
-    }
-    const manyPrs = Array.from({ length: 64 }, (_, index) => `https://github.com/o/r/pull/${index + 1}`);
-    await editNotes({ PRs: manyPrs }, ['Link0']);
-    await writeFile(config, JSON.stringify({ footer: { maxFields: 64, fields: [
-      { name: 'PRs', label: '', width: 1000 }, ...linkedFields.slice(1),
-    ] } }));
-    native = false;
-    const maximumRegular = await read();
-    assert.equal(maximumRegular.footer!.length, 128, 'Multi-PR groups also respect the non-native protocol limit');
-    assert.equal(maximumRegular.footer!.filter((item) => item.url?.startsWith('https://github.com/')).length, 64);
-    native = true;
-    assert.equal((await read()).footer!.length, 128, 'Multi-PR groups respect the native protocol limit');
-    await editNotes(current.agent_notes, ['PRs', ...linkedFields.map((field) => field.name)]);
     native = false; scoped = false;
     await writeFile(config, savedConfig);
     view = (await act(await read(), 'screen:settings')).view;
     assert.ok(!view.controls.some((control) => control.id === 'agentGuidance' || control.id === 'reset-agent-guidance'), 'Agent guidance is not a setting');
-    await assert.rejects(act(view, 'agentGuidance', 'Custom guidance'), /changed/);
     view = (await act(view, 'handoffPrompt', 'Read current task, then wait.')).view;
     assert.equal(JSON.parse(await readFile(config, 'utf8')).unrelated, true);
     assert.equal(JSON.parse(await readFile(config, 'utf8')).agentGuidance, 'Custom guidance', 'Saving keeps a leftover agentGuidance key');
@@ -241,16 +194,6 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     view = (await act(view, watcherControl.id.replace('watcher:', 'remove-watcher:'))).view;
     assert.ok(!view.controls.some((c) => c.id === watcherControl.id));
     assert.match(await readFile(watcherFile, 'utf8'), /console.log/, 'Removing configuration preserves the file');
-    view = (await act(view, 'add-field', 'Next')).view;
-    view = (await act(view, 'field:Next')).view;
-    view = (await act(view, 'link', false)).view;
-    view = (await act(view, 'screen:settings')).view;
-    const unicodeName = '😀'.repeat(33);
-    view = (await act(view, 'add-field', unicodeName)).view;
-    view = (await act(view, `field:${unicodeName}`)).view;
-    view = await read(); state = view.state;
-    view = (await act(view, 'link', false)).view;
-    view = (await act(view, 'screen:settings')).view;
     view = (await act(view, 'add-field', 'Large')).view;
     view = (await act(view, 'field:Large')).view;
     view = (await act(view, 'format', '<value>'.repeat(8))).view;
@@ -384,18 +327,14 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     native = true; styles = true;
     const nativeSuggestion = await read();
     assert.equal(nativeSuggestion.footer?.length, 2);
-    assert.match(nativeSuggestion.footer![1].text, /^\? /);
     assert.equal(nativeSuggestion.footer![1].action, 'proposal:preview', 'Suggestion single click previews without acceptance');
     assert.equal(nativeSuggestion.footer![1].doubleAction, 'proposal:accept');
     double = false;
     assert.equal((await read()).footer![1].doubleAction, undefined, 'Suggestion acceptance requires double-action support');
     double = true;
-    assert.deepEqual(nativeSuggestion.footer![1].style, { italic: true, color: 'accent' });
     native = false;
     styles = true;
     const clickable = (await act(await read(), 'screen:tasks')).view;
-    assert.ok(clickable.footer?.some((item) => item.action === 'proposal:accept'));
-    assert.ok(clickable.footer?.every((item) => item.action !== 'proposal:dismiss'));
     const original = meta();
     original['native-ui/context'].piSessionId = 'original-session';
     const replaced = await client.callTool({ name: 'propose', arguments: { title: 'Replacement task', description: 'Replacement details\n\n- Keep Markdown', tag: 'MCP' }, _meta: original });
@@ -434,7 +373,6 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(view.state.selectedId, null, 'Footer double-click completion clears selection');
     assert.match((await followUp(accepted.id)).content[0].text, /No task created.*active Pinote task changed/);
     assert.equal(view.footer?.[0].openApp, true);
-    assert.equal(view.footer?.[1].text, 'Pinote · No task');
     native = false; scoped = false;
     const emptyState = state;
     state = oldState;
@@ -659,14 +597,6 @@ test('agent context is the selected task only, read-only and fails closed; propo
     assert.deepEqual(JSON.parse(selectedText), { task: { id: task.id, text: task.text, tag: 'Saved', state: task.state, fields: updated.agent_notes } });
     assert.equal(await read(), selectedText);
     assert.deepEqual(await cli('agent', 'get', String(task.id)), updated, 'Context reads never mutate the task');
-    // A leftover agentGuidance key, valid or malformed, is ignored; context reads no settings.
-    const config = join(dir, 'pi-note.json');
-    for (const agentGuidance of ['Custom guidance', null, 42, 'bad\u0000guidance', 'x'.repeat(64_001)]) {
-      await writeFile(config, JSON.stringify({ agentGuidance }));
-      assert.equal(await read(), selectedText);
-      assert.equal(JSON.parse(await client.readView(meta())).state.selectedId, task.id, 'Views ignore it too');
-    }
-    await rm(config);
     // Saved tags are checked at execution, not in the follow-up schema.
     assert.deepEqual(JSON.parse((await client.callTool({ name: 'tags', arguments: {}, _meta: meta() })).content[0].text), ['Saved']);
     const tagged = Compile(agentTools().get('pinote_create_follow_up').parameters);

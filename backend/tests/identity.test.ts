@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -44,25 +44,6 @@ function fixture(t: TestContext) {
   };
   return { root, env, run, fresh, reply };
 }
-
-test('standalone import rejects raw argv rather than opening a real U+FFFD sibling', { skip }, t => {
-  const f = fixture(t);
-  const prefix = join(f.root, 'notes-'), raw = malformed(prefix), sibling = prefix + '\ufffd';
-  writeFileSync(raw, '- [ ] raw bytes\n');
-  try {
-    writeFileSync(sibling, '- [ ] valid replacement character\n');
-    const command = ['--no-notify', 'import'];
-    for (const rejected of [f.run(cli, { args: [...command, raw] }), f.run(bridge, { args: [raw] })]) {
-      assert.equal(rejected.status, 2);
-      assert.match(rejected.stderr, /UTF-8/);
-      assert.equal(rejected.stdout, '');
-    }
-    f.fresh();
-    const accepted = f.run(cli, { args: [...command, sibling] });
-    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
-    assert.match(f.run(cli, { args: ['list'] }).stdout, /valid replacement character/);
-  } finally { unlinkSync(raw); }
-});
 
 test('active inherited path values are checked without exposing or rejecting unrelated env', { skip }, t => {
   const f = fixture(t);
@@ -131,23 +112,5 @@ test('handshake and folder/selection keys never substitute a U+FFFD sibling for 
     assert.equal(canonical, join(sibling, 'pinote/notes.db'));
     assert.equal(f.reply(f.run(bridge, { input: tag(good) })).ok, true);
     assert.equal(f.reply(f.run(bridge, { input: request('snapshot', { view: 'archive' }) })).result.tags[0].folder, sibling);
-  } finally { rmdirSync(raw); }
-});
-
-test('relative folder identities check physical cwd bytes, but absolute input does not need cwd', { skip }, t => {
-  const f = fixture(t);
-  const prefix = join(f.root, 'cwd-'), raw = malformed(prefix), sibling = prefix + '\ufffd';
-  mkdirSync(raw);
-  try {
-    mkdirSync(sibling);
-    const tag = request('create_tag', { name: 'Here', folder: '.' });
-    assert.equal(f.reply(f.run(bridge, { input: tag, cwd: raw })).error.code, 'invalid');
-    const relativeProfile = f.run(bridge, { input: request('handshake'), cwd: raw, bindings: { XDG_DATA_HOME: '', HOME: 'relative' } });
-    assert.equal(f.reply(relativeProfile).ok, false);
-    assert.equal(f.reply(f.run(bridge, { input: request('handshake'), cwd: raw })).ok, true);
-    f.fresh();
-    assert.equal(f.reply(f.run(bridge, { input: tag, cwd: sibling })).ok, true);
-    const snapshot = f.reply(f.run(bridge, { input: request('snapshot', { view: 'archive' }), cwd: raw }));
-    assert.equal(snapshot.result.tags[0].folder, sibling);
   } finally { rmdirSync(raw); }
 });

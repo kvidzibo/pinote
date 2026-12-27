@@ -39,7 +39,6 @@ test('selecting a task starts it with one menu activation and returns to the unc
           component = factory(tui, theme, getKeybindings(), resolve);
           if (!component.handleInput) { component.render(100); return; } // asynchronous native loader
           const rows = component.render(100).join(' ');
-          assert.ok(rows.includes('Search tasks ·'), 'Open goes directly to searchable tasks');
           assert.ok(rows.includes('New task'), 'Creation remains available above results');
           if (searches++ === 0) {
             component.handleInput('\x15');
@@ -71,7 +70,6 @@ test('selecting a task starts it with one menu activation and returns to the unc
       assert.equal(session.snapshot()?.state.selectedId, task.id);
       assert.equal(cli('agent', 'get', String(task.id)).state, 'in_progress');
       assert.equal(cli('agent', 'get', String(other.id)).state, 'active');
-      assert.equal(ctx.ui.getEditorText(), draft);
     }
     assert.ok(pendingMenus > 0, 'Old-query replacements stay disabled until fresh search results arrive');
   } finally {

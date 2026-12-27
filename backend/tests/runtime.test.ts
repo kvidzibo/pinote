@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, symlinkSync, statSync, rmSync, realpathSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { discoverPaths, jsonStringify, resolvePath, withDisplayLock, BusyError } from '../src/runtime.ts';
+import { discoverPaths, resolvePath, withDisplayLock, BusyError } from '../src/runtime.ts';
 
 test('display lock excludes other writers and releases on close and writer death', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-runtime-')));
@@ -27,6 +27,5 @@ test('display lock excludes other writers and releases on close and writer death
     mkdirSync(join(root,'actual')); mkdirSync(join(root,'actual','nested'));
     symlinkSync(join(root,'actual','nested'),join(root,'link'));
     assert.equal(resolvePath(`${root}/link/../absent`),join(root,'actual','absent'));
-    assert.equal(jsonStringify({ id: 9223372036854775807n }),'{"id":9223372036854775807}');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

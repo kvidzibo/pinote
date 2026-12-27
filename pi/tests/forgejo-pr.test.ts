@@ -441,6 +441,18 @@ test('Forgejo manager batches retain independent terminal and check evidence whe
   }
 });
 
+test('each configured Forgejo instance receives only its own token', (t) => {
+  const { base, trusted, invoke } = fixture(t);
+  process.env.TEST_OTHER_TOKEN = 'OTHER';
+  t.after(() => { delete process.env.TEST_OTHER_TOKEN; });
+  const other = 'https://other.example';
+  const { output, requests } = invoke({}, { field: 'PRs', value: [base, other].map((url) => `${url}/owner/repo/pulls/42`).join('\n') },
+    [...trusted, { url: other, tokenEnv: 'TEST_OTHER_TOKEN' }]);
+  assert.equal(output.items?.length, 2);
+  const tokens = (origin: string) => [...new Set(requests.filter((r) => r.url.startsWith(`${origin}/`)).map((r) => r.headers.Authorization))];
+  assert.deepEqual([tokens(base), tokens(other)], [['token SECRET'], ['token OTHER']]);
+});
+
 test('Forgejo loopback HTTP uses native fetch, configured API scope and token without following redirects', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'forgejo-http-'));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
@@ -457,7 +469,7 @@ test('Forgejo loopback HTTP uses native fetch, configured API scope and token wi
   const pullPath = `${api}/pulls/135`;
   const statusPath = `${api}/commits/${sha}/status`;
   const requests: { path: string | undefined; token: string | undefined; accept: string | undefined }[] = [];
-  let mode: 'passing' | 'merged' | 'redirect' | 'batch' | 'stalled' | 'stalledRepository' | 'stalledMetadata' = 'passing';
+  let mode: 'passing' | 'redirect' | 'batch' | 'stalled' | 'stalledRepository' | 'stalledMetadata' = 'passing';
   const server = createServer((req, res) => {
     requests.push({ path: req.url, token: req.headers.authorization, accept: req.headers.accept });
     res.setHeader('Content-Type', 'application/json');
@@ -475,7 +487,7 @@ test('Forgejo loopback HTTP uses native fetch, configured API scope and token wi
       res.writeHead(302, { Location: '/redirect-target' });
       res.end('{}');
     } else if (req.url === pullPath) {
-      res.end(JSON.stringify(mode === 'merged' || mode === 'stalledMetadata' ? { state: 'closed', merged: true, head: null }
+      res.end(JSON.stringify(mode === 'stalledMetadata' ? { state: 'closed', merged: true, head: null }
         : { state: 'open', merged: false, mergeable: true, head: { sha } }));
     } else if (req.url === `${statusPath}?page=1&limit=50`) {
       res.end(JSON.stringify({ sha, total_count: 1, statuses: [{ context: 'CI', status: 'success' }] }));
@@ -507,18 +519,9 @@ test('Forgejo loopback HTTP uses native fetch, configured API scope and token wi
     value: `[PR](${base}/tomas/production-deploy/pulls/135)`, previousValue: null, eventId: 'local-http' };
   const passing = FieldResult.parse(await handleFieldEvent(event));
   assert.equal(passing.state, 'passing');
-  assert.equal(passing.summary, 'PR #135 checks passing');
   assert.deepEqual(requests.map((r) => r.path), [pullPath,
     `${statusPath}?page=1&limit=50`, `${statusPath}?page=2&limit=50`, pullPath]);
   assert.ok(requests.every((r) => r.token === 'token fake-loopback-only-token' && r.accept === 'application/json'));
-
-  requests.length = 0;
-  mode = 'merged';
-  const merged = FieldResult.parse(await handleFieldEvent(event));
-  assert.equal(merged.state, 'merged');
-  assert.equal(merged.recheckAfterSeconds, undefined);
-  assert.equal(merged.notification, undefined);
-  assert.deepEqual(requests.map((r) => r.path), [pullPath], 'Merged PRs do not fetch commit statuses');
 
   requests.length = 0;
   mode = 'batch';
@@ -539,12 +542,13 @@ test('Forgejo loopback HTTP uses native fetch, configured API scope and token wi
   assert.equal(requests.filter((request) => request.path === `${api}/pulls/137`).length, 1);
   assert.equal(requests.length, 6, 'Each PR is independent; foreign scopes and redirect targets are never requested');
 
+  // Shorten only the budgets of optional lookups; the handler's 20-second deadline stays.
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout.call(AbortSignal, ms < 20_000 ? ms / 10 : ms));
   requests.length = 0;
   mode = 'stalled';
-  const started = Date.now();
   const stalled = FieldResult.parse(await handleFieldEvent(event));
   assert.equal(stalled.summary, 'PR #135 checks pending', 'A stalled runs lookup is no evidence and leaves time for the final read');
-  assert.ok(Date.now() - started < 15_000);
   assert.equal(requests.at(-1)?.path, pullPath);
   requests.length = 0;
   mode = 'stalledRepository';

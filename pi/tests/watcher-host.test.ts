@@ -390,7 +390,6 @@ test('a Pi session reads results and alerts saved by a scheduler in another proc
     // A reader configured without this watcher hides its results but never erases them.
     const other = await FieldAutomation.open({ watchers: () => [] });
     try { assert.deepEqual(other.failures(), []); assert.deepEqual(other.statuses({ ...task, agent_notes: { Build: 'queued' } }), []); } finally { await other.close(); }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
     assert.equal((await peer.view(meta, signal) as { fieldNotifications?: unknown[] }).fieldNotifications?.length, 1);
   } finally {
     await peer.close();

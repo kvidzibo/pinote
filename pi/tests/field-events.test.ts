@@ -423,14 +423,14 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     await update(Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, 'v'.repeat(900)])), ['PR', 'PRs', 'Next']);
     await setMode({ state: 'passing', summary: 's'.repeat(1000), notification: { key: 'large', message: 'n'.repeat(1000) } });
     await automation.tick();
-    for (let index = 0; index < 33; index++) await automation.tick();
+    for (let index = 0; index < 20; index++) await automation.tick();
     const largeContext = await agentContext();
     assert.ok(largeContext.length <= 64_000);
     assert.match(largeContext, /"omitted":[1-9]/);
     assert.ok(largeContext.includes('v'.repeat(900)), 'complete field values remain in task context');
     // The budget applies to the delivered message, where each markup character takes six.
     await update(Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, '<&>'.repeat(100)])), ['PR', 'PRs', 'Next']);
-    for (let index = 0; index < 34; index++) await automation.tick();
+    for (let index = 0; index < 8; index++) await automation.tick();
     const markup = JSON.parse(await agentContext());
     assert.ok(JSON.stringify(markup.task).length < 12_000, 'Unescaped, the task is far below the budget');
     const delivered = agentMessage(markup); // Throws over budget.

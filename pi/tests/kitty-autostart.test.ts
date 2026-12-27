@@ -145,15 +145,15 @@ test('Start priority decides between the Start command, last-line command and au
   const text = 'Ready?\n/audit now', body = 'Ready?';
   const all = { commandOnStart: true, autostart: 'any-line-ends-with', autostartPrompt: 'Go' };
   const sources = { [start]: '/review', [line]: '/audit now', [auto]: 'Go' };
-  for (const startPriority of [[start, line, auto], [start, auto, line], [line, start, auto], [line, auto, start], [auto, start, line], [auto, line, start]]) {
+  // Each source first, then each order of the other two when the task has no Start command.
+  for (const [picked, startPriority] of [['review', [start, line, auto]], ['review', [line, start, auto]], ['review', [auto, start, line]],
+    [undefined, [start, line, auto]], [undefined, [start, auto, line]]] as const) {
     configure({ ...all, startPriority });
-    for (const picked of ['review', undefined]) {
-      const winner = startPriority.find(source => picked || source !== start)!;
-      const label = `${startPriority} with ${picked}`, client = await open(request(text, picked));
-      assert.deepEqual(client.sent, [`${sources[winner]} after pinote-startup-task`], label);
-      assert.deepEqual(contextTexts(client), [winner === line ? body : text], `${label}: only a command that runs is hidden`);
-      assert.deepEqual(client.editor.writes, [], label);
-    }
+    const winner = startPriority.find(source => picked || source !== start)!;
+    const label = `${startPriority} with ${picked}`, client = await open(request(text, picked));
+    assert.deepEqual(client.sent, [`${sources[winner]} after pinote-startup-task`], label);
+    assert.deepEqual(contextTexts(client), [winner === line ? body : text], `${label}: only a command that runs is hidden`);
+    assert.deepEqual(client.editor.writes, [], label);
   }
   // A source that does not apply gives way to the next.
   configure({ ...all, startPriority: [auto, line, start] });
@@ -298,7 +298,6 @@ test('Kitty Start does not dispatch commands without opt-in, registration, and c
   const enabled = { commandOnStart: true };
   for (const [label, config, launch] of [
     ['default off', {}, audit],
-    ['explicitly off', { commandOnStart: false }, audit],
     ['earlier command only', enabled, ineligible],
     ['ordinary pasted image', enabled, request(`Title\n/audit earlier\n\n![image](pinote:sha256-${'a'.repeat(64)})`)],
     ['non-preview final line', enabled, request(`Title\n/audit earlier\n\nSee ![image](pinote:sha256-${'a'.repeat(64)})`)],

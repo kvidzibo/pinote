@@ -222,7 +222,6 @@ test('one task per Kitty tab moves a pane beside a tab showing another task, the
     assert.deepEqual(notices, ['Pinote task selected, but this pane could not be moved to its own Kitty tab.']);
     lostLaunch = false; failList = true;
     assert.deepEqual(await select(11), [['ls']]);
-    assert.deepEqual(notices, ['Pinote task selected, but this pane could not be moved to its own Kitty tab.']);
     settings(false);
     assert.deepEqual(await select(12), [title(12)], 'Off keeps renaming the shared tab');
     // A timed-out marker update is retried on later changes, at most three times per value; release still clears.

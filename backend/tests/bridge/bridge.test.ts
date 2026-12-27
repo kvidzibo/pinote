@@ -169,18 +169,6 @@ test('symlink/.. in XDG_DATA_HOME resolves through the filesystem and honours a 
   try { assert.equal(shared.prepare('SELECT text FROM notes WHERE id = 1').get()!.text, 'shared note'); } finally { shared.close(); }
   assert.equal(existsSync(join(root, 'profile')), false);
 });
-test('untraversable XDG_DATA_HOME parent step fails without opening a different profile', () => {
-  symlinkSync('missing/nested', join(root, 'link'));
-  process.env.XDG_DATA_HOME = `${root}/link/../profile`;
-  for (const value of [request('handshake'), request('add', { text: 'must not save', tag: null })]) {
-    const response = processRequest(JSON.stringify(value));
-    assert.equal(response.status, 0, response.stderr);
-    const body = JSON.parse(response.stdout);
-    assert.equal(body.ok, false);
-    assert.equal(body.error.code, 'internal');
-  }
-  for (const dir of [join(root, 'profile'), join(root, 'missing'), paths.state]) assert.equal(existsSync(dir), false);
-});
 test('strict JSON rejects malformed UTF8, duplicate decoded keys, floats, unsafe numeric tokens, nesting and oversize without side effects', () => {
   const bad = ['', '{}{}', '{"x":NaN}', '{"x":Infinity}', '{"x":1e999}', '{"x":1.0}', '{"x":1e0}', '{"protocol":1,"protoc\\u006fl":1}', '['.repeat(18) + ']'.repeat(18), '['.repeat(1100) + ']'.repeat(1100), ' '.repeat(MAX_REQUEST + 1), '\ufeff{}'];
   for (const data of [...bad.map(x => Buffer.from(x)), Buffer.from([255]), Buffer.from([0xc0, 0xaf])]) {

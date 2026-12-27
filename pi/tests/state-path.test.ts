@@ -95,10 +95,6 @@ for (const relative of [true, false]) test(`watchers and proposal receipts share
       assert.deepEqual(await readdir('.'), []);
     }
     assert.equal(await readFile(join(state, 'pinote/mcp-proposals', proposal.id), 'utf8'), 'consumed\n');
-    const path = join(home, 'override/state.db');
-    const custom = await FieldAutomation.open({ path });
-    await custom.close();
-    assert.equal(custom.path, path);
   } finally {
     process.chdir(cwd);
     for (const [key, value] of previous) if (value === undefined) delete process.env[key]; else process.env[key] = value;

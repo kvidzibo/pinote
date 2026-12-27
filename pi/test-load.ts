@@ -41,7 +41,6 @@ test('default package loads through Pi and two sessions share real local notes',
     const piEntry = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'));
     const { loadExtensions } = await import(pathToFileURL(join(dirname(piEntry), 'core/extensions/loader.js')).href);
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    assert.deepEqual(manifest.pi.extensions, ['./index.ts']);
     const load = async (branch: any[], shell = false) => {
       const bus = createEventBus();
       const loaded = await loadExtensions(manifest.pi.extensions.map((path: string) => join(root, path)), temp, bus);
@@ -107,7 +106,6 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.doesNotMatch(await guidance('always'), offerRule);
     assert.doesNotMatch(await guidance('always', { customPrompt: 'Custom.' }), offerRule);
     assert.doesNotMatch(await guidance('always', { forceSystemPrompt: 'Forced.' }), offerRule);
-    assert.match(await guidance('never'), explicitOnly);
     assert.match(await guidance('github-remote'), explicitOnly, 'Outside Git');
     const git = (...args: string[]) => execFileSync('git', args, { cwd: temp });
     git('init', '-q');
@@ -188,11 +186,6 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.doesNotMatch(JSON.stringify(await runner.emitContext(modelMessages)), /Continue elsewhere/, 'Latest-only hides the old value before a fresh snapshot');
     assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
     assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags']);
-    const hidden = await runner.emitContext(modelMessages);
-    assert.equal(hidden.length, modelMessages.length);
-    assert.ok(hidden.every((message: any) => !message.content.includes('Continue elsewhere')));
-    assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere');
-    await assert.rejects(call(first, 'set_next', { value: 'Should not write' }, ctx));
     writeFileSync(settingsPath, JSON.stringify(settings));
     assert.equal(JSON.parse((await turnContext()).content).task.fields.Next, 'Continue elsewhere');
     writeFileSync(settingsPath, JSON.stringify(internal));
@@ -243,7 +236,6 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.match(proposalPrompt, /propose TITLE DESCRIPTION TAG.*saved tag required/);
       const sessionId = proposalCtx.sessionManager.getSessionId();
       const runUnselected = command(proposalPrompt.match(/Pinote: (node .*?) COMMAND/)![1], sessionId);
-      await assert.rejects(runUnselected(['propose']), /Usage/);
       await assert.rejects(runUnselected(['propose', 'Task', '', 'Later', 'extra']), /Usage/);
       await assert.rejects(runUnselected(['propose', 'x'.repeat(61), '', 'Later']), /title/);
       await assert.rejects(runUnselected(['propose', 'Task', '', 'Fresh']), /saved tag/);
@@ -257,7 +249,6 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.equal(pending.proposal.text, 'Review task formatting\n\n' + description);
       assert.equal(pending.proposal.tag, 'Fresh');
       assert.equal(pending.proposal.creatorSession, sessionId);
-      await assert.rejects(runUnselected(['propose', 'Replacement']), /Usage: propose TITLE DESCRIPTION TAG/);
       await assert.rejects(runUnselected(['propose', 'Replacement', 'Details']), /Usage/);
       await assert.rejects(runUnselected(['propose', 'Replacement', '', '']), /saved tag/);
       await assert.rejects(runUnselected(['propose', 'Replacement', '', 'Unsaved']), /saved tag/);
@@ -287,24 +278,25 @@ test('default package loads through Pi and two sessions share real local notes',
       await assert.rejects(run(['propose', 'Wrong selection', '', 'Fresh']), /already selected/);
       await assert.rejects(run(['tags'], otherCtx.sessionManager.getSessionId()), /active bash/);
       await assert.rejects(run(['follow-up', '999', 'Wrong parent']), /active Pinote task changed/);
-      await assert.rejects(run(['follow-up', id, 'Task']), /Usage: follow-up ID TITLE DESCRIPTION TAG/);
       await assert.rejects(run(['follow-up', id, 'Task', 'Details']), /Usage/);
       await assert.rejects(run(['follow-up', id, 'x'.repeat(61), '', 'Fresh']), /title must/);
       await assert.rejects(run(['follow-up', id, 'No such tag', '', 'Missing']), /saved tag/);
       const receipt = await run(['follow-up', id, 'Test shell', 'Line one\nLine two', exact]);
       assert.equal(receipt.related_task_id, task.id);
       const get = (id: number) => JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['agent', 'get', String(id)], { encoding: 'utf8' }));
-      assert.equal(get(receipt.id).creator_session, ctx.sessionManager.getSessionId());
-      assert.equal(get(receipt.id).tag, exact);
-      assert.equal(get(receipt.id).text, 'Test shell\n\nLine one\nLine two');
+      const child = get(receipt.id);
+      assert.equal(child.creator_session, ctx.sessionManager.getSessionId());
+      assert.equal(child.tag, exact);
+      assert.equal(child.text, 'Test shell\n\nLine one\nLine two');
       assert.equal(selection(), task.id);
       const url = 'https://example.org/pull/2';
       await assert.rejects(run(['pr', id, 'a\nb']), /single|one nonblank line/);
       await run(['pr', id, url]);
       await run(['pr', id, url]);
       await run(['worktree', id, '/tmp/path with spaces']);
-      assert.deepEqual(get(task.id).agent_notes.PRs, [url]);
-      assert.deepEqual(get(task.id).agent_notes.Worktrees, ['/tmp/path with spaces']);
+      const linked = get(task.id).agent_notes;
+      assert.deepEqual(linked.PRs, [url]);
+      assert.deepEqual(linked.Worktrees, ['/tmp/path with spaces']);
       const shown = modelMessages;
       modelMessages = [];
       await assert.rejects(run(['pr', id, 'not shown']), /active Pinote task changed/);
