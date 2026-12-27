@@ -364,8 +364,12 @@ reply is lost, check the task before retrying.
 Since pi-note 0.123.0, the instructions and tools stay the same whether or not a
 task is selected, so selecting or clearing one doesn't change the system prompt.
 Commands and tools say they need a selected task and are rejected without one.
-Changing settings, such as hiding a field, can still change them. Without a
-visible **PRs** or **Worktrees** command, the CLI line is omitted.
+Changing settings, such as hiding a field, can still change them.
+
+In **CLI** mode with Bash, the prompt also gives the regular
+[`add`](../docs/usage.md) command, for use only when you ask for a task.
+It works with or without a selected task and creates an unstarted task with a saved
+tag. If open notes have that tag, the agent compares them first. It needs note 0.83.0+.
 
 In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
 `pinote_add_prs` and `pinote_add_worktrees`.
@@ -572,8 +576,8 @@ run models or external actions.
 
 pi-note **0.123.0** removes the agent's `tags`, `propose` and `follow-up` commands
 and their direct tools, task suggestions, and the **Task offers** setting.
-Agents no longer suggest or create tasks through the extension. Create them in
-`/pinote`, the desktop or with [`pinote`](../docs/usage.md). `taskOfferPolicy` in
+When asked, agents create tasks directly with `pinote add`, without a
+suggestion to accept. `taskOfferPolicy` in
 `pi-note.json` is ignored; pending suggestions in saved conversations are dropped.
 
 pi-note **0.62.0** replaces the agent tools with the two sets above and drops the

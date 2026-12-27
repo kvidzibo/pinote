@@ -140,9 +140,9 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.deepEqual(options.selectedTools, ['read', 'bash', 'pinote_set_next']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: options });
       const prompt = buildSystemPrompt(options);
-      assert.match(prompt, /Only with a selected task.*pr ID VALUE.*worktree ID VALUE/);
+      assert.match(prompt, /Only with a selected task.*pr ID URL.*worktree ID PATH/);
       assert.doesNotMatch(prompt, /pinote_(add_prs|add_worktrees)/);
-      const cli = prompt.match(/Pinote: (node .*?) COMMAND/)![1];
+      const cli = prompt.match(/run `(node .*?) COMMAND`/)![1];
       setActive(['read', 'pinote_set_next']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: {} });
       assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next', 'pinote_add_prs', 'pinote_add_worktrees']);
@@ -152,6 +152,13 @@ test('default package loads through Pi and two sessions share real local notes',
       const run = command(cli, ctx.sessionManager.getSessionId());
       const id = String(task.id);
       await assert.rejects(run(['pr', id, 'wrong session'], otherCtx.sessionManager.getSessionId()), /active bash/);
+      // The advertised creation runs as is from the agent's shell, with a task selected.
+      const note = prompt.match(/`(\S+) add --tag/)![1], shellEnv = { env: { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() }, encoding: 'utf8' as const };
+      execFileSync(note, ['--no-notify', 'agent', 'create', '--text=Tag fixture', '--tag=Docs', '--pi-session-id=fixture']);
+      const create = prompt.match(/`(\S+ add --tag .*?)`/)![1].replace(' TAG ', ' Docs ').replace(/TEXT$/, "'Check backups'");
+      assert.match(execFileSync('bash', ['-c', `${create} || true`], shellEnv), /check_open_notes/, 'Open notes are compared first');
+      const created = JSON.parse(execFileSync('bash', ['-c', create.replace(' add ', ' add --checked --json ')], shellEnv));
+      assert.deepEqual([created.text, created.tag, created.state, created.creator_session], ['Check backups', 'Docs', 'active', ctx.sessionManager.getSessionId()]);
       await assert.rejects(run(['pr', '999', 'Wrong task']), /active Pinote task changed/);
       await assert.rejects(run(['tags', id, 'x']), /Unknown or unavailable/);
       const get = (id: number) => JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['agent', 'get', String(id)], { encoding: 'utf8' }));
@@ -171,7 +178,7 @@ test('default package loads through Pi and two sessions share real local notes',
       writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...fields[0], internal: true }, ...fields.slice(1)] } }));
       const hiddenOptions = { cwd: temp, selectedTools: activeTools.get(entries)!() };
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: hiddenOptions });
-      assert.doesNotMatch(buildSystemPrompt(hiddenOptions), /pr ID VALUE/);
+      assert.doesNotMatch(buildSystemPrompt(hiddenOptions), /pr ID URL/);
       await assert.rejects(run(['pr', id, 'hidden']));
       assert.deepEqual(get(task.id).agent_notes.PRs, [url]);
       await event(shell, 'session_shutdown', shellCtx, { reason: 'quit' });

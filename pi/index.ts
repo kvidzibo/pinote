@@ -17,7 +17,7 @@ import { localSessions, NOTICE, ownerRule, queueRule } from './extension/local.t
 import { LocalStore } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hiddenFields, redactHiddenContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
+import { agentMessage, database, hiddenFields, noteCommand, redactHiddenContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -491,11 +491,13 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   const singleLine = (rule: string) => rule.replace(/\n/g, ' ');
   const path = fileURLToPath(import.meta.url);
-  /** The same whether or not a task is selected; undefined when no command is visible. */
-  function cliRule(cli: string, hidden?: Set<string>) {
-    const fields = (tools?.commands ?? []).filter(({ field }) => hidden && !hidden.has(field))
-      .map(({ command, instructions }) => `${command} ID VALUE: ${instructions}`);
-    if (fields.length) return `Pinote: ${cli} COMMAND. Only with a selected task (active task ID): ${fields.join('; ')}`;
+  /** The same whether or not a task is selected. */
+  function cliRule(hidden?: Set<string>) {
+    const note = noteCommand(), command = /^[\w./-]+$/.test(note) ? note : `'${note.replaceAll("'", "'\\''")}'`;
+    const create = `Pinote: Create a task only when the user asks: \`${command} add --tag TAG TEXT\` (first line of TEXT is the title; \`${command} agent tags\` lists tags).`;
+    const fields = (cli && tools?.commands || []).filter(({ field }) => hidden && !hidden.has(field))
+      .map(({ command, instructions }) => `\`${command} ID ${command === 'pr' ? 'URL' : 'PATH'}\` – ${instructions}`);
+    return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;
   }
 
   // Describe possible contributions, not whether they are active. Never read settings
@@ -509,10 +511,7 @@ export default function pinote(pi: ExtensionAPI): void {
       if (!hiddenForSources?.has(field)) rules[singleLine(rule)] = 'Rules';
     }
     for (const rule of [ownerRule, queueRule]) rules[rule] = sections.pinote_manager;
-    if (cli && sections.pinote_cli) {
-      const guide = cliRule(cli, hiddenForSources);
-      if (guide) rules[singleLine(guide)] = sections.pinote_cli;
-    }
+    if (sections.pinote_cli) rules[singleLine(cliRule(hiddenForSources))] = sections.pinote_cli;
     reply({ id: 'pinote', name: 'Pinote', path,
       messages: { [CONTEXT]: 'Task context', [WATCHER]: 'Field watcher', [NOTICE]: 'Child report', [AUTOSTART]: 'Autostart' },
       sections, rules });
@@ -522,12 +521,10 @@ export default function pinote(pi: ExtensionAPI): void {
   // Keep task rules independent of which tools were active at the start.
   function guidance(selectedTools: readonly string[], managerRule?: string) {
     const rules = [...RULES], sections: Record<string, string> = {};
-    if (cli && selectedTools.includes('bash')) {
-      const guide = cliRule(cli, refreshHiddenFields());
-      if (guide) {
-        rules.push(guide);
-        sections.pinote_cli = guide;
-      }
+    if (tools?.agentInterface === 'cli' && selectedTools.includes('bash')) {
+      const guide = cliRule(refreshHiddenFields());
+      rules.push(guide);
+      sections.pinote_cli = guide;
     }
     if (managerRule) {
       rules.push(managerRule);
@@ -558,8 +555,8 @@ export default function pinote(pi: ExtensionAPI): void {
     try { latestContextOnly = parseTaskContextUpdates(readConfigDocument().value) === 'latest-only'; }
     catch { latestContextOnly = false; } // Append-only for unreadable or invalid settings.
     const options = event.systemPromptOptions;
-    const { rules, sections } = guidance(cli ? pi.getActiveTools() : [], local.managerRule);
-    cliExplained = 'pinote_cli' in sections;
+    const { rules, sections } = guidance(tools ? pi.getActiveTools() : [], local.managerRule);
+    cliExplained = !!cli && 'pinote_cli' in sections;
     (options.promptGuidelines ??= []).push(...rules);
     // A custom prefix omits Pi's rules; a forced prompt omits all structured sections.
     if (options.customPrompt) Object.assign(options.sections ??= {}, sections);

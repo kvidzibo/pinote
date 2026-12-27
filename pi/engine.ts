@@ -21,7 +21,7 @@ import { parsePR } from './pr-url.js';
 
 const CONTEXT = 'native-ui/context';
 const exec = promisify(execFile);
-const noteCommand = () => process.env.PINOTE_NOTE_COMMAND || 'note';
+export const noteCommand = () => process.env.PINOTE_NOTE_COMMAND || 'note';
 export const database = profileDatabase;
 const icons = Object.fromEntries(['add', 'check', 'cross', 'note', 'network', 'external-link'].map((name) => [name, readFileSync(new URL(`./icons/${name}.txt`, import.meta.url), 'utf8').trim()]));
 /** The Pinote Icons font draws the desktop's field icons from U+100100, in the order listed. */
