@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createReadTool } from '@earendil-works/pi-coding-agent';
 import { requestHash } from '../engine.ts';
-import { connectEngine } from './host.ts';
+import { connectEngine, imageDirectory } from './host.ts';
 
 test('the task message says where to read stored images', { skip: process.platform === 'win32' }, async (t) => {
   const temp = mkdtempSync(join(tmpdir(), 'pinote-images-test-')), original = { ...process.env };
@@ -25,7 +25,7 @@ test('the task message says where to read stored images', { skip: process.platfo
   writeFileSync(join(temp, 'choice.png'), png);
   const { id } = cli('agent', 'create', '--text', `Design ![gone](pinote:sha256-${missing})`, '--tag=Work', '--preview', join(temp, 'choice.png'));
   const plain = cli('agent', 'create', '--text', 'No image', '--tag=Work');
-  const directory = join(temp, `pinote-images-${process.getuid!()}`), path = join(directory, hash);
+  const directory = imageDirectory(temp), path = join(directory, hash);
 
   assert.equal((await read(plain.id)).images, undefined);
   assert.throws(() => statSync(directory), { code: 'ENOENT' });
@@ -44,6 +44,16 @@ test('the task message says where to read stored images', { skip: process.platfo
   rmSync(path);
   assert.deepEqual(await read(id), task, 'The message stays the same');
   assert.deepEqual(readFileSync(path), png, 'A cleaned-up file is restored');
+
+  const many = cli('agent', 'create', '--text', Array.from({ length: 21 }, (_, i) => `![x](pinote:sha256-${String(i).padStart(64, '0')})`).join('\n'), '--tag=Work');
+  assert.match((await read(many.id)).images, /Only the first 20 images are provided\.$/);
+  // Another profile must not see this one's files.
+  process.env.XDG_DATA_HOME = join(temp, 'data2');
+  const other = cli('agent', 'create', '--text', `![gone](pinote:sha256-${hash})`, '--tag=Work');
+  assert.ok((await read(other.id)).images);
+  assert.notEqual(imageDirectory(temp), directory);
+  assert.throws(() => statSync(join(imageDirectory(temp), hash)), { code: 'ENOENT' });
+  process.env.XDG_DATA_HOME = join(temp, 'data');
 
   // Never point the model at a directory that others can write or that leads elsewhere.
   chmodSync(directory, 0o777);

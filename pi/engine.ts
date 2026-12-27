@@ -560,33 +560,35 @@ export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; 
 export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; requestHash?: string };
 export const requestHash = ({ id, text, images, requestChangesFeedback }: TaskRequest) =>
   createHash('sha256').update(JSON.stringify([id, text, requestChangesFeedback, ...(images ? [images] : [])])).digest('hex');
+const imageLimit = 20; // Every context read looks up the files that are missing.
 /** Copy referenced images to private files, so the model can open them with its ordinary read tool.
- * Paths depend only on the hash: a new path would make the task message look changed.
+ * Paths depend only on the database and hash: a new path would make the task message look changed.
  * Runs with every context read, which restores files a temporary-directory cleanup removed. */
 async function imageFiles(text: string, signal: AbortSignal): Promise<string | undefined> {
-  const hashes = new Set([...text.matchAll(/pinote:sha256-([0-9a-f]{64})/g)].map((match) => match[1]));
-  if (!hashes.size) return;
-  const uid = process.getuid?.(), directory = join(tmpdir(), `pinote-images-${uid ?? 'user'}`);
+  const hashes = [...new Set([...text.matchAll(/pinote:sha256-([0-9a-f]{64})/g)].map((match) => match[1]))];
+  if (!hashes.length) return;
+  const uid = process.getuid?.(), profile = createHash('sha256').update(database()).digest('hex').slice(0, 12);
+  const directory = join(tmpdir(), `pinote-images-${uid ?? 'user'}-${profile}`);
   try {
     await fs.mkdir(directory, { mode: 0o700 }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
     // Another user can take the name first in a shared temporary directory.
     const stat = await fs.lstat(directory);
     if (!stat.isDirectory() || uid !== undefined && (stat.uid !== uid || stat.mode & 0o077)) return;
   } catch { return; }
-  for (const hash of hashes) {
+  await Promise.all(hashes.slice(0, imageLimit).map(async (hash) => {
     const path = join(directory, hash), partial = `${path}.${randomUUID()}`;
-    if (await fs.access(path).then(() => true, () => false)) continue;
+    if (await fs.access(path).then(() => true, () => false)) return;
     try {
       const image = await storedImage(hash, signal);
-      if (typeof image?.data !== 'string') continue;
+      if (typeof image?.data !== 'string') return;
       await fs.writeFile(partial, Buffer.from(image.data, 'base64'), { mode: 0o600, flag: 'wx' });
       await fs.rename(partial, path);
     } catch {
       await fs.rm(partial, { force: true }).catch(() => {});
       signal.throwIfAborted(); // Otherwise an unreadable image must not hide the task; the next read retries.
     }
-  }
-  return `Read the image pinote:sha256-HASH from ${join(directory, 'HASH')}. If there is no such file, the image is unavailable.`;
+  }));
+  return `Read the image pinote:sha256-HASH from ${join(directory, 'HASH')}. If there is no such file, the image is unavailable.${hashes.length > imageLimit ? ` Only the first ${imageLimit} images are provided.` : ''}`;
 }
 /** Null when it was deleted or never stored in this database. */
 async function storedImage(hash: string, signal: AbortSignal): Promise<{ mime?: unknown; data?: unknown; unsupported?: true } | null> {

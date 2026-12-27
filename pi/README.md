@@ -416,8 +416,8 @@ The available actions follow the selection:
   are identical.
   If the task text or launch command arguments reference a
   [stored image](../docs/usage.md#attach-the-selected-design), the task message
-  says where to `read` it. Pinote copies those images to
-  `pinote-images-<uid>` in the system temporary directory, readable only by
+  says where to `read` it. Pinote copies the first 20 images to a
+  `pinote-images-…` folder in the system temporary directory, readable only by
   you. It leaves cleanup to the system and restores missing files on the next
   context read.
   Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**

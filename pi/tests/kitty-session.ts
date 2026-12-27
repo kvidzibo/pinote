@@ -108,7 +108,7 @@ export function kittySession(t: TestContext) {
         t.mock.timers.tick(1);
       } finally { t.mock.timers.reset(); }
     };
-    const client = { handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover, activeTools: () => activeTools,
+    const client = { handlers, events: pi.events, ctx, entries, notices, editor, sent, userMessages, cards, discover,
       selection: () => entries.filter((entry) => entry.customType === 'pinote-remote-v1').at(-1).data.state,
       get shutdowns() { return shutdowns; }, setIdle: (value: boolean) => { idle = value; },
       choose: async (...values: unknown[]) => { choices.push(...values); await commands.get('pinote').handler('', ctx); } };

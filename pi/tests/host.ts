@@ -1,4 +1,6 @@
-import { createPinoteEngine, type EngineOptions } from '../engine.ts';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { createPinoteEngine, database, type EngineOptions } from '../engine.ts';
 
 type Meta = Record<string, unknown> | undefined;
 /** Engine host for end-to-end cases: failures become results, views and context are JSON text. */
@@ -23,3 +25,6 @@ export function connectEngine(options: EngineOptions = {}) {
     close: async () => engine.close(),
   };
 }
+/** Where the current profile's task images are copied for the model. */
+export const imageDirectory = (temp: string) =>
+  join(temp, `pinote-images-${process.getuid?.() ?? 'user'}-${createHash('sha256').update(database()).digest('hex').slice(0, 12)}`);

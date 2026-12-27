@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parseAutostart, parseStartPriority, startSources } from '../footer-config.ts';
 import { kittySettings, saveKittySettings } from '../watcher-host.ts';
+import { imageDirectory } from './host.ts';
 import { kittySession } from './kitty-session.ts';
 
 function launchFixture(t: TestContext) {
@@ -260,7 +261,7 @@ test('CLI preview paragraphs preserve Kitty commands, their context and autostar
   assert.deepEqual(contextTexts(client), [command.text.replace('\n/review spacing', '')]);
   assert.equal(client.cards()[0].text, command.text);
   assert.equal(client.cards()[0].images[hash].data, png.toString('base64'));
-  assert.deepEqual(readFileSync(join(temp, `pinote-images-${process.getuid?.() ?? 'user'}`, hash)), png);
+  assert.deepEqual(readFileSync(join(imageDirectory(temp), hash)), png);
   await client.handlers.get('session_start')!({ reason: 'reload' }, client.ctx);
   await client.discover('reload');
   assert.equal(client.sent.length, 1);
