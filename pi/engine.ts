@@ -319,7 +319,9 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
     for (const pr of prs) {
       if (room <= 0 || items.length >= slots) return expanded ? undefined : { items, room };
       const display = prDisplay(data.fieldStatuses, pr.url);
-      const color = display.color, diff = expanded ? display.diff : undefined;
+      // Merged PRs need no attention: dim and strike them, without counts.
+      const merged = display.state === 'merged';
+      const color = merged ? 'muted' : display.color, diff = expanded && !merged ? display.diff : undefined;
       if (!diff && !plainFormat && field.format) continue;
       const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
       const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
@@ -327,17 +329,17 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
       // Split the template, never a substituted label. Keep the original link for terminal resizes.
       const parts = diff ? field.format.split('<diff>') : [plainFormat];
       const compact = diff && features.footerNativeActions ? (plainFormat ? prefix + format(plainFormat) : '') : undefined;
-      const append = (plain: string, count?: 'success' | 'error', narrow = '', strikeFrom = 0) => {
+      const append = (plain: string, count?: 'success' | 'error', narrow = '') => {
         if (!plain) return true;
         if (room <= 0 || items.length >= slots) return false;
         const text = truncateToWidth(plain.slice(0, 20_000), room);
         items.push({ text, width: Math.max(3, room), ...(field.link ? { url: pr.url } : {}),
           ...(compact !== undefined ? { compact: narrow } : {}),
-          ...(features.fieldEvents ? { style: { color: count ?? color, ...(!count && display.state === 'merged' ? { strikethrough: true, strikeFrom } : {}), ...(count ? { italic: true } : {}) } } : {}) });
+          ...(features.fieldEvents ? { style: { color: count ?? color, ...(merged ? { strikethrough: true, strikeFrom: prefix.length } : {}), ...(count ? { italic: true } : {}) } } : {}) });
         room -= visibleWidth(text);
         return text === plain;
       };
-      if (!append(prefix + format(parts[0]), undefined, compact, prefix.length)) return expanded ? undefined : { items, room };
+      if (!append(prefix + format(parts[0]), undefined, compact)) return expanded ? undefined : { items, room };
       if (diff) for (const part of parts.slice(1)) {
         if (!append(`+${diff.additions}`, 'success') || !append(` −${diff.deletions}`, 'error') || !append(format(part))) return;
       }
