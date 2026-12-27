@@ -218,7 +218,7 @@ last tabs. Settings reopens on the tab used last.
   saved templates; searching and the keyboard work as in the tag list. Picking
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
-  replacing. Nothing is added until you press **Enter**.
+  replacing. Nothing is added until you press **Enter** or **Add and start in Kitty**.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection applies to every [Start in Kitty](#start-in-kitty),
   including existing tasks. It stays on this device across restarts, even if
@@ -234,6 +234,11 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
+- **Add and start in Kitty** (cat icon) adds the draft with its tag and picked
+  values, then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
+  or you cancel the folder chooser, the task stays in the list. The button is off
+  while **Assign next task to agent** is on, or when Start in Kitty is limited to
+  other tags.
 - **Choice pickers**, beside Template, appear for each choice field with
   **Show in composer** on under **Settings → Fields**. A picker shows its
   current option after the field's icon (only the icon in narrow windows); a new task gets the picked

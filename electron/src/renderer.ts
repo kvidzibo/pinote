@@ -361,16 +361,19 @@ function setComposerDraft(text: string): void {
   composerEditor.view.dispatch({ selection: { anchor: text.length } });
   draftVersion++; resizeComposer(); saveSoon();
 }
-async function addTask(): Promise<void> {
+/** Adds the draft as a task; `start` then runs Start in Kitty on it. */
+async function addTask(start = false): Promise<void> {
   // A paste still being stored belongs to this task.
   await composerEditor.imagesSettled();
+  // The tag or assignment can change during that wait.
+  if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion;
   // What the pickers show at submission.
   const picked = composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value] as const]; });
   adding = true; renderToolbar();
   const priorNotice = notice.firstChild;
-  let result: Mutation | null = null;
+  let result: Mutation | null = null, added: Task | undefined;
   try {
     result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
     if (!result) return;
@@ -390,12 +393,18 @@ async function addTask(): Promise<void> {
       if (!await setCreationFields(result.id, Object.fromEntries(valid))) return;
     }
     showSaved(result.id);
+    added = active?.notes.find(task => task.id === result!.id);
+    // Never launch what another client changed meanwhile.
+    if (start && (!added || added.text.trim() !== text.trim() || added.tag !== tag)) {
+      added = undefined; report(`Task ${result.id} was added but not started: it is missing or changed. Check it in the list.`);
+    }
   } finally {
     adding = false; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
     // A field write can finish between Space down and up on the next task's picker.
     if (!layers.length && !closing && !toolbar.contains(document.activeElement)) composerEditor.view.focus();
   }
+  if (start && added && !closing) await runCustomAction(added, customAction('kitty')!);
 }
 // The values picked beside the new-task input, written to the task just added. A failure is reported by the write;
 // the task then exists without them.
@@ -606,6 +615,10 @@ const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
 assignControl.id = 'assign-agent';
+const addStartIcon = { src: customIconUrl('kitty') };
+/** Why the next task cannot be started in Kitty as it is added, or an empty string. */
+const startBlocked = () => assignNext ? 'turn off Assign next task to agent first' : actionForTag(customAction('kitty')!, creationTag) ? '' : 'Start in Kitty is not available for this tag';
+const addStartControl = button(addStartIcon, 'Add and start in Kitty', () => { composer.focus(); return addTask(true); });
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
 const phoneIcon = { src: customIconUrl('smartphone') };
@@ -637,6 +650,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
   ...launchPickers,
+  addStart: { icon: addStartIcon, label: 'Add and start in Kitty', node: addStartControl },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   phone: { icon: phoneIcon, label: 'Allow phone connection', node: phoneControl },
@@ -711,6 +725,9 @@ function renderToolbar(): void {
   for (const picker of Object.values(launchPickers)) picker.render();
   assignControl.disabled = readonly || adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
+  const blocked = startBlocked();
+  addStartControl.disabled = readonly || adding || !!blocked;
+  addStartControl.title = `Add and start in Kitty${blocked && `: ${blocked}`}`;
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
   phoneControl.title = `Allow phone connection: ${phoneProblem || (phoneEnabled ? 'On' : 'Off')} · Pair in Settings → Phone`;
@@ -2870,7 +2887,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
       if (list.length) state.customActions = list; else delete state.customActions;
       // Like the main process: placements of deleted actions go with them.
       if (state.taskActions) state.taskActions = normalizeTaskActions(state.taskActions, list);
-      closeTaskActions(false); renderTasks(); finish(placed);
+      closeTaskActions(false); renderTasks(); renderToolbar(); finish(placed);
     } catch (error) { status.textContent = ipcMessage(error); }
     finally { busy = false; save.disabled = readonly; }
   };
