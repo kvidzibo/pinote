@@ -323,13 +323,18 @@ try {
   };
   const beforeToggle = tasks().length;
   await writeFile(kittyLog,'');
+  const editorColours = () => page.locator('#draft-host .cm-editor').evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.outlineColor,getComputedStyle(node.querySelector('.cm-content')).outlineColor]; });
+  const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)','rgb(137, 180, 250)'];
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  await draft.focus(); assert.deepEqual(await editorColours(),normal);
   await addStart.click({button:'right'});
   assert.equal(await addStart.getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await editorColours(),green,'The editor shows that Enter starts the task');
   assert.equal(await page.locator('.composer-hint').textContent(),'Enter adds and starts · Shift+Enter newline');
   assert.ok(await draft.evaluate(node=>node===document.activeElement),'Enter works right after the right-click');
   assert.equal(tasks().length,beforeToggle,'A right-click adds nothing');
   await shot('enter-starts');
+  await draft.fill('Typed'); assert.deepEqual(await editorColours(),green); await shot('enter-starts-typed'); await draft.fill('');
   await until(async()=>(await saved()).enterStarts===true,'The Enter choice is saved');
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   assert.equal(await addStart.getAttribute('aria-pressed'),'true');
@@ -340,6 +345,7 @@ try {
   // While the button is off, Enter only adds.
   await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  assert.deepEqual(await editorColours(),normal,'The editor is not green while Enter only adds');
   await enter('Assigned with Enter');
   assert.equal(await addStart.getAttribute('aria-pressed'),'true','The choice returns after the assigned task');
   await addStart.click({button:'right'});
