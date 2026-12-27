@@ -266,10 +266,11 @@ try {
       assert.equal(await badge.getAttribute('title'),name);
       assert.equal(await badge.textContent(),action);
       assert.equal(await badge.getAttribute('aria-haspopup'),'dialog');
-      const mask = await badge.evaluate(b => {
-        const style = getComputedStyle(b,'::before');
+      // Look up and measure in one step: a refresh can replace the row in between, and a detached badge has no styles.
+      const mask = await page.evaluate(id => {
+        const style = getComputedStyle(document.querySelector(`.task-row[data-id="${id}"] button.agent-status`),'::before');
         return style.display !== 'none' && style.maskImage;
-      });
+      },id);
       assert.ok(mask && mask.includes(`/lucide-${icon}.svg`),mask);
     };
     const task = id => call('snapshot',{view:'active'}).notes.find(n => n.id === id);
