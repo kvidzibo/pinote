@@ -452,6 +452,7 @@ async function boot() {
     if (done?.missing) return { ok: true, missing: done.missing };
     return done ? { ok: true } : { ok: false, error: (response as { error: { message: string } }).error.message };
   };
+  const showPhoneStatus = () => { if (window && !window.isDestroyed()) window.webContents.send('phone-status', phoneStatus()); };
   const listenPhone = async () => {
     if (!phoneOn || !phone || phoneServer) return;
     const port = phone.port, paired = phone.key;
@@ -461,12 +462,14 @@ async function boot() {
       // Saved, so that a request captured earlier is still refused after the link or Pinote starts again.
       onTaken: async ts => { if (phone?.key === paired) { phone = { ...phone, latest: ts }; await savePhone(); } }, idleMs: PHONE_IDLE_MS, keepOpen: () => !!liveTasks, onIdle: () => void stopPhone() }); phoneProblem = ''; log('Phone link listening'); }
     catch { phoneProblem = `Cannot listen on port ${port}; another program may use it. Create a new pairing code to use another port.`; log('Phone link cannot listen.'); phoneUnheard = idleTimer(PHONE_IDLE_MS, () => void stopPhone()); }
+    showPhoneStatus();
   };
   // By the switch, or after the idle time: the pairing stays.
   const stopPhone = async () => {
     finishSend(false);
     stopLive(); phoneOn = false; phoneStops++; phoneProblem = ''; phoneUnheard?.stop();
     const server = phoneServer; phoneServer = undefined;
+    showPhoneStatus();
     if (server) { await server.close(); log('Phone link stopped'); }
   };
   const phoneStatus = (): PhoneStatus => {

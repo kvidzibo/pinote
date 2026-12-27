@@ -624,7 +624,7 @@ test('individual toolbar pickers inherit the old group position and visibility, 
   const restored = retainToolbarFields(unavailable, legacy);
   assert.ok(validState({ ...initialState(), toolbar: restored }));
   const layout = normalizeToolbar(restored, ['field:Child', 'field:Model']);
-  assert.deepEqual(layout.order.slice(0, 4), ['space', 'field:Child', 'field:Model', 'settings']);
+  assert.deepEqual(layout.order.slice(0, 5), ['space', 'field:Child', 'field:Model', 'phone', 'settings']);
   assert.ok(layout.hidden.includes('field:Child') && layout.hidden.includes('field:Model'));
   layout.hidden = ['field:Child'];
   layout.compact.push('field:Child');
@@ -633,7 +633,7 @@ test('individual toolbar pickers inherit the old group position and visibility, 
   assert.ok(validState({ ...initialState(), toolbar: layout }));
   assert.deepEqual(normalizeToolbar(layout, ['field:Model', 'field:Child']), layout);
   const changed = normalizeToolbar(layout, ['field:Model', 'field:Another "field"']);
-  assert.deepEqual(changed.order.slice(0, 4), ['space', 'field:Model', 'field:Another "field"', 'settings']);
+  assert.deepEqual(changed.order.slice(0, 5), ['space', 'field:Model', 'field:Another "field"', 'phone', 'settings']);
   assert.deepEqual(changed.hidden, []);
   assert.deepEqual(changed.compact, ['tag']);
   const kept = retainToolbarFields(changed, layout);
@@ -650,7 +650,7 @@ test('toolbar settings keep Settings shown and take items added since they were 
   // Saved before the menu entries could be buttons: they follow the saved items, hidden as by default.
   const older = { order: ['settings', 'space', 'tag', 'filter'], hidden: ['filter'], compact: ['tag'] } as ReturnType<typeof defaultToolbar>;
   assert.ok(accepts(older));
-  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'tag', 'filter', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
+  assert.deepEqual(normalizeToolbar(older), { order: ['settings', 'space', 'phone', 'tag', 'filter', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'collapse', 'move', 'menu', 'scheduled', 'archive', 'drafts', 'find', 'later'], hidden: ['filter', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: ['tag'] });
   assert.ok(accepts({ ...defaults, hidden: ['menu', 'move'], compact: ['tag', 'template', 'filter'] }));
   // An item hidden without a place in the order is hidden once.
   assert.ok(accepts(normalizeToolbar({ order: ['settings', 'space'], hidden: ['archive'], compact: [] })));
