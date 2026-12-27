@@ -231,7 +231,8 @@ last tabs. Settings reopens on the tab used last.
   first. Choosing a model restores its last thinking level. Choosing
   a command restores both overrides from its last launch, including **None**.
   New choices leave the other pickers unchanged.
-  The model list comes from `pi --list-models` in your home folder when
+  The model button leaves out the provider and `claude-`; its tooltip shows the
+  full ID. The model list comes from `pi --list-models` in your home folder when
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
