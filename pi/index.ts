@@ -14,6 +14,7 @@ import { launchDescription } from './extension/task-images.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { localSessions, NOTICE, ownerRule, queueRule } from './extension/local.ts';
+import { LocalStore } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
 import { agentMessage, database, hiddenFields, redactHiddenContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
@@ -175,11 +176,27 @@ export default function pinote(pi: ExtensionAPI): void {
     try { snapshot = await dueContext(ctx); } catch { return; } // before_agent_start reports unavailable context.
     if (snapshot) deliver(ctx, snapshot);
   }).catch(() => {});
+  /** Tell the desktop list which task this session has open, so it can show one whose session is gone. */
+  let opened: number | null | undefined, trackRetry: ReturnType<typeof setTimeout> | undefined;
+  const trackTask = (ctx: ExtensionContext, id: number | null, used = false) => {
+    // Only a saved interactive session can be resumed.
+    const piSession = ctx.sessionManager.getSessionId(), saved = ctx.sessionManager.getSessionFile();
+    if (id === opened && !used || ctx.mode !== 'tui' || !piSession || !saved) return;
+    opened = id;
+    clearTimeout(trackRetry);
+    // The write never waits for the Manager's lock: that would freeze typing. Retry for ten seconds instead.
+    const save = (retries: number) => {
+      try { LocalStore.openTask(database(), piSession, saved, id); }
+      catch { if (retries) trackRetry = setTimeout(() => save(retries - 1), 250).unref(); else opened = undefined; }
+    };
+    save(40);
+  };
   /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
     live.check(); local.check();
     const view = session?.view;
     if (!ready || !view) return;
+    trackTask(ctx, typeof view.state.selectedId === 'number' ? view.state.selectedId : null);
     const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
     shownSelection = id;
@@ -432,7 +449,10 @@ export default function pinote(pi: ExtensionAPI): void {
       } else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
   });
-  pi.on('session_shutdown', async (event) => {
+  pi.on('session_shutdown', async (event, ctx) => {
+    if (event.reason !== 'reload' && opened) trackTask(ctx, null);
+    // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
+    clearTimeout(trackRetry); opened = undefined;
     live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
@@ -446,7 +466,10 @@ export default function pinote(pi: ExtensionAPI): void {
     const stopped = session?.stop(event.reason);
     await ui?.release(); await stopped;
   });
-  pi.on('agent_start', () => { turnStarted = true; watcherDispatchPending = false; });
+  pi.on('agent_start', (_event, ctx) => {
+    turnStarted = true; watcherDispatchPending = false;
+    if (opened) trackTask(ctx, opened, true);
+  });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
   // A deselection or UNAVAILABLE message supersedes a task just as a newer snapshot does.

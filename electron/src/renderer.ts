@@ -1436,6 +1436,12 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     if (sample) node.tabIndex = -1;
     content.append(node);
   }
+  const lost = !sample && active?.lostSessions?.[task.id];
+  if (lost) {
+    const plug = button({ src: 'icons/lucide-unplug.svg' }, `Pi session closed — resume task ${task.id} in Kitty`, () => resumeSession(task, lost), actionBlocked(task, 'resume'));
+    plug.classList.add('lost-session');
+    content.insertBefore(plug, content.lastElementChild?.matches('[data-row-element="actions"]') ? content.lastElementChild : null);
+  }
   if (!preferences.row.includes('actions')) {
     const overflow = menuButton(); overflow.dataset.overflowMenu = ''; overflow.hidden = true;
     if (sample) overflow.tabIndex = -1;
@@ -2016,7 +2022,7 @@ function renderTasks(): void {
   if (!active) return;
   const tagCounts = checklistTagCounts();
   const opened = taskActions, settings = checklistActions(), version = actionsVersion();
-  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery]);
+  const rowKey = (task: Task) => JSON.stringify([task, state.read[String(task.id)], marked.get(task.id), busyTasks.has(task.id), readonly, version, running(task), findQuery, active?.lostSessions?.[task.id]]);
   let restoreActionFocus: number | undefined;
   if (opened) {
     const task = active.notes.find(t => t.id === opened.task.id && visible(t));
@@ -2855,12 +2861,13 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
-async function resumeSession(task: Task): Promise<void> {
-  if (actionBlocked(task, 'resume') || !task.pi_sessions.length) return;
+/** Resumes `lost`, or asks which of several sessions to resume. */
+async function resumeSession(task: Task, lost?: string): Promise<void> {
+  if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
   const run = (session: string) => launch(task, false, 'Resume in Kitty', async current => {
     await submit(true, () => api.runAction({ session }, target(current)) as Promise<Result<Mutation>>);
   });
-  if (task.pi_sessions.length === 1) return run(task.pi_sessions[0]);
+  if (lost || task.pi_sessions.length === 1) return run(lost ?? task.pi_sessions[0]);
   const picker = layer('Resume in Kitty', 'resume', task.id);
   const list = el('div', undefined, 'session-picker scroll');
   picker.panel.append(el('p', 'Most recently linked first. Close times are unknown.', 'settings-hint'), list);

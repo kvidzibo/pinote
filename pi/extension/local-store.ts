@@ -28,6 +28,14 @@ function processIdentity(pid: number) {
   } catch { /* Unknown identity is not evidence of death. */ }
 }
 
+// Uncertainty counts as alive: only a missing or replaced process is proof of death.
+function dead(pid: number, identity: unknown) {
+  try { process.kill(pid, 0); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+  const current = identity && processIdentity(pid);
+  return !!current && current !== identity;
+}
+
 // Shared with the dispatch reservation check. The listener only reads notes;
 // the authoritative slot and revision checks still run in the CLI transaction.
 export const capacitySQL = `SELECT max_parallel, capacity_epoch, (SELECT count(*) FROM notes n
@@ -152,7 +160,10 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS worker_processes (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, identity TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS last_messages (
-        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, revision TEXT NOT NULL);`);
+        launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, revision TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_sessions (
+        task_id INTEGER NOT NULL, session TEXT NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
+        open INTEGER NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(task_id,session,pid));`);
   }
 
   private static path(database: string, create: boolean) {
@@ -196,6 +207,46 @@ export class LocalStore {
   }
 
   close() { this.db.close(); }
+
+  // Record the one task this process has open in a Pi session; null when it has none.
+  // Whatever else the process had open, in this or an earlier session, is closed.
+  // Several processes can have the same session open. `used` is the last turn or selection, not the close.
+  static openTask(database: string, session: string, file: string, task: number | null) {
+    const store = LocalStore.open(database, task !== null);
+    if (!store) return;
+    try {
+      store.write(() => {
+        store.db.prepare('UPDATE task_sessions SET open=0 WHERE pid=? AND NOT (session=? AND task_id IS ?)').run(process.pid, session, task);
+        if (task === null) return;
+        store.db.prepare('DELETE FROM task_sessions WHERE task_id=? AND session=? AND (open=0 OR pid=?)').run(task, session, process.pid);
+        store.db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,?,1,?)')
+          .run(task, session, file, process.pid, processIdentity(process.pid) ?? null, Date.now());
+      }, true);
+    } finally { store.close(); }
+  }
+
+  // Started tasks whose recorded Pi sessions are all gone, with the most recently used
+  // one Pi can reopen: it saves no file before the first reply. Tasks never opened in a
+  // tracked session are unknown, not lost.
+  static lostSessions(database: string, tasks: bigint[]) {
+    if (!tasks.length) return;
+    try {
+      const path = LocalStore.path(database, false);
+      if (!path) return;
+      const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      try {
+        const read = db.prepare('SELECT session,file,pid,identity,open FROM task_sessions WHERE task_id=? ORDER BY used DESC');
+        const lost: Record<string, string> = {};
+        for (const id of tasks) {
+          const rows = read.all(id);
+          if (rows.some(row => row.open && !dead(Number(row.pid), row.identity))) continue;
+          const last = rows.find(row => existsSync(String(row.file)));
+          if (last) lost[String(id)] = String(last.session);
+        }
+        return Object.keys(lost).length ? lost : undefined;
+      } finally { db.close(); }
+    } catch { /* An unavailable or older local store must not block the task list. */ }
+  }
 
   private write<T>(fn: () => T, immediate = false): T {
     // Never hold up manual input behind a Manager waiting on the notes lock.
@@ -719,13 +770,7 @@ export class LocalStore {
     for (const row of this.db.prepare(`SELECT launch_id,worker_session,pid,identity FROM executions
       LEFT JOIN worker_processes USING(launch_id) WHERE pid IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.launch_id=executions.launch_id AND outcome='exited')`).all()) {
-      const pid = Number(row.pid);
-      const identity = row.identity && processIdentity(pid);
-      if (!identity || identity === row.identity) {
-        try { process.kill(pid, 0); continue; }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
-      }
-      this.finish(row as Binding, 'exited');
+      if (dead(Number(row.pid), row.identity)) this.finish(row as Binding, 'exited');
     }
   }
 

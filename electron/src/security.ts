@@ -269,6 +269,8 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.workerCosts !== undefined && (!record(result.workerCosts) ||
       !Object.entries(result.workerCosts).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && workerCost(value)))) return false;
     if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;
+    if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
+      !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
     if (result.agentRuns !== undefined) {
       if (!record(result.agentRuns)) return false;
       const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));
