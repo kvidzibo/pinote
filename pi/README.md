@@ -159,7 +159,8 @@ Electron's **Start in Kitty…** opens a named tab with the task selected and
 prefills an empty editor with its **Start prompt**, or sends the separate
 [**Autostart prompt**](#autostart) as your first message. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
-prompt: no pairing key, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, and a missing
+prompt: no pairing key, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, or
+for **Resume in Kitty…** the exact resumed session, without a prompt or turn. A missing
 or stale revision fails closed. See
 [Start in Kitty](../docs/electron.md#start-in-kitty).
 
@@ -232,7 +233,8 @@ or quitting ends sharing. A carried or resumed selection never reattaches.
 
 ### Sessions
 
-- Reload/resume restores the active branch's selection. Unsaved Pi sessions
+- Reload/resume restores the active branch's selection. Electron's **Resume in
+  Kitty…** then selects its task if the session has none or another. Unsaved Pi sessions
   cannot guarantee selection persistence.
 - With a selected task and an empty editor, **Ctrl+D** (or your exit key) offers
   Cancel, Exit without completing, or Complete task and exit. **`/new`** offers
@@ -240,7 +242,7 @@ or quitting ends sharing. A carried or resumed selection never reattaches.
   `/quit` exits without completing.
 - Completion requires idle Pi and a current revision; a failure keeps the session open.
 - Selecting a task appends the Pi session ID to its persistent `pi-sessions`
-  array. Reads, previews, reload/resume and carried selections do not. IDs are
+  array. Reads, previews, reload, restored and carried selections do not. IDs are
   metadata only, not agent context. Selecting a task never enables live sharing.
 
 ### Autostart

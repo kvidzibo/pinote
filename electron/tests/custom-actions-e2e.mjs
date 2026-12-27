@@ -644,7 +644,7 @@ try {
       {command:before[0].command,target:{id:item.id,revision:item.updated_at}});
     assert.deepEqual(preview.command,['pi',...args]);
   }
-  // Resume uses the selected session, not the edited Start command or a new task handoff.
+  // Resume uses the selected session, not the edited Start command, and hands it this task without a prompt.
   const one = 'a1234567-89ab-4cde-8fab-0123456789ab', two = 'b1234567-89ab-4cde-8fab-0123456789ab';
   const resumeTask = (...sessions) => {
     let item = note('agent','create','--text=Resume me','--tag=work');
@@ -677,7 +677,8 @@ try {
     assert.equal(launches.length,1);
     assert.deepEqual(launches[0].slice(-3),[`:${join(bin,'pi')}`,':--session',':'+one]);
     assert.ok(launches[0].includes('--cwd='+project));
-    assert.ok(!launches[0].some(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')));
+    assert.deepEqual(JSON.parse(launches[0].find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)),
+      { task_id:item.id,updated_at:item.updated_at,resume:one });
     assert.deepEqual(note('agent','get',String(item.id)),item);
   }
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{

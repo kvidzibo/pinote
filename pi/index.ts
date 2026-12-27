@@ -259,6 +259,7 @@ export default function pinote(pi: ExtensionAPI): void {
       const branch = ctx.sessionManager.getBranch();
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
       let launch: { task_id: number; updated_at: string; dispatch?: true; launch_id?: string } | undefined;
+      let resumed: typeof launch; // The task Electron resumed this session for.
       let prompt: string | undefined, startCommand: string | undefined, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
@@ -266,9 +267,12 @@ export default function pinote(pi: ExtensionAPI): void {
           const parsed = JSON.parse(request);
           // The tab was launched even if the task handoff below is stale or rejected.
           if (parsed?.dispatch === true && ctx.mode === 'tui') await kitty.rememberDispatch(session.signal);
-          if (!fresh) throw new Error('Launch requires a fresh Pi session');
+          const resume = parsed?.resume !== undefined;
+          // A fork offered by Pi is another session: it must not take the task.
+          if (resume ? reason !== 'startup' || parsed.resume !== ctx.sessionManager.getSessionId() : !fresh) throw new Error('Launch requires a fresh or the resumed Pi session');
           if (!parsed || !Number.isSafeInteger(parsed.task_id) || parsed.task_id < 1 ||
               typeof parsed.updated_at !== 'string' || !parsed.updated_at.length || parsed.updated_at.length > 128) throw new Error('Invalid launch request');
+          if (resume && ['launch_id', 'dispatch', 'live', 'prompt', 'startCommand'].some(key => parsed[key] !== undefined)) throw new Error('Invalid resume');
           if (parsed.launch_id !== undefined && (!uuid(parsed.launch_id) || parsed.live !== undefined)) throw new Error('Invalid launch ID');
           if (parsed.dispatch !== undefined && (parsed.dispatch !== true || !parsed.launch_id || parsed.prompt !== undefined ||
               ctx.mode !== 'tui' || !ctx.sessionManager.getSessionId())) throw new Error('Invalid dispatch');
@@ -286,14 +290,18 @@ export default function pinote(pi: ExtensionAPI): void {
           }
           launchId = parsed.launch_id;
           launch = { task_id: parsed.task_id, updated_at: parsed.updated_at, ...(parsed.dispatch ? { dispatch: true, launch_id: parsed.launch_id } : {}) };
-          carried = { scope: SCOPE, contextId: randomUUID(), state: { launch } };
+          if (resume) { resumed = launch; launch = undefined; }
+          else carried = { scope: SCOPE, contextId: randomUUID(), state: { launch } };
         } catch {
           ctx.ui.notify('Pinote launch ignored: invalid request or nonempty/resumed session. Existing selection is unchanged.', 'warning');
         }
       }
       const piSessionId = ctx.sessionManager.getSessionId(), conversation = piSessionId || randomUUID();
       await session.start(branch, conversation, carried, piSessionId || undefined);
-      let unselected: SavedState | undefined; // Set while this tab's task is being picked up.
+      let unselected: SavedState | undefined; // The selection to return to if the tab's or resumed task cannot be selected.
+      if (resumed && session.view?.state.selectedId !== resumed.task_id) {
+        launch = resumed; unselected = session.snapshot();
+      }
       if (!manager && request === undefined && (fresh || reason === 'new') && ctx.mode === 'tui' && session.view?.state.selectedId == null) {
         // A new conversation in a Kitty tab named after a task continues it, unless another Pi in the tab
         // holds that task. Opening Pi there is the consent; resume and reload never pick up. The task is
@@ -338,7 +346,8 @@ export default function pinote(pi: ExtensionAPI): void {
           await kitty.workerTab(launchId!, session.signal));
         await session.action(view, control, command ? 'consume-command' : undefined);
         if (ctx.mode === 'tui' && session.view?.state.selectedId === launch.task_id) {
-          if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
+          if (resumed) await kitty.claim(launch.task_id, session.signal);
+          else if (unselected) ctx.ui.notify(`Pinote: continuing this Kitty tab's task #${launch.task_id}.`, 'info');
           else {
             // Non-model metadata in the actual Pi session, never authority to replay the launch.
             if (launchId) pi.appendEntry('pinote-launch', { launch_id: launchId, task_id: launch.task_id, pi_session_id: piSessionId });
@@ -366,7 +375,7 @@ export default function pinote(pi: ExtensionAPI): void {
         if (!unselected) throw error;
         // Not a GUI launch: return to the ordinary unselected view rather than keep the one-task filter.
         // An uncertain write keeps its own warning: the task may have started.
-        ctx.ui.notify(error instanceof PinoteFailure && error.uncertain ? error.message : `Pinote: this Kitty tab's task #${launch.task_id} was not selected. Use /pinote to select manually.`, 'warning');
+        ctx.ui.notify(error instanceof PinoteFailure && error.uncertain ? error.message : `Pinote: ${resumed ? 'resumed' : "this Kitty tab's"} task #${launch.task_id} was not selected. Use /pinote to select manually.`, 'warning');
         launch = undefined;
         await session.start(branch, conversation, unselected, piSessionId || undefined);
       }
