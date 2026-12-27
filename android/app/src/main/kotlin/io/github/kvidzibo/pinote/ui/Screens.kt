@@ -513,7 +513,8 @@ private fun ColumnScope.EditorScreen(model: Model) {
         if (commandPrefix(text, at) != null) KeyboardCapitalization.None else KeyboardCapitalization.Sentences
     }
     val written = model.written
-    BackHandler(written || model.all.isNotEmpty(), model::showTasks)
+    // The open task may be erased and not saved yet.
+    BackHandler(written || model.all.any { it.id != model.id }, model::showTasks)
     val reminders = (context.applicationContext as PinoteApp).reminders
     val due = if (written) reminders.scheduled(model.id) else null
     val unfinished = model.all.none { it.id == model.id && it.state == TaskState.DONE }

@@ -901,6 +901,12 @@ class ScreensTest : AppTest() {
         written("# ")
         back()
         awaitLeft()
+        launch()
+        type("Alpha")
+        awaitAutosave("SELECT COUNT(*) FROM tasks WHERE text = '# Alpha'")
+        editor.performTextReplacement("# ")
+        back() // Before the pause that saves.
+        awaitLeft()
     }
 
     @Test fun tasksAreStartedCompletedFilteredAndDeleted() {
