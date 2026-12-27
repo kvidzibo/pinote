@@ -96,6 +96,8 @@ function takeCauses(result: FieldResult): { causes?: string[] } {
 type PRNoticeRow = { url: string; notification_key: string; id: string; message: string };
 // By name, not install location: the desktop's bundled copy and a package checkout are the same watcher.
 const builtinPR = (watcher: FieldWatcher) => ['GitHub PR', 'Forgejo PR'].includes(watcher.name);
+// The shipped scripts ignore removals. A customized copy keeps its name but may act on them.
+const ignoresRemovals = (watcher: FieldWatcher) => watcher.bundled && builtinPR(watcher);
 const unboundGitHub = (watcher: FieldWatcher, job: Job) => watcher.name === 'GitHub PR'
   && job.githubHost !== 'github.com' && (job.event.field === 'PR' || job.event.field === 'PRs');
 function prResults(watcher: FieldWatcher, field: string, value: string, result: FieldResult): FieldResult['items'] {
@@ -356,6 +358,8 @@ export class FieldAutomation {
       }
       for (const watcher of enabled) {
         this.db.prepare('INSERT OR IGNORE INTO fw_watchers(id,path,config) VALUES (?,?,?)').run(watcher.id, watcher.path, settings(watcher));
+        // Removals queued by older versions: each would hold up live checks for a cooldown.
+        if (ignoresRemovals(watcher)) this.db.prepare("DELETE FROM fw_jobs WHERE watcher_id=? AND json_extract(job,'$.event.event')='removed'").run(watcher.id);
         // Older gh lookups could follow GH_HOST. Start fresh, including
         // terminal results and multi-observation checks for an open PR.
         if (!builtinPR(watcher)) continue;
@@ -709,6 +713,7 @@ export class FieldAutomation {
             this.transaction(() => {
               for (const event of batch.events) {
                 this.clear(watcher.id, event.taskId, event.field);
+                if (event.event === 'removed' && ignoresRemovals(watcher)) continue;
                 if (watcher.fieldEvents.includes(event.event) && (!watcher.fields.length || watcher.fields.includes(event.field))) this.save({ watcherId: watcher.id, event, due: Date.now(), attempts: 0 });
               }
               for (const taskId of new Set(batch.events.map((event) => event.taskId))) this.prunePRNotices(watcher.id, taskId);
