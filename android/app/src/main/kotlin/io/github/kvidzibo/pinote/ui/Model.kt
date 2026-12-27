@@ -320,13 +320,9 @@ class Model(dir: File, private val options: SharedPreferences, private val pause
         screen = if (id in live.links) Screen.LIVE else Screen.EDITOR
     }
 
-    fun backFromTasks() {
-        when {
-            selection != null -> selection = null
-            // Live itself backs out to Tasks. Don't loop back to it or edit its original.
-            id in live.links -> next()
-            else -> screen = Screen.EDITOR
-        }
+    fun showTasks() {
+        save()
+        screen = Screen.TASKS
     }
 
     /** A task completed or deleted while in the editor leaves it empty for a new one. */

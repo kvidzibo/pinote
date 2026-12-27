@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kvidzibo.pinote.ui.Model
@@ -46,7 +47,13 @@ abstract class AppTest {
         activity = ActivityScenario.launch(MainActivity::class.java)
     }
 
-    protected fun back() = activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    protected fun back() {
+        // The Back handlers of the screen just opened are set once it is composed.
+        screen.waitForIdle()
+        activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    }
+
+    protected fun awaitLeft() = screen.waitUntil("the app is left", 10_000) { activity.state != Lifecycle.State.RESUMED }
 
     /** Pairs as a scan does, without the camera. */
     protected fun pair(uri: String, error: String? = null) {
