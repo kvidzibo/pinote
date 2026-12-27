@@ -11,7 +11,7 @@ import { ENTRY_TYPE, SCOPE } from './extension/session.ts';
 import { createEventBus, ExtensionRunner } from '@earendil-works/pi-coding-agent';
 
 const root = dirname(fileURLToPath(import.meta.url));
-test('default package loads through Pi and two sessions share real local notes', async () => {
+test('default package loads through Pi and two sessions share real local notes', async t => {
   const temp = mkdtempSync(join(tmpdir(), 'pinote-http-load-'));
   const original = { ...process.env };
   const entries: any[] = [], otherEntries: any[] = [];
@@ -140,7 +140,9 @@ test('default package loads through Pi and two sessions share real local notes',
       symlinkSync(join(root, 'node_modules'), join(installed, 'node_modules'));
       writeFileSync(pkg, JSON.stringify(manifest));
       const { extension: shell, setActive } = await load(entries, true, installed);
-      const shellCtx = { ...ctx, hasUI: true, signal: new AbortController().signal };
+      t.mock.timers.enable({ apis: ['setInterval'] });
+      let idle = true;
+      const shellCtx = { ...ctx, hasUI: true, isIdle: () => idle, signal: new AbortController().signal };
       await event(shell, 'session_start', shellCtx);
       const options = { cwd: temp, selectedTools: activeTools.get(entries)!() };
       assert.deepEqual(options.selectedTools, ['read', 'bash', 'pinote_set_next']);
@@ -153,16 +155,23 @@ test('default package loads through Pi and two sessions share real local notes',
       const count = modelMessages.length;
       writeFileSync(pkg, '{');
       await event(shell, 'agent_settled', shellCtx);
-      writeFileSync(pkg, JSON.stringify({ ...manifest, version: '99.0.0' }));
-      const busy = { ...shellCtx, isIdle: () => false };
+      const install = (version: string) => writeFileSync(pkg, JSON.stringify({ ...manifest, version }));
+      idle = false;
+      install('99.0.0');
       const updated = { cwd: temp, selectedTools: activeTools.get(entries)!() };
-      await event(shell, 'before_agent_start', busy, { systemPromptOptions: updated });
+      await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: updated });
       assert.equal(buildSystemPrompt(updated), prompt, 'The live guide and socket stay together');
-      assert.deepEqual(warnings(), []);
-      await event(shell, 'agent_settled', shellCtx);
+      t.mock.timers.tick(60_000);
+      assert.deepEqual(warnings(), [], 'Do not interrupt a busy session');
+      idle = true;
       await event(shell, 'agent_settled', shellCtx);
       assert.equal(warnings().length, 1);
       assert.ok(warnings()[0].includes(manifest.version) && warnings()[0].includes('99.0.0'));
+      t.mock.timers.tick(60_000);
+      assert.equal(warnings().length, 1, 'Do not repeat the warning after settlement');
+      install('99.0.1');
+      t.mock.timers.tick(60_000);
+      assert.equal(warnings().length, 2, 'An idle session notices an update without a new run');
       assert.equal(modelMessages.length, count, 'The warning is not model input');
       setActive(['read', 'pinote_set_next']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: {} });
@@ -205,6 +214,10 @@ test('default package loads through Pi and two sessions share real local notes',
       await event(shell, 'session_shutdown', shellCtx, { reason: 'reload' });
       await assert.rejects(run(['pr', id, url]), /unavailable/);
       extensions.pop();
+      install('99.0.2');
+      t.mock.timers.tick(60_000);
+      assert.equal(warnings().length, 2, 'Shutdown cancels the old session’s check');
+      t.mock.timers.reset();
       writeFileSync(settingsPath, JSON.stringify({ footer: { fields } }));
       for (const reason of ['reload', 'startup']) {
         const { extension } = await load(entries, true, installed);
@@ -218,7 +231,7 @@ test('default package loads through Pi and two sessions share real local notes',
         assert.notEqual(prefix, cli);
         await command(prefix, ctx.sessionManager.getSessionId())(['pr', id, url]);
         await event(extension, 'agent_settled', shellCtx);
-        assert.equal(warnings().length, 1, 'Updated instances need no warning');
+        assert.equal(warnings().length, 2, 'Updated instances need no warning');
         await event(extension, 'session_shutdown', shellCtx, { reason: 'quit' });
         extensions.pop();
       }
