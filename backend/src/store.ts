@@ -39,7 +39,7 @@ const missingTag='This tag no longer exists. Reopen Tags and try again.';
 const stale='This task changed elsewhere. Close and reopen the editor or tag menu, then try again.';
 function noteFromRow({agent_accepted,...row}:Row):Note { return {tag:null,remind_at:null,reminder_due_at:null,archived_at:null,agent_event_id:0n,...row,agent_notes:JSON.parse(row.agent_notes),pi_sessions:JSON.parse(row.pi_sessions)} as Note; }
 
-export class FollowUpConflict extends NoteError {
+export class CreationConflict extends NoteError {
   readonly outcome:'parent_changed'|'tag_changed';
   constructor(outcome:'parent_changed'|'tag_changed') {
     super(outcome==='parent_changed'?'The follow-up parent is no longer available.':'The saved tag changed or no longer exists.');
@@ -143,9 +143,8 @@ export class Store {
         FROM notes n LEFT JOIN agent_dispatches d ON d.note_id=n.id WHERE n.id=?`,parent);
       if(!row||!live(row.state)||(launch===undefined ? row.agent_status!==null :
         !session||row.pi_session_id!==session||row.launch_id!==launch||!['working','needs_input'].includes(row.agent_status)))
-        throw new FollowUpConflict('parent_changed');
-      // Use the exact saved spelling. Never register a tag (or create a folder) here.
-      if(!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new FollowUpConflict('tag_changed');
+        throw new CreationConflict('parent_changed');
+      this.requireSavedTag(tag);
       const id=this.insert(this.withPreview(text,preview),'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}});
       if(requestId!==undefined) this.run('INSERT INTO follow_up_requests VALUES (?,?,?)',requestId,fingerprint!,id);
       return this.get(id);
@@ -161,13 +160,14 @@ export class Store {
       return this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(source.agent_notes));
     });
   }
-  add_note(text:string,options:{tag?:string|null;cwd?:string|null;origin?:Origin;preview?:Preview}={}):Note {
+  add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
     if(cwd!==null&&!isAbsolute(cwd)) throw new NoteError('--cwd must be an absolute project directory.');
     return this.transaction(()=>{
       const related=options.origin?.related;
       if(related!=null && (related<1n || related>9007199254740991n || !this.row('SELECT 1 FROM notes WHERE id=?',related))) throw new NoteError('Invalid related task ID.');
-      const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),this.registerTag(tag),'{}',{origin:options.origin});
+      const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),
+        options.requireSavedTag ? this.requireSavedTag(options.tag) : this.registerTag(tag),'{}',{origin:options.origin});
       if(cwd!==null) { this.changeState(id,'start','active','in_progress'); this.saveSelection(id,cwd); }
       return this.get(id);
     });
@@ -177,6 +177,11 @@ export class Store {
   set_tag_folder(name:string,folder:string|null):boolean {
     folder=validate_folder(folder);
     return this.transaction(()=>{const r=this.row('SELECT default_folder FROM tags WHERE name=?',name); if(!r) throw new NoteError(missingTag); if(r.default_folder===folder) return false; this.run('UPDATE tags SET default_folder=? WHERE name=?',folder,name); return true;});
+  }
+  // Inside the insertion transaction: no normalization, case folding or registration.
+  private requireSavedTag(tag:string|null|undefined):string {
+    if(!tag||!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new CreationConflict('tag_changed');
+    return tag;
   }
   private registerTag(tag:string|null,folderIfNew:string|null=null):string|null {
     if(tag===null) return null;

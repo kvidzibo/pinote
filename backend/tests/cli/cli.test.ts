@@ -991,6 +991,24 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
   assert.ok(!existsSync(f.capture));
 });
+test('guarded agent creation requires the exact saved tag; ordinary creation can still register or reuse one', t => {
+  const f = fixture(t);
+  const create = ['agent', 'create', '--text=Suggestion'];
+  const guarded = [...create, '--require-saved-tag'];
+  const store = new Store(f.database);
+  t.after(() => store.close());
+  store.create_tag('Café');
+  for (const tag of ['Cafe', 'café', 'Cafe\u0301', ' Café ']) {
+    const failure = f.cli(...guarded, '--tag', tag);
+    assert.equal(failure.status, 1);
+    assert.equal(JSON.parse(failure.stdout).outcome, 'tag_changed');
+  }
+  assert.equal(store.history().length, 0);
+  assert.deepEqual(store.tags(), ['Café']);
+  assert.equal(JSON.parse(f.ok(...guarded, '--tag=Café')).tag, 'Café');
+  assert.equal(JSON.parse(f.ok(...create, '--tag=café')).tag, 'Café');
+  assert.equal(JSON.parse(f.ok(...create, '--tag=New')).tag, 'New');
+});
 test('follow-up request IDs bind one creation, not the current contents of the child', t => {
   const f = fixture(t);
   f.ok('agent', 'create', '--text=Parent', '--tag=Docs');
@@ -1211,7 +1229,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.72.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.73.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);

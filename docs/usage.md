@@ -113,7 +113,8 @@ completion; a stale revision fails without changing anything.
   JSON, survives edits, completion and restoration, is not an editable field, and
   is omitted from Markdown exports.
 - **`create`** records agent authorship and requires `--tag NAME`. It registers
-  a new tag if needed unless you use `--follow-up-to`.
+  a new tag if needed unless you use `--follow-up-to` or `--require-saved-tag`
+  (0.73.0+). Both require the exact saved spelling when the task is inserted.
   By default the task is active. With `--cwd` (0.52.0+), creation also starts and
   selects it for that project in the same transaction.
 - **`tag`** only changes active or in-progress tasks; `--clear` removes the tag.

@@ -1,12 +1,12 @@
 import { dirname, join } from 'node:path';
-import { createPinoteEngine, StaleAction, type AgentContext } from '../engine.ts';
+import { createPinoteEngine, ProposalRejected, StaleAction, type AgentContext } from '../engine.ts';
 import { FieldAutomation } from '../field-events.ts';
 
 export class PinoteFailure extends Error {
   readonly uncertain: boolean;
   readonly stale: boolean;
-  constructor(uncertain = false, stale = false) {
-    super(stale ? 'Action not applied: state changed. Refresh and review before retrying.' :
+  constructor(uncertain = false, stale = false, rejected?: ProposalRejected) {
+    super(rejected ? rejected.message : stale ? 'Action not applied: state changed. Refresh and review before retrying.' :
       `Pinote request failed.${uncertain ? ' The write may have committed; refresh before retrying.' : ' Context unavailable; retrying in the background.'}`);
     this.uncertain = uncertain && !stale; this.stale = stale;
   }
@@ -31,5 +31,6 @@ export const connectPeer: PeerFactory = async (changed) => {
 };
 /** Stable errors only: CLI output and task data never reach notices. */
 export function failure(error: unknown, mutation: boolean): PinoteFailure {
+  if (error instanceof ProposalRejected) return new PinoteFailure(false, true, error);
   return new PinoteFailure(mutation, error instanceof StaleAction);
 }

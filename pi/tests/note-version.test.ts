@@ -88,15 +88,19 @@ if (args[0] === '--version') {
   process.env.TEST_VERSION = 'broken';
   assert.match((await followUp()).content[0].text, /No task created.*CLI version/);
   await assert.rejects(readFile(log), { code: 'ENOENT' }, 'Never fall back to an unchecked creation');
-  for (const version of ['0.46.0', '0.47.0', '1.0.0']) {
+  for (const version of ['0.46.0', '0.72.9', '0.73.0', '1.0.0']) {
     process.env.TEST_VERSION = version;
     const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Work', tag: 'Docs' },
       _meta: { 'native-ui/context': { conversationId: 'original', piSessionId: 'creator' } } });
     meta['native-ui/context'].state = proposed.state!;
-    if (version === '0.47.0') delete (proposed.state!.proposal as any).creatorSession; // Legacy state.
+    if (version === '0.73.0') delete (proposed.state!.proposal as any).creatorSession; // Legacy state.
     const { revision } = await read();
     await rm(log);
-    if (version === '1.0.0') {
+    if (version === '0.46.0' || version === '0.72.9') {
+      await assert.rejects(accept(revision), /No task created.*0\.73\.0/);
+      assert.ok((await read()).state.proposal, 'An upgrade can be retried without consuming consent');
+      assert.equal(await readFile(log, 'utf8'), '');
+    } else if (version === '1.0.0') {
       process.env.FAIL_AFTER_LIST = '1';
       await assert.rejects(accept(revision), /--version/);
       delete process.env.FAIL_AFTER_LIST;
@@ -108,10 +112,10 @@ if (args[0] === '--version') {
       process.env.FAIL_CREATE = '1';
       await assert.rejects(accept(revision), /create/);
       assert.equal((await read()).state.proposal, null);
-      assert.equal(await readFile(log, 'utf8'), 'create --text=Work --tag=Docs --pi-session-id creator\n');
+      assert.equal(await readFile(log, 'utf8'), 'create --require-saved-tag --text=Work --tag=Docs --pi-session-id creator\n');
     } else {
       assert.equal((await accept(revision)).view.state.selectedId, 1);
-      assert.equal(await readFile(log, 'utf8'), version === '0.46.0' ? 'add --text=Work --tag=Docs\n' : 'create --text=Work --tag=Docs\n');
+      assert.equal(await readFile(log, 'utf8'), 'create --require-saved-tag --text=Work --tag=Docs\n');
     }
   }
 });
