@@ -5,16 +5,16 @@ import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, freshToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
-import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
-import { checkboxValue, fieldItems, fieldOptions, fieldText, formatPlaceholders, optionLabel } from '../../pi/field-values.ts';
+import { fieldItems, fieldText, formatPlaceholders } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
@@ -35,33 +35,19 @@ let agentFilter = 'all', assignNext = false;
 let creationTag: string | null = null;
 // Field definitions shared with Pi, as last read: the editor and previews use their types and formats.
 let fieldDefinitions: FieldDefinition[] = [], fieldRevision = 0;
-let disabledFields = new Set<string>();
-// Keep the full task for edits and revision checks, but don't send disabled values to previews.
-function previewTask(task: Task): Task {
-  if (!disabledFields.size) return task;
-  const entries = Object.entries(task.agent_notes);
-  const visible = entries.filter(([name]) => !disabledFields.has(name));
-  if (visible.length === entries.length) return task;
-  // An entirely hidden section isn't a removal event.
-  return { ...task, agent_notes: Object.fromEntries(visible), agent_event_id: visible.length ? task.agent_event_id : 0 };
-}
 let rowFields = new Map<LayoutFieldId, FieldDefinition>();
 let refreshTaskRow: (() => void) | undefined;
-/** How a task's fields are shown. A choice carries only the option the task holds, for its label. */
-const fieldDisplays = (task: Task): FieldDisplay[] => fieldDefinitions.filter(field => !field.disabled).map(({ name, type, link, format, options, icon }) => ({ name, type, link, format, ...(icon ? { icon } : {}),
-  ...(type === 'choice' && Object.hasOwn(task.agent_notes, name) ? { options: (options ?? []).filter(option => option.value === fieldText(task.agent_notes[name])) } : {}) }));
+/** How a task's fields are shown. */
+const fieldDisplays = (): FieldDisplay[] => fieldDefinitions.map(({ name, type, link, format, icon }) => ({ name, type, link, format, ...(icon ? { icon } : {}) }));
 async function loadFieldDefinitions(): Promise<FieldDefinition[]> {
   // An unreadable settings file gives none, a readable one always lists the presets: the last definitions read stay.
   const read = await api.agentFields().catch(() => []);
   if (read.length && JSON.stringify(read) !== JSON.stringify(fieldDefinitions)) {
     fieldDefinitions = read; fieldRevision++;
-    disabledFields = new Set(read.filter(field => field.disabled).map(field => field.name));
-    if (disabledFields.has('PRs')) disabledFields.add('PR');
-    rowFields = new Map(read.filter(field => !field.disabled && field.taskList).map(field => [layoutFieldId(field.name), field]));
+    rowFields = new Map(read.filter(field => field.taskList).map(field => [layoutFieldId(field.name), field]));
     refreshTaskRow?.();
     rowKeys.clear();
   }
-  renderComposerFields();
   if (active) { renderTasks(); updatePreview(); }
   return fieldDefinitions;
 }
@@ -209,7 +195,7 @@ function saveSoon(): void {
 function persist(recovery = false, templates?: Template[], laterChange?: { tasks: Task[]; hide: boolean }): Promise<void> {
   clearTimeout(persistTimer); statePending = false;
   if ((readonly && !recovery) || !stateLoaded) return Promise.resolve();
-  const copy: UIState = JSON.parse(JSON.stringify({ ...state, creationTag, creationFields, collapsed }));
+  const copy: UIState = JSON.parse(JSON.stringify({ ...state, creationTag, collapsed }));
   const work = persistChain.then(async () => {
     const list = templates ?? state.templates;
     if (list) copy.templates = JSON.parse(JSON.stringify(list)); else delete copy.templates;
@@ -360,8 +346,6 @@ async function addTask(start: boolean): Promise<void> {
   if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion;
-  // What the pickers show at submission.
-  const picked = composerChoices().flatMap(field => { const value = creationValue(field); return value === undefined ? [] : [[field.name, value] as const]; });
   adding = true; renderToolbar();
   const priorNotice = notice.firstChild;
   let result: Mutation | null = null, added: Task | undefined;
@@ -376,13 +360,6 @@ async function addTask(start: boolean): Promise<void> {
     // Commit success is independent of the following read/cache operations.
     scrollToId = result.id;
     await refreshAfterWrite();
-    if (result.id !== undefined && picked.length) {
-      // Checked against the definitions as saved now: an option removed elsewhere is not written.
-      const saved = composerChoices(await loadFieldDefinitions());
-      const valid = picked.filter(([name, value]) => saved.some(field => field.name === name && fieldOptions(field)?.some(option => option.value === value)));
-      // A failed write has said why: the notice stays.
-      if (!await setCreationFields(result.id, Object.fromEntries(valid))) return;
-    }
     showSaved(result.id);
     added = active?.notes.find(task => task.id === result!.id);
     // Never launch what another client changed meanwhile.
@@ -392,27 +369,9 @@ async function addTask(start: boolean): Promise<void> {
   } finally {
     adding = false; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
-    // A field write can finish between Space down and up on the next task's picker.
     if (!layers.length && !closing && !toolbar.contains(document.activeElement)) composerEditor.view.focus();
   }
   if (start && added && !closing) await runCustomAction(added, customAction('kitty')!);
-}
-// The values picked beside the new-task input, written to the task just added. A failure is reported by the write;
-// the task then exists without them.
-async function setCreationFields(id: number, fields: Record<string, string>): Promise<boolean> {
-  if (!Object.keys(fields).length) return true;
-  const task = active?.notes.find(task => task.id === id) ?? (await call('snapshot', { view: 'active' }))?.notes.find(task => task.id === id);
-  if (!task) { report(`Task ${id} was added without ${Object.keys(fields).join(', ')}: set it in the task editor.`); return false; }
-  // A value another client has set on the new task meanwhile is kept.
-  const missing = Object.fromEntries(Object.entries(fields).filter(([name]) => !Object.hasOwn(task.agent_notes, name)));
-  if (!Object.keys(missing).length) return true;
-  // Part of the add already accepted: closing waits for it instead of refusing it.
-  const result = await call('agent', { id, revision: task.updated_at, fields: missing }, true);
-  if (!result) return false;
-  // Your own values are not an unread agent update, unless an agent update came first.
-  if (task.agent_event_id === 0 && result.agentEvent !== undefined) { state.read[String(id)] = Math.max(state.read[String(id)] ?? 0, result.agentEvent); saveSoon(); }
-  await refresh();
-  return true;
 }
 let adding = false;
 let nativeMenuOpen = false;
@@ -518,89 +477,16 @@ tagControl.addEventListener('contextmenu', e => { e.preventDefault(); creationTa
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
+// Set while Settings → Editor is open: its toolbar preview copies the pickers.
+let refreshToolbarPreview: (() => void) | undefined;
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'square-terminal', 'personal prompts',
     'Applies to every Start in Kitty. By default it runs instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
   launchModel: launchPicker('launchModel', 'Launch model', 'cpu', 'Pi models',
-    'Overrides the task model for Start in Kitty. None uses the task’s Model field or Pi’s default.', () => api.piModels()),
+    'Overrides the model for Start in Kitty. None uses Pi’s default.', () => api.piModels()),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
     'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
 };
-// Composer choices and checkboxes, including the unsaved Model preset. A new task gets the selected values.
-let creationFields: Record<string, string> = {};
-let toolbarFields: LayoutFieldId[] = [];
-const toolbarLayout = (value?: UIState['toolbar']) => normalizeToolbar(value, toolbarFields);
-const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => !field.disabled && field.composer && (field.type === 'choice' || field.type === 'checkbox'));
-/** The remembered pick, while the field still offers it. */
-const creationValue = (field: FieldDefinition): string | undefined => {
-  const value = Object.hasOwn(creationFields, field.name) ? creationFields[field.name] : undefined;
-  return fieldOptions(field)?.some(option => option.value === value) ? value : undefined;
-};
-const pickCreationField = (field: FieldDefinition, value?: string) => {
-  // Rebuilt, so any field name is an own key, and without picks for fields that no longer have a picker.
-  const known = new Set(composerChoices().map(other => other.name));
-  creationFields = Object.fromEntries([...Object.entries(creationFields).filter(([name]) => name !== field.name && (known.has(name) || disabledFields.has(name))), ...(value === undefined ? [] : [[field.name, value]])]);
-  saveSoon(); renderComposerFields();
-};
-// Rebuilt only when a definition or pick changes: polling must not steal keyboard focus.
-let composerFieldsKey = '';
-// Set while Settings → Editor is open: its toolbar preview copies the pickers.
-let refreshToolbarPreview: ((fieldsChanged?: boolean) => void) | undefined;
-function renderComposerFields(): void {
-  const fields = composerChoices(), key = JSON.stringify([fields, fields.map(field => creationValue(field))]);
-  if (key === composerFieldsKey) return;
-  composerFieldsKey = key;
-  for (const id of toolbarFields) delete toolbarItems[id];
-  toolbarFields = fields.map(field => {
-    const id = layoutFieldId(field.name), src = fieldIconUrl(field);
-    const icon: IconSource = src ? { src } : field.type === 'checkbox' ? { src: customIconUrl('list-checks') } : 'list';
-    const name = field.label || field.name, label = name === field.name ? name : `${name} (${field.name})`;
-    toolbarItems[id] = { icon, label, node: picker(field, name, icon) };
-    return id;
-  });
-  if (!finding) placeToolbar();
-  refreshToolbarPreview?.(true);
-
-  function picker(field: FieldDefinition, name: string, icon: IconSource): HTMLElement {
-    const value = creationValue(field);
-    if (field.type === 'checkbox') {
-      const label = el('label', undefined, 'composer-check'), box = el('input');
-      const image = el('img'); image.src = iconUrl(icon); image.alt = '';
-      box.type = 'checkbox'; box.checked = value !== undefined; box.setAttribute('aria-label', name);
-      label.title = `${name} for the new task: ${field.checkedValue} when checked`;
-      box.addEventListener('change', () => { pickCreationField(field, box.checked ? field.checkedValue : undefined); composer.focus(); });
-      label.append(box, image, el('span', name)); return label;
-    }
-    const title = `${name} for the new task: ${value === undefined ? 'Not set' : optionLabel(field.options, value)}`;
-    const control = button(icon, title, () => choiceMenu(field));
-    control.className = `composer-field${value === undefined ? ' unset' : ''}`; control.dataset.field = field.name; control.setAttribute('aria-haspopup', 'dialog');
-    control.append(el('span', value === undefined ? name : optionLabel(field.options, value)), el('span', '▾', 'tag-chevron'));
-    control.addEventListener('contextmenu', e => { e.preventDefault(); pickCreationField(field); });
-    return control;
-  }
-}
-function choiceMenu(field: FieldDefinition): void {
-  const name = field.label || field.name, menu = layer(name, 'choice'), current = creationValue(field);
-  withFieldIcon(menu.panel.querySelector('h2')!, field);
-  const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', `${name} options`);
-  const add = (text: string, value?: string) => {
-    // An option removed elsewhere while this menu is open is not remembered.
-    const b = button('list', text, () => {
-      if (value === undefined || composerChoices().find(other => other.name === field.name)?.options?.some(option => option.value === value)) pickCreationField(field, value);
-      menu.close(); composer.focus();
-    });
-    b.className = `tag-choice${value === current ? ' chosen' : ''}`; b.setAttribute('aria-pressed', String(value === current)); b.append(el('span', text));
-    list.append(b); return b;
-  };
-  add('Not set'); for (const option of field.options ?? []) add(option.label || option.value, option.value);
-  list.addEventListener('keydown', e => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button')), index = items.indexOf(document.activeElement as HTMLButtonElement);
-    e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
-  });
-  menu.panel.append(list, el('p', 'Set on each new task. Right-click the picker to clear it.', 'tag-hint'));
-  (list.querySelector<HTMLButtonElement>('.chosen') ?? list.querySelector('button'))?.focus();
-}
 const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
@@ -686,39 +572,26 @@ function closeFind(focus = true): void {
 /** The shown items of `settings` in order: the toolbar's own, or copies for a preview. */
 function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
   const nodes: HTMLElement[] = [];
-  let group: HTMLElement | undefined;
   for (const id of settings.order) {
     if (settings.hidden.includes(id)) continue;
-    const field = id.startsWith('field:');
-    if (!copy && finding && (field || ['tag', 'template', 'space', 'find'].includes(id))) continue;
+    if (!copy && finding && ['tag', 'template', 'space', 'find'].includes(id)) continue;
     const node = copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window.
     if (copy) { node.classList.remove('move-handle'); node.inert = true; }
     node.classList.toggle('compact', settings.compact.includes(id));
-    // Adjacent pickers still wrap together in a narrow window.
-    if (field) {
-      if (!group) { group = el('div', undefined, 'composer-fields'); nodes.push(group); }
-      group.append(node);
-    } else { group = undefined; nodes.push(node); }
+    nodes.push(node);
   }
   return nodes;
 }
-function pickerHidden(name: string): boolean {
-  const hidden = state.toolbar?.hidden;
-  return !!hidden && (hidden.includes('fields') || hidden.includes(layoutFieldId(name)));
-}
 function placeToolbar(): void {
   const focused = document.activeElement;
-  const nodes = toolbarNodes(toolbarLayout(state.toolbar));
+  const nodes = toolbarNodes(normalizeToolbar(state.toolbar));
   if (!nodes.includes(assignControl)) assignNext = false;
   if (state.enterStarts && !nodes.includes(addStartControl)) { state.enterStarts = false; saveSoon(); renderToolbar(); }
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
   toolbar.replaceChildren(...nodes); manager.sync();
-  // Reloading field definitions also reattaches the unchanged toolbar buttons.
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
-  const warning = document.querySelector<HTMLElement>('#settings-pane-fields .picker-warning');
-  if (warning) warning.hidden = !pickerHidden(warning.dataset.field!);
   fitWindow();
 }
 function renderToolbar(): void {
@@ -976,7 +849,7 @@ function configureComposer(modal: Pane): void {
   let draft = state.toolbar;
   // Hidden and compact items are sets: their order carries no meaning.
   const toolbarKey = (settings?: UIState['toolbar']) => {
-    const all = retainToolbarFields(toolbarLayout(settings), settings);
+    const all = normalizeToolbar(settings);
     return JSON.stringify([all.order, [...all.hidden].sort(), [...all.compact].sort()]);
   };
   let holding = false;
@@ -985,7 +858,7 @@ function configureComposer(modal: Pane): void {
   const list = el('div', undefined, 'toolbar-settings-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Toolbar order');
   const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
   const changed = (layout: ToolbarSettings, id?: ToolbarItemId, control?: 'select' | 'input') => {
-    draft = id ? retainToolbarFields(layout, draft) : layout; // Reset also clears inactive slots.
+    draft = layout;
     draw(id, control); mark(); modal.edited(true);
   };
   const itemName = (id: ToolbarItemId) => {
@@ -994,25 +867,22 @@ function configureComposer(modal: Pane): void {
     label.append(image, el('span', toolbarItems[id].label)); return label;
   };
   // `control` keeps the keyboard on a row's Style or Show control once the list is drawn again.
-  refreshToolbarPreview = fieldsChanged => {
-    if (fieldsChanged) { draw(...focused()); mark(); }
-    else preview.replaceChildren(...toolbarNodes(toolbarLayout(draft), true));
-  };
+  refreshToolbarPreview = () => preview.replaceChildren(...toolbarNodes(normalizeToolbar(draft), true));
   /** The row and control holding the keyboard, for `draw` to return it to. */
   const focused = (): [ToolbarItemId?, ('select' | 'input')?] => {
     const active = document.activeElement, row = active instanceof HTMLElement ? active.closest<HTMLElement>('.toolbar-settings-list [data-element]') : null;
     return row ? [row.dataset.element as ToolbarItemId, active instanceof HTMLSelectElement ? 'select' : active instanceof HTMLInputElement ? 'input' : undefined] : [];
   };
   function draw(focus?: ToolbarItemId, control?: 'select' | 'input'): void {
-    const locked = readonly || holding, layout = toolbarLayout(draft);
+    const locked = readonly || holding, layout = normalizeToolbar(draft);
     preview.replaceChildren(...toolbarNodes(layout, true));
     orderedList(list, layout.order, id => toolbarItems[id].label, itemName, () => readonly || holding, (id, to) => {
       changed(layout, id); position.textContent = `${toolbarItems[id].label}, position ${to + 1} of ${layout.order.length}`;
     }, (row, id) => {
       const label = toolbarItems[id].label;
-      if (TOOLBAR_LABELLED.includes(id) || isLayoutField(id)) {
+      if (TOOLBAR_LABELLED.includes(id)) {
         const style = el('select'); style.title = `${label} style`; style.setAttribute('aria-label', style.title); style.disabled = locked;
-        const full = toolbarItems[id].node.classList.contains('composer-check') ? 'Box + name' : id === 'filter' ? 'Icon + count' : 'Icon + name';
+        const full = id === 'filter' ? 'Icon + count' : 'Icon + name';
         style.append(new Option(full, 'full'), new Option('Icon only', 'compact'));
         style.value = layout.compact.includes(id) ? 'compact' : 'full';
         style.addEventListener('change', () => { layout.compact = style.value === 'compact' ? [...layout.compact, id] : layout.compact.filter(value => value !== id); changed(layout, id, 'select'); });
@@ -1027,9 +897,9 @@ function configureComposer(modal: Pane): void {
     reset.disabled = locked;
     if (focus && control) list.querySelector<HTMLElement>(`[data-element="${CSS.escape(focus)}"] ${control}`)?.focus({ preventScroll: true }); else focusHandle(list, focus);
   }
-  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(freshToolbar()); }, readonly);
+  const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(defaultToolbar()); }, readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. To add a picker, turn on Show in composer in Fields. A hidden tag or field picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
@@ -1455,11 +1325,9 @@ function taskRowLabel(task: Task, id: TaskRowLabelId, preferences: TaskActionPre
   if (!field) return;
   const raw = Object.hasOwn(task.agent_notes, field.name) ? fieldText(task.agent_notes[field.name]) : '';
   if (!sample && !raw.trim()) return;
-  const checkbox = field.type === 'checkbox';
-  const value = sample ? field.name : checkbox ? field.label.trim() || field.name
-    : field.type === 'choice' ? optionLabel(field.options, raw) : raw;
+  const value = sample ? field.name : raw;
   const label = el('span', style === 'icon' ? undefined : value, 'task-field');
-  label.title = checkbox ? value : `${field.name}: ${value}`;
+  label.title = `${field.name}: ${value}`;
   if (field.taskListSmall !== false) label.classList.add('small');
   if (style !== 'text') withFieldIcon(label, field);
   if (style === 'icon') iconOnly(label);
@@ -1774,24 +1642,17 @@ function bulkEdit(): void {
   const fields = new Map<string, () => FieldValue | undefined>();
   let saving = false;
   modal.close = () => { if (!saving) close(); };
-  function fieldRow(key: string | null, values: string[], type: FieldType, options?: FieldOption[]) {
+  function fieldRow(key: string | null, values: string[], type: FieldType, options?: string[]) {
     const label = el('label', undefined, 'setting-toggle'), toggle = el('input');
     const caption = key ?? 'Tag', mixed = values.some(value => value !== values[0]);
     toggle.type = 'checkbox'; toggle.setAttribute('aria-label', 'Change ' + caption);
     label.append(toggle, withFieldIcon(el('span', caption), key ? definitions.get(key) : undefined));
-    const input = type === 'choice' ? el('select') : type === 'checkbox' ? el('input') : el('textarea');
+    const input = options ? el('select') : el('textarea');
     input.setAttribute('aria-label', key ? 'Agent field ' + key : 'Tag');
-    if (input instanceof HTMLInputElement) {
-      input.type = 'checkbox'; input.value = definitions.get(caption)!.checkedValue!;
-      input.addEventListener('input', () => { input.title = input.value; });
-      input.checked = !mixed && values[0] === input.value;
-      input.indeterminate = mixed || (!!values[0] && !input.checked);
-      input.title = mixed ? 'Mixed values' : input.indeterminate ? values[0] + ' (previous value)' : input.value;
-    } else if (input instanceof HTMLSelectElement) {
-      const empty = new Option(key ? 'Not set' : '#', '');
-      if (!key) { empty.title = 'No tag'; empty.setAttribute('aria-label', empty.title); }
+    if (input instanceof HTMLSelectElement) {
+      const empty = new Option('#', ''); empty.title = 'No tag'; empty.setAttribute('aria-label', empty.title);
       input.add(empty);
-      for (const option of options ?? []) input.add(new Option(option.label || option.value, option.value));
+      for (const option of options ?? []) input.add(new Option(option, option));
       if (mixed || !Array.from(input.options).some(o => o.value === values[0])) {
         const placeholder = new Option(mixed ? 'Mixed values' : values[0] + ' (removed)', '', true, true);
         placeholder.disabled = true; input.add(placeholder, 0);
@@ -1810,22 +1671,19 @@ function bulkEdit(): void {
     list.append(label, input);
     return () => {
       if (!toggle.checked || (input instanceof HTMLSelectElement && input.selectedOptions[0]?.disabled)) return undefined;
-      if (input instanceof HTMLInputElement) return input.indeterminate ? undefined : input.checked ? input.value : '';
       if (type === 'list' || type === 'unique-list') return fieldItems(input.value, type === 'unique-list');
       return input.value.trim() ? input.value : '';
     };
   }
-  const readTag = fieldRow(null, tasks.map(t => t.tag ?? ''), 'choice', active.tags.map(t => ({ value: t.name })));
+  const readTag = fieldRow(null, tasks.map(t => t.tag ?? ''), 'text', active.tags.map(t => t.name));
   function addField(key: string): void {
-    if (disabledFields.has(key)) return;
     const values = tasks.map(t => Object.hasOwn(t.agent_notes, key) ? t.agent_notes[key] : '');
-    const definition = definitions.get(key);
-    fields.set(key, fieldRow(key, values.map(fieldText), definition?.type ?? (values.some(Array.isArray) ? 'list' : 'text'), definition?.options));
+    const type = definitions.get(key)?.type;
+    fields.set(key, fieldRow(key, values.map(fieldText), type ?? (values.some(Array.isArray) ? 'list' : 'text')));
   }
   for (const key of new Set([...definitions.keys(), ...tasks.flatMap(t => Object.keys(t.agent_notes))])) addField(key);
   const add = button('add', 'Add field', () => {
     const key = savedTagName(name.value);
-    if (key && disabledFields.has(key)) { status.textContent = `Re-enable ${key} in Settings → Fields before adding it.`; name.focus(); return; }
     if (!key || fields.has(key)) { status.textContent = 'Enter a new field name (1–64 characters).'; name.focus(); return; }
     addField(key); name.value = ''; update(); list.querySelector<HTMLElement>(':scope > :last-child')?.focus();
   });
@@ -2029,13 +1887,12 @@ function openReview(initial: Task, trigger: string): void {
     const run = active?.agentRuns?.[id];
     metrics.update(id, run);
     const key = JSON.stringify([task, markdown, fieldRevision, readonly, busyTasks.has(id)]);
-    const shown = previewTask(task);
     if (key !== rendered) {
       rendered = key; painted = '';
       title.textContent = title.title = compactTitle(task.text);
       header.querySelector('.badge')?.remove();
       if (task.tag) move.before(tagBadge(task.tag));
-      fillPreview(reportBody, shown, { markdown, fields: fieldDisplays(task),
+      fillPreview(reportBody, task, { markdown, fields: fieldDisplays(),
         openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
         review: { sidebar, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
       reviewControls(bar, task);
@@ -2043,7 +1900,7 @@ function openReview(initial: Task, trigger: string): void {
       if (layers.at(-1) === page && !page.panel.contains(document.activeElement)) back.focus();
     }
     const token = ++request;
-    const prs = fieldText(shown.agent_notes.PRs ?? ''), legacy = fieldText(shown.agent_notes.PR ?? '');
+    const prs = fieldText(task.agent_notes.PRs ?? ''), legacy = fieldText(task.agent_notes.PR ?? '');
     if (!prs && !legacy) return;
     // Watchers publish independently of task revisions. Ignore replies for a superseded view.
     void api.reviewPRs(id, prs, legacy).catch(() => []).then(checks => {
@@ -3084,7 +2941,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
 let previewToken = 0;
 let openedPreview: { token: number; data: PreviewData; source: HTMLElement } | undefined;
 async function preview(task: Task, point: MenuPoint, source: HTMLElement): Promise<void> {
-  const entry = { token: ++previewToken, data: { task: previewTask(task), workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays(task) }, source };
+  const entry = { token: ++previewToken, data: { task, workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, unread: unread(task), fields: fieldDisplays() }, source };
   // Formats changed in Pi since the last read reach the open preview.
   void loadFieldDefinitions();
   openedPreview = entry; renderSelected();
@@ -3103,7 +2960,7 @@ function updatePreview(): void {
   if (!entry) return;
   const task = active?.notes.find(t => t.id === entry.data.task.id);
   if (!task || !visible(task)) { openedPreview = undefined; void api.updatePreview(entry.token, null).catch(e => report(message(e))); return; }
-  const data = { ...entry.data, task: previewTask(task), workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, fields: fieldDisplays(task) };
+  const data = { ...entry.data, task, workerCost: active?.workerCosts?.[task.id], markdown: active?.config.markdownPreview !== false, fields: fieldDisplays() };
   if (JSON.stringify(data) === JSON.stringify(entry.data)) return;
   entry.data = data;
   void api.updatePreview(entry.token, data).catch(e => report(message(e)));
@@ -3131,9 +2988,6 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   task = active?.notes.find(t => t.id === task.id) ?? task;
   if (closing) return;
   const existing = layers.find(l => l.kind === 'edit' && l.taskId === task.id); if (existing) { existing.panel.focus(); return; }
-  // Hidden controls cannot replay a recovered draft. Don't silently discard its pending edits.
-  const blocked = Object.keys(state.edits[task.id]?.fields ?? {}).find(name => disabledFields.has(name));
-  if (blocked) { report(`Re-enable ${blocked} in Settings → Fields to resume this edit draft.`); return; }
   const id = String(task.id), modal = layer(`Edit task ${task.id}`, 'edit', task.id);
   modal.panel.classList.add('task-editor');
   const draft = state.edits[id] ?? { text: task.text, revision: task.updated_at };
@@ -3189,7 +3043,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   let fieldsLocked = false;
   const lockFields = () => {
     for (const input of fieldList.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) input.readOnly = fieldsLocked;
-    for (const control of fieldList.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>('button, select, input[type=checkbox]')) control.disabled = fieldsLocked;
+    for (const control of fieldList.querySelectorAll<HTMLButtonElement>('button')) control.disabled = fieldsLocked;
   };
   const fieldList = el('div', undefined, 'edit-fields'); fieldList.setAttribute('role', 'group'); fieldList.setAttribute('aria-label', 'Agent fields');
   fieldList.append(el('h3', 'Agent fields'));
@@ -3263,56 +3117,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     fieldValues.set(name, { read: () => fieldItems(items, unique), saved: () => fieldItems(savedFields.get(name), unique) });
   };
   for (const name of new Set([...[...definitions.values()].filter(field => field.saved).map(field => field.name), ...savedFields.keys(), ...draftFields.keys()])) {
-    if (disabledFields.has(name)) continue;
     const type = typeOf(name);
-    if (type === 'checkbox') {
-      const field = definitions.get(name)!, checked = field.checkedValue!;
-      const row = el('label', undefined, 'setting-toggle'), box = el('input'), shown = el('small');
-      box.type = 'checkbox'; box.setAttribute('aria-label', `Agent field ${name}`);
-      row.append(withFieldIcon(el('span', name), field), box, shown); fieldList.append(row);
-      const saved = () => fieldText(savedFields.get(name) ?? '');
-      // A previous value stays on the task until explicitly cleared or replaced.
-      let value = fieldText(draftFields.get(name) ?? saved());
-      const show = () => {
-        box.checked = !!value;
-        shown.textContent = value && value !== checked ? `${value} (previous value)` : checked;
-      };
-      box.addEventListener('change', () => { value = box.checked ? checked : ''; show(); changed(); });
-      show();
-      fieldValues.set(name, { saved, read: () => {
-        if (value && value !== saved() && !fieldDefinitions.some(now => now.name === name && now.type === 'checkbox' && now.checkedValue === value)) {
-          value = saved(); show();
-        }
-        return value;
-      } });
-      continue;
-    }
-    if (type === 'choice') {
-      const select = el('select'), current = fieldText(draftFields.get(name) ?? savedFields.get(name) ?? ''), choices = definitions.get(name)?.options ?? [];
-      const add = (value: string, text: string) => { const option = el('option', text); option.value = value; select.append(option); return option; };
-      select.setAttribute('aria-label', `Agent field ${name}`); add('', 'Not set');
-      for (const option of choices) add(option.value, option.label || option.value);
-      // A value whose option was removed is kept until changed, and cannot be picked again.
-      if (current && !choices.some(option => option.value === current)) add(current, `${current} (removed option)`).disabled = true;
-      select.value = current; select.addEventListener('change', changed);
-      // Checked against the definitions as last read, when picking and when saving: an option or a field removed
-      // elsewhere while the editor is open is not written. What cannot be saved returns to the saved value.
-      const saved = () => fieldText(savedFields.get(name) ?? '');
-      const offered = (value: string) => { const now = fieldDefinitions.find(field => field.name === name); return now?.type === 'choice' && !!now.options?.some(option => option.value === value); };
-      const sync = () => { for (const option of select.options) if (option.value) option.disabled = !offered(option.value); };
-      select.addEventListener('focus', sync); select.addEventListener('pointerdown', sync);
-      const row = el('label'), label = withFieldIcon(el('span', name), definitions.get(name)); label.title = `${name} (choice)`; row.append(label, select); fieldList.append(row);
-      fieldValues.set(name, { read: () => {
-        if (select.value && select.value !== saved() && !offered(select.value)) {
-          // The saved value may itself be a removed option the dropdown does not list yet.
-          const back = saved(); sync();
-          if (back && !Array.from(select.options).some(option => option.value === back)) add(back, `${back} (removed option)`).disabled = true;
-          select.value = back;
-        }
-        return select.value;
-      }, saved });
-      continue;
-    }
     if (type !== 'text') { listField(name, type === 'unique-list'); continue; }
     const input = el('textarea'); input.rows = 1; input.spellcheck = false; input.placeholder = 'Not set';
     input.value = fieldText(draftFields.get(name) ?? savedFields.get(name) ?? ''); input.setAttribute('aria-label', `Agent field ${name}`);
@@ -3433,9 +3238,6 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
         const text = editor.value, textChanged = text !== savedText, nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
         // One revision-bound write per pass: text, then tag, then agent fields.
         const tagChanged = !textChanged && nextTag !== undefined, fields = pendingFields(), wasRead = !unread(task);
-        if (!textChanged && !tagChanged && Object.keys(fields).some(name => disabledFields.has(name))) {
-          retain(); paused = true; report('A field was disabled. Re-enable it in Settings → Fields to save this draft.'); break;
-        }
         retain(); saving = true; check();
         const defer = autosave();
         const result = textChanged
@@ -3533,7 +3335,7 @@ function recoverDrafts(): void {
       row.append(el('h3', `Task ${id}`), el('p', `Revision: ${draft.revision}`, 'metadata'));
       if (draft.pendingTag !== undefined) row.append(el('p', draft.pendingTag === null ? 'Pending change: remove tag' : `Pending tag: ${draft.pendingTag}`, 'metadata'));
       if (draft.pendingTagFolder !== undefined) row.append(el('p', `New tag folder: ${draft.pendingTagFolderIfNew ?? draft.pendingTagFolder ?? 'None'}`, 'metadata'));
-      for (const [name, value] of Object.entries(draft.fields ?? {})) row.append(el('p', disabledFields.has(name) ? `Pending edit to disabled field ${name}` : `Pending agent field ${name}: ${(Array.isArray(value) ? value.join(' · ') : value) || '(removed)'}`, 'metadata'));
+      for (const [name, value] of Object.entries(draft.fields ?? {})) row.append(el('p', `Pending agent field ${name}: ${(Array.isArray(value) ? value.join(' · ') : value) || '(removed)'}`, 'metadata'));
       const text = el('textarea', undefined, 'recovery-text'); text.value = draft.text; text.readOnly = true; text.setAttribute('aria-label', `Private draft for task ${id}`); row.append(text);
       const bar = controls(row);
       bar.append(button('copy', 'Copy private draft', () => api.copy(draft.text)), button('edit', 'Open revision-bound editor', () => {
@@ -4173,7 +3975,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   modal.close = () => text.destroy();
   modal.update = draw; if (!create) search.focus(); fitWindow();
 }
-const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list'], ['choice', 'Choice'], ['checkbox', 'Checkbox']];
+const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list']];
 /** Why Pi would reject this footer, or nothing. Pi validates again when saving. */
 function footerProblem(footer: FooterSettings): string | undefined {
   const control = /[\x00-\x1f\x7f-\x9f]/u, whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max;
@@ -4188,14 +3990,6 @@ function footerProblem(footer: FooterSettings): string | undefined {
     }
     if (field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions)) return `${field.name}: instructions take at most 4096 characters.`;
     if (field.width !== undefined && !whole(field.width, 3, 1000)) return `${field.name}: the footer width must be a whole number from 3 to 1000.`;
-    if (field.type === 'checkbox' && !checkboxValue(field.checkedValue)) return `${field.name}: the checked value takes 1 to 256 characters on one line.`;
-    if (field.type === 'choice' && field.options) {
-      const values = field.options.map(option => option.value.normalize('NFC').trim());
-      if (values.length > 64) return `${field.name}: at most 64 options.`;
-      if (values.some(value => !value || control.test(value) || /[\u2028\u2029\p{Cs}]/u.test(value) || Array.from(value).length > 256)) return `${field.name}: each option needs a value of at most 256 characters on one line.`;
-      if (new Set(values).size !== values.length) return `${field.name}: option values must differ.`;
-      if (field.options.some(option => option.label !== undefined && (control.test(option.label) || /[\u2028\u2029\p{Cs}]/u.test(option.label) || Array.from(option.label).length > 64))) return `${field.name}: an option label takes at most 64 characters on one line.`;
-    }
   }
   if (footer.bar && footer.bar.length > 64) return 'At most 64 fields can be visible in Pi.';
   return footer.fields.filter(field => field.saved).length > 64 ? 'At most 64 fields can be saved.' : undefined;
@@ -4218,12 +4012,9 @@ function configureFields(modal: Pane): void {
     ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
     ...(source.bar ? { bar: source.bar } : {}),
     // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
-    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, options, composer, checkedValue, taskList, taskListIcon, taskListSmall, ...field }) =>
+    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
       ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
-        ...(taskListSmall === false ? { taskListSmall } : {}),
-        ...(field.type === 'choice' && options ? { options } : {}),
-        ...(field.type === 'checkbox' ? { checkedValue } : {}),
-        ...((field.type === 'choice' || field.type === 'checkbox') && composer ? { composer } : {}) })) } : {}) });
+        ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
   const dirty = () => !!settings && !!draft && JSON.stringify(input(draft)) !== JSON.stringify(input(settings.footer));
   const load = async () => {
     try {
@@ -4314,10 +4105,6 @@ function configureFields(modal: Pane): void {
     input.addEventListener('input', () => change(input.value === '' ? undefined : Number(input.value)));
     return settingRow(label, input, ...hint);
   };
-  // Trying Checkbox must not hide the field if the user switches back. Explicit visibility edits take precedence.
-  const beforeCheckbox = new WeakMap<FieldDefinition, boolean | undefined>();
-  // Keep the disclosure open across redraws, including when the icon picker returns focus.
-  const displayOptions = el('details', undefined, 'field-display-options');
   const drawField = (item: FieldDefinition, fields: FieldDefinition[]) => {
     // Any change to a preset saves it as a definition.
     const touch = () => { item.saved = true; update(); };
@@ -4325,59 +4112,9 @@ function configureFields(modal: Pane): void {
     const at = () => fields.indexOf(item), type = el('select');
     for (const [value, text] of FIELD_TYPES) { const option = el('option', text); option.value = value; type.append(option); }
     type.value = item.type; type.addEventListener('change', () => {
-      if (type.value === 'checkbox') {
-        if (item.checkedValue === undefined || beforeCheckbox.has(item)) {
-          beforeCheckbox.set(item, item.internal);
-          item.internal = true;
-        }
-        item.checkedValue ??= item.options?.length === 1 ? item.options[0].value : '';
-      } else if (item.type === 'checkbox' && beforeCheckbox.has(item)) {
-        const previous = beforeCheckbox.get(item);
-        if (previous === undefined) delete item.internal; else item.internal = previous;
-      }
       item.type = type.value as FieldType;
       touch(); draw(); editor.querySelector<HTMLSelectElement>('select')?.focus();
     });
-    const typeSettings: HTMLElement[] = [];
-    if (item.type === 'checkbox') {
-      const checked = el('input'); checked.value = item.checkedValue ?? ''; checked.spellcheck = false;
-      checked.addEventListener('input', () => { item.checkedValue = checked.value; touch(); });
-      typeSettings.push(settingRow('Checked value', checked, 'Checking saves this value on the task. Unchecking removes the field.'));
-    } else if (item.type === 'choice') {
-      // Options a saved definition lacks are written with the first change, not by opening it.
-      const options: FieldOption[] = item.options ?? [], rows = el('div', undefined, 'field-options');
-      rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Options');
-      const changed = () => { item.options = options; touch(); };
-      const text = (placeholder: string, label: string, value = '') => { const input = el('input'); input.placeholder = placeholder; input.value = value; input.spellcheck = false; input.setAttribute('aria-label', label); return input; };
-      const drawOptions = (focusAdd = false) => {
-        // Options are told apart by their place: the list is drawn again once one has moved.
-        orderedList(rows, options.map((_option, index) => String(index)), id => `option ${Number(id) + 1}`, id => {
-          const option = options[Number(id)], label = text('Label', `Option ${Number(id) + 1} label`, option.label);
-          label.addEventListener('input', () => { if (label.value.trim()) option.label = label.value; else delete option.label; changed(); }); return label;
-        }, locked, (id, to) => { options.splice(to, 0, ...options.splice(Number(id), 1)); changed(); drawOptions(); focusHandle(rows, String(to)); }, (row, id) => {
-          const index = Number(id), option = options[index], value = text('Value', `Option ${index + 1} value`, option.value);
-          value.addEventListener('input', () => { option.value = value.value; changed(); });
-          row.append(value, button('close', `Remove option ${index + 1}`, () => { options.splice(index, 1); changed(); drawOptions(); }));
-        });
-        // A label alone is taken as the value.
-        const row = el('div', undefined, 'watcher-row'), label = text('New option label', 'New option label'), value = text('Value', 'New option value');
-        const add = () => {
-          const picked = value.value.trim() || label.value.trim(); if (!picked || options.length >= 64) return;
-          options.push({ value: picked, ...(value.value.trim() && label.value.trim() ? { label: label.value.trim() } : {}) }); changed(); drawOptions(true);
-        };
-        for (const input of [label, value]) input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); add(); } });
-        row.append(label, value, button('add', 'Add option', add, options.length >= 64)); rows.append(row);
-        if (focusAdd) label.focus();
-      };
-      drawOptions();
-      typeSettings.push(settingRow('Options', rows, 'Drag to reorder. A task stores the value and shows the label; without a label the value is shown. A removed option stays on tasks that have it, but cannot be picked again.'));
-    }
-    if (item.type === 'choice' || item.type === 'checkbox') {
-      const warning = el('p', 'This field is hidden in Editor → Toolbar. Turn on Show there to see it.', 'picker-warning');
-      warning.dataset.field = item.name; warning.hidden = !pickerHidden(item.name);
-      typeSettings.push(toggle('Show in composer', !!item.composer, checked => { if (checked) item.composer = true; else delete item.composer; touch(); },
-        'Adds a control to the new-task toolbar and remembers your pick.', warning));
-    }
     // An icon the shipped set lacks, such as one from a newer version, is kept until changed.
     const iconSrc = fieldIconUrl(item), iconLine = el('div', undefined, 'action-icon-choice');
     // Redrawn for the new icon, focus returns to the icon button.
@@ -4397,9 +4134,7 @@ function configureFields(modal: Pane): void {
     instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; touch(); });
     // The bar is not part of a definition: choosing it leaves a preset unsaved.
     const visibleHint = el('p', undefined, 'tag-hint');
-    const checkbox = item.type === 'checkbox';
-    const barText = checkbox ? 'Pi’s bottom bar shows the value only for tasks with this box checked.' : 'Shows the saved value in Pi’s bottom bar.';
-    barHint = () => { visibleHint.textContent = `${barText} Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
+    barHint = () => { visibleHint.textContent = `Shows the saved value in Pi’s bottom bar. Order it under Pi footer layout.${draft?.bar || draft?.fieldsDefined || fields.some(other => other.saved) ? ''
       : ' Nothing is saved yet, so Pi shows the fields each task\'s Bar names; choosing here replaces that.'}`; };
     // Pi's default bar follows enabled even for fields hidden from agents.
     const visible = toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : item.enabled, checked => {
@@ -4407,16 +4142,10 @@ function configureFields(modal: Pane): void {
       const bar = (draft.bar ?? fields.filter(other => other.enabled).map(other => other.name)).filter(name => name !== item.name);
       draft.bar = checked ? [...bar, item.name] : bar; update();
     }, visibleHint);
-    if (checkbox) typeSettings.push(visible);
     editor.append(withFieldIcon(el('h3', item.name), item), ...item.saved ? [] : [el('p', 'Preset, not saved yet: changing its definition saves it.', 'tag-hint')],
-      toggle('Enabled', !item.disabled, checked => {
-        if (checked) delete item.disabled; else item.disabled = true;
-        touch();
-      }, 'Turn off to hide this field in Pinote and Pi, including from agents. Settings and task values are kept.'),
-      settingRow('Type', type, ...checkbox ? [] : ['Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. Choice: one value from a fixed list. Checkbox: a value when checked, otherwise unset. A saved value changes shape the next time it is edited.']), ...typeSettings,
+      settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. A saved value changes shape the next time it is edited.'),
       settingSection('Agents',
         toggle('Hide from agents', !!item.internal, checked => {
-          beforeCheckbox.delete(item);
           if (checked) item.internal = true; else delete item.internal; touch(); draw();
         },
           'Agents get no tool for the field and do not see its value in the task they are given.'),
@@ -4425,7 +4154,7 @@ function configureFields(modal: Pane): void {
           settingRow('Agent instructions', instructions, 'What to save and when. Given to agents as trusted instructions while the field is enabled.')]));
     const tokens = formatPlaceholders(item.name);
     const display = [
-      settingRow('Icon', iconLine, checkbox ? 'Choose Icon only in Editor → Toolbar to show this icon instead of the box and name.' : 'Shown before the field name in the desktop: the task editor, previews, this list and the composer picker.'),
+      settingRow('Icon', iconLine, 'Shown before the field name in the desktop: the task editor, previews and this list.'),
       settingRow('Label', label), settingRow('Format', format, placeholderChips(format, tokens),
         "Used for Pi's footer and for list entries in previews." + (tokens.includes('<diff>') ? " <diff> shows lines added and removed in Pi's footer only." : '')),
       number('Footer width', item.width, value => { if (value === undefined) delete item.width; else item.width = value; touch(); }, 'Default'),
@@ -4434,10 +4163,7 @@ function configureFields(modal: Pane): void {
       taskListOptions,
       toggle('Link URLs', item.link, checked => { item.link = checked; touch(); }),
     ];
-    if (checkbox) {
-      displayOptions.replaceChildren(el('summary', 'Display options'), ...display);
-      editor.append(displayOptions);
-    } else editor.append(settingSection('Display', ...display, visible));
+    editor.append(settingSection('Display', ...display, visible));
     if (item.saved) {
       const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
       explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns with its defaults.', 'tag-hint'));
@@ -4472,9 +4198,9 @@ function configureFields(modal: Pane): void {
     for (const row of list.querySelectorAll<HTMLElement>('[data-field]')) {
       const item = draft?.fields.find(field => field.name === row.dataset.field); if (!item) continue;
       const type = FIELD_TYPES.find(([value]) => value === item.type)![1].toLowerCase();
-      const status = item.disabled ? 'disabled' : item.internal ? 'hidden from agents' : item.enabled ? 'enabled' : 'not maintained by agents';
-      row.querySelector('.watcher-dot')!.className = `watcher-dot ${!item.disabled && item.enabled && !item.internal ? 'on' : 'off'}`;
-      row.querySelector('.field-kind')!.textContent = item.disabled ? 'Disabled' : type;
+      const status = item.internal ? 'hidden from agents' : item.enabled ? 'enabled' : 'not maintained by agents';
+      row.querySelector('.watcher-dot')!.className = `watcher-dot ${item.enabled && !item.internal ? 'on' : 'off'}`;
+      row.querySelector('.field-kind')!.textContent = type;
       row.title = `${item.name}: ${type}, ${status}${item.saved ? '' : ', preset'}`; row.setAttribute('aria-label', row.title);
     }
     modal.busy(busy); modal.dirty(dirty());
@@ -4778,7 +4504,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, previewTask(task), { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(task), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } }); row.append(body); }
       list.append(row);
     }
     if (!notes.length) list.append(el('p', view === 'later' ? 'No tasks set aside. Choose Later or reminder… in a task’s actions.' : view === 'scheduled' ? 'No scheduled reminders.' : query || days ? 'No archived tasks match.' : 'The archive is empty.', 'empty'));
@@ -4961,7 +4687,7 @@ async function init(): Promise<void> {
   catch (e) { readonly = true; report(`Read-only: local drafts could not be loaded: ${message(e)}. Existing state will not be overwritten.`); }
   const order = state.bulkActions?.order;
   if (order && !order.includes('later')) order.splice(order.indexOf('edit') + 1, 0, 'later');
-  creationTag = state.creationTag ?? null; creationFields = { ...state.creationFields }; placeToolbar(); renderComposerFields(); collapsed = state.collapsed ?? false; checklist.hidden = collapsed; placeComposer();
+  creationTag = state.creationTag ?? null; placeToolbar(); collapsed = state.collapsed ?? false; checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;

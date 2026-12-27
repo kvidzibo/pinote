@@ -135,19 +135,20 @@ try {
   await fieldList.getByRole('button',{name:'Worktrees: unique list, not maintained by agents, preset',exact:true}).waitFor({timeout:5000});
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is saved');
   // A row that returns below the selected field joins the order: the field above it can move down.
-  await fieldList.getByRole('button',{name:/^Model:/}).click();
+  await fieldList.getByRole('button',{name:/^PRs:/}).click();
+  const hide = fields.getByRole('checkbox',{name:'Hide from agents',exact:true});
+  await hide.check();
   assert.equal(await fields.getByRole('checkbox',{name:'Maintained by agents',exact:true}).count(), 0, 'A hidden field offers agents nothing to maintain');
-  await fields.getByRole('checkbox',{name:'Hide from agents',exact:true}).uncheck();
-  await until(async () => (await saved()).footer.fields.some(field => field.name === 'Model'), 'The changed preset autosaves');
-  await fields.getByRole('button',{name:'Remove field Model',exact:true}).click();
-  await fieldList.getByRole('button',{name:/^Model: .*preset$/}).waitFor({timeout:5000});
+  await until(async () => (await saved()).footer.fields.some(field => field.name === 'PRs'), 'The changed preset autosaves');
+  await fields.getByRole('button',{name:'Remove field PRs',exact:true}).click();
+  await fieldList.getByRole('button',{name:/^PRs: .*preset$/}).waitFor({timeout:5000});
   assert.deepEqual(await fields.evaluate(pane => {
     const rows = [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field), chosen = pane.querySelector('.tag-choice.chosen').dataset.field;
     return [rows.slice(-2), chosen, pane.querySelector(`button[aria-label="Reorder ${chosen}"]`).disabled];
-  }), [['PRs','Model'], 'PRs', false], 'A field above the returned preset can move down');
-  await fields.getByRole('button',{name:'Reorder PRs',exact:true}).press('ArrowDown');
-  assert.deepEqual(await fields.evaluate(pane => [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field).slice(-2)), ['Model','PRs']);
-  await fields.getByRole('button',{name:'Reorder PRs',exact:true}).press('ArrowUp');
+  }), [['Worktrees','PRs'], 'Worktrees', false], 'A field above the returned preset can move down');
+  await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowDown');
+  assert.deepEqual(await fields.evaluate(pane => [...pane.querySelectorAll('[data-field]')].map(row => row.dataset.field).slice(-2)), ['PRs','Worktrees']);
+  await fields.getByRole('button',{name:'Reorder Worktrees',exact:true}).press('ArrowUp');
   // A change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   await fieldList.getByRole('button',{name:/^Notes:/}).click();
   await hold('field-settings'); await label.click(); await page.keyboard.press('End'); await page.keyboard.type(' ext');

@@ -134,8 +134,6 @@ completion; a stale revision fails without changing anything.
   array. Up to 64 fields / 32 KiB JSON per task. Empty values and empty lists
   are rejected; use `--remove`. Conflicting set/remove labels are rejected.
   `field-events` and `task-events` report a list as text, one entry per line.
-  A [choice field](../pi/README.md#field-types) is a string; the CLI does not
-  check it against the field's options.
 - **`image`** (CLI 0.30.0+) reads a stored image by the 64-character hash in
   its `![alt](pinote:sha256-HASH)` reference.
 
