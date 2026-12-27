@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { parseAutostart } from '../footer-config.ts';
+import { parseAutostart, parseStartPriority, startSources } from '../footer-config.ts';
 import { kittySettings, saveKittySettings } from '../watcher-host.ts';
 import { kittySession } from './kitty-session.ts';
 
@@ -137,6 +137,53 @@ test('the personal Start command overrides task commands and autostart once, wit
   assert.deepEqual(resumed.userMessages, []);
   configure({ commandOnStart: false, autostart: 'never' });
   assert.deepEqual((await open(request('Next', 'audit'))).sent, ['/audit after pinote-startup-task']);
+});
+
+test('Start priority decides between the Start command, last-line command and autostart', async t => {
+  const { open, request, configure, clients } = launchFixture(t);
+  const [start, line, auto] = startSources;
+  const text = 'Ready?\n/audit now', body = 'Ready?';
+  const all = { commandOnStart: true, autostart: 'any-line-ends-with', autostartPrompt: 'Go' };
+  const sources = { [start]: '/review', [line]: '/audit now', [auto]: 'Go' };
+  for (const startPriority of [[start, line, auto], [start, auto, line], [line, start, auto], [line, auto, start], [auto, start, line], [auto, line, start]]) {
+    configure({ ...all, startPriority });
+    for (const picked of ['review', undefined]) {
+      const winner = startPriority.find(source => picked || source !== start)!;
+      const label = `${startPriority} with ${picked}`, client = await open(request(text, picked));
+      assert.deepEqual(client.sent, [`${sources[winner]} after pinote-startup-task`], label);
+      assert.deepEqual(contextTexts(client), [winner === line ? body : text], `${label}: only a command that runs is hidden`);
+      assert.deepEqual(client.editor.writes, [], label);
+    }
+  }
+  // A source that does not apply gives way to the next.
+  configure({ ...all, startPriority: [auto, line, start] });
+  assert.deepEqual((await open(request('Task\n/audit now', 'review'))).sent, ['/audit now after pinote-startup-task']);
+  assert.deepEqual((await open(request('Task\n/missing', 'review'))).sent, ['/review after pinote-startup-task']);
+  assert.deepEqual((await open(request('Task\n/missing'))).editor.writes, ['is task clear?']);
+  for (const off of [{ autostart: 'never' }, { autostartPrompt: ' ' }]) {
+    configure({ ...all, ...off, startPriority: [auto, line, start] });
+    assert.deepEqual((await open(request(text, 'review'))).sent, ['/audit now after pinote-startup-task']);
+  }
+  configure({ ...all, autostart: 'always', autostartWithoutPrompt: true, startPriority: [auto, start, line] });
+  assert.deepEqual((await open(request(text, 'review'))).sent, []);
+  assert.equal(clients.at(-1)!.entries.filter(entry => entry.options?.triggerTurn).length, 1);
+  // Unreadable settings never drop the explicit choice.
+  configure({ ...all, startPriority: [auto] });
+  assert.deepEqual((await open(request(text, 'review'))).sent, ['/review after pinote-startup-task']);
+});
+
+test('Start priority is validated, saved, and kept when an older desktop omits it', t => {
+  const { configure } = launchFixture(t);
+  assert.deepEqual(parseStartPriority({}), ['start-command', 'last-line-command', 'autostart']);
+  for (const startPriority of [null, 'autostart', [], ['autostart'], ['autostart', 'autostart', 'start-command'], [...startSources, 'other']])
+    assert.throws(() => parseStartPriority({ startPriority }), /startPriority/);
+  const reversed = [...startSources].reverse();
+  configure({ startPriority: reversed });
+  const { startPriority, ...older } = kittySettings();
+  assert.deepEqual(startPriority, reversed);
+  const raw = saveKittySettings(older, older.raw);
+  assert.deepEqual(JSON.parse(raw).startPriority, reversed);
+  assert.deepEqual(JSON.parse(saveKittySettings({ ...older, startPriority: [...startSources] }, raw)).startPriority, startSources);
 });
 
 test('missing or malformed Start commands never fall through to the task command', async t => {

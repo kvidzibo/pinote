@@ -6,7 +6,7 @@ import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
 import { CONTEXT, RULES, followUpRule, hasGitHubRemote, latestContext, registerTools } from './extension/tools.ts';
-import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseTaskContextUpdates, parseTaskOfferPolicy, readConfigDocument, type AgentInterface, type TaskOfferPolicy } from './footer-config.ts';
+import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseStartPriority, parseTaskContextUpdates, parseTaskOfferPolicy, readConfigDocument, type AgentInterface, type StartSource, type TaskOfferPolicy } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
@@ -63,6 +63,22 @@ function promptSettings() {
   return { policy, latestOnly };
 }
 
+type Autostart = ReturnType<typeof parseAutostart>;
+const canAutostart = (settings: Autostart) => settings.autostart !== 'never' && (settings.autostartWithoutPrompt || !!settings.autostartPrompt.trim());
+/** Whether the task's text, without CLI-appended previews, meets the autostart condition. */
+function autostarts({ autostart: mode, autostartSuffix: suffixes }: Autostart, text: string | undefined): boolean {
+  if (mode === 'always') return true;
+  if (text === undefined) return false;
+  const ends = (value: string) => {
+    const trimmed = value.trimEnd();
+    return suffixes.some(suffix => trimmed.endsWith(suffix));
+  };
+  const lineBreak = /[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u; // Same as the backend's tab title.
+  const checkTitle = mode === 'title-ends-with' || mode === 'title-or-text-ends-with';
+  const checkText = mode === 'text-ends-with' || mode === 'title-or-text-ends-with';
+  return checkTitle && ends(text.split(lineBreak, 1)[0]) || checkText && ends(text) ||
+    mode === 'any-line-ends-with' && text.split(lineBreak).some(ends);
+}
 function launchCommand(pi: ExtensionAPI, text: string, commandPrefix: string) {
   const line = text.slice(text.lastIndexOf('\n') + 1);
   if (!line.startsWith(commandPrefix) || line.length > 4000 || /[\x00-\x08\x0a-\x1f\x7f-\x9f\p{Bidi_Control}\u2028\u2029]/u.test(line)) return;
@@ -297,15 +313,22 @@ export default function pinote(pi: ExtensionAPI): void {
         if (JSON.stringify(view.state.launch) !== JSON.stringify(launch)) throw new Error('Launch handoff was not applied');
         const select = `select:${launch.task_id}`, control = view.controls.find((item) => item.id === select);
         if (!control) throw new Error('Launch task changed');
-        // Only interactive handoffs supply a prompt (possibly empty). Match the exact
+        // Only interactive handoffs supply a prompt (possibly empty) or a Start command. Match the exact
         // revision shown at Start, before selecting the task changes its timestamp.
-        let settings, command;
-        if (prompt !== undefined && ctx.mode === 'tui') {
-          try { settings = parseAutostart(readConfigDocument().value); } catch { /* Draft. */ }
-          if (settings?.commandOnStart) {
+        let settings: Autostart & { startPriority: StartSource[] } | undefined, command: string | undefined;
+        const before = (a: StartSource, b: StartSource) => settings!.startPriority.indexOf(a) < settings!.startPriority.indexOf(b);
+        if ((prompt !== undefined || startCommand) && ctx.mode === 'tui') {
+          try {
+            const { value } = readConfigDocument();
+            settings = { ...parseAutostart(value), startPriority: parseStartPriority(value) };
+          } catch { /* Start command or draft. */ }
+          if (settings?.commandOnStart && !(startCommand && before('start-command', 'last-line-command'))) {
             const task = await session.tool('get_task', { task_id: launch.task_id }) as { text: string; updated_at: string };
             if (task.updated_at !== launch.updated_at) throw new Error('Launch task changed');
-            command = launchCommand(pi, launchDescription(task.text), settings.commandPrefix);
+            const text = launchDescription(task.text);
+            command = launchCommand(pi, text, settings.commandPrefix);
+            // Selecting hides only a command that will run.
+            if (before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, text)) command = undefined;
           }
         }
         // Bind before agent work: a timed-out inbox must leave the task
@@ -321,27 +344,15 @@ export default function pinote(pi: ExtensionAPI): void {
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
             if (launch.dispatch) autostart = 'context';
-            else if (startCommand) autostart = { text: `/${startCommand}`, command: 'personal' };
             else if (command) autostart = { text: command, command: 'task' };
-            else if (settings && settings.autostart !== 'never' && (settings.autostartWithoutPrompt || settings.autostartPrompt.trim())) {
-              const { autostart: mode, autostartSuffix: suffixes } = settings;
-              // Read last: a failed read drops the view, and only the draft and the card depend on it.
-              const task = mode === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
-              const text = typeof task?.text === 'string' ? launchDescription(task.text) : undefined;
-              const ends = (value: string) => {
-                const trimmed = value.trimEnd();
-                return suffixes.some(suffix => trimmed.endsWith(suffix));
-              };
-              const lineBreak = /[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u; // Same as the backend's tab title.
-              const checkTitle = mode === 'title-ends-with' || mode === 'title-or-text-ends-with';
-              const checkText = mode === 'text-ends-with' || mode === 'title-or-text-ends-with';
-              if (mode === 'always' || typeof text === 'string' && (
-                checkTitle && ends(text.split(lineBreak, 1)[0]) ||
-                checkText && ends(text) ||
-                mode === 'any-line-ends-with' && text.split(lineBreak).some(ends)
-              )) {
-                autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
+            else {
+              if (settings && !(startCommand && before('start-command', 'autostart')) && canAutostart(settings)) {
+                // Read last: a failed read drops the view, and only the draft and the card depend on it.
+                const task = settings.autostart === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
+                if (autostarts(settings, typeof task?.text === 'string' ? launchDescription(task.text) : undefined))
+                  autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
               }
+              if (autostart === undefined && startCommand) autostart = { text: `/${startCommand}`, command: 'personal' };
             }
           }
         }

@@ -825,6 +825,7 @@ Requirements:
 With a **Start command** selected in the toolbar, Pi runs that personal
 template once instead of reading a command from the task, autostarting or
 drafting a prompt. This works even with **Invoke command on start** off.
+To let a last-line command or autostart win instead, change **Settings → Kitty → Start priority**.
 The task text stays intact. If the template is missing or shadowed, Pi warns
 and sends nothing. Only Start in Kitty with a Kitty tab and task handoff uses
 the selection, not Resume or other actions. Requires pi-note 0.113.0+;
@@ -848,6 +849,7 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | Autostart without prompt | Off by default. Start with just the task whenever **Autostart** matches. The saved autostart prompt is ignored, even if blank. If a turn has already started, Pi skips the automatic turn. Requires pi-note 0.77.0+; older versions still use the prompt. |
 | Invoke command on start | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. For command and autostart matching, pi-note 0.96.0+ ignores previews appended by the CLI, but not ordinary pasted images. |
 | Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
+| Start priority | Drag to choose what runs when several apply: the **Start command** picker, the last-line command or autostart. Default: in that order. A last-line command that doesn’t win stays in the agent’s task text. With **Autostart** set to **Always**, anything below it never runs. Requires pi-note 0.114.0+; older versions use the default order. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Task context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |

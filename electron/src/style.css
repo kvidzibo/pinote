@@ -700,6 +700,7 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 .field-options .action-setting { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 28px; }
 .field-options .action-setting input { width: 100%; height: auto; margin: 0; }
 .field-options .watcher-row { align-items: center; margin-left: 32px; }
+.start-priority .action-setting { grid-template-columns: 28px minmax(0, 1fr); }
 .field-bar .action-setting { grid-template-columns: 28px minmax(0, 1fr) 28px; }
 .field-bar { display: flex; flex-direction: column; }
 /* Settings: scroll the section list independently of the mounted pane. */

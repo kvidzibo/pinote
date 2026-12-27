@@ -263,6 +263,12 @@ try {
   await withoutPrompt.check(); await page.locator('#settings-tab-kitty.unsaved').waitFor();
   await choice('Latest only').check();
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[false,'/'],'Command autostart is opt-in');
+  const priority = kitty.getByRole('group',{name:'Start priority',exact:true}), priorityOrder = () => priority.locator('[data-element]').evaluateAll(rows=>rows.map(row=>row.dataset.element));
+  assert.deepEqual(await priorityOrder(),['start-command','last-line-command','autostart'],'The Start command wins by default');
+  const lastLine = priority.getByRole('button',{name:'Reorder Last-line command',exact:true});
+  await lastLine.focus(); await page.keyboard.press('ArrowUp');
+  assert.deepEqual(await priorityOrder(),['last-line-command','start-command','autostart']);
+  assert.equal(await lastLine.evaluate(node=>node===document.activeElement),true,'The moved item keeps the focus');
   await invoke.check(); await prefix.fill('/ ');
   await kitty.getByText('Not saved: the command prefix needs',{exact:false}).waitFor();
   assert.equal(await kittySave.isDisabled(),true);
@@ -274,12 +280,13 @@ try {
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
     await choice('Latest only').scrollIntoViewIfNeeded();
     await page.screenshot({path:join(root,`kitty-${width}.png`)});
+    await priority.scrollIntoViewIfNeeded(); await page.screenshot({path:join(root,`kitty-priority-${width}.png`)});
   }
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
   assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartWithoutPrompt:true,autostartPrompt:'Check scope\nthen wait',
-    commandOnStart:true,commandPrefix:'::'},'Only the Kitty keys change');
+    commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart']},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
   assert.equal(await withoutPrompt.isChecked(),true,'The saved prompt-free setting loads');
@@ -289,6 +296,7 @@ try {
   assert.equal(await choice('Close Pi and its pane').isChecked(),true,'The saved completion loads');
   assert.deepEqual([await autostart.inputValue(),await endings.inputValue()],['title-ends-with','!!'],'The saved autostart loads');
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[true,'::'],'The saved command autostart loads');
+  assert.deepEqual(await priorityOrder(),['last-line-command','start-command','autostart'],'The saved priority loads');
   await endings.fill('  \n ');
   assert.equal(await kittySave.isDisabled(),true,'Blank lines cannot match every task');
   await endings.fill('?\n' + '!'.repeat(101));
