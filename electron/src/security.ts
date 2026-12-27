@@ -63,6 +63,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
   rename_tag: { name: str, newName: str }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
+  template_uses: { tag: v => str(v), texts: v => Array.isArray(v) && v.length <= TEMPLATE_LIMITS.count && [...v].every(taskText) },
   kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     startCommand: v => v === undefined || validPromptName(v), resume: v => v === undefined || str(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
@@ -113,7 +114,7 @@ export function validPreviewRequest(value: unknown): value is PreviewRequest {
     validMenuRequest({ ...value.point, kind: 'app' });
 }
 export const mutating = (op: string, params?: unknown) => op === 'manager' ?
-  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','image','stats','action_command'].includes(op);
+  !validManagerParams(params) || params.action === 'start' || params.action === 'stop' : !['handshake','snapshot','completions','template_uses','image','stats','action_command'].includes(op);
 export function validCustomActions(value: unknown): value is CustomAction[] {
   return Array.isArray(value) && value.length <= CUSTOM_ACTION_LIMITS.count && [...value].every((action, index) => Object.hasOwn(value, index) &&
     exact(action, ['id','name','icon','command','mode','start','handoff', ...(record(action) ? ['prompt', 'tags'].filter(key => Object.hasOwn(action, key)) : [])])) && customActionProblem(value as CustomAction[]) === undefined;
@@ -241,6 +242,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (!value.ok) return record(value.error) && ['invalid','conflict','busy','internal','unknown'].includes(String(value.error.code)) && str(value.error.message,16384);
   const result = value.result;
   if (operation === 'completions') return Array.isArray(result) && result.every(id);
+  if (operation === 'template_uses') return Array.isArray(result) && [...result].every(v => v === null || str(v, 128) && !Number.isNaN(Date.parse(v as string)));
   if (!record(result)) return false;
   if (operation === 'image') return result.found === false ? Object.keys(result).length === 1 : result.found === true && imageMime(result.mime) && base64(result.data);
   if (operation === 'image_add') return typeof result.changed === 'boolean' && imageHash(result.hash) && imageMime(result.mime) && [result.width, result.height].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n > 0);

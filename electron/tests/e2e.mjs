@@ -1631,6 +1631,26 @@ try {
       assert.ok(await composer.evaluate(n=>n===document.activeElement),'Focus returns to the composer');
     }
     assert.equal(call('snapshot',{view:'active'}).notes.some(n=>n.text.startsWith('# Bug')),false,'Templates create nothing until submitted');
+    // With a new-task tag, a template shows when its title was last added with that tag.
+    {
+      const row = menu.getByRole('group',{name:'Templates',exact:true}).getByRole('button',{name:bug.name,exact:true});
+      const uses = row.locator('.template-used'), open = () => page.getByRole('button',{name:'Insert template',exact:true}).click();
+      const tagButton = page.locator('#toolbar .creation-tag');
+      const {id} = call('add',{text:bug.text,tag:'Work'});
+      await tagButton.click({button:'right'}); await open(); await row.waitFor();
+      assert.equal(await uses.count(),0,'No tag shows no use'); await page.keyboard.press('Escape');
+      await tagButton.click(); await page.locator('.tag-choice[data-tag="Work"]').click();
+      await open(); await uses.waitFor(); await page.waitForTimeout(100);
+      assert.match(await uses.innerText(),/^(just now|1m ago)$/); assert.equal(await uses.count(),1);
+      assert.match(await row.getAttribute('title'),/^Bug report\nLast used for Work: /);
+      if (process.env.TEMPLATE_SHOT) await page.screenshot({path:process.env.TEMPLATE_SHOT});
+      await page.keyboard.type('bug'); assert.equal(await uses.count(),1,'Searching keeps the time');
+      await page.keyboard.press('Escape'); await menu.waitFor({state:'detached'});
+      await tagButton.click({button:'right'});
+      const task = call('snapshot',{view:'active'}).notes.find(n=>n.id===id);
+      call('transition',{id,revision:task.updated_at,state:'active',action:'rm'});
+      await page.locator(`[data-id="${id}"]`).waitFor({state:'detached'});
+    }
     // A hand-edited CRLF template is inserted with the editor's line endings.
     await composer.fill('');
     for(let i=0;i<200&&(await page.evaluate(()=>window.pinote.loadState())).draft!=='';i++) await page.waitForTimeout(10);

@@ -11,7 +11,7 @@ import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
-import { reminderDelay, reminderPresets } from './reminder-times';
+import { reminderDelay, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { fieldItems, fieldText, formatPlaceholders } from '../../pi/field-values.ts';
@@ -254,7 +254,7 @@ async function pruneImages(): Promise<void> {
 const BUSY_POLLS = 5;
 let busyPolls = 0;
 function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
@@ -3810,19 +3810,35 @@ function templatesMenu(): void {
     const b = button(icon, text, action); b.append(el('span', text)); actions.append(b);
   }
   body.append(list, actions); menu.panel.append(search, body);
+  const uses = new Map<Template, string>(), tag = creationTag;
+  const showUse = (b: HTMLElement, template: Template) => {
+    const used = uses.get(template); if (!used) return;
+    const when = new Date(used);
+    b.title = `${template.name}\nLast used for ${tag}: ${when.toLocaleString()}`;
+    b.append(el('span', shortAge(new Date(), when), 'template-used'));
+  };
+  let rows: [HTMLElement, Template][] = [];
   const draw = () => {
+    rows = [];
     const templates = state.templates ?? [], query = search.value.trim().toLocaleLowerCase();
     list.replaceChildren();
     for (const template of templates) {
       if (query && !template.name.toLocaleLowerCase().includes(query)) continue;
       const b = button('template', template.name, () => { menu.close(); insertTemplate(template); }, readonly);
-      b.className = 'tag-choice'; b.append(el('span', template.name));
+      b.className = 'tag-choice'; b.append(el('span', template.name)); showUse(b, template); rows.push([b, template]);
       b.addEventListener('contextmenu', e => { e.preventDefault(); manage(template.name); });
       list.append(b);
     }
     if (!list.childElementCount) list.append(el('p', templates.length ? 'No matching templates.' : 'No templates yet.', 'empty'));
   };
   searchableList(search, list, draw);
+  const templates = state.templates ?? [];
+  if (!tag || !templates.length) return;
+  // Rows are kept: one may already have focus.
+  void call('template_uses', { tag, texts: templates.map(t => lf(t.text)) }, false, true).then(result => {
+    result?.forEach((used, i) => { if (used) uses.set(templates[i]!, used); });
+    for (const [b, template] of rows) showUse(b, template);
+  });
 }
 function searchableList(search: HTMLInputElement, list: HTMLElement, draw: () => void): void {
   search.addEventListener('input', draw);

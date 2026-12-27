@@ -1,4 +1,4 @@
-// Quick times for the reminder dialog, and how far away a chosen time is.
+// Quick times for the reminder dialog, how far away a chosen time is, and how long ago a past one was.
 const at = (from: Date, days: number, hour: number): Date => new Date(from.getFullYear(), from.getMonth(), from.getDate() + days, hour);
 /** The first Monday after tomorrow: tomorrow already has a preset of its own. */
 const daysToMonday = (now: Date): number => { const days = (8 - now.getDay()) % 7 || 7; return days === 1 ? 8 : days; };
@@ -18,4 +18,9 @@ export function reminderDelay(now: Date, when: Date): string {
   const parts = minutes < 60 ? [`${minutes} min`] : minutes < 1440 ? [`${Math.floor(minutes / 60)} h`, minutes % 60 ? `${minutes % 60} min` : '']
     : [`${Math.floor(minutes / 1440)} day${minutes < 2880 ? '' : 's'}`, Math.floor(minutes % 1440 / 60) ? `${Math.floor(minutes % 1440 / 60)} h` : ''];
   return `${day} · in ${parts.filter(Boolean).join(' ')}`;
+}
+/** "5m ago", "17h ago" or "3d ago", rounded down. */
+export function shortAge(now: Date, when: Date): string {
+  const minutes = Math.floor((now.getTime() - when.getTime()) / 60000);
+  return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
 }
