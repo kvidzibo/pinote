@@ -2672,16 +2672,17 @@ try {
         const fs=process.getBuiltinModule('node:fs/promises'), rename=fs.rename;
         fs.rename=async(from,to)=>{ if(!String(to).endsWith('state.json')) return rename(from,to); fs.rename=rename; throw new Error('Injected write failure'); };
       });
-      const before=await load();
+      const original=await load(), before={...original}; delete before.taskActions; // The whole suite has saved some by now, a part has not.
+      assert.deepEqual(await save(before),['saved']);
       const changed={...before,composerAtTop:!before.composerAtTop,exportFolder:root,toolbar:{...before.toolbar,order:[...before.toolbar.order].reverse()},
         bulkActions:{order:['phone','edit','later','done','archive'],hidden:['phone']},
         taskActions:{order:['kitty','copy','start','done','archive','edit','schedule','tag'],hidden:[],primary:'start'}};
-      assert.equal(before.tagBaseFolder,base); assert.equal(before.taskActions,undefined); delete changed.tagBaseFolder; // One restored, one removed.
+      assert.equal(before.tagBaseFolder,base); delete changed.tagBaseFolder; // One restored, one removed.
       await failNextWrite(); assert.deepEqual(await save(changed),['failed']);
       assert.deepEqual(settings(await load()),settings(before),'A failed write restores all six settings');
       await failNextWrite(); assert.deepEqual(await save(before,changed),['failed','saved']);
       assert.deepEqual(settings(await load()),settings(changed),'A failed write keeps a newer save');
-      assert.deepEqual(await save(before),['saved']);
+      assert.deepEqual(await save(original),['saved']);
     }
     const tagName=create.getByRole('textbox',{name:'Name',exact:true}), tagFolder=create.locator('.folder-path');
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
