@@ -3,7 +3,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rm
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseFieldWatchers, watcherEntries, type FieldWatcherConfig } from "./field-watchers.ts";
-import { checkboxValue, fieldTypes, formatPlaceholders, type FieldOption, type FieldType } from "./field-values.ts";
+import { fieldTypes, formatPlaceholders, type FieldType } from "./field-values.ts";
 
 export const defaultHandoffPrompt = "Read the current Pinote task. Summarize your understanding, but don’t start work yet.";
 export const defaultNewSessionPrompt = defaultHandoffPrompt;
@@ -90,10 +90,6 @@ export function parseStartPriority(root: Record<string, unknown>): StartSource[]
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
 export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
-  /** Globally inactive without removing the definition or its saved task values. */
-  disabled?: boolean;
-  /** Choice options or the checkbox's checked value; either control can appear in the desktop composer. */
-  options?: FieldOption[]; checkedValue?: string; composer?: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
   /** Kept from agents: no tool, and the value stays out of the context message. */
   internal?: boolean;
@@ -110,36 +106,13 @@ export const defaultFieldInstructions = (name: string): string => name === "Work
   : name === "PRs" || name === "PR"
     ? "Append each PR URL right after creating it."
     : "";
-/** Model is what the desktop's Start in Kitty passes to `pi --model`: provider, fuzzy model name and thinking level.
- * The provider is named because a bare name is ambiguous once two providers offer the model. */
-const modelPreset = (): FooterField => ({ ...defaultFooterField("Model"), enabled: false, instructions: "", type: "choice", composer: true, internal: true, icon: "sparkles", options: [
-  { value: "claude-bridge/fable:medium", label: "Fab mid" }, { value: "claude-bridge/opus:high", label: "Opus high" },
-  { value: "openai-codex/astra:medium", label: "Astra mid" }, { value: "openai-codex/sol:high", label: "Sol high" }] });
-export const defaultFieldPresets = (): FooterField[] => [...["Worktrees", "PRs"].map((name) => ({
+export const defaultFieldPresets = (): FooterField[] => ["Worktrees", "PRs"].map((name) => ({
   ...defaultFooterField(name), enabled: false, instructions: defaultFieldInstructions(name),
-})), modelPreset()];
+}));
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const width = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 3 && Number(value) <= 1000;
 const safeText = (value: unknown): value is string => typeof value === "string" && !/[\x00-\x1f\x7f-\x9f]/u.test(value);
-
-/** A choice field's options: up to 64 distinct single-line values, each with an optional label. A bare string is a value. */
-function parseOptions(value: unknown): FieldOption[] {
-  if (!Array.isArray(value) || value.length > 64) throw new Error("options must be an array of at most 64 options");
-  const seen = new Set<string>();
-  return value.map((entry): FieldOption => {
-    const option = typeof entry === "string" ? { value: entry } : entry;
-    if (!object(option) || !safeText(option.value)) throw new Error("each option needs a value on one line");
-    const text = option.value.normalize("NFC").trim();
-    // What a task can store: one line of well-formed text.
-    if (!text || [...text].length > 256 || /[\u2028\u2029\p{Cs}]/u.test(text)) throw new Error("an option value takes 1 to 256 characters on one line");
-    if (seen.has(text)) throw new Error("duplicate option value");
-    seen.add(text);
-    if (option.label !== undefined && (!safeText(option.label) || [...option.label].length > 64 || /[\u2028\u2029\p{Cs}]/u.test(option.label))) throw new Error("invalid option label");
-    const label = (option.label as string | undefined)?.trim();
-    return { value: text, ...(label ? { label } : {}) };
-  });
-}
 
 export function parseFooterConfig(value: unknown): FooterConfig {
   if (!object(value)) throw new Error("expected an object");
@@ -176,30 +149,26 @@ export function parseFooterConfig(value: unknown): FooterConfig {
         throw new Error(`format supports only ${tokens.join(", ")}`);
       }
       if (field.enabled !== undefined && typeof field.enabled !== "boolean") throw new Error("enabled must be a boolean");
-      if (field.disabled !== undefined && typeof field.disabled !== "boolean") throw new Error("disabled must be a boolean");
       if (field.instructions !== undefined && (typeof field.instructions !== "string" || field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions))) throw new Error("instructions must be at most 4096 characters without control characters (except tabs/newlines)");
       if (field.link !== undefined && typeof field.link !== "boolean") throw new Error("link must be a boolean");
-      if (field.type !== undefined && !fieldTypes.includes(field.type as FieldType)) throw new Error("type must be text, list, unique-list, choice or checkbox");
-      const options = field.options === undefined ? undefined : parseOptions(field.options);
-      const checkedValue = field.type === "checkbox" ? checkboxValue(field.checkedValue) : undefined;
-      if (field.type === "checkbox" && !checkedValue) throw new Error("checkedValue takes 1 to 256 characters on one line");
-      for (const key of ["composer", "taskList", "taskListIcon", "taskListSmall"]) {
+      // Settings saved by earlier versions: a choice or checkbox value is plain text, and a disabled field stays hidden from agents and Pi's default bar.
+      const type = field.type === "choice" || field.type === "checkbox" ? "text" : field.type;
+      if (type !== undefined && !fieldTypes.includes(type as FieldType)) throw new Error("type must be text, list or unique-list");
+      const disabled = field.disabled === true;
+      for (const key of ["taskList", "taskListIcon", "taskListSmall"]) {
         if (field[key] !== undefined && typeof field[key] !== "boolean") throw new Error(`${key} must be a boolean`);
       }
       if (field.internal !== undefined && typeof field.internal !== "boolean") throw new Error("internal must be a boolean");
       if (field.icon !== undefined && (typeof field.icon !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(field.icon) || field.icon.length > 64)) throw new Error("icon must be an icon name: lowercase letters, digits and hyphens, at most 64 characters");
       if (field.width !== undefined && !width(field.width)) throw new Error("field width must be an integer from 3 to 1000");
-      return { name, label, ...(field.enabled === undefined ? {} : { enabled: field.enabled as boolean }),
-        ...(field.disabled === undefined ? {} : { disabled: field.disabled as boolean }),
+      return { name, label, ...(field.enabled === undefined && !disabled ? {} : { enabled: !disabled && field.enabled as boolean }),
         ...(field.instructions === undefined ? {} : { instructions: field.instructions as string }), link: field.link as boolean | undefined ?? true, format,
         ...(field.width === undefined ? {} : { width: field.width as number }),
-        ...(field.type === undefined ? {} : { type: field.type as FieldType }),
-        ...(options === undefined ? {} : { options }), ...(field.composer === undefined ? {} : { composer: field.composer as boolean }),
-        ...(checkedValue ? { checkedValue } : {}),
+        ...(type === undefined ? {} : { type: type as FieldType }),
         ...(field.taskList === undefined ? {} : { taskList: field.taskList as boolean }),
         ...(field.taskListIcon === undefined ? {} : { taskListIcon: field.taskListIcon as boolean }),
         ...(field.taskListSmall === undefined ? {} : { taskListSmall: field.taskListSmall as boolean }),
-        ...(field.internal === undefined ? {} : { internal: field.internal as boolean }),
+        ...(field.internal === undefined && !disabled ? {} : { internal: disabled || field.internal as boolean }),
         ...(field.icon === undefined ? {} : { icon: field.icon as string }) };
     });
   }
@@ -331,15 +300,13 @@ export function effectiveFooterFields(config: FooterConfig, notes: Record<string
     const name = raw.normalize("NFC").trim();
     if (!name || seen.has(name)) return [];
     seen.add(name);
-    // A Bar that names Model shows the preset, so saving these fields keeps its options, picker and privacy.
-    return [name === "Model" ? { ...modelPreset(), enabled: true } : defaultFooterField(name)];
+    return [defaultFooterField(name)];
   });
 }
 
 /** Configured definitions plus unsaved presets. PR is presented as PRs without rewriting settings. */
 export function footerCatalog(config: FooterConfig, notes: Record<string, string> = {}): FooterField[] {
   const seen = new Set<string>();
-  const disabled = disabledFieldNames(config);
   const configured = config.fields === null
     ? effectiveFooterFields(config, notes).filter((entry) => entry.name !== "PR" || Boolean(notes.PR))
     : config.fields;
@@ -350,29 +317,22 @@ export function footerCatalog(config: FooterConfig, notes: Record<string, string
     try {
       const parsed = parseFooterConfig({ footer: { fields: [field] } }).fields!;
       seen.add(field.name);
-      return disabled.has(field.name) ? [{ ...parsed[0], disabled: true }] : parsed;
+      return parsed;
     } catch { return []; }
   }).slice(0, 64);
   return [...checked, ...defaultFieldPresets().filter((preset) => !checked.some((field) => field.name === preset.name))];
 }
 
-/** Globally disabled names, including both spellings of the legacy PR field. */
-export function disabledFieldNames(config: FooterConfig): Set<string> {
-  return new Set((config.fields ?? []).filter((field) => field.disabled)
-    .flatMap(({ name }) => name === "PR" || name === "PRs" ? ["PR", "PRs"] : [name]));
-}
-
-/** Fields kept from agents: globally disabled or marked internal, saved or preset. PR goes with PRs, which a saved PR is
+/** Fields kept from agents: marked internal. PR goes with PRs, which a saved PR is
  * shown as. Unreadable settings throw, so nothing is sent rather than a hidden value. */
 export function hiddenFields(config = readFooterDocument().config): Set<string> {
   const names = [...(config.fields ?? []), ...footerCatalog(config)].filter((field) => field.internal).map((field) => field.name);
-  return new Set([...disabledFieldNames(config), ...names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name])]);
+  return new Set(names.flatMap((name) => name === 'PRs' || name === 'PR' ? ['PRs', 'PR'] : [name]));
 }
 
-/** Bottom-bar names in display order. Layout edits retain globally disabled slots. */
-export function footerBarNames(config: FooterConfig, catalog: FooterField[], includeDisabled = false): string[] {
-  const disabled = disabledFieldNames(config);
-  const known = new Set(catalog.filter((field) => includeDisabled || !field.disabled && !disabled.has(field.name)).map((field) => field.name));
+/** Bottom-bar names in display order. */
+export function footerBarNames(config: FooterConfig, catalog: FooterField[]): string[] {
+  const known = new Set(catalog.map((field) => field.name));
   const source = config.bar ?? catalog.filter((field) => field.enabled !== false).map((field) => field.name);
   const seen = new Set<string>();
   return source.flatMap((raw) => {
@@ -383,7 +343,7 @@ export function footerBarNames(config: FooterConfig, catalog: FooterField[], inc
   });
 }
 
-/** An explicit bar overrides `enabled`, but never the global `disabled` flag. */
+/** An explicit bar overrides `enabled`. */
 export function footerDisplayFields(config: FooterConfig, catalog: FooterField[]): FooterField[] {
   const byName = new Map(catalog.map((field) => [field.name, field]));
   return footerBarNames(config, catalog).flatMap((name) => byName.has(name) ? [byName.get(name)!] : []);

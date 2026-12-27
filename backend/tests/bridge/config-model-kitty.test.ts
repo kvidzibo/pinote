@@ -235,7 +235,7 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   assert.equal(tools.calls().slice(3).every((a: string[]) => a[0] === '@' && a[2] === 'unix:@explicit'), true);
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
-test('launch arguments override task defaults independently without changing fields or prompts', async () => {
+test('launch arguments fill placeholders independently without changing fields or prompts', async () => {
   const id = add('Launch');
   const note = store(s => s.update_agent(id, { Model: 'one/opus:high' }, [], { expected_updated_at: s.get(id).updated_at }));
   const command = ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'];
@@ -243,19 +243,16 @@ test('launch arguments override task defaults independently without changing fie
     id: Number(id), revision: note.updated_at, directory: root, command, handoff: true, prompt: '{field:Model}', ...options,
   } }, paths);
   const launchModel = 'two/org/astra', launchThinking = 'off';
-  assert.deepEqual((await expand({})).result.command, ['pi', '--model', 'one/opus:high']);
+  assert.deepEqual((await expand({})).result.command, ['pi']);
   assert.deepEqual((await expand({ launchModel })).result.command, ['pi', '--model', launchModel]);
-  assert.deepEqual((await expand({ launchThinking })).result.command, ['pi', '--model', 'one/opus:high', '--thinking', 'off']);
+  assert.deepEqual((await expand({ launchThinking })).result.command, ['pi', '--thinking', 'off']);
   const both = await expand({ launchModel, launchThinking });
   assert.deepEqual(both.result.command, ['pi', '--model', launchModel, '--thinking', 'off']);
   assert.equal(JSON.parse(both.result.launch).prompt, 'one/opus:high');
-  assert.deepEqual((await expand({ disabledFields: ['Model'] })).result.command, ['pi']);
-  assert.deepEqual((await expand({ disabledFields: ['Model'], launchThinking })).result.command, ['pi', '--thinking', 'off']);
   assert.deepEqual((await expand({ launchModel, command: ['run', '--use={launch:model}', '{field:Model}'] })).result.command,
     ['run', '--use=two/org/astra', 'one/opus:high']);
   const defaults = ['pi', '--model', '{launch:model|sonnet}', '--thinking={launch:thinking|low}'];
-  assert.deepEqual((await expand({ command: defaults })).result.command, ['pi', '--model', 'one/opus:high', '--thinking=low']);
-  assert.deepEqual((await expand({ command: defaults, disabledFields: ['Model'] })).result.command, ['pi', '--model', 'sonnet', '--thinking=low']);
+  assert.deepEqual((await expand({ command: defaults })).result.command, ['pi', '--model', 'sonnet', '--thinking=low']);
   assert.deepEqual((await expand({ command: defaults, launchModel, launchThinking })).result.command, ['pi', '--model', launchModel, '--thinking=off']);
   // Only direct Pi starts opt into automatic arguments. Preserve ordinary action templates.
   const pi = async (command: string[], options: object) => (await expand({ command, piLaunch: true, ...options })).result.command;
@@ -358,27 +355,6 @@ test('a field named with a | is still read, and values brought into the prompt k
   const { result } = await respond({ protocol: 1, operation: 'action_command', params }, paths);
   assert.deepEqual(result.command, ['run', 'me', 'nobody']);
   assert.equal(JSON.parse(result.launch).prompt, ('ab' + 'x'.repeat(3000)).repeat(2).slice(0, 4000));
-});
-test('disabled action fields behave like absent values without changing the task', async () => {
-  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  const id = add('Task');
-  const fields = { Secret: ['kept', 'private'], 'QA|owner': 'hidden', Visible: 'public' };
-  const note = store(s => s.update_agent(id, fields, [], { expected_updated_at: s.get(id).updated_at }));
-  const params = { id: Number(id), revision: note.updated_at, directory: root, handoff: true,
-    command: ['run', '--secret', '{field:Secret}', '--qa={field:QA|owner}', '{field:Visible}'],
-    prompt: '[{field:Secret}] {field:Secret|none} {field:Visible}', disabledFields: ['Secret', 'QA|owner'] };
-  const background = await respond({ protocol: 1, operation: 'action_command', params }, paths);
-  assert.deepEqual(background.result.command, ['run', '--qa=owner', 'public']);
-  assert.equal(JSON.parse(background.result.launch).prompt, '[] none public');
-  assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true);
-  const launch: string[] = tools.calls().find(args => args.includes('launch'))!;
-  assert.deepEqual(launch.slice(launch.indexOf('/bin/sh')), custom_command([join(tools.bin, 'run'), '--qa=owner', 'public'], true));
-  assert.equal(JSON.parse(launch.find(arg => arg.startsWith('--env=PINOTE_LAUNCH_TASK='))!.slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt, '[] none public');
-  assert.deepEqual({ ...store(s => s.get(id)).agent_notes }, fields);
-  for (const disabledFields of [null, 'Secret', [''], ['x\0'], ['x'.repeat(65)], Array(66).fill('x')]) {
-    const invalid = await respond({ protocol: 1, operation: 'action_command', params: { ...params, disabledFields } }, paths);
-    assert.equal(invalid.error.code, 'invalid');
-  }
 });
 // macOS file systems reject non-UTF-8 names.
 test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD sibling', { skip: process.platform === 'darwin' }, async () => {

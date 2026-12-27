@@ -44,13 +44,13 @@ await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.strin
 const stateFile = join(env.XDG_DATA_HOME,'pinote/electron/state.json');
 const saved = async () => JSON.parse(await readFile(stateFile,'utf8'));
 await writeFile(join(env.PI_CODING_AGENT_DIR,'pi-note.json'), JSON.stringify({ footer:{ fields:[{name:'Ticket'},
-  {name:'Hidden',disabled:true}, {name:'Child',label:'Pi child',icon:'pi-child',taskList:true}] } }));
+  {name:'Hidden'}, {name:'Child'}, {name:'Model',internal:true}] } }));
 const call = bridgeCaller(env.PINOTE_BRIDGE_COMMAND, [], env);
 const note = (...args) => JSON.parse(execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify',...args],{env,encoding:'utf8'}));
 const until = async (check, text) => { for (let i=0;i<100;i++) { if (await check().catch(()=>false)) return; await new Promise(r=>setTimeout(r,100)); } assert.fail(text); };
 call('create_tag',{name:'work',folder:project});
 let task = note('agent','create','--text=Run me','--tag=work');
-task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1', Hidden:'saved value', Model:'one/opus:high' }));
+task = note('agent','update',String(task.id),'--expected-updated-at',task.updated_at,'--set-json',JSON.stringify({ Ticket:'T-1', Model:'one/opus:high' }));
 const current = () => note('agent','get',String(task.id));
 const elsewhereProject = join(root,'elsewhere'); await mkdir(elsewhereProject);
 call('create_tag',{name:'misc',folder:elsewhereProject});
@@ -145,8 +145,6 @@ try {
 
   // A page cannot run a command of its own, or change a saved one without the confirmation.
   assert.equal(await page.evaluate(()=>typeof window.pinote.kitty),'undefined');
-  await assert.rejects(page.evaluate(({id,revision})=>window.pinote.previewAction(['pi','{field:Ticket}'],{id,revision,disabledFields:['Ticket']}),
-    { id:task.id, revision:current().updated_at }),/Invalid command/);
   // Nor name the folder a saved one runs in: without one settled by the main process nothing runs.
   await assert.rejects(page.evaluate(({action,id,revision})=>window.pinote.runAction(action,{id,revision}),{action:action.id,id:task.id,revision:current().updated_at}),/Invalid action/);
   // Settling a real folder for a different project cannot bypass Only for tags.
@@ -242,7 +240,6 @@ try {
   const startCommand = page.getByRole('button',{name:/^Start command:/});
   const launchModel = page.getByRole('button',{name:/^Launch model:/});
   const thinking = page.getByRole('button',{name:/^Launch thinking:/});
-  assert.equal(await page.locator('#toolbar [data-field="Model"]').count(),0,'New profiles hide the task Model picker');
   await launchModel.click();
   const models = page.getByRole('dialog',{name:'Launch model',exact:true});
   await models.getByRole('searchbox').fill('astra');
@@ -462,7 +459,7 @@ try {
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
   assert.equal((await saved()).kittyStartCommand,undefined,'Start flushes a right-click clear before launching');
   const restored = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.deepEqual(restored.slice(-3),[`:${join(bin,'pi')}`,':--model',':one/opus:high'],'Clearing restores the task model and its thinking suffix');
+  assert.deepEqual(restored.slice(-1),[`:${join(bin,'pi')}`],'Clearing leaves the model to Pi');
   assert.equal(JSON.parse(restored.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
@@ -502,7 +499,7 @@ try {
     const copy = note('agent','get',String(activeIds().find(id=>!known.includes(id))));
     assert.deepEqual([request.task_id,request.updated_at,cwd],[copy.id,copy.updated_at,`--cwd=${project}`]);
     assert.deepEqual([copy.text,copy.tag,copy.state,copy.agent_notes],['Run me','work','in_progress',{Model:'one/opus:high'}]);
-    assert.deepEqual(args.slice(-3),[`:${join(bin,'pi')}`,':--model',':one/opus:high']);
+    assert.deepEqual(args.slice(-1),[`:${join(bin,'pi')}`]);
     assert.deepEqual(current(),before,'The open task is unchanged');
     await setDuplicates(false);
     await writeFile(env.TEST_KITTY_LS,'[]');
@@ -591,7 +588,7 @@ try {
   await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
   await editor.waitFor({state:'detached'});
 
-  // The task's saved value, not the current checkbox, controls Kitty.
+  // The task's saved values reach the command.
   await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
   await kitty.getByRole('button',{name:'Choose icon…',exact:true}).click();
   await icons.getByRole('searchbox',{name:'Search icons'}).fill('pi-child');
@@ -602,94 +599,22 @@ try {
   await kitty.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/}).uncheck();
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
   await kitty.waitFor({state:'detached'});
-  await page.getByRole('tab',{name:'Fields',exact:true}).click();
-  const fields = page.locator('#settings-pane-fields');
-  await fields.getByRole('button',{name:/^Child:/}).click();
-  await fields.getByRole('combobox',{name:'Type',exact:true}).selectOption('checkbox');
-  assert.ok(await fields.getByRole('checkbox',{name:'Hide from agents'}).isChecked());
-  assert.equal(await fields.getByRole('group',{name:'Options'}).count(),0);
-  const checkedValue = fields.getByRole('textbox',{name:'Checked value'});
-  await checkedValue.fill('--pi-child');
-  await fields.getByRole('checkbox',{name:'Show in composer'}).check();
-  await shot('checkbox-settings');
-  // Each picker has its own position and visibility, independent of its shared field definition.
-  await settingsSaved(page,'Fields');
-  const toolbarPreview = page.getByRole('group',{name:'Toolbar preview'}), editorTab = page.getByRole('tab',{name:'Editor',exact:true});
-  await editorTab.click();
-  const showChild = page.getByLabel('Show Pi child (Child) in the toolbar',{exact:true});
-  await showChild.waitFor();
-  await page.getByLabel('Show Model in the toolbar',{exact:true}).check();
-  for (const width of [900,420]) {
-    await resize(width);
-    // Polling replaces the preview's children, so find and measure the label in one browser call.
-    assert.ok(await toolbarPreview.evaluate(preview=>{
-      const labels = preview.querySelectorAll('.composer-check');
-      if (labels.length !== 1) return false;
-      const label = labels[0];
-      const box = label.querySelector('input').getBoundingClientRect(), text = label.querySelector('span');
-      const rect = text.getBoundingClientRect();
-      return rect.left > box.right && rect.top < box.bottom && rect.bottom > box.top && text.clientWidth >= text.scrollWidth;
-    }),'The preview keeps the entire label beside its checkbox');
-  }
-  await page.getByLabel('Pi child (Child) style',{exact:true}).selectOption({label:'Icon only'});
-  const compact = toolbarPreview.locator('.composer-check.compact');
-  await compact.locator('img[src$="/pi-child.svg"]').waitFor();
-  assert.ok(await compact.locator('span').isHidden());
-  await showChild.uncheck();
-  await settingsSaved(page,'Editor');
-  assert.equal(await toolbarPreview.locator('.composer-check').count(),0);
-  assert.equal(await toolbarPreview.locator('[data-field="Model"]').count(),1);
-  await page.getByRole('tab',{name:'Fields',exact:true}).click();
-  await fields.getByText(/This field is hidden in Editor/).waitFor();
-  assert.ok(await fields.getByRole('checkbox',{name:'Show in composer'}).isChecked());
-  await editorTab.click();
-  await showChild.check();
-  await page.getByLabel('Show Model in the toolbar',{exact:true}).uncheck();
-  for (let i=0;i<2;i++) await page.getByRole('button',{name:'Reorder Pi child (Child)',exact:true}).press('ArrowUp');
-  await settingsSaved(page,'Editor');
-  assert.equal(await toolbarPreview.locator('[data-field="Model"]').count(),0);
-  assert.equal(await toolbarPreview.locator('.composer-check').count(),1);
-  const toolbar = (await saved()).toolbar;
-  assert.ok(toolbar.order.indexOf('field:Child') < toolbar.order.indexOf('template'));
-  assert.deepEqual(toolbar.hidden.filter(id=>id.startsWith('field:')),['field:Model']);
-  await page.getByRole('tab',{name:'Fields',exact:true}).click();
-  assert.ok(await fields.getByText(/This field is hidden in Editor/).isHidden());
-  await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await page.getByRole('button',{name:/^New-task tag:/}).click();
   await page.getByRole('dialog',{name:'New-task tag'}).locator('[data-tag="work"]').click();
-  assert.equal(await page.locator('#toolbar [data-field="Model"]').count(),0);
-  assert.equal(await page.locator('#toolbar .composer-fields + .template-control').count(),1);
-  const child = page.getByRole('checkbox',{name:'Pi child',exact:true});
-  const toggle = page.locator('#toolbar .composer-check.compact');
-  assert.ok(await toggle.locator('img[src$="/pi-child.svg"]').isVisible());
-  assert.match(await toggle.getAttribute('title'),/Pi child.*--pi-child/);
-  assert.ok(await toggle.evaluate(label=>label.offsetWidth===label.offsetHeight && label.parentElement.offsetWidth===label.offsetWidth));
-  assert.equal(await child.isChecked(),false);
-  const ids = [];
-  for (const checked of [true,false]) {
-    const text = checked ? 'Child task' : 'Normal task';
-    await child.setChecked(checked);
+  for (const child of [true,false]) {
+    const text = child ? 'Child task' : 'Normal task';
     await page.locator('#draft').click();
     await page.keyboard.type(text); await page.keyboard.press('Enter');
     const row = page.locator('.task-row',{hasText:text});
-    const id = await row.getAttribute('data-id'); ids.push(id);
+    const id = await row.getAttribute('data-id');
     await page.locator('#draft .cm-placeholder').waitFor();
-    await child.focus();
-    if (checked) await until(async()=>note('agent','get',id).agent_notes.Child==='--pi-child','Child flag saved');
-    else assert.equal(note('agent','get',id).agent_notes.Child,undefined);
-    const chip = row.locator('.task-field');
-    if (checked) {
-      assert.equal(await chip.textContent(),'Pi child');
-      assert.equal(await chip.getAttribute('title'),'Pi child');
-    } else assert.equal(await chip.count(),0);
-    assert.equal(await child.isChecked(),checked,'The checkbox remembers the last pick');
-    await page.keyboard.press('Space');
-    assert.equal(await child.isChecked(),!checked);
-    await shot(checked ? 'composer-child-off' : 'composer-child-on');
+    if (child) note('agent','update',id,'--expected-updated-at',note('agent','get',id).updated_at,'--set-json',JSON.stringify({ Child:'--pi-child' }));
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await writeFile(kittyLog,'');
     // A saved pre-picker Start command gets the overrides for this launch only.
     const before = (await saved()).customActions, confirmed = (await confirmations()).length;
-    if (checked) {
+    if (child) {
       await launchModel.click();
       await models.getByRole('button',{name:'example/claude-opus-5-6',exact:true}).click();
       assert.equal(await launchModel.textContent(),'opus-5-6');
@@ -704,7 +629,7 @@ try {
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty launch for '+text);
     const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.ok(!launch.some(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')));
-    const args = checked ? ['--pi-child','--model','example/claude-opus-5-6','--thinking','low'] : [];
+    const args = child ? ['--pi-child','--model','example/claude-opus-5-6','--thinking','low'] : [];
     assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),[join(bin,'pi'),...args].map(arg=>':'+arg));
     assert.deepEqual((await saved()).customActions,before);
     assert.equal((await confirmations()).length,confirmed);
@@ -714,54 +639,6 @@ try {
       {command:before[0].command,target:{id:item.id,revision:item.updated_at}});
     assert.deepEqual(preview.command,['pi',...args]);
   }
-  // Changing the definition never rewrites a saved task or silently enables the new value.
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
-  await page.getByRole('tab',{name:'Fields',exact:true}).click();
-  await fields.getByRole('button',{name:/^Child:/}).click();
-  assert.equal(await checkedValue.inputValue(),'--pi-child');
-  await checkedValue.fill('--new-value');
-  await page.keyboard.press('Escape'); await fields.waitFor({state:'detached'});
-  await until(async()=>!await child.isChecked(),'The old composer pick is no longer offered');
-  await selectTaskAction(page,Number(ids[0]),'Edit text…');
-  const edit = page.getByRole('dialog',{name:'Edit task '+ids[0],exact:true});
-  const flag = edit.getByRole('checkbox',{name:'Agent field Child'});
-  assert.ok(await flag.isChecked());
-  await edit.getByText('--pi-child (previous value)').waitFor();
-  await shot('checkbox-editor');
-  await flag.uncheck();
-  await until(async()=>note('agent','get',ids[0]).agent_notes.Child===undefined,'Unchecking removes the field');
-  await flag.check();
-  await until(async()=>note('agent','get',ids[0]).agent_notes.Child==='--new-value','Rechecking uses the current definition');
-  await page.keyboard.press('Escape'); await edit.waitFor({state:'detached'});
-  await page.locator(`.task-row[data-id="${ids[0]}"] .task-title`).click({modifiers:['Control']});
-  await page.locator('.bulk-task',{hasText:'Normal task'}).click();
-  await page.getByRole('button',{name:'Edit selected tasks'}).click();
-  const bulk = page.getByRole('dialog',{name:'Edit 2 tasks'}), both = bulk.getByRole('checkbox',{name:'Agent field Child'});
-  assert.ok(await both.evaluate(box=>box.indeterminate));
-  await both.click();
-  await bulk.getByRole('button',{name:'Apply to 2 tasks'}).click();
-  await bulk.waitFor({state:'detached'});
-  assert.equal(note('agent','get',ids[1]).agent_notes.Child,'--new-value');
-
-  // A temporary absence during a toolbar edit must not erase a picker's position.
-  const file = join(env.PI_CODING_AGENT_DIR,'pi-note.json'), definitions = JSON.parse(await readFile(file,'utf8'));
-  const settingsButton = page.getByRole('button',{name:'Settings',exact:true});
-  const setComposer = async enabled => {
-    await settingsButton.focus();
-    definitions.footer.fields.find(field=>field.name==='Child').composer = enabled;
-    await writeFile(file,JSON.stringify(definitions));
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-    await child.waitFor({state:enabled ? 'visible' : 'detached'});
-    assert.ok(await settingsButton.evaluate(button=>button===document.activeElement),'Reloading pickers preserves toolbar focus');
-  };
-  await setComposer(false);
-  await settingsButton.click(); await editorTab.click();
-  await page.getByLabel('Template style',{exact:true}).selectOption('compact');
-  await settingsSaved(page,'Editor');
-  await page.keyboard.press('Escape'); await editorTab.waitFor({state:'detached'});
-  await setComposer(true);
-  assert.equal(await page.locator('#toolbar .composer-fields + .template-control.compact').count(),1);
-  assert.ok(await toggle.isVisible(),'The checkbox keeps its icon-only style after re-enabling it');
   // Resume uses the selected session, not the edited Start command or a new task handoff.
   const one = 'a1234567-89ab-4cde-8fab-0123456789ab', two = 'b1234567-89ab-4cde-8fab-0123456789ab';
   const resumeTask = (...sessions) => {

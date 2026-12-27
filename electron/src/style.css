@@ -40,7 +40,6 @@ textarea { resize: none; line-height: 1.5; }
 .bulk-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 10px; padding: 4px; }
 .bulk-fields label { overflow-wrap: anywhere; }
 .bulk-fields :is(textarea,select) { width: 100%; }
-.bulk-fields > input[type=checkbox] { justify-self: start; width: 16px; height: 16px; accent-color: #89b4fa; }
 .bulk-fields label:has(:checked) + * { border-color: #89b4fa; }
 .bulk-add { display: flex; gap: 4px; }
 @media (max-height: 260px) { .bulk-body { flex-shrink: 0; overflow: visible; } }
@@ -164,11 +163,11 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 :is(.action-settings, #settings-pane-editor) .headings { min-height: 26px; font-size: 12px; box-shadow: inset 0 -1px #465163; }
 .action-drag img { opacity: .55; }
 @media (forced-colors: none) {
-  :is(.action-setting, .composer-check) input[type="checkbox"] { appearance: none; display: grid; place-items: center; background: #202530; border: 1px solid #67778c; padding: 0; cursor: pointer; }
-  :is(.action-setting, .composer-check) input[type="checkbox"]:checked { background: #97bcfa; border-color: #97bcfa; }
-  :is(.action-setting, .composer-check) input[type="checkbox"]:checked::after { content: ''; width: 4px; height: 8px; border: solid #222b38; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+  .action-setting input[type="checkbox"] { appearance: none; display: grid; place-items: center; background: #202530; border: 1px solid #67778c; padding: 0; cursor: pointer; }
+  .action-setting input[type="checkbox"]:checked { background: #97bcfa; border-color: #97bcfa; }
+  .action-setting input[type="checkbox"]:checked::after { content: ''; width: 4px; height: 8px; border: solid #222b38; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
   .action-setting input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
-  :is(.action-setting, .composer-check) input[type="checkbox"]:focus-visible { outline-offset: 2px; }
+  .action-setting input[type="checkbox"]:focus-visible { outline-offset: 2px; }
 }
 .task-content > .badge { min-width: 58px; margin: 0 3px; }
 /* Keep the original 58px for the tag plus the count's gap, padding and three digits. */
@@ -218,10 +217,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 #toolbar, .toolbar-preview { overflow-x: auto; }
 #toolbar { scrollbar-width: none; }
 #toolbar::-webkit-scrollbar { display: none; }
-/* A shrunk picker group keeps room for one picker: it never lies under the next item. */
-.composer-fields:not(:empty) { min-width: 28px; }
-/* Leave room for the name beside a labelled checkbox. */
-.composer-fields:has(.composer-check:not(.compact)) { min-width: 84px; }
 #toolbar > button, .toolbar-preview > button { flex-shrink: 0; }
 #toolbar > .creation-tag, .toolbar-preview > .creation-tag { flex-shrink: 1; }
 .move-handle { -webkit-app-region: drag; app-region: drag; cursor: move; }
@@ -246,7 +241,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 @media (max-width: 530px) { .manager-control { min-width: 44px; gap: 3px; padding-inline: 3px; } .manager-indicator::before { margin-left: 2px; } }
 @media (max-width: 530px) {
   #toolbar > button, #toolbar .composer-field { min-width: 23px; padding-inline: 2px; }
-  #toolbar .composer-fields:not(:has(.composer-check)) { min-width: 23px; }
 }
 @media (max-width: 430px) {
   #toolbar { gap: 0; }
@@ -254,7 +248,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 }
 @media (max-width: 375px) {
   #toolbar > button, #toolbar .composer-field { min-width: 19px; padding-inline: 0; }
-  #toolbar .composer-fields:not(:has(.composer-check)) { min-width: 19px; }
   .manager-control > img { display: none; }
   .manager-control .manager-indicator:not(:empty) { font-size: 10px; }
   .manager-control .manager-indicator::before { display: none; }
@@ -285,24 +278,8 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .find-count { color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .task-title mark { background: #6a5524; color: inherit; border-radius: 2px; }
 .creation-tag { min-width: 28px; max-width: 50%; flex-shrink: 1; justify-content: flex-start; }
-.composer-fields { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .composer-field { min-width: 28px; flex-shrink: 1; }
-.composer-fields .composer-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; color: #c9d2e0; }
-.composer-check:hover { background: #374151; border-color: #66758b; }
-.composer-check:not(.compact) img { display: none; }
-.composer-check.compact { position: relative; justify-content: center; padding: 4px; }
-.composer-check.compact img { width: 16px; height: 16px; }
-.composer-check.compact input[type="checkbox"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-.composer-check.compact:has(:checked) { background: #35445b; border-color: #89b4fa; }
-.composer-check.compact:has(:focus-visible) { outline: 2px solid #89b4fa; outline-offset: -2px; }
-@media (forced-colors: active) {
-  .composer-check.compact:has(:checked) { border: 3px double Highlight; }
-}
-.composer-check:has(:checked) { color: #a6c9ff; }
-.composer-check input[type="checkbox"] { flex-shrink: 0; width: 14px; height: 14px; margin: 0; border-radius: 3px; }
-.composer-check input[type="checkbox"]:not(:checked) { border-color: #98a7bd; }
-.composer-field span, .composer-check span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.composer-field.unset span:not(.tag-chevron) { color: #b6bfce; }
+.composer-field span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .template-control span { white-space: nowrap; }
 #toolbar > .template-control { flex-shrink: 1; }
 .template-control span:not(.tag-chevron) { overflow: hidden; text-overflow: ellipsis; }
@@ -311,8 +288,6 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 @media (max-width: 380px) { .template-control span, .composer-field span { display: none; } }
 /* The collapsed window has a fixed height: icons keep the pickers on one row. */
 body:has(#checklist[hidden]) .composer-field span { display: none; }
-/* There the pickers never wrap: a crowded toolbar scrolls sideways instead. */
-body:has(#checklist[hidden]) #toolbar > .composer-fields { flex-wrap: nowrap; flex-shrink: 0; }
 /* Its height follows the composer and a notice, so neither may depend on the window's height. */
 body:has(#checklist[hidden]) #draft-host .cm-editor { max-height: 144px; }
 body:has(#checklist[hidden]) #notice { max-height: 60px; }
@@ -435,9 +410,6 @@ body:has(#checklist[hidden]) #notice { max-height: 60px; }
 .edit-fields h3 { position: sticky; top: 0; margin: 0; color: #b6bfce; background: #232832; font-size: 11px; text-transform: uppercase; }
 .edit-fields label { flex-direction: row; align-items: baseline; gap: 8px; }
 .edit-fields label > span { flex: 0 0 90px; color: #b6bfce; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.edit-fields select { flex: 1; padding: 5px 7px; }
-.edit-fields .setting-toggle small { overflow-wrap: anywhere; }
-.edit-fields .setting-toggle input { flex-shrink: 0; }
 .edit-fields textarea { flex: 1; field-sizing: content; max-height: 7.5em; padding: 5px 7px; overflow-wrap: anywhere; }
 .edit-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .edit-feedback { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -529,7 +501,7 @@ body.image-window { border: 0; border-radius: 0; background: #232832; cursor: zo
 .task-row.undoable button.labelled:hover { background: rgb(0 0 0 / 38%); }
 .leaving { pointer-events: none; animation: leaving .4s ease forwards; }
 @keyframes leaving { 0%, 49% { opacity: 1; max-height: 34px; min-height: 33px; } 100% { opacity: 0; max-height: 0; min-height: 0; border-width: 0; } }
-@media (max-width: 310px) { .composer-fields:not(:has(.composer-check)), .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
+@media (max-width: 310px) { .composer-field { min-width: 25px; } #toolbar, .task-actions { gap: 0; } button { min-width: 25px; padding: 3px; } .badge { max-width: 17%; } .creation-tag { max-width: 32%; } }
 @media (max-height: 400px) { .action-settings [role="tabpanel"] { flex-shrink: 0; overflow: visible; } .action-layout { flex: none; } }
 @media (max-height: 260px) { .panel { gap: 4px; padding: 5px; } .edit-text { min-height: 40px; } #notice { max-height: 27vh; } #draft-host .cm-editor { max-height: 25vh; } }
 
@@ -690,16 +662,7 @@ body:has(.review-page) :is(#checklist, #composer) { visibility: hidden; }
 }
 .fields .tag-choice .field-kind { margin-left: auto; color: #b6bfce; font-size: 11px; white-space: nowrap; }
 .fields textarea { width: 100%; resize: vertical; }
-.field-display-options { border-top: 1px solid #414b5b; padding-top: 10px; }
-.field-display-options summary { cursor: pointer; font-weight: 600; }
-.field-display-options .setting-row { margin-top: 10px; }
-.picker-warning { display: none; color: #e5b567; font-size: 12px; }
-.switch:checked ~ .picker-warning:not([hidden]) { display: block; }
 .fields .watcher-editor { display: flex; flex-direction: column; gap: 8px; }
-.field-options { display: flex; flex-direction: column; gap: 4px; }
-.field-options .action-setting { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 28px; }
-.field-options .action-setting input { width: 100%; height: auto; margin: 0; }
-.field-options .watcher-row { align-items: center; margin-left: 32px; }
 .start-priority .action-setting { grid-template-columns: 28px minmax(0, 1fr); }
 .field-bar .action-setting { grid-template-columns: 28px minmax(0, 1fr) 28px; }
 .field-bar { display: flex; flex-direction: column; }
@@ -775,7 +738,7 @@ button.primary, button.primary:hover { background: #34445c; border-color: #7096c
 .setting-row > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-width: 0; min-height: 30px; }
 .setting-row > div > p { flex: 1 1 100%; margin: 0; }
 .setting-row .controls { flex-shrink: 1; }
-.setting-row > div > :is(input, textarea, .path-field, .watcher-chips, .watcher-param, .field-options, .field-bar), .setting-row > div > .switch + :is(p, span) { flex: 1 1 12em; min-width: 0; }
+.setting-row > div > :is(input, textarea, .path-field, .watcher-chips, .watcher-param, .field-bar), .setting-row > div > .switch + :is(p, span) { flex: 1 1 12em; min-width: 0; }
 .setting-row > div > :is(input[type="number"], input.short, input.switch) { flex: 0 0 auto; }
 .setting-row input[type="number"], .setting-row input.short { width: 7em; }
 .setting-row textarea { resize: vertical; }

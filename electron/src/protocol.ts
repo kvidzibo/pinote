@@ -1,10 +1,10 @@
-import type { FieldOption, FieldType, FieldValue } from '../../pi/field-values.ts';
+import type { FieldType, FieldValue } from '../../pi/field-values.ts';
 import type { LaunchOptions } from '../../backend/src/launch.ts';
 import type { ExportNote } from './export.ts';
 import type { TaskCosts } from '../../pi/extension/local-store.ts';
 import type { WorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { PhoneStatus } from './phone-link.ts';
-export type { FieldOption, FieldType, FieldValue };
+export type { FieldType, FieldValue };
 export const PROTOCOL = 1;
 export type View = 'active' | 'archive' | 'scheduled';
 export type Task = {
@@ -24,7 +24,7 @@ export type Mutation = { changed: boolean; id?: number; tag?: string; revision?:
 // Saved actions include the original tag and configured folder; directory may be a native pick.
 type ActionParams = Target & LaunchOptions & {
   tag?: string | null; folder?: string | null; directory: string;
-  disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean; piLaunch?: boolean;
+  prompt?: string; command: string[]; handoff: boolean; piLaunch?: boolean;
 };
 export type ManagerAction = 'status' | 'start' | 'stop' | 'focus';
 export type ManagerStatus = { state: 'stopped' | 'starting' | 'running' | 'disconnected'; occupied: number; max_parallel: number; waiting: number };
@@ -80,7 +80,7 @@ export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 export type CustomAction = { id: string; name: string; icon: string; command: string[]; mode: 'kitty' | 'background'; start: boolean; handoff: boolean; prompt?: string; tags?: string[] };
 export type CustomActionId = `custom:${string}`;
 export type TaskActionId = BuiltinTaskActionId | CustomActionId;
-/** Start in Kitty as shipped: Pi with the launch overrides, falling back to the task's Model. A saved action with this identifier, which no other action can have, takes its place
+/** Start in Kitty as shipped: Pi with the launch overrides. A saved action with this identifier, which no other action can have, takes its place
  * wherever `kitty` is placed. */
 export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'], mode: 'kitty', start: true, handoff: true };
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
@@ -252,19 +252,19 @@ export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS]
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
 export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+/** Saved toolbars may still hold the removed field pickers. */
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
-export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
+export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
-/** Built-ins with a style selector. Field pickers also support `compact`. */
+/** Items with a style selector. */
 export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'launchModel', 'launchThinking', 'filter'];
-export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: ToolbarItemId[] };
-// Older layouts have a single movable, hideable slot for all the pickers.
-type SavedToolbar = ToolbarSettings<ToolbarItemId | 'fields'>;
+export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: Id[] };
+// Older layouts also place the removed field pickers, one by one or as `fields`.
+type SavedToolbar = ToolbarSettings<ToolbarItemId | LayoutFieldId | 'fields'>;
 export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later'], compact: [] });
-export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields: LayoutFieldId[] = []): ToolbarSettings {
-  const available = new Set<ToolbarItemId>([...TOOLBAR_ITEMS, ...fields]);
-  const current = (id: ToolbarItemId | 'fields'): id is ToolbarItemId => id !== 'fields' && available.has(id);
+export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
+  const current = (id: string): id is ToolbarItemId => (TOOLBAR_ITEMS as readonly string[]).includes(id);
   const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current));
   // Built-ins added since this layout was saved follow the saved ones, with their default visibility.
   const defaults = defaultToolbar();
@@ -275,31 +275,7 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields:
     else order.push(id);
     if (defaults.hidden.includes(id)) hidden.add(id);
   }
-  // New pickers join the last picker, or start beside Template. Ignore fields no longer in the composer.
-  let at = value.order.indexOf('fields');
-  if (at < 0) {
-    at = order.indexOf('template') + 1;
-    order.forEach((id, index) => { if (id.startsWith('field:')) at = index + 1; });
-  }
-  order.splice(at, 0, ...fields.filter(id => !order.includes(id)));
-  if (value.hidden.includes('fields')) for (const id of fields) hidden.add(id);
   return { order, hidden: [...hidden], compact: value.compact.filter(current) };
-}
-/** Keep slots for temporarily disabled or unreadable fields when editing the visible rows. */
-export function retainToolbarFields(layout: ToolbarSettings, prior?: SavedToolbar): SavedToolbar {
-  if (!prior) return layout;
-  const order: SavedToolbar['order'] = [...layout.order], hidden: SavedToolbar['hidden'] = [...layout.hidden], compact = [...layout.compact];
-  // Expand the legacy slot only once there are pickers to inherit it.
-  const expanded = layout.order.some(id => id.startsWith('field:'));
-  if (!expanded && prior.hidden.includes('fields')) hidden.push('fields');
-  for (const [index, id] of prior.order.entries()) {
-    if (order.length >= MAX_TOOLBAR_ITEMS) break;
-    if (id === 'fields' ? expanded : layout.order.includes(id)) continue;
-    order.splice(index, 0, id);
-    if (id !== 'fields' && prior.hidden.includes(id)) hidden.push(id);
-    if (id !== 'fields' && prior.compact.includes(id)) compact.push(id);
-  }
-  return { order, hidden, compact };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
@@ -315,8 +291,6 @@ export type UIState = LaunchSelection & {
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
-  /** The value last picked beside the new-task input for each choice or checkbox shown there. */
-  creationFields?: Record<string, string>;
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: SavedTaskActions;
@@ -345,13 +319,7 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   }
   return undefined;
 }
-// Only new profiles and explicit resets hide the task picker. Older state without a toolbar keeps its layout.
-export function freshToolbar(): ToolbarSettings {
-  const toolbar = normalizeToolbar(undefined, ['field:Model']);
-  toolbar.hidden.push('field:Model');
-  return toolbar;
-}
-export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '', toolbar: freshToolbar() });
+export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
 export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
@@ -413,9 +381,7 @@ export const IMAGE_VIEWS = ['window', 'overlay', 'system'] as const;
 export type ImageView = typeof IMAGE_VIEWS[number];
 export type WindowSettings = { startup: WindowStartup; imageView: ImageView; current: { x: number; y: number; width: number; height: number } };
 /** A handoff field definition from pi-note.json with its effective values; `saved` is false for a preset the file does not define yet. */
-export type FieldDefinition = { name: string; label: string; type: FieldType; disabled?: boolean; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
-  /** Choice options or the checkbox's checked value; either control can appear in the composer. */
-  options?: FieldOption[]; checkedValue?: string; composer?: boolean;
+export type FieldDefinition = { name: string; label: string; type: FieldType; enabled: boolean; link: boolean; format: string; instructions: string; width?: number; saved: boolean;
   taskList?: boolean; taskListIcon?: boolean; taskListSmall?: boolean;
   /** Kept from agents: no tool, and the value stays out of their context. */
   internal?: boolean;
@@ -428,7 +394,7 @@ export type FieldSettings = { raw: string | null; footer: FooterSettings };
 /** What Pi's parser accepts for a saved footer. */
 export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined'> & { bar?: string[]; fields?: Omit<FieldDefinition, 'saved'>[] };
 /** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
-export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'options' | 'icon'>;
+export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'icon'>;
 export type ReviewPR = { url: string; state?: string; color: 'success' | 'warning' | 'error' | 'muted' | 'accent' | 'text'; diff?: { additions: number; deletions: number } };
 export type PreviewData = { task: Task; workerCost?: number | null; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
 export type PreviewRequest = { token: number; data: PreviewData; point: MenuPoint };

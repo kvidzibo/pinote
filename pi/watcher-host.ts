@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { FieldAutomation, prDisplay, type PublishReview } from './field-events.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
-import { defaultFieldInstructions, disabledFieldNames, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
+import { defaultFieldInstructions, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
 import { fieldType } from './field-values.ts';
 import { getAgentDir } from './config-path.js';
 
@@ -52,8 +52,7 @@ export function watcherSettings() {
     .map(({ config, declared, ...watcher }) => watcher);
   let fieldNames: string[] = [];
   try {
-    const config = parseFooterConfig(value), disabled = disabledFieldNames(config);
-    fieldNames = footerCatalog(config).filter((field) => !disabled.has(field.name)).map((field) => field.name);
+    fieldNames = footerCatalog(parseFooterConfig(value)).map((field) => field.name);
   } catch { /* Invalid footer settings: no suggestions. */ }
   return { raw, watchers, fieldNames };
 }
@@ -70,12 +69,11 @@ export { saveKittySettings } from './footer-config.ts';
 export function fieldSettings() {
   const { raw, value } = readConfigDocument();
   const config = parseFooterConfig(value), { fields: _fields, bar, ...layout } = config;
-  const disabledFields = [...disabledFieldNames(config)];
   const saved = new Set((config.fields ?? []).map((field) => field.name === 'PR' ? 'PRs' : field.name));
   const fields = footerCatalog(config).map((field) => ({ ...field, type: fieldType(field), enabled: field.enabled !== false,
     instructions: field.instructions ?? defaultFieldInstructions(field.name), saved: saved.has(field.name) }));
   // Without a field list, Pi shows the fields a task's own Bar value names; saving must not end that by accident.
-  return { raw, disabledFields, footer: { ...layout, bar: bar ?? null, fields, fieldsDefined: config.fields != null } };
+  return { raw, footer: { ...layout, bar: bar ?? null, fields, fieldsDefined: config.fields != null } };
 }
 export { saveFooterSettings as saveFieldSettings } from './footer-config.ts';
 /** What saving these entries will trust, for the desktop's confirmation: enabled scripts and the shared values they are given. */

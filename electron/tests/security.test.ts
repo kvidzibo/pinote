@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
@@ -98,10 +98,6 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   // A list field arrives as an array, with the definitions that format its entries.
   assert.ok(validPreviewData({ ...data, task: { ...task, agent_notes: { PRs: ['https://example.test/1'], Notes: 'text' } }, fields: [{ name: 'PRs', type: 'unique-list', link: true, format: '#<number>' }] }));
   for (const fields of [null, {}, [{ name: 'PRs' }], [{ name: 'PRs', link: true, format: '' }], [{ name: 'PRs', type: 'set', link: true, format: '' }], [{ name: 'PRs', type: 'list', link: 'yes', format: '' }], [{ name: 'PRs', type: 'list', link: true, format: '', extra: 1 }]]) assert.ok(!validPreviewData({ ...data, fields }));
-  // A choice field carries the options whose labels it shows.
-  const choice = (options: unknown) => validPreviewData({ ...data, fields: [{ name: 'Model', type: 'choice', link: true, format: '<value>', options }] });
-  assert.ok(choice([{ value: 'a', label: 'A' }, { value: 'b' }]));
-  for (const options of [null, 'a', ['a'], [{ label: 'A' }], [{ value: 'a', extra: 1 }], Array(65).fill({ value: 'a' })]) assert.ok(!choice(options));
   assert.ok(!validPreviewData({ ...data, task: { ...task, agent_notes: { PRs: [1] } } }));
   assert.ok(validPreviewRequest(request));
   const snapshot = (pi_sessions: unknown) => ({ protocol: 1, ok: true, result: {
@@ -625,32 +621,16 @@ test('selection toolbars accept saved orders from before Move to Later, but not 
   assert.ok(!accepts(old, ['later']));
 });
 
-test('individual toolbar pickers inherit the old group position and visibility, then follow their names', () => {
+test('toolbars saved with the removed field pickers still load without them', () => {
   const legacy: Parameters<typeof normalizeToolbar>[0] = { order: ['space', 'fields', 'settings'], hidden: ['fields'], compact: [] };
-  assert.ok(validState({ ...initialState(), toolbar: legacy }));
-  const hiddenOnly = { ...legacy, order: defaultToolbar().order };
-  assert.ok(retainToolbarFields(normalizeToolbar(hiddenOnly), hiddenOnly).hidden.includes('fields'));
-  const unavailable = normalizeToolbar(legacy);
-  unavailable.compact.push('tag');
-  const restored = retainToolbarFields(unavailable, legacy);
-  assert.ok(validState({ ...initialState(), toolbar: restored }));
-  const layout = normalizeToolbar(restored, ['field:Child', 'field:Model']);
-  assert.deepEqual(layout.order.slice(0, 5), ['space', 'field:Child', 'field:Model', 'phone', 'settings']);
-  assert.ok(layout.hidden.includes('field:Child') && layout.hidden.includes('field:Model'));
-  layout.hidden = ['field:Child'];
-  layout.compact.push('field:Child');
-  assert.ok(!validState({ ...initialState(), toolbar: { ...layout, compact: ['field:Missing'] } }));
-  layout.order.splice(1, 1); layout.order.unshift('field:Child');
-  assert.ok(validState({ ...initialState(), toolbar: layout }));
-  assert.deepEqual(normalizeToolbar(layout, ['field:Model', 'field:Child']), layout);
-  const changed = normalizeToolbar(layout, ['field:Model', 'field:Another "field"']);
-  assert.deepEqual(changed.order.slice(0, 5), ['space', 'field:Model', 'field:Another "field"', 'phone', 'settings']);
-  assert.deepEqual(changed.hidden, []);
-  assert.deepEqual(changed.compact, ['tag']);
-  const kept = retainToolbarFields(changed, layout);
-  assert.ok(validState({ ...initialState(), toolbar: kept }));
-  assert.deepEqual(normalizeToolbar(kept, ['field:Model', 'field:Child']), layout);
-  assert.deepEqual(normalizeToolbar(undefined, ['field:Child']).order.slice(0, 4), ['tag', 'template', 'field:Child', 'assign']);
+  const individual: typeof legacy = { order: ['field:Child', 'space', 'field:Model', 'settings'], hidden: ['field:Model'], compact: ['field:Child', 'tag'] };
+  for (const toolbar of [legacy, individual]) {
+    assert.ok(validState({ ...initialState(), toolbar }));
+    const layout = normalizeToolbar(toolbar);
+    assert.deepEqual(layout.order.slice(0, 3), ['space', 'phone', 'settings']);
+    assert.ok(![...layout.order, ...layout.hidden, ...layout.compact].some(id => id.startsWith('field')));
+  }
+  assert.ok(!validState({ ...initialState(), toolbar: { ...individual, compact: ['field:Missing'] } }));
 });
 
 test('toolbar settings keep Settings shown and take items added since they were saved', () => {
