@@ -362,7 +362,7 @@ function setComposerDraft(text: string): void {
   draftVersion++; resizeComposer(); saveSoon();
 }
 /** Adds the draft as a task; `start` then runs Start in Kitty on it. */
-async function addTask(start = false): Promise<void> {
+async function addTask(start: boolean): Promise<void> {
   // A paste still being stored belongs to this task.
   await composerEditor.imagesSettled();
   // The tag or assignment can change during that wait.
@@ -720,7 +720,7 @@ function placeToolbar(): void {
   const focused = document.activeElement;
   const nodes = toolbarNodes(toolbarLayout(state.toolbar));
   if (!nodes.includes(assignControl)) assignNext = false;
-  if (!nodes.includes(addStartControl)) delete state.enterStarts;
+  if (state.enterStarts && !nodes.includes(addStartControl)) { state.enterStarts = false; saveSoon(); renderToolbar(); }
   if (finding) nodes.unshift(findField);
   if (!nodes.includes(manager.control)) manager.close();
   toolbar.replaceChildren(...nodes); manager.sync();
