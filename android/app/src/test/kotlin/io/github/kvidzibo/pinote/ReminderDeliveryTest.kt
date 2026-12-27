@@ -89,11 +89,6 @@ class ReminderDeliveryTest {
             Process().deliver()
             assertEquals(-due, saved)
             assertEquals(1, posts)
-            notice = null // A fired reminder that's no longer visible stays gone.
-            Process().restart()
-            Process().deliver()
-            assertNull(saved)
-            assertNull(notice)
         }
         with(Device(false)) {
             interrupt("after post")
@@ -104,6 +99,48 @@ class ReminderDeliveryTest {
             Process().restart()
             Process().deliver()
             assertEquals(next, saved)
+            assertEquals(1, posts)
+        }
+    }
+
+    @Test fun shownReminderReturnsOnceAfterReboot() {
+        for (exact in listOf(false, true)) with(Device(exact)) {
+            Process().deliver()
+            Process().restart() // An ordinary process restart keeps the notice.
+            Process().deliver()
+            assertEquals(1, posts)
+            assertTrue(alarms.isEmpty())
+
+            for (reboot in 2..3) {
+                notice = null
+                alarms.clear()
+                Process().restart()
+                Process().restart() // Opening the app can also restore before the alarm arrives.
+                assertEquals(due, saved)
+                assertEquals(if (exact) setOf(due to false, due to true) else setOf(due to false), alarms)
+                Process().deliver()
+                Process().deliver()
+                Process().restart()
+                assertEquals(reboot, posts)
+                assertEquals(due, notice)
+                assertEquals(-due, saved)
+                assertTrue(alarms.isEmpty())
+            }
+        }
+    }
+
+    @Test fun handledReminderStaysGoneAfterReboot() {
+        // Opening the notice, completing the task and cancelling all cancel the reminder.
+        for (completedOffline in listOf(false, true)) with(Device(true)) {
+            Process().deliver()
+            if (!completedOffline) Process().cancel(id)
+            notice = null
+            alarms.clear()
+            Process().restart(active = !completedOffline)
+            Process().deliver()
+            assertNull(saved)
+            assertNull(notice)
+            assertTrue(alarms.isEmpty())
             assertEquals(1, posts)
         }
     }
