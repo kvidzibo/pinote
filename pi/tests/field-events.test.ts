@@ -199,8 +199,9 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     await automation.tick(); // Intake invalidates old results even with the same URL.
     assert.deepEqual(automation.statuses(task), []);
     await setMode({ state: 'pending', recheckAfterSeconds: 10 }); await automation.tick();
+    const beforeRemoval = (await callLog()).length;
     await update({}, ['PR']); await automation.tick(); await automation.tick();
-    assert.equal((await callLog()).at(-1).event, 'removed');
+    assert.equal((await callLog()).length, beforeRemoval, 'A bundled PR watcher does not run for a removal');
     assert.deepEqual(automation.statuses(task), []);
 
     // A competing process cannot execute while the durable lease is held.
