@@ -37,7 +37,13 @@ function fixture(t: {after(fn:()=>void):void}) {
     return spawnSync(process.execPath,['--experimental-strip-types',entry,...args],{env,encoding:'utf8'});
   };
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
-  return {root,bin,database,capture,cli,ok,env,connectManager};
+  // The user's own command, outside the agent shell whose session ID env may carry.
+  const person = (...args:string[]) => {
+    const session = env.PI_SESSION_ID;
+    env.PI_SESSION_ID = undefined;
+    try { return JSON.parse(ok(...args)); } finally { env.PI_SESSION_ID = session; }
+  };
+  return {root,bin,database,capture,cli,ok,person,env,connectManager};
 }
 test('racing CLI dispatches reserve before Kitty, including an uncertain outcome', async t => {
   const f = fixture(t);
@@ -300,7 +306,7 @@ function managedReview(t: Parameters<typeof fixture>[0]) {
   const wakes = () => local.queueNotices(f.database, manager, f.env.PINOTE_MANAGER_LEASE);
   const blocker = store.add('Other work');
   const block = () => {
-    const assigned = command('agent', 'assign', String(blocker), '--expected-updated-at', store.get(blocker).updated_at);
+    const assigned = f.person('agent', 'assign', String(blocker), '--expected-updated-at', store.get(blocker).updated_at);
     command('agent', 'work', String(blocker), '--expected-updated-at', assigned.updated_at);
   };
   const unblock = () => command('agent', 'unassign', String(blocker), '--expected-updated-at', store.get(blocker).updated_at);
@@ -332,7 +338,7 @@ test('unassigning a parked review retires it without false private activity', t 
 });
 
 test('unassigning a queued correction keeps the attached worker without reactivating the manager', t => {
-  const { key, command, complete, changes, snapshot, rev, wakes } = managedReview(t);
+  const { f, key, command, complete, changes, snapshot, rev, wakes } = managedReview(t);
   changes(complete().revision);
   command('agent', 'unassign', '1', '--expected-updated-at', rev());
   const task = command('agent', 'get', '1');
@@ -340,7 +346,7 @@ test('unassigning a queued correction keeps the attached worker without reactiva
   assert.deepEqual(task.unassigned_worker, { launch: key.launch_id, session: key.worker_session });
   assert.deepEqual(snapshot().tasks, []);
   assert.deepEqual(wakes(), []);
-  command('agent', 'assign', '1', '--expected-updated-at', rev());
+  f.person('agent', 'assign', '1', '--expected-updated-at', rev());
   command('agent', 'unassign', '1', '--expected-updated-at', rev());
   assert.equal(command('agent', 'get', '1').unassigned_worker, undefined);
 });
@@ -984,6 +990,23 @@ test('agent update accepts a list and reports it as an array, as Markdown and in
   const invalid=f.cli('agent','update','1','--expected-updated-at',task.updated_at,'--set-json','{"PRs":[]}');
   assert.equal(invalid.status,1); assert.match(invalid.stdout+invalid.stderr,/1–256 items/);
 });
+test('an agent shell cannot start, select, launch or assign tasks', t => {
+  const f = fixture(t);
+  f.env.PI_SESSION_ID = 'worker';
+  const task = JSON.parse(f.ok('agent', 'create', '--text=Parent', '--tag=Docs'));
+  const revision = ['--expected-updated-at', task.updated_at];
+  const starts = [['start', '1'], ['agent', 'start', '1', ...revision], ['agent', 'select', '1', '--cwd', f.root],
+    ['agent', 'assign', '1', ...revision], ['agent', 'create', '--text=New', '--tag=Docs', '--cwd', f.root], ['kitty', '1']];
+  for (const args of starts) {
+    const result = f.cli(...args);
+    assert.equal(result.status, 1, args.join(' ')); assert.match(result.stdout, /Agents cannot start/);
+  }
+  assert.deepEqual(JSON.parse(f.ok('list', '--all', '--json')).map((item: {id:number;state:string}) => [item.id, item.state]), [[1, 'active']]);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', '1')), task);
+  // The Manager's own process keeps its lease while acting for the user, without the shell's session ID.
+  Object.assign(f.env, { PI_SESSION_ID: undefined, PINOTE_MANAGER_LEASE: 'lease' });
+  assert.equal(JSON.parse(f.ok('agent', 'start', '1', ...revision)).state, 'in_progress');
+});
 test('agent create records provenance without delegating; manual add --json stays ordinary', t => {
   const f = fixture(t), folder = join(f.root, 'Docs');
   f.env.PI_SESSION_ID = 'inherited-id';
@@ -1005,7 +1028,7 @@ test('agent create records provenance without delegating; manual add --json stay
   const automatic = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text', 'Another follow-up', '--related-task-id', '1'));
   assert.deepEqual([automatic.agent_origin, automatic.creator_session, automatic.related_task_id, automatic.agent_status],
     ['agent', 'inherited-id', 1, null]);
-  const selected = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text=Start here', '--related-task-id=1', '--cwd', f.root));
+  const selected = f.person('agent', 'create', '--tag=Docs', '--text=Start here', '--related-task-id=1', '--cwd', f.root, '--pi-session-id=inherited-id');
   assert.deepEqual([selected.state, selected.agent_origin, selected.creator_session, selected.related_task_id,
     selected.agent_status, selected['pi-sessions']], ['in_progress', 'agent', 'inherited-id', 1, null, []]);
   assert.deepEqual(JSON.parse(f.ok('agent', 'selected', '--cwd', f.root)), selected);
@@ -1249,7 +1272,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.77.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.80.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');

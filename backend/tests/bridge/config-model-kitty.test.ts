@@ -23,7 +23,7 @@ beforeEach(() => {
   env = { ...process.env }; root = realpathSync(mkdtempSync(join(tmpdir(), 'pinote-model-')));
   process.env.HOME = join(root, 'home'); process.env.XDG_DATA_HOME = join(root, 'data'); process.env.XDG_STATE_HOME = join(root, 'state'); process.env.XDG_CONFIG_HOME = join(root, 'config');
   delete process.env.DISPLAY; delete process.env.KITTY_LISTEN_ON;
-  delete process.env.PINOTE_MANAGER_LEASE;
+  delete process.env.PINOTE_MANAGER_LEASE; delete process.env.PI_SESSION_ID;
   paths = discoverPaths(); model = new ReminderModel(paths);
 });
 afterEach(() => { Object.defineProperty(process, 'platform', platform); restoreEnv(env); rmSync(root, { force: true, recursive: true }); });
