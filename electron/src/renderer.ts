@@ -12,7 +12,7 @@ import { managerToolbar } from './manager-toolbar';
 import { agentLabels, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
-import type { AutostartMode, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
+import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { checkboxValue, fieldItems, fieldOptions, fieldText, formatPlaceholders, optionLabel } from '../../pi/field-values.ts';
 const api = window.pinote;
@@ -515,7 +515,7 @@ templateControl.className = 'template-control'; templateControl.setAttribute('ar
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'square-terminal', 'personal prompts',
-    'Applies to every Start in Kitty instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
+    'Applies to every Start in Kitty. By default it runs instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
   launchModel: launchPicker('launchModel', 'Launch model', 'cpu', 'Pi models',
     'Overrides the task model for Start in Kitty. None uses the task’s Model field or Pi’s default.', () => api.piModels()),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
@@ -1039,6 +1039,18 @@ function configureKitty(modal: Pane): void {
   autostart.append(...([['always', 'Always'], ['title-ends-with', 'If the title ends with'], ['text-ends-with', 'If the task ends with'],
     ['title-or-text-ends-with', 'If the title or the task ends with'], ['any-line-ends-with', 'If any line ends with'],
     ['never', 'Never']] as [AutostartMode, string][]).map(([value, text]) => new Option(text, value)));
+  // Highest priority first; a move replaces the array, so a save in flight keeps what it sent.
+  let priority: StartSource[] = [];
+  const sources: Record<StartSource, string> = { 'start-command': 'Start command picker', 'last-line-command': 'Last-line command', autostart: 'Autostart' };
+  const priorities = el('div', undefined, 'start-priority'); priorities.setAttribute('role', 'group'); priorities.setAttribute('aria-label', 'Start priority');
+  const position = el('span', undefined, 'sr-only'); position.setAttribute('aria-live', 'polite');
+  const drawPriority = (focus?: string) => {
+    const order = [...priority];
+    orderedList(priorities, order, id => sources[id], id => el('span', sources[id], 'action-name'), () => toggle.disabled, (id, to) => {
+      priority = order; drawPriority(id); position.textContent = `${sources[id]}, position ${to + 1} of ${order.length}`; update(); modal.edited(true);
+    }, () => undefined);
+    focusHandle(priorities, focus);
+  };
   const usesEndings = () => autostart.value.endsWith('ends-with');
   const readEndings = () => endings.value.split('\n').map(line => line.trim()).filter(Boolean);
   for (const input of [name, prompt, autoPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
@@ -1052,8 +1064,9 @@ function configureKitty(modal: Pane): void {
     settingRow('Autostart', autostart, endings, endingsHint),
     settingRow('Autostart without prompt', autostartWithoutPrompt, 'Start with the task context alone instead of sending the autostart prompt.'),
     settingRow('Autostart prompt', autoPrompt, 'Sent as your first message on autostart when the switch is off. No placeholders. Leave empty to draft instead.'),
-    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command starting the last line runs instead of normal autostart. Version 0.96.0+ ignores previews appended by the CLI. Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
-    settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.')),
+    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command starting the last line runs. Version 0.96.0+ ignores previews appended by the CLI. When it runs, Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
+    settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.'),
+    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. Requires pi-note 0.114.0+.')),
   settingSection('Pi sessions',
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
     settingRow('Task context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
@@ -1068,7 +1081,7 @@ function configureKitty(modal: Pane): void {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
     return onTaskComplete && taskContextUpdates && { oneTaskPerTab: toggle.checked, onTaskComplete, taskContextUpdates, autostart: autostart.value as AutostartMode,
       autostartSuffix: readEndings(), autostartWithoutPrompt: autostartWithoutPrompt.checked, autostartPrompt: autoPrompt.value,
-      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value };
+      commandOnStart: commandOnStart.checked, commandPrefix: commandPrefix.value, startPriority: priority };
   };
   const sharedProblem = () => !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
     : settings && !validKittyEndings(readEndings()) ? 'Not saved: enter 1 to 100 endings, each up to 100 characters.'
@@ -1078,6 +1091,7 @@ function configureKitty(modal: Pane): void {
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
     for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
+    for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     endings.hidden = endingsHint.hidden = !usesEndings();
     name.disabled = prompt.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
@@ -1089,8 +1103,7 @@ function configureKitty(modal: Pane): void {
   };
   const changed = () => {
     const next = draft();
-    return !!settings && !!next && (Object.keys(next) as (keyof KittyShared)[]).some(key => key === 'autostartSuffix'
-      ? next[key].join('\n') !== settings![key].join('\n') : next[key] !== settings![key]);
+    return !!settings && !!next && (Object.keys(next) as (keyof KittyShared)[]).some(key => JSON.stringify(next[key]) !== JSON.stringify(settings![key]));
   };
   // What is saved: also what Discard returns to.
   const fill = () => {
@@ -1100,9 +1113,9 @@ function configureKitty(modal: Pane): void {
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
       autostart.value = settings.autostart; endings.value = settings.autostartSuffix.join('\n');
       autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt;
-      commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix;
+      commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
     }
-    update();
+    update(); drawPriority();
   };
   const load = () => api.kittySettings().then(loaded => { settings = loaded; failure = ''; fill(); }, error => { failure = `Could not load Kitty settings: ${ipcMessage(error)}`; update(); });
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };

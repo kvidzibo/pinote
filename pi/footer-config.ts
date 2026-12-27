@@ -78,6 +78,15 @@ export function parseAutostart(root: Record<string, unknown>) {
     throw new Error("commandPrefix in pi-note.json must be 1 to 10 punctuation marks or symbols.");
   return { autostart: autostart as AutostartMode, autostartSuffix, autostartPrompt, autostartWithoutPrompt, commandOnStart, commandPrefix };
 }
+/** What may start Pi on Start in Kitty, highest priority first: the first that applies wins. */
+export const startSources = ["start-command", "last-line-command", "autostart"] as const;
+export type StartSource = typeof startSources[number];
+export function parseStartPriority(root: Record<string, unknown>): StartSource[] {
+  const value = Object.hasOwn(root, "startPriority") ? root.startPriority : startSources;
+  if (!Array.isArray(value) || value.length !== startSources.length || !startSources.every((source) => value.includes(source)))
+    throw new Error(`startPriority in pi-note.json must list ${startSources.join(", ")} once each.`);
+  return [...value];
+}
 export type PinoteSettings = { footer: FooterConfig; handoffPrompt: string; newSessionPrompt?: string };
 
 export type FooterField = { name: string; label: string; link: boolean; format: string; width?: number; enabled?: boolean; instructions?: string; type?: FieldType;
@@ -293,9 +302,10 @@ export function saveKittySettings(settings: Record<string, unknown>, expectedRaw
   const onTaskComplete = parseTaskCompletion(settings);
   const { autostartSuffix: suffixes, ...autostart } = parseAutostart(settings);
   const autostartSuffix = suffixes.length === 1 ? suffixes[0] : suffixes;
-  // Older desktop versions don't send this key; preserve any saved preference.
+  // Older desktop versions don't send these keys; preserve any saved preference.
   const contextUpdates = Object.hasOwn(settings, "taskContextUpdates") ? { taskContextUpdates: parseTaskContextUpdates(settings) } : {};
-  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates }));
+  const priority = Object.hasOwn(settings, "startPriority") ? { startPriority: parseStartPriority(settings) } : {};
+  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, kittyOneTaskPerTab, onTaskComplete, ...autostart, autostartSuffix, ...contextUpdates, ...priority }));
 }
 /** The desktop's Fields settings: replaces only the footer definitions and layout. */
 export function saveFooterSettings(footer: unknown, expectedRaw: string | null): string {

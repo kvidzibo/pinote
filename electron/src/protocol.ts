@@ -373,11 +373,15 @@ export type TaskContextUpdates = typeof TASK_CONTEXT_UPDATES[number];
 /** When a launch starts a turn instead of inserting a draft. */
 export const AUTOSTART_MODES = ['always', 'title-ends-with', 'text-ends-with', 'title-or-text-ends-with', 'any-line-ends-with', 'never'] as const;
 export type AutostartMode = typeof AUTOSTART_MODES[number];
+/** What may start Pi on Start in Kitty; the saved order puts the highest priority first. */
+export const START_SOURCES = ['start-command', 'last-line-command', 'autostart'] as const;
+export type StartSource = typeof START_SOURCES[number];
+export const validStartPriority = (value: unknown): value is StartSource[] => Array.isArray(value) && value.length === START_SOURCES.length && START_SOURCES.every(source => value.includes(source));
 /** Kitty settings shared with Pi in pi-note.json. */
 export type KittyShared = {
   oneTaskPerTab: boolean; onTaskComplete: TaskCompletionAction; taskContextUpdates: TaskContextUpdates;
   autostart: AutostartMode; autostartSuffix: string[]; autostartWithoutPrompt: boolean; autostartPrompt: string;
-  commandOnStart: boolean; commandPrefix: string;
+  commandOnStart: boolean; commandPrefix: string; startPriority: StartSource[];
 };
 export type KittySettings = KittyShared & { raw: string | null };
 export function validKittyEndings(value: unknown): value is string[] {

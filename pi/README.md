@@ -275,7 +275,7 @@ disable autostart. A handoff that omits `prompt` only selects the task.
 
 Electron’s **Start command** picker (desktop 0.118.0+, pi-note 0.113.0+)
 overrides the last-line command, autostart and draft on each fresh **Start
-in Kitty**. It runs the selected personal prompt template without arguments
+in Kitty**, unless you change the [Start priority](#start-priority). It runs the selected personal prompt template without arguments
 and keeps the full task text. If the template is unavailable or shadowed,
 Pi warns instead of running a different command. Right-click the picker or
 choose **None** to return to the behavior below.
@@ -299,6 +299,27 @@ A new conversation (`/new`) gets the full text without invoking the command.
 Only enable this for trusted tasks. A command can take arguments from the
 task, even inside a code block. Lines over 4000 UTF-16 code units or
 containing control characters other than tabs are skipped.
+
+### Start priority
+
+When several of these apply to a **Start in Kitty**, only the highest runs.
+Reorder them in **Settings → Kitty → Start priority** (desktop 0.120.0+,
+pi-note 0.114.0+), or list all three in `startPriority` in `pi-note.json`,
+highest first. The default is:
+
+```json
+"startPriority": ["start-command", "last-line-command", "autostart"]
+```
+
+- `start-command`: a template is selected in the **Start command** picker.
+- `last-line-command`: **Invoke command on start** is on and the last line is
+  an available command. If something else wins, the line stays in the agent’s
+  task text.
+- `autostart`: the [autostart](#autostart) condition matches. With **Always**,
+  anything below it never runs.
+
+If none applies, Pi drafts the start prompt. An unavailable Start command that
+wins still only warns.
 
 ### After completing a task
 

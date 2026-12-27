@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { FieldAutomation, prDisplay, type PublishReview } from './field-events.ts';
 import { parsePullRequests } from './pull-requests.js';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, watcherEntries, type FieldWatcher } from './field-watchers.ts';
-import { defaultFieldInstructions, disabledFieldNames, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
+import { defaultFieldInstructions, disabledFieldNames, footerCatalog, parseAutostart, parseFooterConfig, parseKittyOneTaskPerTab, parseStartPriority, parseTaskCompletion, parseTaskContextUpdates, readConfigDocument } from './footer-config.ts';
 import { fieldType } from './field-values.ts';
 import { getAgentDir } from './config-path.js';
 
@@ -62,7 +62,7 @@ export { saveFieldWatchers as saveWatcherSettings } from './footer-config.ts';
 export function kittySettings() {
   const { raw, value } = readConfigDocument();
   return { raw, oneTaskPerTab: parseKittyOneTaskPerTab(value), onTaskComplete: parseTaskCompletion(value),
-    taskContextUpdates: parseTaskContextUpdates(value), ...parseAutostart(value) };
+    taskContextUpdates: parseTaskContextUpdates(value), ...parseAutostart(value), startPriority: parseStartPriority(value) };
 }
 export { saveKittySettings } from './footer-config.ts';
 /** The desktop's Fields settings: every definition (saved ones, then unsaved presets) with its effective values, and the footer layout.
