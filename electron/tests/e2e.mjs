@@ -1334,14 +1334,14 @@ try {
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
     const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status');
     assert.deepEqual(await liveOrder(),untagged);
-    const body = '🚀  launch\n' + 'x'.repeat(1000);
+    const body = '🚀  launch\n' + 'x'.repeat(2110);
     const suggested = untaggedAgentTask(`Suggested task\n\n${body}`);
     const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
     const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
     await movedBadge.waitFor();
     const characterCount = suggestion.locator('.agent-status + .task-title + .character-count');
-    assert.equal(await characterCount.textContent(),'+1010');
-    assert.equal(await characterCount.getAttribute('title'),'1010 characters below the title');
+    assert.equal(await characterCount.textContent(),'+2.1k');
+    assert.equal(await characterCount.getAttribute('title'),'2120 characters below the title');
     await movedBadge.click();
     await page.getByRole('dialog',{name:'Agent review'}).waitFor();
     assert.equal(await suggestion.isVisible(),false);

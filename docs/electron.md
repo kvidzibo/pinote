@@ -84,8 +84,10 @@ Upgrading from older versions:
 ## Controls
 
 Each row shows the task's first line as its title. **+N** counts the characters
-below the title, excluding leading and trailing whitespace. Click a task's play
-icon to start it, then its checkmark to complete it.
+below the title, excluding leading and trailing whitespace. Counts of 1,000 or
+more use **k** (for example, **+2.1k** for 2,120). Hover over the count to see
+the exact number. Click a task's play icon to start it, then its checkmark to
+complete it.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
 scheduled reminders, Archive (with a search, a time range and restore), draft
 recovery and **Quit Pinote**.
