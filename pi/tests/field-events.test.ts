@@ -510,7 +510,7 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
       const task = await note('add', '--json', '--', url);
       tasks.push(await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: url })));
     }
-    const current: Record<string, string> = {}, receipts: string[] = [];
+    const added = `${urls[3]}0`, current: Record<string, string> = { [added]: 'passing' }, receipts: string[] = [];
     const check = async (...values: string[]) => {
       urls.forEach((url, index) => { current[url] = values[index] ?? current[url]; });
       await writeFile(states, JSON.stringify(current));
@@ -529,6 +529,13 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
     sql('UPDATE fw_conflict_turns SET since=0');
     await check('passing', 'conflict a', 'failed a');
     assert.deepEqual(alerted(), [3], 'Failed checks never wait, and a PR ready to merge does not time out');
+    await check('error');
+    assert.deepEqual(alerted(), [], 'A failed lookup does not release the turn');
+    tasks[0] = await note('agent', 'update', String(tasks[0].id), '--expected-updated-at', (await note('agent', 'get', String(tasks[0].id))).updated_at,
+      '--set-json', JSON.stringify({ PRs: `${urls[0]}\n${added}` }));
+    await automation.tick(); // Intake only: the edited list has no result yet.
+    assert.deepEqual(automation.statuses(tasks[0]), []);
+    assert.deepEqual(alerted(), [], 'Neither does editing the field');
     await check('merged', 'conflict a', 'conflict a');
     assert.deepEqual(alerted(), [2], 'The merge passes the turn on');
     sql('UPDATE fw_conflict_turns SET since=0');
