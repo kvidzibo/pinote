@@ -22,9 +22,22 @@ function fixture(t: {after(fn:()=>void):void}) {
   writeFileSync(join(bin,'dunstify'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\n', {mode:0o700});
   const env = {...process.env, HOME:root, PI_SESSION_ID:undefined as string | undefined, PINOTE_MANAGER_LEASE:undefined as string | undefined,
     XDG_DATA_HOME:join(root,'data'), XDG_STATE_HOME:join(root,'state'), PATH:`${bin}:/usr/bin:/bin`, CAPTURE:capture, TZ:'UTC'};
-  const cli = (...args:string[]) => spawnSync(process.execPath,['--experimental-strip-types',entry,...args],{env,encoding:'utf8'});
+  let inbox: LocalStore | undefined;
+  const connectManager = (local: LocalStore, manager: string) => {
+    const { token } = local.startManager();
+    assert.ok(local.connectManager(token, manager));
+    Object.assign(env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+    inbox = local;
+    return token;
+  };
+  const cli = (...args:string[]) => {
+    // Stand in for the Pi manager, whose lease would otherwise expire during slow CLI subprocesses.
+    // Stopped, disconnected and superseded leases stay invalid.
+    if (env.PINOTE_MANAGER_LEASE && env.PI_SESSION_ID) inbox?.heartbeat(env.PINOTE_MANAGER_LEASE, env.PI_SESSION_ID);
+    return spawnSync(process.execPath,['--experimental-strip-types',entry,...args],{env,encoding:'utf8'});
+  };
   const ok = (...args:string[]) => { const result=cli(...args); assert.equal(result.status,0, result.stdout+result.stderr); return result.stdout; };
-  return {root,bin,database,capture,cli,ok,env};
+  return {root,bin,database,capture,cli,ok,env,connectManager};
 }
 test('racing CLI dispatches reserve before Kitty, including an uncertain outcome', async t => {
   const f = fixture(t);
@@ -177,9 +190,7 @@ test('Manager chat and Electron answer one reviewed question through the same du
   const f = fixture(t), manager = 'owner';
   const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
   t.after(() => { local.close(); store.close(); });
-  const { token } = local.startManager();
-  assert.ok(local.connectManager(token, manager));
-  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const token = f.connectManager(local, manager);
   const id = store.add('OS?', { assign: true }), rev = () => store.get(id).updated_at;
   const key = { launch_id: 'launch', worker_session: 'worker' };
   store.reserveDispatch(id, rev(), key.launch_id, manager);
@@ -258,16 +269,10 @@ function managedReview(t: Parameters<typeof fixture>[0]) {
   const f = fixture(t), manager = 'review-owner';
   const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
   t.after(() => { local.close(); store.close(); });
-  const { token } = local.startManager();
-  assert.ok(local.connectManager(token, manager));
-  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const token = f.connectManager(local, manager);
   const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
   const key = { launch_id: 'review-launch', worker_session: 'review-worker' };
-  const command = (...args: string[]) => {
-    // The fixture stands in for the Pi manager across many CLI subprocesses.
-    assert.ok(local.heartbeat(f.env.PINOTE_MANAGER_LEASE!, manager));
-    return JSON.parse(f.ok(...args));
-  };
+  const command = (...args: string[]) => JSON.parse(f.ok(...args));
   const snapshot = () => command('agent', 'executions');
   command('agent', 'executions', '--max-parallel', '1');
   store.reserveDispatch(id, rev(), key.launch_id, manager);
@@ -514,9 +519,7 @@ test('disconnected completion waits for a reviewed settlement and verification, 
   const f = fixture(t), manager = 'owner';
   const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
   t.after(() => { local.close(); store.close(); });
-  const { token } = local.startManager();
-  assert.ok(local.connectManager(token, manager));
-  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  f.connectManager(local, manager);
   const id = store.add('Delivery', { assign: true }), rev = () => store.get(id).updated_at;
   const key = { launch_id: 'launch', worker_session: 'worker' };
   store.reserveDispatch(id, rev(), key.launch_id, manager);
@@ -838,9 +841,8 @@ test('queue completion preserves 30 words, preview and evidence without appendin
   const f = fixture(t);
   const store = new Store(f.database), local = LocalStore.open(f.database, true)!;
   t.after(() => { local.close(); store.close(); });
-  const manager = 'queue-owner', { token } = local.startManager();
-  assert.ok(local.connectManager(token, manager));
-  Object.assign(f.env, { PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token });
+  const manager = 'queue-owner';
+  f.connectManager(local, manager);
   for (const [usd, value] of [[null, 'usage unavailable.'], [0, '$0.00 USD'],
     [1.875, '$1.875 USD'], [0.0000001, '<$0.000001 USD']] as const) {
     const id = store.add('task', { assign: true }), rev = () => store.get(id).updated_at;
