@@ -504,9 +504,10 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
                   !(args.reply_to && launch && local?.inspect(launch, manager)?.worker_state === 'paused'))
                 throw new NoteError('Report saved. For missing verification from an idle worker use --clarify --reply-to WORKER_EVENT --expected-updated-at REV. Use --pr-event only for PR remediation.');
               const resume = note.agent_status === 'assigned';
+              const replyRevision = launch ? store.replyRevision(launch) : null;
               const result = (resume || note.agent_status === 'working') && launch &&
                 local?.queue(task, manager, note.updated_at, args.message!, { launch, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
-                  replyRevision: store.replyRevision(launch), feedback: note.agent_feedback, ...prTarget,
+                  replyRevision, feedback: note.agent_feedback, ...prTarget,
                   clarify: args.clarify ? worker => store.agentAction(args.id!, 'clarify', note.updated_at, undefined,
                     { manager, launchId: launch, worker, inbox: local }).updated_at : undefined,
                   resume: resume ? worker => store.agentAction(args.id!, 'resume', note.updated_at, undefined,
@@ -515,6 +516,12 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
                 const worker = launch && local?.inspect(launch, manager);
                 if (!worker || worker.worker_state !== 'idle')
                   throw new NoteError('This requires your current idle worker. Check pinote agent executions; do not resume a pause or interrupt takeover.');
+                if (note.agent_status === 'needs_input')
+                  throw new NoteError('Task status is needs_input. Wait for the human answer before requesting PR work.');
+                if (launch && local?.pendingReply(launch, replyRevision))
+                  throw new NoteError('Check pinote agent executions for pending_human_reply. Forward the exact agent_feedback once without --pr-event before requesting PR work.');
+                if (note.agent_status !== 'working')
+                  throw new NoteError('PR follow-ups require a working task. Check pinote agent executions.');
                 if (args.clarify || worker.unread || worker.last_event_id !== args.reply_to)
                   throw new NoteError('Read pinote response ID --json and use --reply-to with the latest worker event on this launch.');
                 throw new NoteError('--pr-event requires a current linked PR with an unhandled failure, conflict or actionable feedback. Passing checks alone do not qualify.' +

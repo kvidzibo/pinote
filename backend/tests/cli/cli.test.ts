@@ -677,6 +677,20 @@ for (const field of ['PRs', 'PR']) test(`message uses a recorded PR event for a 
   local.finish(key, 'response', 'Conflicts resolved', rev());
   workerEvent = readWorker();
   assert.equal(f.cli(...send()).status, 1, 'a fresh worker response does not make the PR event reusable');
+
+  store.agentAction(id, 'needs_input', rev(), 'Which platform?', { manager });
+  local.recordPRs(Number(id), key.launch_id, [{ url, state: 'failed', observation: { head: 'b'.repeat(40) } }]);
+  const failure = local.prNotices(f.database, manager).at(-1)!.event_id;
+  const fix = () => [...reply(), '--pr-event', failure];
+  assert.match(f.cli(...fix()).stdout, /needs_input/);
+  store.agentAction(id, 'reply', rev(), 'Linux');
+  assert.match(f.cli(...fix()).stdout, /pending_human_reply/);
+  assert.equal(local.queued(key), undefined);
+  f.ok('message', String(id), 'Linux', '--reply-to', workerEvent, '--expected-updated-at', rev());
+  assert.ok(local.take(key, workerEvent));
+  local.finish(key, 'response', 'Using Linux', rev());
+  workerEvent = readWorker();
+  assert.equal(JSON.parse(f.ok(...fix())).reply_to, workerEvent, 'the PR issue was not consumed');
 });
 
 for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} releases just the exited slot across restart`, t => {
