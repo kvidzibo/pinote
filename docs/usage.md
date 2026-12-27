@@ -167,7 +167,7 @@ unchanged. Use the returned revision for the next operation.
 Use a PNG (up to 4096 pixels per side) or a self-contained `.svg`. SVG needs
 `rsvg-convert` on PATH and is rendered to fit 2048 × 2048. Both input and PNG
 must fit 4 MiB. After success the source file is no longer needed: Electron
-and the worker's `pinote_get_image` use the PNG stored in Pinote.
+and the worker use the PNG stored in Pinote.
 
 #### Agent-created and delegated tasks
 

@@ -328,7 +328,7 @@ test('new and resumed queue Managers get summary rules and the settled worker es
   // Opening the worker here disconnects the Manager before the result arrives.
   const worker = await open({ dispatch: true, task_id: task.id, updated_at: assigned.updated_at, launch_id: launch.launch_id });
   assert.ok(!(await prompt(worker)).promptGuidelines.includes(rule));
-  assert.ok(worker.activeTools().includes('pinote_get_image'));
+  assert.equal(readFileSync(join(temp, `pinote-images-${process.getuid?.() ?? 'user'}`, hash), 'base64'), png);
   assert.deepEqual(worker.cards()[0].images[hash], { mime: 'image/png', data: png });
   worker.ctx.sessionManager.getEntries = () => worker.entries;
   const message = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done. Cost $99' }], usage: { cost: { total: 0.12345 } } };

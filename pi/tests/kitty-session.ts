@@ -21,7 +21,7 @@ export function kittySession(t: TestContext) {
   const clients: { handlers: Map<string, Function>; ctx: any; entries: any[]; notices: string[] }[] = [];
   Object.assign(process.env, {
     PINOTE_NOTE_COMMAND: join(root, 'backend/bin/note'), PI_CODING_AGENT_DIR: join(temp, 'agent'),
-    XDG_DATA_HOME: join(temp, 'data'), XDG_STATE_HOME: join(temp, 'state'),
+    XDG_DATA_HOME: join(temp, 'data'), XDG_STATE_HOME: join(temp, 'state'), TMPDIR: temp,
   });
   mkdirSync(join(temp, 'agent'));
   execFileSync('git', ['init', '--quiet', '--initial-branch=completion-test', temp]);

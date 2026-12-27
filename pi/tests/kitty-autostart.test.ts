@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { parseAutostart, parseStartPriority, startSources } from '../footer-config.ts';
@@ -260,7 +260,7 @@ test('CLI preview paragraphs preserve Kitty commands, their context and autostar
   assert.deepEqual(contextTexts(client), [command.text.replace('\n/review spacing', '')]);
   assert.equal(client.cards()[0].text, command.text);
   assert.equal(client.cards()[0].images[hash].data, png.toString('base64'));
-  assert.ok(client.activeTools().includes('pinote_get_image'));
+  assert.deepEqual(readFileSync(join(temp, `pinote-images-${process.getuid?.() ?? 'user'}`, hash)), png);
   await client.handlers.get('session_start')!({ reason: 'reload' }, client.ctx);
   await client.discover('reload');
   assert.equal(client.sent.length, 1);
@@ -284,7 +284,7 @@ test('Kitty command arguments keep image access, and /new gets the full task wit
   const launched = await open(request(text));
   assert.equal(launched.userMessages[0]?.[0], command);
   assert.deepEqual(contextTexts(launched), ['Fix layout']);
-  assert.ok(launched.activeTools().includes('pinote_get_image'));
+  assert.match(launched.entries.find(entry => entry.customType === 'pinote-context').content, /"images":"Read the image pinote:sha256-HASH from /);
 
   const carried = await open(undefined, [], 'new');
   assert.deepEqual(carried.userMessages, []);
