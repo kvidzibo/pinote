@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.74.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.75.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -197,10 +197,19 @@ test('exact fields, primitives and read-only domain validation', async () => {
   for (const r of bad) { assert.equal((await respond(r, paths)).error.code, 'invalid'); assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false); }
   const r = processRequest(JSON.stringify(request('add', { text: ' ', tag: null }))); assert.equal(JSON.parse(r.stdout).error.code, 'invalid'); assert.equal(existsSync(paths.state), false);
 });
+test('only a Kitty task handoff accepts a personal prompt name, never arguments or placeholders', () => {
+  const run = { id: 1, revision: 'x', directory: root, command: ['pi'], handoff: true, startCommand: 'review.私' };
+  assert.doesNotThrow(() => validate(request('kitty', run)));
+  for (const startCommand of [null, '', '/audit', 'audit more', '{title}', 'a\nb', 'a'.repeat(129)])
+    assert.throws(() => validate(request('kitty', { ...run, startCommand })));
+  assert.throws(() => validate(request('kitty', { ...run, handoff: false })));
+  assert.throws(() => validate(request('kitty', { ...run, prompt: 'draft' })));
+  assert.throws(() => validate(request('action_command', run)));
+});
 test('the live capability is restricted to a fixed Pi Kitty handoff', () => {
   const live = { id: 1, revision: 'x', directory: root, command: ['pi'], handoff: true, live: '9c5efb9f-3d68-4502-ab60-c5ca85a6aae2' };
   assert.doesNotThrow(() => validate(request('kitty', live)));
-  for (const patch of [{ command: ['pi', '--extra'] }, { handoff: false }, { prompt: 'text' }, { live: 'bad' }]) {
+  for (const patch of [{ command: ['pi', '--extra'] }, { handoff: false }, { prompt: 'text' }, { startCommand: 'review' }, { live: 'bad' }]) {
     assert.throws(() => validate(request('kitty', { ...live, ...patch })));
   }
   assert.throws(() => validate(request('action_command', live)));

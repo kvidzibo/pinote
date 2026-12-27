@@ -37,8 +37,9 @@ export function kittySession(t: TestContext) {
     const handlers = new Map<string, Function>(), commands = new Map<string, any>(), notices: string[] = [];
     const choices: unknown[] = [], sent: string[] = [];
     const userMessages: Parameters<ExtensionAPI['sendUserMessage']>[] = [];
-    const getCommands: ExtensionAPI['getCommands'] = () => ['audit', 'review'].map((name) => ({
-      name, source: 'prompt', sourceInfo: { path: join(temp, `${name}.md`), source: 'local', scope: 'user', origin: 'top-level' },
+    const getCommands: ExtensionAPI['getCommands'] = () => ['shadowed', 'audit', 'review', 'shadowed', 'project-only'].map((name, index) => ({
+      name, source: index === 0 ? 'extension' : 'prompt',
+      sourceInfo: { path: join(temp, `${name}.md`), source: 'local', scope: name === 'project-only' ? 'project' : 'user', origin: 'top-level' },
     }));
     let shutdowns = 0, idle = true;
     let activeTools: string[] = [];

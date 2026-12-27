@@ -733,11 +733,12 @@ async function boot() {
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
-      const prompt = action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle;
+      const startCommand = id === KITTY_ACTION.id && action.mode === 'kitty' && action.handoff ? state.kittyStartCommand : undefined;
+      const prompt = startCommand ? undefined : action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle;
       const mask = await actionFieldMask(action.command, action.handoff ? prompt : undefined);
       if (closing) throw new Error('Invalid action');
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }), ...mask };
-      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
+      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }), ...(startCommand && { startCommand }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
       if (!expanded.ok) return expanded;

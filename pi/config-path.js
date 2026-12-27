@@ -6,6 +6,11 @@ export function getStateDir() {
     const home = process.env.XDG_STATE_HOME;
     return join(home && isAbsolute(home) ? home : join(homedir(), '.local/state'), 'pinote');
 }
+// A personal prompt filename stem, passed as a name only (no slash or arguments).
+/** @param {unknown} name */
+export function validPromptName(name) {
+    return typeof name === 'string' && /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]{0,127}$/u.test(name);
+}
 // Same personal configuration location in Pi, the desktop and watchers.
 /** @returns {string} */
 export function getAgentDir() {

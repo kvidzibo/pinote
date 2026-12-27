@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { validPromptName } from './config-path.js';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
@@ -74,7 +75,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let session: PinoteSession | undefined, ui: PinoteUI | undefined;
   const kitty = new KittyPane((command, args, options) => pi.exec(command, args, options));
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
-  let autostart: 'context' | { text: string; command?: boolean } | undefined;
+  let autostart: 'context' | { text: string; command?: 'task' | 'personal' } | undefined;
   let latestContextOnly = false, turnStarted = false;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
   // Image references can come from the visible task text or the command arguments.
@@ -242,7 +243,7 @@ export default function pinote(pi: ExtensionAPI): void {
       const branch = ctx.sessionManager.getBranch();
       let carried = reason === 'new' && previous ? transfers.get(previous) : undefined;
       let launch: { task_id: number; updated_at: string; dispatch?: true; launch_id?: string } | undefined;
-      let prompt: string | undefined, liveToken: string | undefined, launchId: string | undefined;
+      let prompt: string | undefined, startCommand: string | undefined, liveToken: string | undefined, launchId: string | undefined;
       const fresh = reason === 'startup' && !branch.some((entry) => entry.type === 'message' || entry.type === 'custom' && entry.customType === ENTRY_TYPE);
       if (request) {
         try {
@@ -262,6 +263,10 @@ export default function pinote(pi: ExtensionAPI): void {
           if (parsed.prompt !== undefined) {
             if (typeof parsed.prompt !== 'string' || [...parsed.prompt].length > 4000) throw new Error('Invalid launch prompt');
             prompt = editorText(parsed.prompt);
+          }
+          if (parsed.startCommand !== undefined) {
+            if (prompt !== undefined || parsed.live || parsed.launch_id || !validPromptName(parsed.startCommand)) throw new Error('Invalid start command');
+            startCommand = parsed.startCommand;
           }
           launchId = parsed.launch_id;
           launch = { task_id: parsed.task_id, updated_at: parsed.updated_at, ...(parsed.dispatch ? { dispatch: true, launch_id: parsed.launch_id } : {}) };
@@ -316,7 +321,8 @@ export default function pinote(pi: ExtensionAPI): void {
             await kitty.claim(launch.task_id, session.signal);
             if (liveToken) phone = { token: liveToken, revision: launch.updated_at };
             if (launch.dispatch) autostart = 'context';
-            else if (command) autostart = { text: command, command: true };
+            else if (startCommand) autostart = { text: `/${startCommand}`, command: 'personal' };
+            else if (command) autostart = { text: command, command: 'task' };
             else if (settings && settings.autostart !== 'never' && (settings.autostartWithoutPrompt || settings.autostartPrompt.trim())) {
               const { autostart: mode, autostartSuffix: suffixes } = settings;
               // Read last: a failed read drops the view, and only the draft and the card depend on it.
@@ -395,8 +401,17 @@ export default function pinote(pi: ExtensionAPI): void {
         // The snapshot is already in history. Start a run without duplicating it;
         // before_agent_start still refreshes the task before the first request.
         pi.sendMessage({ customType: AUTOSTART, content: '', display: false }, { triggerTurn: true, deliverAs: 'followUp' });
-      } else if (run?.command) pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
-      else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
+      } else if (run?.command) {
+        if (run.command === 'personal') {
+          // Check after discovery, in Pi's dispatch order: an extension can shadow a prompt.
+          const match = pi.getCommands().find(item => item.name === run.text.slice(1));
+          if (match?.source !== 'prompt' || match.sourceInfo?.scope !== 'user' || match.sourceInfo.origin !== 'top-level') {
+            ctx.ui.notify(`Pinote: personal template ${run.text} is unavailable or shadowed. Nothing was sent.`, 'warning');
+            return;
+          }
+        }
+        pi.sendUserMessage(run.text, { expandPromptTemplates: true, deliverAs: 'followUp' });
+      } else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event) => {

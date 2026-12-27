@@ -227,11 +227,25 @@ try {
   await page.keyboard.press('Escape'); await pane.waitFor({state:'detached'});
   await until(()=>rowButton.locator('img').evaluate(image=>/action-icons\/[0-9a-f]{64}\.svg$/.test(image.src) && image.naturalWidth>0),'The icon file is shown');
   await retagDuringStart();
+  // A persistent launch preference, not a field of the already-created task or an option for other actions.
+  await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'Review this task.');
+  const startCommand = page.locator('#toolbar .start-command');
+  await startCommand.click();
+  const commandPicker = page.getByRole('dialog',{name:'Start command',exact:true});
+  await commandPicker.getByRole('searchbox').fill('/rev');
+  await commandPicker.getByRole('button',{name:'/review',exact:true}).waitFor();
+  await page.keyboard.press('Enter');
+  await until(async()=>(await saved()).kittyStartCommand==='review','Start command is saved');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  assert.equal(await startCommand.textContent(),'/review');
   await selectTaskAction(page,task.id,'Fail loudly');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab');
   const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.ok(launch.includes(`--cwd=${project}`));
-  assert.equal(JSON.parse(launch.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,task.id);
+  const customRequest = JSON.parse(launch.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
+  assert.equal(customRequest.task_id,task.id);
+  assert.equal(customRequest.startCommand,undefined);
   assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),['/bin/sh','-c',script,'sh','T-1','Run me; $(touch bad)'].map(part=>`:${part}`));
   assert.ok(launch.some(arg=>arg.startsWith('--tab-title=')),'The tab is named as it opens');
   await until(async()=>current().state==='in_progress','The task is started first');
@@ -250,7 +264,17 @@ try {
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
   const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.equal(shipped.at(-1),`:${join(bin,'pi')}`); assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
-  assert.equal(JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
+  const shippedRequest = JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
+  assert.equal(shippedRequest.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
+  assert.equal(shippedRequest.startCommand,'review');
+  assert.equal(current().text,'Run me');
+  await startCommand.click({button:'right'});
+  await until(async()=>(await saved()).kittyStartCommand===undefined,'Right-click clears the persistent launch command');
+  await writeFile(kittyLog,'');
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty returns to the configured prompt');
+  const restored = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.equal(JSON.parse(restored.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
   // A saved action is tried from its editor, and duplicated as a new one that is confirmed like any other.

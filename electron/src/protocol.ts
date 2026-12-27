@@ -47,7 +47,7 @@ export type Operations = {
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
-  kitty: { params: ActionParams & { tabTitle?: string; live?: string }; result: Mutation };
+  kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -248,13 +248,13 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'startCommand', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */
 export const TOOLBAR_REQUIRED: readonly ToolbarItemId[] = ['space', 'settings'];
 /** Built-ins with a style selector. Field pickers also support `compact`. */
-export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'filter'];
+export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 'startCommand', 'filter'];
 export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: ToolbarItemId[] };
 // Older layouts have a single movable, hideable slot for all the pickers.
 type SavedToolbar = ToolbarSettings<ToolbarItemId | 'fields'>;
@@ -267,6 +267,7 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields:
   const defaults = defaultToolbar();
   for (const id of TOOLBAR_ITEMS) if (!order.includes(id)) {
     if (id === 'manager') order.splice(order.indexOf('assign') + 1, 0, id);
+    else if (id === 'startCommand') order.splice(order.indexOf('manager') + 1, 0, id);
     else order.push(id);
     if (defaults.hidden.includes(id)) hidden.add(id);
   }
@@ -307,7 +308,7 @@ export type UIState = {
   creationTag?: string | null;
   /** The value last picked beside the new-task input for each choice or checkbox shown there. */
   creationFields?: Record<string, string>;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyStartCommand?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;

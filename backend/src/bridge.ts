@@ -9,6 +9,7 @@ import { VERSION, discoverPaths, resolvePath, withDisplayLock, BusyError, jsonSt
 import { GuiConfig, ConfigError, guiConfigPath } from './config.ts';
 import { decodeImage, imageInfo, validImageHash } from './images.ts';
 import { ReminderModel } from './model.ts';
+import { validPromptName } from '../../pi/config-path.js';
 import { start_in_kitty, expand_command, launch_request, validate_directory, kittyAddressEnv, UncertainLaunch, tab_title, validate_tab_title, validate_start_prompt, DEFAULT_START_PROMPT, start_manager_in_kitty, focus_manager_in_kitty } from './kitty.ts';
 // Phone transfers can carry 4 MiB of tasks and 8 MiB of base64 images.
 export const PROTOCOL = 1, MAX_REQUEST = 12 * 1024 * 1024, MAX_ID = 9007199254740991;
@@ -83,7 +84,7 @@ export function validate(request: any): [string, Record<string, any>] {
     if (p.action === 'reply' || p.action === 'changes') allowed = [...allowed, 'message'];
     else if (!['assign', 'unassign', 'requeue', 'force_done', 'accept', 'undo_accept'].includes(p.action)) invalid();
   }
-  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live'].filter(key => Object.hasOwn(p, key))];
+  if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command') {
     allowed = [...allowed, ...['prompt', 'disabledFields'].filter(key => Object.hasOwn(p, key))];
     if (Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
@@ -126,6 +127,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (op === 'kitty' || op === 'action_command') validate_directory(p.directory);
   if (Object.hasOwn(p, 'tabTitle')) validate_tab_title(p.tabTitle);
   if (Object.hasOwn(p, 'prompt')) validate_start_prompt(p.prompt);
+  if (Object.hasOwn(p, 'startCommand') && (!p.handoff || Object.hasOwn(p, 'live') || Object.hasOwn(p, 'prompt') || !validPromptName(p.startCommand))) invalid();
   if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
       !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
@@ -321,7 +323,7 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         const title = tab_title(note, p.tabTitle);
         // Expanded before anything starts: a command that cannot run for this task launches nothing.
         const directory = validate_directory(p.directory);
-        try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, expand_command(p.command, note, directory), p.handoff, p.live); }
+        try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, expand_command(p.command, note, directory), p.handoff, { live: p.live, startCommand: p.startCommand }); }
         catch (error) {
           // NoteError: nothing was launched. Otherwise a tab or window may exist.
           if (error instanceof NoteError) throw error;
