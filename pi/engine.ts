@@ -17,7 +17,6 @@ import { proposalText } from './proposal.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
 import { taskTitle } from './task-title.ts';
-import { LocalStore } from './extension/local-store.ts';
 import { launchDescription } from './extension/task-images.ts';
 import { parsePR } from './pr-url.js';
 
@@ -34,8 +33,7 @@ const TaskRead = z.object({ task_id: TaskId }).strict();
 const SingleLineTag = z.string().refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value), 'tag must be a single line without control characters');
 // Match the saved spelling exactly: even a leading U+FEFF is significant.
 const SavedTag = SingleLineTag.refine((value) => /\P{Zs}/u.test(value) && [...value].length <= 64);
-const TaskInput = z.object({ title: z.string(), description: z.string().optional(), tag: SavedTag }).strict();
-const ProposalInput = TaskInput.extend({ tag: z.string() })
+const ProposalInput = z.object({ title: z.string(), description: z.string().optional(), tag: z.string() }).strict()
   .transform(({ title, description, ...rest }) => ({ ...rest, text: proposalText(title, description) }));
 const PiSessionId = z.string().max(256).regex(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/).optional();
 const Proposal = z.object({
@@ -123,7 +121,7 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     managedFooter = supports(58);
     if (identity !== null) supported.set(identity, managedFooter);
     if (forCreation) {
-      capabilities = { addJson: supports(52), followUp: supports(64), savedTag: supports(73), openNotes: supports(82) };
+      capabilities = { addJson: supports(52), savedTag: supports(73), openNotes: supports(82) };
     }
   }
   return {
@@ -136,56 +134,6 @@ async function note(args: string[], signal: AbortSignal): Promise<string> {
 }
 async function savedTags(signal: AbortSignal): Promise<string[]> {
   return z.array(z.string()).parse(JSON.parse(await note(['agent', 'tags'], signal)));
-}
-// Definite rejections return safe messages so the session can refresh normally.
-// A lost response or invalid receipt after launch is still an uncertain write.
-async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, signal: AbortSignal) {
-  const { state, piSessionId } = caller;
-  const parsed = z.object({ task_id: TaskId, task: TaskInput, check: z.boolean().optional() }).strict().safeParse(input);
-  if (!parsed.success) return { error: 'No task created. Invalid follow-up details.' };
-  const { task_id, task, check } = parsed.data;
-  const dispatched = state.dispatchedId === task_id;
-  const stale = { error: 'No task created. The active Pinote task changed; wait for the updated Pinote context message.' };
-  if (state.selectedId !== task_id || dispatched && !state.worker) return stale;
-  let text: string;
-  try { text = proposalText(task.title, task.description); }
-  catch { return { error: 'No task created. Invalid follow-up text.' }; }
-  const cli = await prepareNote(signal, { forCreation: true }).catch(() => null);
-  if (!cli) return { error: 'No task created. Could not check the note CLI version.' };
-  if (!cli.followUp) return { error: 'No task created. Linked follow-ups require note 0.64.0+.' };
-  // The CLI checks eligibility, worker ownership and exact saved tag in the insert transaction.
-  const args = ['agent', 'create', `--text=${text}`, '--follow-up-to', String(task_id), `--tag=${task.tag}`];
-  if (piSessionId) args.push('--pi-session-id', piSessionId);
-  const launch = dispatched ? state.worker!.launch : undefined;
-  if (launch) args.push('--launch-id', launch);
-  const fingerprint = createHash('sha256').update(JSON.stringify([piSessionId ?? caller.conversationId, task_id, launch, text, task.tag])).digest('hex');
-  const local = LocalStore.open(database(), true)!;
-  try {
-    // A retry of an uncertain write must recover its note, not list it as a duplicate.
-    if (check && cli.openNotes && !local.pendingFollowUp(fingerprint)) {
-      let open: object | null;
-      try { open = JSON.parse(await cli.run(['agent', 'open', `--tag=${task.tag}`])); }
-      catch { return { error: 'No task created. Could not list the open notes.' }; }
-      if (open) return open;
-    }
-    const id = local.followUpRequest(fingerprint);
-    let receipt: string;
-    try { receipt = await cli.run([...args, '--request-id', id]); }
-    catch (error) {
-      const { code, stdout } = error as { code?: number; stdout?: string };
-      if (code === 1 && stdout) {
-        const { outcome } = JSON.parse(stdout);
-        if (outcome === 'parent_changed' || outcome === 'tag_changed') {
-          local.acknowledgeFollowUp(id);
-          return outcome === 'parent_changed' ? stale : { error: 'No task created. Choose a saved tag.' };
-        }
-      }
-      throw error;
-    }
-    const created = z.object({ id: TaskId, related_task_id: z.literal(task_id) }).parse(JSON.parse(receipt));
-    local.acknowledgeFollowUp(id);
-    return created;
-  } finally { local.close(); }
 }
 // The picker and Kitty pickup both run ordinary Start. A selection is also
 // released if the task is delegated from Electron during the conversation.
@@ -910,10 +858,6 @@ return {
       if (state.proposal && !await consumed(state.proposal.id)) await consume(state.proposal.id);
       changed();
       result = { status: 'Proposal pending the user\'s decision: the user can accept or decline it in the UI. No task is created or selected until accepted. Continue working without asking again.' };
-    } else if (name === 'create_follow_up') {
-      const created = await createFollowUp(input, caller, signal);
-      if ('id' in created) changed();
-      result = created;
     } else if (name === 'get_task') {
       const args = TaskRead.parse(input);
       result = JSON.parse(await note(['agent', 'get', String(args.task_id)], signal));

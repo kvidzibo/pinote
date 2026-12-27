@@ -5,7 +5,7 @@ import { validPromptName } from './config-path.js';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
-import { CONTEXT, RULES, followUpRule, hasGitHubRemote, latestContext, registerTools } from './extension/tools.ts';
+import { CONTEXT, RULES, hasGitHubRemote, latestContext, registerTools } from './extension/tools.ts';
 import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseStartPriority, parseTaskContextUpdates, parseTaskOfferPolicy, readConfigDocument, type AgentInterface, type StartSource, type TaskOfferPolicy } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
@@ -26,7 +26,6 @@ const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map
 
 const WATCHER = 'pinote-field-watcher';
 const AUTOSTART = 'pinote-autostart';
-type CliGuide = 'none' | 'unselected' | 'all';
 type Snapshot = { content: string; details?: { requestHash: string } };
 
 function instructions({ id, text, images, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated }: AgentTask): TaskRequest {
@@ -94,7 +93,6 @@ export default function pinote(pi: ExtensionAPI): void {
   let file: string | undefined, watcherDispatchPending = false, startupTask: number | undefined;
   let autostart: 'context' | { text: string; command?: 'task' | 'personal' } | undefined;
   let latestContextOnly = false, turnStarted = false;
-  // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined;
   const ours = new Set<string>();
   let cli: string | undefined;
@@ -104,9 +102,8 @@ export default function pinote(pi: ExtensionAPI): void {
     catch { hiddenForSources = new Set(tools?.toolFields.values()); }
     return hiddenForSources;
   }
-  // A run's prompt can be frozen before the user selects a task. Keep direct
-  // tools for actions the current prompt did not explain until the next run.
-  let cliGuide: CliGuide = 'none';
+  // Offer direct tools for commands that the current run's prompt did not explain.
+  let cliExplained = false;
   // A message sent during a run is appended when its turn ends; until then compare against it.
   // `since` is the branch length at sending: Pi's entry after it confirms the append, even once compaction drops the message.
   let deferred: (Snapshot & { since: number }) | undefined, syncs = Promise.resolve();
@@ -118,24 +115,18 @@ export default function pinote(pi: ExtensionAPI): void {
   let launchRequest = process.env.PINOTE_LAUNCH_TASK;
   delete process.env.PINOTE_LAUNCH_TASK; // Never inherit consent into another Pi process or /reload.
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
-  /** A selection change swaps the whole set. For an unchanged selection, enforce agent visibility
-   * without restoring tools the user switched off. */
-  let applied: { id: number | null; shell: boolean } | undefined;
+  /** The set never depends on the selection, so the same setup gives the same request.
+   * Tools are added when first offered; one the user switched off stays off while it is offered. */
+  let applied: Set<string> | undefined;
   const applyTools = () => {
-    if (!tools || shownSelection === undefined) return;
-    const id = shownSelection, active = pi.getActiveTools();
-    const same = applied?.id === id;
-    const shell = active.includes('bash') && (cliGuide === 'all' || id === null && cliGuide === 'unselected');
-    const { toolFields, routine } = tools;
+    if (!tools || !ready) return;
+    const active = pi.getActiveTools(), shell = active.includes('bash') && cliExplained;
+    const { names, toolFields, routine } = tools;
     const hidden = refreshHiddenFields();
-    const offered = (id === null ? tools.unselected : tools.selected)
-      .filter(name => !hidden.has(toolFields.get(name) ?? '') && !(shell && routine.has(name)));
-    // Drop stale or externally restored tools even if the selection hasn't changed.
-    // Switching bash on/off changes just the commands with direct fallbacks.
-    const swap = (name: string) => !same || applied?.shell !== shell && routine.has(name);
-    const kept = active.filter(name => !ours.has(name) || !swap(name) && offered.includes(name));
-    const next = [...kept, ...offered.filter(swap)];
-    applied = { id, shell };
+    const offered = new Set(names.filter(name => !hidden.has(toolFields.get(name) ?? '') && !(shell && routine.has(name))));
+    const kept = active.filter(name => !ours.has(name) || offered.has(name));
+    const next = [...new Set([...kept, ...[...offered].filter(name => !applied?.has(name))])];
+    applied = offered;
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
   };
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
@@ -162,7 +153,7 @@ export default function pinote(pi: ExtensionAPI): void {
       const { id, tag, state, fields } = task;
       const update = agentMessage({ task: { id, tag, state, fields }, checks });
       return update === seen ? undefined : { content: update };
-    } finally { applyTools(); } // Once, after the read: removing a tool only to add it back drops the tools Pi is still restoring.
+    } finally { applyTools(); } // Field visibility can change between runs.
   };
   /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
   const deliver = (ctx: ExtensionContext, snapshot: Snapshot) => {
@@ -191,7 +182,7 @@ export default function pinote(pi: ExtensionAPI): void {
     };
     save(40);
   };
-  /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
+  /** Refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
     live.check(); local.check();
     const view = session?.view;
@@ -200,7 +191,6 @@ export default function pinote(pi: ExtensionAPI): void {
     const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
     shownSelection = id;
-    if (id === null) applyTools(); // A task's set waits for the context read, which also applies it.
     await sync(ctx);
   };
   /** Freeze the interface and field definitions together until /reload or a new session. */
@@ -212,7 +202,7 @@ export default function pinote(pi: ExtensionAPI): void {
       fields = footerCatalog(parseFooterConfig(value));
     } catch { /* Invalid settings: no field tools. */ }
     tools = registerTools(pi, getSession, fields, agentInterface);
-    for (const name of [...tools.unselected, ...tools.selected]) ours.add(name);
+    for (const name of tools.names) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
   };
   registerTaskEntries(pi);
@@ -403,9 +393,9 @@ export default function pinote(pi: ExtensionAPI): void {
     if (registering) register(ctx);
     cli = session && tools?.agentInterface === 'cli' ? await sessionCli(pi, ctx, session, tools.commands).catch(() => undefined) : undefined;
     hiddenForSources = undefined;
-    cliGuide = cli ? 'all' : 'none';
+    cliExplained = !!cli;
     // Before the startup card, which resources_discover appends.
-    ready = true; await selectionChanged(ctx);
+    ready = true; applyTools(); await selectionChanged(ctx);
     local.listen(database(), ctx, request === undefined && (reason === 'startup' || reason === 'reload') ? manager : undefined,
       reason === 'reload' || reason === 'tree' ? session : undefined);
     if (session?.hasPendingFieldNotifications) try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }
@@ -512,16 +502,15 @@ export default function pinote(pi: ExtensionAPI): void {
   const singleLine = (rule: string) => rule.replace(/\n/g, ' ');
   const path = fileURLToPath(import.meta.url);
   const proposal = 'While no Pinote task is selected: Do not offer Pinote tasks unless the user explicitly asks.';
-  function cliRule(cli: string, mode: CliGuide, hidden?: Set<string>) {
-    // A task can be deselected mid-run and proposals have no direct tool fallback.
+  function cliRule(cli: string, hidden?: Set<string>) {
+    // List everything regardless of the selection: it can change mid-run, and the same setup should give the same prompt.
     const usage = [
       'tags (saved tags)',
       'propose TITLE DESCRIPTION TAG only without a selected task, for UI acceptance (single-line title ≤60, total ≤4000, use "" for no description, saved tag required)',
     ];
-    if (mode === 'all') {
-      usage.push('follow-up ID TITLE DESCRIPTION TAG only with explicit user approval (active task ID, same limits)');
-      for (const field of tools?.commands ?? []) if (hidden && !hidden.has(field.field)) usage.push(`${field.command} ID VALUE: ${field.instructions}`);
-    }
+    const fields = (tools?.commands ?? []).filter(({ field }) => hidden && !hidden.has(field))
+      .map(({ command, instructions }) => `${command} ID VALUE: ${instructions}`);
+    if (fields.length) usage.push(`only with a selected task (active task ID): ${fields.join('; ')}`);
     return `Pinote: ${cli} COMMAND. ${usage.join('; ')}`;
   }
 
@@ -531,14 +520,14 @@ export default function pinote(pi: ExtensionAPI): void {
     const { reply } = data as { reply(value: unknown): void };
     const sections = { ...(tools?.agentInterface === 'tools' ? {} : { pinote_cli: 'CLI instructions' }), pinote_task_offers: 'Task offers', pinote_manager: 'Manager instructions' };
     const rules: Record<string, string> = {};
-    for (const rule of [...RULES, followUpRule]) rules[rule] = 'Rules';
+    for (const rule of RULES) rules[rule] = 'Rules';
     for (const [field, rule] of tools?.fieldRules ?? []) {
       if (!hiddenForSources?.has(field)) rules[singleLine(rule)] = 'Rules';
     }
     rules[proposal] = sections.pinote_task_offers;
     for (const rule of [ownerRule, queueRule]) rules[rule] = sections.pinote_manager;
     if (cli && sections.pinote_cli) {
-      const guide = cliRule(cli, shownSelection == null ? 'unselected' : 'all', hiddenForSources);
+      const guide = cliRule(cli, hiddenForSources);
       rules[singleLine(guide)] = sections.pinote_cli;
     }
     reply({ id: 'pinote', name: 'Pinote', path,
@@ -551,10 +540,8 @@ export default function pinote(pi: ExtensionAPI): void {
   function guidance(selectedTools: readonly string[], explicitOnly: boolean, managerRule?: string) {
     const rules = [...RULES], sections: Record<string, string> = {};
     if (explicitOnly) rules.push(proposal);
-    let mode: CliGuide = 'none';
     if (cli && selectedTools.includes('bash')) {
-      mode = shownSelection == null ? 'unselected' : 'all';
-      const guide = cliRule(cli, mode, mode === 'all' ? refreshHiddenFields() : undefined);
+      const guide = cliRule(cli, refreshHiddenFields());
       rules.push(guide);
       sections.pinote_cli = guide;
     }
@@ -563,7 +550,7 @@ export default function pinote(pi: ExtensionAPI): void {
       rules.push(managerRule);
       sections.pinote_manager = managerRule;
     }
-    return { rules, sections, mode };
+    return { rules, sections };
   }
 
   pi.events.on('system-prompt:preview-v1', (data) => {
@@ -589,8 +576,8 @@ export default function pinote(pi: ExtensionAPI): void {
     latestContextOnly = latestOnly;
     const explicitOnly = policy === 'never' || policy === 'github-remote' && !await hasGitHubRemote(pi, ctx);
     const options = event.systemPromptOptions;
-    const { rules, sections, mode } = guidance(cli ? pi.getActiveTools() : [], explicitOnly, local.managerRule);
-    cliGuide = mode;
+    const { rules, sections } = guidance(cli ? pi.getActiveTools() : [], explicitOnly, local.managerRule);
+    cliExplained = 'pinote_cli' in sections;
     (options.promptGuidelines ??= []).push(...rules);
     // A custom prefix omits Pi's rules; a forced prompt omits all structured sections.
     if (options.customPrompt) Object.assign(options.sections ??= {}, sections);

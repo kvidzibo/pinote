@@ -345,7 +345,7 @@ no Git commands, but an enabled watcher such as
 ### Agent tools and context
 
 As of pi-note 0.108.0, **Startup** in pi-context can preview Pinote’s
-instructions for the preset’s tools and current selection. This requires
+instructions for the preset’s tools. This requires
 pi-context’s `promptGuidelines` preview support. Previewing does not refresh
 the task or start a CLI. Git-dependent offer rules and dispatch ownership
 not yet known to the session are checked on the real request.
@@ -365,7 +365,6 @@ or adding command instructions to the prompt. Both modes use the local
 | --- | --- |
 | `tags` | `pinote_list_tags` |
 | `propose TITLE DESCRIPTION TAG` | `pinote_propose` |
-| `follow-up ID TITLE DESCRIPTION TAG` | `pinote_create_follow_up` |
 | `pr ID URL` | `pinote_add_prs` |
 | `worktree ID ROOT` | `pinote_add_worktrees` |
 
@@ -376,24 +375,29 @@ its ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
 reply is lost, check the task before retrying.
 
-In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
-the direct tools listed above **except** `pinote_propose`. If a run starts
-without a selection and you select a task mid-run, Pi offers direct tools
-until the next run can include the task commands in its prompt. The CLI prompt always includes
-`propose` in case you deselect a task mid-run. The command rejects proposals
-while a task is selected.
+Since pi-note 0.123.0, the instructions and tools stay the same whether or not a
+task is selected, so selecting or clearing one doesn't change the system prompt.
+Each command states when it applies, and calls that don't fit the current
+selection are rejected. Changing settings, such as hiding a field, can still
+change them. This version also removes the agent's `follow-up` command and
+`pinote_create_follow_up` tool. To link a related task yourself, use
+[`pinote agent create`](../docs/usage.md).
 
-As of pi-note 0.106.0, proposals and follow-ups require a saved tag.
+In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
+`pinote_add_prs` and `pinote_add_worktrees`. Tags and proposals then have no
+direct tool.
+
+As of pi-note 0.106.0, proposals require a saved tag.
 Use `tags` or `pinote_list_tags` to choose one. If none exist, save a tag
 in Pinote first.
 
-Since pi-note 0.121.0 with note 0.82.0+, the first `propose` or `follow-up` call
+Since pi-note 0.121.0 with note 0.82.0+, the first `propose` call
 creates nothing if the tag has open notes. It returns their IDs, tags and titles
 so the agent can check for duplicates. If none covers the work, the agent repeats
 the call with `--checked` right after the command name, or `checked: true` for the
-direct tools.
+direct tool.
 
-The available actions follow the selection:
+Actions that apply:
 
 - **No task selected:** **`propose`** proposes a new task (a
   single-line `title` of 1–60 characters, optional `description` and a saved
@@ -411,18 +415,7 @@ The available actions follow the selection:
   Assigning a task to an agent in Electron makes it unavailable for ordinary
   Pi selection and completion, including if it was already selected. It does
   not stop Pi.
-- **Task selected:** **`follow-up`** creates a user-approved
-  follow-up without switching tasks. It takes the same title, description and
-  required saved tag as a proposal. **`tags`** is available here
-  too. The new task is active and unassigned.
-  Electron shows **Related task: #…** in its preview. The link comes from the
-  selected task shown to the agent, not the working directory or session
-  history. Requires note 0.64.0+; older versions won't create a follow-up.
-  If Pi reports an uncertain write, retry with the same details in the same
-  session for the same parent. Pi keeps the request ID in the private local
-  inbox until the CLI returns a valid receipt or a definite rejection. After
-  success, a separately approved follow-up gets a new ID even if its contents
-  are identical.
+- **Task selected:** the agent can update its fields.
   If the task text or launch command arguments reference a
   [stored image](../docs/usage.md#attach-the-selected-design), the task message
   says where to `read` it. Pinote copies the first 20 images to a

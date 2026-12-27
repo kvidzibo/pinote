@@ -29,9 +29,9 @@ const View = z.object({
   footer: z.array(z.object({ text, openApp: z.literal(true).optional(), url: z.string().max(2048).optional(), action: z.string().optional(), doubleAction: z.string().optional(), style: z.object({ italic: z.boolean().optional(), color: z.enum(['accent', 'muted', 'text']).optional() }).strict().optional(), width: z.number().int().min(3).max(1000).optional() }).strict()).max(128).optional(),
 }).strict();
 
-const agentTools = (fields: any[] = []) => {
+const agentTools = (fields: any[] = [], agentInterface?: 'tools') => {
   const tools = new Map<string, any>();
-  registerTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as any, () => assert.fail('No tool call expected'), fields);
+  registerTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as any, () => assert.fail('No tool call expected'), fields, agentInterface);
   return tools;
 };
 
@@ -103,7 +103,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const savedFields = footerCatalog(readFooterDocument().config);
     assert.ok(savedFields.some((f) => f.name === promoted && f.enabled !== false), 'The legacy name is a saved, enabled definition');
     const registered = [...agentTools(savedFields).values()];
-    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_worktrees']);
+    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_add_worktrees']);
     assert.ok(!JSON.stringify(registered).includes(promoted), 'No tool name, label, description, snippet or rule carries the task-derived name');
     // PRs and Worktrees are unique lists: saved as arrays; an existing entry is skipped.
     assert.deepEqual(await field('Worktrees', 'unique-list', '/tmp/example-worktree'), ['/tmp/example-worktree']);
@@ -261,9 +261,9 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       state = view.state;
       view = (await act(view, 'search', '')).view;
     });
-    await t.test('structured proposal limits agree across the follow-up schema and engine without truncation or selection', async () => {
+    await t.test('structured proposal limits agree across the tool schema and engine without truncation or selection', async () => {
       await cli('agent', 'create', '--text=Tag fixture', '--tag=MCP');
-      const toolSchema = Compile(agentTools().get('pinote_create_follow_up').parameters);
+      const toolSchema = Compile(agentTools([], 'tools').get('pinote_propose').parameters);
       const valid = [
         { title: 'T' }, { title: 'x'.repeat(60), description: '' },
         { title: '😀'.repeat(60), description: 'd'.repeat(3938) },
@@ -355,8 +355,6 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(accepted.agent_origin, 'agent');
     assert.equal(accepted.creator_session, 'original-session');
     assert.equal(accepted.related_task_id, null, 'An accepted standalone proposal has no parent');
-    const followUp = (task_id: number) => client.callTool({ name: 'create_follow_up', arguments: { task_id, task: { title: 'Stale', tag: 'MCP' } }, _meta: meta() });
-    assert.match((await followUp(accepted.id + 1)).content[0].text, /No task created.*active Pinote task changed/);
     assert.equal(accepted.state, 'in_progress');
     assert.ok(accepted['pi-sessions'].includes('12345678-1234-4234-8234-123456789012'), 'The accepting session starts the task');
     assert.equal(accepted.text, 'Replacement task\n\nReplacement details\n\n- Keep Markdown');
@@ -370,7 +368,6 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     view = await read();
     view = (await act(view, view.footer!.find((item) => item.action === 'preview')!.doubleAction!)).view;
     assert.equal(view.state.selectedId, null, 'Footer double-click completion clears selection');
-    assert.match((await followUp(accepted.id)).content[0].text, /No task created.*active Pinote task changed/);
     assert.equal(view.footer?.[0].openApp, true);
     native = false; scoped = false;
     const emptyState = state;
@@ -596,13 +593,13 @@ test('agent context is the selected task only, read-only and fails closed; propo
     assert.deepEqual(JSON.parse(selectedText), { task: { id: task.id, text: task.text, tag: 'Saved', state: task.state, fields: updated.agent_notes } });
     assert.equal(await read(), selectedText);
     assert.deepEqual(await cli('agent', 'get', String(task.id)), updated, 'Context reads never mutate the task');
-    // Saved tags are checked at execution, not in the follow-up schema.
+    // Saved tags are checked at execution, not in the tool schema.
     assert.deepEqual(JSON.parse((await client.callTool({ name: 'tags', arguments: {}, _meta: meta() })).content[0].text), ['Saved']);
-    const tagged = Compile(agentTools().get('pinote_create_follow_up').parameters);
+    const tagged = Compile(agentTools([], 'tools').get('pinote_propose').parameters);
     assert.equal(tagged.Check({ title: 'T', tag: 'Saved' }), true);
     assert.equal(tagged.Check({ title: 'T', tag: '' }), false);
     assert.equal(tagged.Check({ title: 'T' }), false);
-    assert.equal(tagged.Check({ title: 'T', tag: 'Saved', task_id: task.id }), false, 'The follow-up parent comes from the active task');
+    assert.equal(tagged.Check({ title: 'T', tag: 'Saved', task_id: task.id }), false);
     state = {};
     const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Pending new work', tag: 'Saved' }, _meta: meta() });
     assert.equal(proposal.isError, undefined);

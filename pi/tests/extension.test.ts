@@ -302,7 +302,7 @@ test('mutations never replay; read-only recovery preserves selection and shows d
   await advance(30_000); assert.equal(h.connections(), ++connections);
   assert.equal(calls, 1); assert.equal((h.session.view as NativeView | undefined)?.state.selectedId, 7);
   assert.match(components[0].render(80).join(''), /Task/);
-  await assert.rejects(h.session.tool('create_follow_up', {}), /may have committed/);
+  await assert.rejects(h.session.tool('update_field', {}), /may have committed/);
   await h.session.stop();
   await advance(60_000);
   assert.equal(h.connections(), connections, 'Stopping cancels pending recovery');
@@ -893,7 +893,7 @@ test('context sources label existing messages, sections and exact rules without 
     messages: { 'pinote-context': 'Task context', 'pinote-field-watcher': 'Field watcher', 'pinote-response': 'Child report', 'pinote-autostart': 'Autostart' },
     sections: { pinote_cli: 'CLI instructions', pinote_task_offers: 'Task offers', pinote_manager: 'Manager instructions' } });
   assert.deepEqual(preview.promptGuidelines.map((rule: string) => rules[rule]), ['Rules', 'Rules', 'Task offers']);
-  for (const name of ['pinote_create_follow_up', 'pinote_set_next']) assert.equal(rules[h.tools.get(name).promptGuidelines[0]], 'Rules');
+  assert.equal(rules[h.tools.get('pinote_set_next').promptGuidelines[0]], 'Rules');
   assert.ok(Object.keys(rules).every(rule => !rule.startsWith('- ') && !rule.includes('\n') && !rule.includes(h.state.task.text)));
   assert.ok(!Object.values(rules).includes('CLI instructions'));
   assert.deepEqual(counts(), before);
@@ -907,8 +907,7 @@ test('Startup previews follow task, preset tools and field visibility without pr
   const initial = h.sources();
   const unselected = h.preview()[0].promptGuidelines;
   assert.equal(initial.rules[unselected.at(-1)], 'CLI instructions');
-  assert.match(unselected.at(-1), /tags .*propose TITLE/);
-  assert.doesNotMatch(unselected.join('\n'), /follow-up ID|pr ID VALUE/);
+  assert.match(unselected.at(-1), /tags .*propose TITLE.*only with a selected task.*pr ID VALUE: Save PRs\. One at a time\..*worktree ID VALUE/);
   assert.deepEqual(h.preview(['read']), [{ path, promptGuidelines: unselected.slice(0, -1) }]);
 
   await h.select(7);
@@ -918,7 +917,7 @@ test('Startup previews follow task, preset tools and field visibility without pr
   h.state.task.text = 'Updated after selection';
   const selected = h.preview()[0].promptGuidelines;
   assert.equal(h.sources().rules[selected.at(-1)], 'CLI instructions');
-  assert.match(selected.at(-1), /follow-up ID.*pr ID VALUE: Save PRs\. One at a time\..*worktree ID VALUE/);
+  assert.deepEqual(selected, unselected);
   const footer = { fields: [{ ...fields[0], internal: true }, fields[1]] };
   writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ taskOfferPolicy: 'never', footer }));
   const preview = h.preview();
@@ -961,27 +960,23 @@ test('custom and forced prompts keep the offer policy when a task is deselected 
   for (const prompt of ['customPrompt', 'forceSystemPrompt']) {
     await h.select(7);
     const options = { selectedTools: h.active(), sections: {} as Record<string, string>, [prompt]: 'Earlier prompt.' };
-    assert.ok(options.selectedTools.includes('pinote_create_follow_up'));
     await h.emit('before_agent_start', { systemPromptOptions: options });
     await h.select(null);
-    assert.deepEqual(h.active(), ['read', 'bash', 'pinote_list_tags']);
     const rule = prompt === 'customPrompt' ? options.sections.pinote_task_offers : options.forceSystemPrompt;
     assert.match(String(rule), /While no Pinote task is selected: Do not offer Pinote tasks.*explicitly/);
   }
 });
 
-test('Direct tools follow selection and previews; switching interfaces waits for session start', async t => {
+test('Direct tools ignore the selection and match previews; switching interfaces waits for session start', async t => {
   const footer = { fields: [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true },
     { name: 'Next', instructions: 'Save the next step.' }] };
   const config = { agentInterface: 'tools', taskOfferPolicy: 'never', footer };
   const h = await extensionHarness(t, config, true);
   await h.emit('session_start', { reason: 'startup' });
-  const idle = ['read', 'bash', 'pinote_propose', 'pinote_list_tags'];
-  const selected = ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_add_worktrees', 'pinote_set_next'];
-  assert.deepEqual(h.active(), idle);
+  const direct = ['read', 'bash', 'pinote_propose', 'pinote_list_tags', 'pinote_add_prs', 'pinote_add_worktrees', 'pinote_set_next'];
+  assert.deepEqual(h.active(), direct);
   const propose = h.tools.get('pinote_propose');
   assert.match(propose.description, /accepts or declines/);
-  assert.deepEqual(propose.parameters, h.tools.get('pinote_create_follow_up').parameters);
   assert.deepEqual(propose.parameters.required, ['title', 'tag']);
   assert.equal(propose.parameters.additionalProperties, false);
   assert.equal(propose.defaultActive, false);
@@ -992,63 +987,66 @@ test('Direct tools follow selection and previews; switching interfaces waits for
     assert.deepEqual(options.promptGuidelines, preview);
     assert.match(preview.join('\n'), /Do not offer Pinote tasks/);
     assert.deepEqual(h.preview(h.active(), true).map(item => item.section), ['pinote_task_offers']);
-    assert.doesNotMatch(JSON.stringify([preview, h.sources()]), /pinote_cli|propose TITLE|follow-up ID|COMMAND/);
+    assert.doesNotMatch(JSON.stringify([preview, h.sources()]), /pinote_cli|propose TITLE|COMMAND/);
   };
   await checkDirect();
   await h.select(7);
-  assert.deepEqual(h.active(), selected);
+  assert.deepEqual(h.active(), direct);
   await assert.rejects(propose.execute('call', { title: 'Wrong selection', tag: 'Work' }), /already selected/);
   assert.equal(h.calls.mock.callCount(), 0);
-  h.setActive([...selected, 'pinote_propose']);
   await checkDirect();
-  assert.deepEqual(h.active(), selected);
   const save = (agentInterface: string) => writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ ...config, agentInterface }));
   save('cli');
   await h.select(null);
   await checkDirect();
-  assert.deepEqual(h.active(), idle);
+  assert.deepEqual(h.active(), direct);
   await h.select(7);
-  assert.deepEqual(h.active(), selected);
+  assert.deepEqual(h.active(), direct);
   await h.emit('session_start', { reason: 'reload' });
   if (process.platform !== 'win32') {
     assert.deepEqual(h.active(), ['read', 'bash', 'pinote_set_next']);
-    assert.match(h.preview()[0].promptGuidelines.join('\n'), /follow-up ID.*pr ID VALUE.*worktree ID VALUE/);
+    assert.match(h.preview()[0].promptGuidelines.join('\n'), /pr ID VALUE.*worktree ID VALUE/);
   }
   await h.select(null);
   assert.ok(!h.active().includes('pinote_propose'));
   save('tools');
   await h.emit('session_start', { reason: 'new' });
   await checkDirect();
-  assert.deepEqual(h.active(), idle);
+  assert.deepEqual([...h.active()].sort(), [...direct].sort());
 });
 
-test('mid-run selection keeps write tools and deselection keeps the CLI proposal instructions', { skip: process.platform === 'win32' }, async t => {
-  const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true }];
-  const h = await extensionHarness(t, { footer: { fields } }, true);
-  await h.emit('session_start', { reason: 'startup' });
-  const prompt = async () => {
-    const systemPromptOptions = { promptGuidelines: [] as string[] };
-    await h.emit('before_agent_start', { systemPromptOptions });
-    return systemPromptOptions.promptGuidelines.join('\n');
-  };
-  const unselected = await prompt();
-  assert.match(unselected, /propose TITLE DESCRIPTION TAG.*UI acceptance/);
-  assert.doesNotMatch(unselected, /follow-up ID/);
-  assert.deepEqual(h.active(), ['read', 'bash']);
-  h.state.idle = false;
-  await h.select(7);
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_add_worktrees']);
-  h.state.idle = true;
-  const selected = await prompt();
-  assert.match(selected, /follow-up ID.*pr ID VALUE.*worktree ID VALUE/);
-  assert.deepEqual(h.active(), ['read', 'bash']);
-  h.state.idle = false;
-  await h.select(null);
-  assert.deepEqual(h.active(), ['read', 'bash']);
-  assert.match(selected, /propose TITLE DESCRIPTION TAG only without a selected task/, 'The frozen prompt still explains proposals');
+test('the same setup gives the same prompt and tools with or without a task', { skip: process.platform === 'win32' }, async t => {
+  const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true, internal: true }, { name: 'Next', instructions: 'Save the next step.' }];
+  for (const [agentInterface, shell] of [['cli', true], ['cli', false], ['tools', true]] as const) {
+    await t.test(`${agentInterface}${shell ? '' : ' without the session CLI'}`, async t => {
+      const h = await extensionHarness(t, { agentInterface, footer: { fields } }, shell);
+      await h.emit('session_start', { reason: 'startup' });
+      const setup = async () => {
+        const systemPromptOptions = { promptGuidelines: [] as string[] };
+        await h.emit('before_agent_start', { systemPromptOptions });
+        return { rules: systemPromptOptions.promptGuidelines, tools: h.active(), preview: h.preview(), sources: h.sources() };
+      };
+      const initial = await setup();
+      assert.deepEqual(initial.tools, agentInterface === 'tools' ? ['read', 'bash', 'pinote_propose', 'pinote_list_tags', 'pinote_add_prs', 'pinote_set_next']
+        : shell ? ['read', 'bash', 'pinote_set_next'] : ['read', 'bash', 'pinote_add_prs', 'pinote_set_next']);
+      assert.equal(/propose TITLE.*only with a selected task.*pr ID VALUE/.test(initial.rules.join('\n')), agentInterface === 'cli' && shell);
+      assert.doesNotMatch(JSON.stringify(initial), /worktree/i, 'Hidden fields stay hidden');
+      for (const id of [7, null, 7]) {
+        // Mid-run too: the frozen prompt already explains every command.
+        h.state.idle = false;
+        await h.select(id);
+        assert.deepEqual(h.active(), initial.tools);
+        h.state.idle = true;
+        assert.deepEqual(await setup(), initial);
+      }
+      await h.emit('session_start', { reason: 'reload' });
+      const reloaded = await setup(), masked = (value: unknown) => JSON.stringify(value).replace(/\/tmp\/pinote-\w+/g, '/tmp/pinote-*');
+      assert.equal(masked(reloaded), masked(initial), 'Starting with a selected task');
+    });
+  }
 });
 
-test('tool sets follow the selection; field tools come from the configuration frozen at session start', async (t) => {
+test('tool sets ignore the selection; field tools come from the configuration frozen at session start', async (t) => {
   const rule = 'Save it.';
   const fields = [{ name: 'PRs', enabled: true }, { name: 'Next step', instructions: 'Save the next step.' }, { name: 'Links', type: 'list', instructions: 'Add each link.' },
     { name: 'Notes', enabled: false, instructions: rule }, { name: 'A b', instructions: rule }, { name: 'a-b', instructions: rule }, { name: '!!!', instructions: rule },
@@ -1057,12 +1055,10 @@ test('tool sets follow the selection; field tools come from the configuration fr
     { name: 'Blank', type: 'list', instructions: ' ' }, { name: 'Plain' }, { name: '???' }, { name: 'next-step' }];
   const h = await extensionHarness(t, { footer: { fields } });
   await h.emit('session_start', { reason: 'startup' });
-  assert.deepEqual([...h.tools.keys()], ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`]);
+  assert.deepEqual([...h.tools.keys()], ['pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`]);
   assert.ok([...h.tools.values()].every((tool) => tool.defaultActive === false && tool.namespace.name === 'pinote'));
   assert.deepEqual(h.notices, ['Pinote: no agent tool for field "A b", "a-b", "!!!", "' + 'x'.repeat(54) + '". Use names that give distinct, short tool names in letters and digits.'], 'Skipped fields are reported once');
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_list_tags'], 'Without the session CLI only tag lookup remains');
   assert.equal(h.calls.mock.callCount(), 0, 'Registering tools does not fetch saved tags');
-  assert.equal(h.tools.get('pinote_list_tags').annotations.readOnlyHint, true);
   // The rules about task data belong to no tool: every run gets them, whichever tools are active.
   const prompt = { systemPromptOptions: { promptGuidelines: ['Other rule.'] } };
   await h.emit('before_agent_start', prompt);
@@ -1074,15 +1070,15 @@ test('tool sets follow the selection; field tools come from the configuration fr
   const forced = { systemPromptOptions: { forceSystemPrompt: 'Forced earlier. The latest Pinote context message is the active task.' } };
   await h.emit('before_agent_start', forced); await h.emit('before_agent_start', forced);
   assert.equal(forced.systemPromptOptions.forceSystemPrompt, `Forced earlier. The latest Pinote context message is the active task.\n\n- ${taskRule}`, 'Only the missing rules, once');
-  assert.deepEqual(h.tools.get('pinote_add_prs').promptGuidelines, ['pinote_add_prs: Append each PR URL right after creating it.']);
-  assert.equal(h.tools.get('pinote_add_prs').description, 'Add one entry to PRs. Existing entries are skipped.');
+  assert.deepEqual(h.tools.get('pinote_add_prs').promptGuidelines, ['pinote_add_prs (only with an active Pinote task): Append each PR URL right after creating it.']);
+  assert.equal(h.tools.get('pinote_add_prs').description, "Add one entry to the active Pinote task's PRs. Existing entries are skipped.");
   assert.equal(h.tools.get('pinote_add_prs').promptSnippet, "Add an entry to the active task's PRs field");
-  assert.equal(h.tools.get('pinote_add_links').description, 'Add one entry to Links.');
-  assert.deepEqual(h.tools.get('pinote_add_links').promptGuidelines, ['pinote_add_links: Add each link.']);
-  assert.deepEqual(h.tools.get('pinote_set_next_step').promptGuidelines, ['pinote_set_next_step: Save the next step.']);
+  assert.equal(h.tools.get('pinote_add_links').description, "Add one entry to the active Pinote task's Links.");
+  assert.deepEqual(h.tools.get('pinote_add_links').promptGuidelines, ['pinote_add_links (only with an active Pinote task): Add each link.']);
+  assert.deepEqual(h.tools.get('pinote_set_next_step').promptGuidelines, ['pinote_set_next_step (only with an active Pinote task): Save the next step.']);
   assert.equal(h.tools.get('pinote_set_next_step').promptSnippet, "Set the active task's Next step field");
   assert.deepEqual(Object.keys(h.tools.get('pinote_set_next_step').parameters.properties), ['value']);
-  const selectedSet = ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`];
+  const selectedSet = ['read', 'bash', 'pinote_add_prs', 'pinote_set_next_step', 'pinote_add_links', `pinote_set_${'y'.repeat(53)}`];
   await h.select(7);
   assert.deepEqual(h.active(), selectedSet);
   // For an unchanged selection nothing changes, even when the task gains an image: a tool the user switched off stays off.
@@ -1092,7 +1088,13 @@ test('tool sets follow the selection; field tools come from the configuration fr
   await h.emit('agent_settled', { aborted: false });
   assert.deepEqual(h.active(), off);
   await h.select(null); await h.select(7);
-  assert.deepEqual(h.active(), selectedSet);
+  assert.deepEqual(h.active(), off, 'Selecting a task does not restore it');
+  // Showing a hidden field again offers its tool again.
+  const save = (internal: boolean) => writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer: { fields: fields.map(field => field.name === 'PRs' ? { ...field, internal } : field) } }));
+  save(true); await h.emit('agent_settled', { aborted: false });
+  assert.deepEqual(h.active(), off.filter((name) => name !== 'pinote_add_prs'));
+  save(false); await h.emit('agent_settled', { aborted: false });
+  assert.deepEqual([...h.active()].sort(), [...off].sort());
   // Field tools need the selected task; list entries are one nonblank line.
   // Each write names the type its tool was registered with and the task in the latest context message.
   const calls = t.mock.method(PinoteSession.prototype, 'tool', async (name: string, args: unknown) => ({ name, args }));
@@ -1106,21 +1108,20 @@ test('tool sets follow the selection; field tools come from the configuration fr
   assert.equal(calls.mock.callCount(), 3);
   // Configuration changes apply at the next session start only.
   writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Later field', instructions: rule }] } }));
+  const current = h.active();
   await h.select(null);
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_list_tags']);
+  assert.deepEqual(h.active(), current);
   await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value: 'x' }, undefined, undefined, h.ctx), /No Pinote task is selected/);
   assert.equal(calls.mock.callCount(), 3);
   await h.select(7);
-  assert.deepEqual(h.active(), selectedSet, 'Unchanged until the next session start');
+  assert.deepEqual(h.active(), current, 'Unchanged until the next session start');
   // Unreadable state leaves the active set unchanged.
   h.state.available = false; await h.session.refresh();
-  assert.deepEqual(h.active(), selectedSet);
+  assert.deepEqual(h.active(), current);
   h.state.available = true; h.state.selected = null;
   await h.emit('session_start', { reason: 'reload' });
   assert.ok(h.tools.has('pinote_set_later_field'));
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_list_tags']);
-  await h.select(7);
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_set_later_field'], 'Tools of the earlier configuration are no longer activated');
+  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_set_later_field'], 'Tools of the earlier configuration are no longer activated');
   assert.deepEqual(fieldTools([{ name: 'Café Notes', label: '', link: true, format: '', instructions: rule }]).tools.map((tool) => tool.name), ['pinote_set_caf_notes']);
 });
 
@@ -1138,20 +1139,16 @@ test('a write prepared for one task never targets the task selected meanwhile', 
   await h.select(8);
   assert.equal(JSON.parse(h.sent.at(-1).message.content).task.id, 8);
   await assert.rejects(add(), /The active Pinote task changed; wait for the updated Pinote context message\./);
-  const followUp = () => h.tools.get('pinote_create_follow_up').execute('call', { title: 'Check this', tag: 'Work' }, undefined, undefined, h.ctx);
-  await assert.rejects(followUp(), /active Pinote task changed/);
   assert.equal(calls.mock.callCount(), 0, 'Task 8 is unchanged');
   // Once the model has the new context message, writes go to task 8.
   h.messages.push({ role: 'custom', ...h.sent.at(-1).message }); h.state.idle = true; h.state.deferAppend = false;
   assert.equal(JSON.parse((await add()).content[0].text).args.task_id, 8);
-  assert.equal(JSON.parse((await followUp()).content[0].text).args.task_id, 8);
   // No task context in the model's copy, or an unavailable notice, is no task to write to.
   h.messages.length = 0;
   await assert.rejects(add(), /active Pinote task changed/);
   h.messages.push({ role: 'custom', customType: 'pinote-context', content: '{"service":"pinote","error":"UNAVAILABLE"}' });
   await assert.rejects(add(), /active Pinote task changed/);
-  await assert.rejects(followUp(), /active Pinote task changed/);
-  assert.equal(calls.mock.callCount(), 2);
+  assert.equal(calls.mock.callCount(), 1);
 });
 
 test('the context budget applies to the delivered, escaped message; an oversized task is unavailable', async (t) => {
@@ -1336,7 +1333,7 @@ test('a restored selection is sent and its tools activated at session start', as
   await h.emit('session_start', { reason: 'resume' });
   assert.equal(h.sent.length, 1);
   assert.deepEqual(JSON.parse(h.sent[0].message.content).task, h.state.task);
-  assert.deepEqual(h.active(), ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags'], 'Disabled presets get no tools');
+  assert.deepEqual(h.active(), ['read', 'bash'], 'Disabled presets get no tools');
 });
 
 test('a context message appended mid-run and then dropped by compaction is sent again before the run settles', async (t) => {
@@ -1368,7 +1365,7 @@ test('a watcher turn pending at startup is dispatched only once the tools and co
   await h.emit('session_start', { reason: 'resume' });
   assert.deepEqual(h.sent.map(({ message }) => message.customType), ['pinote-context', 'pinote-field-watcher'], 'Context first, then one worker turn');
   assert.deepEqual(h.sent[1].options, { triggerTurn: true, deliverAs: 'followUp' });
-  assert.deepEqual(h.sent[1].active, ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs'], 'The selected tool set is already active');
+  assert.deepEqual(h.sent[1].active, ['read', 'bash', 'pinote_add_prs'], 'The tool set is already active');
   // A new alert in the first view of a reload, resolved by the next one, is not dispatched.
   let views = 0;
   Object.defineProperty(h.state, 'notices', { configurable: true, get: () => views++ ? [] : [{ id: '12345678-1234-4234-8234-123456789013', taskId: 7, field: 'PRs', message: 'CI failed', triggerWorker: true }] });

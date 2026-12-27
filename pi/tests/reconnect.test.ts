@@ -27,43 +27,6 @@ function useProfile(dir: string) {
   return () => names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; });
 }
 
-test('an explicit retry recovers a committed follow-up after losing the CLI response', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'pinote-retry-'));
-  const restore = useProfile(dir);
-  const session = new PinoteSession(() => {});
-  t.after(async () => {
-    try { await session.stop(); }
-    finally { restore(); await rm(dir, { recursive: true, force: true }); }
-  });
-  const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
-  const parent = await cli('agent', 'create', '--text=Parent', '--tag=Docs');
-  await session.start([], 'conversation', { scope: 'local', contextId: 'retry', state: { selectedId: parent.id } }, 'creator');
-  const create = (title: string, check = false) => session.tool('create_follow_up', { task_id: parent.id, task: { title, tag: 'Docs' }, check });
-  // Run the real CLI through commit, then drop just its reply. Reconnecting must not itself replay the tool.
-  const wrapper = join(dir, 'lose-reply');
-  await writeFile(wrapper, `#!${process.execPath}
-const args = process.argv.slice(2);
-const output = require('node:child_process').execFileSync(${JSON.stringify(note)}, args);
-if (args.includes('--follow-up-to')) process.exit(1);
-process.stdout.write(output);
-`, { mode: 0o700 });
-  process.env.PINOTE_NOTE_COMMAND = wrapper;
-  await assert.rejects(create('Check docs'), /may have committed/);
-  process.env.PINOTE_NOTE_COMMAND = note;
-  await session.refresh(true);
-  const tasks = await cli('list', '--all', '--json');
-  assert.equal(tasks.length, 2);
-  const first = tasks.find((task: { id: number }) => task.id !== parent.id);
-  await create('Other follow-up');
-  const recovered = await create('Check docs', true);
-  assert.deepEqual(recovered, { id: first.id, related_task_id: parent.id });
-  assert.equal((await cli('list', '--all', '--json')).length, 3);
-  assert.match((await create('Check docs', true) as { status: string }).status, /Nothing created/);
-  assert.notDeepEqual(await create('Check docs'), recovered, 'A separate approval can create an identical follow-up');
-  assert.equal((await cli('list', '--all', '--json')).length, 4);
-  assert.equal(session.view?.state.selectedId, parent.id);
-});
-
 test('two sessions automatically recover from an unavailable CLI without replaying writes', { timeout: 40_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-reconnect-'));
   const restore = useProfile(dir);
@@ -123,11 +86,11 @@ test('two sessions automatically recover from an unavailable CLI without replayi
     assert.deepEqual(after, before, 'Task contents and independent Pi session associations remain unchanged');
     assert.deepEqual(await cli('list', '--all', '--json'), listBefore, 'Recovery must not create or remove tasks');
     // A stale selection and an external completion are definite rejections, not uncertain writes.
-    const followUp = (task_id: number) => sessions[0].tool('create_follow_up', { task_id, task: { title: 'Follow-up', tag: 'Docs' } });
-    assert.match(JSON.stringify(await followUp(tasks[1].id)), /No task created.*active Pinote task changed/);
+    const update = (task_id: number) => sessions[0].tool('update_field', { task_id, field: 'PRs', type: 'unique-list', value: 'https://example.com/pull/1' });
+    assert.match(JSON.stringify(await update(tasks[1].id)), /No task created.*active Pinote task changed/);
     assert.equal(sessions[0].view?.state.selectedId, tasks[0].id);
     await cli('agent', 'done', String(tasks[0].id), '--expected-updated-at', after[0].updated_at);
-    assert.match(JSON.stringify(await followUp(tasks[0].id)), /No task created.*active Pinote task changed/);
+    assert.match(JSON.stringify(await update(tasks[0].id)), /No task created.*active Pinote task changed/);
     assert.equal(sessions[0].view?.state.selectedId, null, 'Refresh shows the cleared selection without disconnecting');
     assert.equal((await cli('list', '--all', '--json')).length, listBefore.length);
   } finally {
