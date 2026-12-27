@@ -306,11 +306,18 @@ test('duplicate_open copies only a task a running Pi in Kitty holds, with only t
     listed(`${id}0`, 'pi'); assert.deepEqual(await send(), unchanged);
     listed(String(id), '/bin/sh'); assert.deepEqual(await send(), unchanged, 'A crashed Pi leaves its marker behind');
     listed(String(id), '/bin/sh', 'pi');
-    // The tab's record tells apart the same ID in another database.
-    process.env.XDG_RUNTIME_DIR = root;
-    const records = join(root, 'pinote', 'kitty-tabs'), other = join(root, 'other.db'); mkdirSync(records, { recursive: true }); writeFileSync(other, '');
-    writeFileSync(join(records, '12-7'), `${id}\n${other}`); assert.deepEqual(await send(), unchanged);
-    writeFileSync(join(records, '12-7'), `${id}\n${paths.database}`);
+    // The same ID in another database, told apart by the environment of the Pi holding it.
+    for (const [data, open] of [[join(root, 'other'), false], [process.env.XDG_DATA_HOME!, true]] as const) {
+      const pi = spawn('sleep', ['60'], { env: { ...process.env, XDG_DATA_HOME: data } });
+      try {
+        await once(pi, 'spawn'); listed(String(id), '/bin/sh', 'pi');
+        process.env.TEST_KITTY_LS = process.env.TEST_KITTY_LS!.replaceAll('"cmdline"', `"pid":${pi.pid},"cmdline"`);
+        const { ok, error } = await send(open ? { revision: 'old' } : {});
+        assert.equal(open ? error.code : ok, open ? 'conflict' : true);
+      } finally { pi.kill(); }
+    }
+    assert.equal(store(s => s.notes({ all_states: true }).length), 1);
+    listed(String(id), '/bin/sh', 'pi');
     assert.equal((await send({ revision: 'old' })).error.code, 'conflict');
     assert.equal((await send({ keepFields: 'Model' })).error.code, 'invalid');
     assert.equal(store(s => s.notes({ all_states: true }).length), 1);
@@ -324,11 +331,9 @@ test('duplicate_open copies only a task a running Pi in Kitty holds, with only t
     setPlatform('darwin'); delete process.env.KITTY_LISTEN_ON; process.env.TMPDIR = root; process.env.TEST_KITTY_PREFIX = `unix:${root}/`;
     const servers = [1, 2].map(pid => createServer().listen(join(root, `mykitty-${pid}`)));
     try {
-      await Promise.all(servers.map(server => server.listening || new Promise(done => server.once('listening', done))));
-      writeFileSync(join(records, '1-7'), `${id}\n${other}`);
-      assert.equal((await send()).result.changed, true);
-      writeFileSync(join(records, '2-7'), `${id}\n${other}`);
-      assert.deepEqual(await send(), unchanged);
+      await Promise.all(servers.map(server => server.listening || once(server, 'listening')));
+      listed(`${id}0`, 'pi'); assert.deepEqual(await send(), unchanged);
+      assert.deepEqual(tools.calls().slice(-2).map((args: string[]) => args[2]), [1, 2].map(pid => `unix:${root}/mykitty-${pid}`));
     } finally { for (const server of servers) server.close(); }
     assert.equal(tools.calls().some((args: string[]) => args.includes('launch')), false);
   } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; delete process.env.TEST_KITTY_PREFIX; }

@@ -6,7 +6,7 @@ import { GuiConfig } from './config.ts';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { NoteError, type Note } from './store.ts';
-import { findExecutable, jsonStringify, checkCancelled, realpathUtf8, checkedEnv, nulFields, expandHome } from './runtime.ts';
+import { findExecutable, jsonStringify, checkCancelled, realpathUtf8, checkedEnv, nulFields, expandHome, discoverPaths, resolvePath } from './runtime.ts';
 import type { LaunchOptions } from './launch.ts';
 import { strip } from './compat.ts';
 const exec = promisify(execFile);
@@ -100,22 +100,24 @@ async function* reachable(kitty: string, match?: string, all = !!match): AsyncGe
 export async function open_in_kitty(id: bigint, database: string): Promise<boolean> {
   const kitty = locate('kitty');
   if (!kitty) return false;
-  type Window = { user_vars?: Record<string, string>; foreground_processes?: { cmdline?: string[] }[] };
-  for await (const [target, output] of reachable(kitty, undefined, true)) {
-    const listed = JSON.parse(output) as { tabs: { id: number; windows: Window[] }[] }[];
-    if (listed.some(os => os.tabs.some(tab => !elsewhere(target, tab.id, id, database) && tab.windows.some(window => window.user_vars?.pinote_task === String(id) &&
-      window.foreground_processes?.some(({ cmdline }) => basename(cmdline?.[0] ?? '') === 'pi'))))) return true;
+  type Window = { user_vars?: Record<string, string>; foreground_processes?: { pid?: number; cmdline?: string[] }[] };
+  for await (const [, output] of reachable(kitty, undefined, true)) {
+    const listed = JSON.parse(output) as { tabs: { windows: Window[] }[] }[];
+    if (listed.some(os => os.tabs.some(tab => tab.windows.some(window => window.user_vars?.pinote_task === String(id) &&
+      window.foreground_processes?.some(({ pid, cmdline }) => basename(cmdline?.[0] ?? '') === 'pi' && uses_database(pid, database)))))) return true;
   }
   return false;
 }
-// Task IDs repeat across databases. pi-note records a tab's task with its database; without a record the ID decides.
-function elsewhere(target: string, tab: number, id: bigint, database: string): boolean {
-  const root = checkedEnv('XDG_RUNTIME_DIR') || (macos() ? checkedEnv('TMPDIR') : undefined), pid = /-(\d+)$/.exec(target)?.[1];
-  if (!root || !pid) return false;
+// Task IDs repeat across databases, and pi-note finds its own from its environment. Where that cannot be read, as on
+// macOS, the ID alone decides.
+function uses_database(pid: number | undefined, database: string): boolean {
   try {
-    const [task, saved] = readFileSync(join(root, 'pinote', 'kitty-tabs', `${pid}-${tab}`), 'utf8').split('\n');
-    return task === String(id) && realpathUtf8(saved) !== realpathUtf8(database);
-  } catch { return false; }
+    const env = Object.fromEntries(Array.from(nulFields(readFileSync(`/proc/${pid}/environ`)), field => {
+      const text = field.toString(), equals = text.indexOf('=');
+      return [text.slice(0, equals), text.slice(equals + 1)];
+    }));
+    return resolvePath(discoverPaths(env).database) === resolvePath(database);
+  } catch { return true; }
 }
 export function validate_directory(directory: string): string {
   try {
