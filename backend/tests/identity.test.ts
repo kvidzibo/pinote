@@ -19,8 +19,8 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, 'bin'); mkdirSync(bin); symlinkSync(process.execPath, join(bin, 'node'));
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, XDG_DATA_HOME: join(root, 'data'), XDG_STATE_HOME: join(root, 'state'), XDG_CONFIG_HOME: join(root, 'config'), LC_ALL: 'C.UTF-8' };
-  function run(entry: string, { args = [], input, bindings = {}, cwd = root }: {
-    args?: (string | Buffer)[]; input?: string; bindings?: Record<string, string | Buffer>; cwd?: string | Buffer;
+  function run(entry: string, { args = [], input, bindings = {} }: {
+    args?: (string | Buffer)[]; input?: string; bindings?: Record<string, string | Buffer>;
   } = {}) {
     // JS subprocess APIs cannot produce undecodable argv/env/cwd. Bash only
     // injects the execve bytes here; neither production entry depends on it.
@@ -29,7 +29,7 @@ function fixture(t: TestContext) {
     if (wrappers && bindings.PATH !== undefined) childEnv.PATH = Buffer.concat([Buffer.from(bin + ':'), Buffer.from(bindings.PATH)]);
     // An ASCII-only script: $'\xHH' quoting yields each byte unchanged.
     const quote = (value: string | Buffer) => "$'" + Buffer.from(value).toString('hex').replace(/../g, '\\x$&') + "'";
-    const script = `cd ${quote(cwd)} && exec /usr/bin/env -i ${Object.entries(childEnv).map(([key, value]) => quote(Buffer.concat([Buffer.from(key + '='), Buffer.from(value)]))).join(' ')} ${argv.map(quote).join(' ')}`;
+    const script = `cd ${quote(root)} && exec /usr/bin/env -i ${Object.entries(childEnv).map(([key, value]) => quote(Buffer.concat([Buffer.from(key + '='), Buffer.from(value)]))).join(' ')} ${argv.map(quote).join(' ')}`;
     const result = spawnSync('/bin/bash', ['-c', script], { env: { LC_ALL: 'C' }, input, encoding: 'utf8', timeout: 10000 });
     assert.ifError(result.error);
     assert.equal(result.signal, null);

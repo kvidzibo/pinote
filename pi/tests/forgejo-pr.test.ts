@@ -543,12 +543,16 @@ test('Forgejo loopback HTTP uses native fetch, configured API scope and token wi
   assert.equal(requests.length, 6, 'Each PR is independent; foreign scopes and redirect targets are never requested');
 
   // Shorten only the budgets of optional lookups; the handler's 20-second deadline stays.
-  const timeout = AbortSignal.timeout;
-  t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout.call(AbortSignal, ms < 20_000 ? ms / 10 : ms));
+  const timeout = AbortSignal.timeout, budgets: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    if (ms < 20_000) budgets.push(ms);
+    return timeout.call(AbortSignal, ms < 20_000 ? ms / 10 : ms);
+  });
   requests.length = 0;
   mode = 'stalled';
   const stalled = FieldResult.parse(await handleFieldEvent(event));
   assert.equal(stalled.summary, 'PR #135 checks pending', 'A stalled runs lookup is no evidence and leaves time for the final read');
+  assert.ok(budgets.length && budgets.reduce((sum, ms) => sum + ms, 0) < 15_000, 'Optional lookups leave time for the final read');
   assert.equal(requests.at(-1)?.path, pullPath);
   requests.length = 0;
   mode = 'stalledRepository';
