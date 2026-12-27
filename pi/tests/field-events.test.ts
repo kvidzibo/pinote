@@ -485,6 +485,70 @@ test('idle ticks start no CLI process; a committed change is read on the next ti
   }
 });
 
+test('merge conflicts alert one PR per repository until it merges, closes or is abandoned', { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-conflicts-'));
+  const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];
+  const previous = names.map((n) => process.env[n]);
+  Object.assign(process.env, { XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir });
+  const command = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  const path = join(dir, 'state.db'), handler = join(dir, 'handler.mjs'), states = join(dir, 'states.json');
+  await writeFile(handler, `#!/usr/bin/env node
+import {readFileSync} from 'node:fs';
+const {value}=JSON.parse(readFileSync(0,'utf8')), states=JSON.parse(readFileSync(${JSON.stringify(states)},'utf8'));
+const items=value.split('\\n').map(url=>{const [state,head]=states[url].split(' ');
+  return {url,state,...(['conflict','failed'].includes(state)&&{notification:{key:url+state+head,message:state}})};});
+console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
+`, { mode: 0o700 });
+  const note = async (...args: string[]) => JSON.parse((await exec(command, ['--no-notify', ...args])).stdout);
+  const automation = await FieldAutomation.open({ path, noteCommand: command,
+    watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] }).map((watcher) => ({ ...watcher, bundled: true, name: 'GitHub PR' })) });
+  const sql = (statement: string) => { const db = new DatabaseSync(path); try { db.exec(statement); } finally { db.close(); } };
+  try {
+    const urls = ['repo/pull/1', 'repo/pull/2', 'repo/pull/3', 'other/pull/4'].map((name) => `https://github.com/example/${name}`);
+    const tasks: any[] = [];
+    for (const url of urls) {
+      const task = await note('add', '--json', '--', url);
+      tasks.push(await note('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ PRs: url })));
+    }
+    const current: Record<string, string> = {}, receipts: string[] = [];
+    const check = async (...values: string[]) => {
+      urls.forEach((url, index) => { current[url] = values[index] ?? current[url]; });
+      await writeFile(states, JSON.stringify(current));
+      await automation.tick();
+      sql("UPDATE fw_jobs SET job=json_set(job, '$.due', 0)");
+      for (let index = 0; index < 5; index++) await automation.tick();
+    };
+    /** PR numbers whose sessions are alerted now, each delivered once. */
+    const alerted = () => tasks.flatMap((task, index) => automation.notices(task, `session-${index}`, receipts).map((notice) => { receipts.push(notice.id); return index + 1; }));
+
+    await check('conflict a', 'conflict a', 'conflict a', 'conflict a');
+    assert.deepEqual(alerted(), [1, 4], 'One alert per repository');
+    assert.equal(automation.statuses(tasks[1])[0].result.items![0].state, 'conflict', 'A waiting PR still shows its conflict');
+    await check('pending');
+    assert.deepEqual(alerted(), [], 'The updated PR keeps its turn until it merges');
+    sql('UPDATE fw_conflict_turns SET since=0');
+    await check('passing', 'conflict a', 'failed a');
+    assert.deepEqual(alerted(), [3], 'Failed checks never wait, and a PR ready to merge does not time out');
+    await check('merged', 'conflict a', 'conflict a');
+    assert.deepEqual(alerted(), [2], 'The merge passes the turn on');
+    sql('UPDATE fw_conflict_turns SET since=0');
+    assert.deepEqual(alerted(), [3], 'An unresolved conflict does not hold the others forever');
+    await check('merged', 'conflict a', 'passing');
+    sql('UPDATE fw_conflict_turns SET since=0');
+    await check('merged', 'conflict a', 'conflict b');
+    assert.deepEqual(alerted(), [3], 'A new conflict of the PR holding the turn alerts again');
+    await check('merged', 'conflict b', 'conflict b');
+    assert.deepEqual(alerted(), [], 'and renews its time limit');
+    await exec(command, ['--no-notify', 'done', String(tasks[2].id)]);
+    for (let index = 0; index < 3; index++) await automation.tick();
+    assert.deepEqual(alerted(), [2], 'Completing the task releases its turn');
+  } finally {
+    await automation.close();
+    names.forEach((n, i) => { if (previous[i] === undefined) delete process.env[n]; else process.env[n] = previous[i]; });
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('PR display selects a usable observation and returns only display data', () => {
   const url = 'https://github.com/example/repo/pull/1', other = `${url}2`, unchecked = `${url}3`;
   const diff = { additions: 6, deletions: 0 };
