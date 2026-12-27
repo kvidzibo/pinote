@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.80.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.81.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -575,6 +575,20 @@ test('stats reports task states, images, history and file sizes without writing'
   await call('image_add', { data: image.toString('base64') });
   const after = await call('stats');
   assert.deepEqual(after.images, { count: 1, bytes: image.length }); assert.deepEqual(after.tasks, before.tasks); assert.equal(after.events, 9);
+});
+test('template uses report the last task the user added per tag and title', async () => {
+  const s = new Store(paths.database); let last = '';
+  try {
+    const parent = s.add('# Bug\n- old', { tag: 'work' });
+    const edited = s.add('# Bug', { tag: 'work' }); last = s.get(edited).created_at;
+    s.edit(edited, '# Bug crash', { expected_updated_at: last }); s.transition(edited, 'rm');
+    s.add('# Bug crash', { tag: 'work' }); s.add('# Review', { tag: 'home' }); s.add('# Review');
+    s.addFollowUp(parent, '# Review', 'work');
+  } finally { s.close(); }
+  assert.deepEqual(await call('template_uses', { tag: 'work', titles: ['# Bug', '# Review', '# bug'] }), [last, null, null]);
+  assert.deepEqual(await call('template_uses', { tag: 'gone', titles: ['# Bug'] }), [null]);
+  for (const bad of [{ tag: null, titles: [] }, { tag: 'work', titles: [1] }, { tag: 'work', titles: '# Bug' }])
+    assert.equal((await respond(request('template_uses', bad), paths)).error.code, 'invalid');
 });
 test('bad config and unsupported database IDs return bounded errors', async () => {
   const dir = join(process.env.XDG_CONFIG_HOME!, 'pinote'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'config.toml'), '[gui]\nmarkdown_preview=42\n');

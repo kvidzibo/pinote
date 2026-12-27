@@ -693,6 +693,13 @@ export class Store {
     if(note_id!==null&&!this.row('SELECT 1 FROM notes WHERE id=?',note_id)) throw new NoteError(`No note with ID ${note_id}.`);
     return note_id===null?this.query('SELECT * FROM event_history ORDER BY id'):this.query('SELECT * FROM event_history WHERE note_id=? ORDER BY id',note_id);
   }
+  /** When the user last added a task with this tag and each title (its first line), or null. */
+  template_uses(tag:string,titles:string[]):(string|null)[] {
+    const latest=new Map(this.query(`SELECT substr(t.value,1,instr(t.value||char(10),char(10))-1) AS title,MAX(e.occurred_at) AS used
+      FROM events e JOIN text_versions t ON t.id=e.text_id JOIN notes n ON n.id=e.note_id
+      WHERE e.action='add' AND e.tag=? AND n.agent_origin IS NULL GROUP BY title`,tag).map(r=>[r.title,r.used as string]));
+    return titles.map(title=>latest.get(title)??null);
+  }
   // Images live in their own table, created on first use.
   private hasImages():boolean { return !!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'"); }
   /** Read-only counts: tasks by state, stored images and their bytes, and history events. */

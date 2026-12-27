@@ -49,6 +49,8 @@ export type Operations = {
   delete_tag: { params: { name: string; archive?: boolean }; result: Mutation };
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
+  // When the user last added a task with this tag and each title; null for never.
+  template_uses: { params: { tag: string; titles: string[] }; result: (string | null)[] };
   // Runs an action's command in a Kitty tab. Only the main process sends it.
   kitty: { params: ActionParams & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.

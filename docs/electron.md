@@ -218,6 +218,11 @@ last tabs. Settings reopens on the tab used last.
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
   replacing. Nothing is added until you press **Enter** or **Add and start in Kitty**.
+  With a new-task tag selected, a template shows how long ago you last added a
+  task with that tag and the template's exact title; its tooltip has the date.
+  This comes from task history, so typing the same title counts too, while
+  tasks created by agents don't. Renaming the tag or changing the template's
+  title starts over.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection applies to every [Start in Kitty](#start-in-kitty),
   including existing tasks. It stays on this device across restarts, even if

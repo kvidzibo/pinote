@@ -504,6 +504,12 @@ test('stats is a read-only operation with a validated result', () => {
     { ...result, tasks: { ...result.tasks, done: 1.5 } }, { ...result, images: { count: 1 } }, { ...result, events: undefined }, { ...result, extra: 1 }])
     assert.ok(!validEnvelope('stats', { protocol: 1, ok: true, result: bad }));
 });
+test('template uses are a read-only operation with a validated result', () => {
+  assert.ok(validParams('template_uses', { tag: 'Work', titles: ['# Bug'] }) && !mutating('template_uses'));
+  for (const bad of [{ tag: null, titles: [] }, { tag: 'Work' }, { tag: 'Work', titles: [1] }, { tag: 'Work', titles: Array(101).fill('#') }]) assert.ok(!validParams('template_uses', bad));
+  assert.ok(validEnvelope('template_uses', { protocol: 1, ok: true, result: ['2026-12-27T03:45:27.572127+00:00', null] }));
+  for (const bad of [{}, ['yesterday'], [1]]) assert.ok(!validEnvelope('template_uses', { protocol: 1, ok: true, result: bad }));
+});
 test('templates are an optional list of unique single-line names with bounded text', () => {
   const bug = { name: 'Bug report', text: '# Bug:\n- Steps to reproduce' };
   for (const templates of [[], [bug], [bug, { name: 'PR review', text: '# Review' }], [{ name: 'x'.repeat(64), text: '🌱'.repeat(32768) }],
