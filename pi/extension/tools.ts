@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from 'typebox';
 import { proposalTitleOptions, proposalDescriptionOptions, proposalText } from '../proposal.ts';
-import { formatDimensionNote, resizeImage, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { defaultFieldInstructions, type AgentInterface, type FooterField } from '../footer-config.ts';
 import { fieldType, isListType, type FieldType } from '../field-values.ts';
 import type { PinoteSession } from './session.ts';
@@ -41,16 +41,6 @@ function writeTarget(current: PinoteSession, ctx: ExtensionContext): number {
   const id = shownTask(ctx);
   if (id === undefined || current.view && current.view.state.selectedId !== id) throw new Error(CHANGED);
   return id;
-}
-
-/** Scaled down like Pi's own image reads, so a large paste still fits the model's limits. */
-async function imageContent(image: unknown): Promise<({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]> {
-  const { mime, data, unsupported } = (image ?? {}) as { mime?: unknown; data?: unknown; unsupported?: unknown };
-  if (unsupported) return [{ type: 'text', text: 'Viewing task images requires note 0.30.0+.' }];
-  if (typeof mime !== 'string' || typeof data !== 'string') return [{ type: 'text', text: 'Image not found: it was deleted or never stored in this database.' }];
-  const resized = await resizeImage(Buffer.from(data, 'base64'), mime);
-  if (!resized) return [{ type: 'text', text: 'The image could not be prepared for viewing.' }];
-  return [{ type: 'text', text: [`Task image [${resized.mimeType}]`, formatDimensionNote(resized)].filter(Boolean).join('\n') }, { type: 'image', data: resized.data, mimeType: resized.mimeType }];
 }
 
 /** One tool per enabled field with agent instructions: lists get pinote_add_<slug>, other fields pinote_set_<slug>.
@@ -108,8 +98,7 @@ export async function runCommand(current: PinoteSession, ctx: ExtensionContext, 
   return updateField(current, task_id, field.field, 'unique-list', value, signal);
 }
 
-/** Registers tools for the configuration read at session start. Returns the tool names for each selection state;
- * `image` joins the selected set only while the task shown to the model references an image. */
+/** Registers tools for the configuration read at session start. Returns the tool names for each selection state. */
 export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[], agentInterface: AgentInterface = 'cli') {
   const fieldRules = new Map<string, string>();
   const unselected = ['pinote_list_tags'];
@@ -149,17 +138,6 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
       return result(current, JSON.stringify(await current.tool('tags', {}, signal)));
     },
   });
-  pi.registerTool<TSchema>({
-    name: 'pinote_get_image', label: 'Pinote get_image', namespace, defaultActive: false,
-    description: 'View an image attached to the active task. Its text references one as ![alt](pinote:sha256-<hash>); pass that 64-character hash.',
-    promptSnippet: 'View an image attached to the active task',
-    parameters: Type.Object({ hash: Type.String({ pattern: '^[0-9a-f]{64}$', description: 'The 64 lowercase hexadecimal characters after pinote:sha256-.' }) }, { additionalProperties: false }),
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    async execute(_id, args, signal) {
-      const current = session();
-      return { ...result(current, ''), content: await imageContent(await current.tool('get_image', args as Record<string, unknown>, signal)) };
-    },
-  });
   const { tools, skipped } = fieldTools(fields);
   const commands: CommandField[] = [], routine = new Set(['pinote_create_follow_up', 'pinote_list_tags']);
   for (const { field, type, name } of tools) {
@@ -189,5 +167,5 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     });
   }
   return { agentInterface, unselected, selected: ['pinote_create_follow_up', 'pinote_list_tags', ...tools.map((tool) => tool.name)],
-    image: 'pinote_get_image', fieldRules, skipped, routine, commands, toolFields: new Map(tools.map(({ name, field }) => [name, field.name])) };
+    fieldRules, skipped, routine, commands, toolFields: new Map(tools.map(({ name, field }) => [name, field.name])) };
 }

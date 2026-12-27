@@ -110,7 +110,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const savedFields = footerCatalog(readFooterDocument().config);
     assert.ok(savedFields.some((f) => f.name === promoted && f.enabled !== false), 'The legacy name is a saved, enabled definition');
     const registered = [...agentTools(savedFields).values()];
-    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_get_image', 'pinote_add_worktrees']);
+    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_worktrees']);
     assert.ok(!JSON.stringify(registered).includes(promoted), 'No tool name, label, description, snippet or rule carries the task-derived name');
     // PRs and Worktrees are unique lists: saved as arrays; an existing entry is skipped.
     assert.deepEqual(await field('Worktrees', 'unique-list', '/tmp/example-worktree'), ['/tmp/example-worktree']);

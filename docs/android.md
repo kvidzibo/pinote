@@ -30,6 +30,9 @@ the title. Opening the app from the launcher starts a new task each time; the
 earlier ones are under **Tasks**. Coming back from another app keeps the task
 being written.
 
+Back in the editor saves and opens **Tasks**, or leaves the app when there are
+no tasks. Back in **Tasks** leaves the app.
+
 - **Saving** needs nothing from you. The first text after the `#` adds the task;
   what is typed after it is saved within a second, and at once when the app is
   left. Autosaves are silent. **Not saved**, with **Retry**, appears
@@ -180,8 +183,7 @@ Pi prompt.
 one unfinished task in the list, tap **Send to PC** and turn on **Live task**.
 
 **Task** shows the read-only original. Tapping a reminder for a live task
-opens the conversation. If you go from a live task to **Tasks**, pressing
-Back from the list opens a blank task.
+opens the conversation. Back returns to **Tasks**.
 
 **Output** renders the conversation as Markdown. New output scrolls into
 view automatically. Scroll up to pause and return to the bottom to resume.
