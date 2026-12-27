@@ -1591,25 +1591,32 @@ try {
   {
     const composer = page.getByRole('textbox',{name:'Add a task…',exact:true});
     const pane = page.locator('#settings-pane-templates'), list = pane.getByRole('group',{name:'Templates',exact:true});
-    const name = pane.getByRole('textbox',{name:'Template name',exact:true}), text = pane.getByRole('textbox',{name:'Template text',exact:true});
+    const text = pane.getByRole('textbox',{name:'Template text',exact:true});
     const menu = page.getByRole('dialog',{name:'Template',exact:true}), replace = page.getByRole('dialog',{name:'Replace draft?',exact:true});
     const saved = async () => (await page.evaluate(()=>window.pinote.loadState())).templates;
-    const bug = {name:'Bug report',text:'# Bug:\n- Steps to reproduce'};
+    const bug = {name:'Bug report',text:'# Bug report\n- Steps to reproduce\n- Expected'};
     assert.equal(await sourceValue(composer),'');
     await page.getByRole('button',{name:'Insert template',exact:true}).click();
     await menu.getByText('No templates yet.',{exact:true}).waitFor();
     await menu.getByRole('button',{name:'New template…',exact:true}).click();
     await pane.getByRole('heading',{name:'New template',exact:true}).waitFor();
-    assert.ok(await name.evaluate(n=>n===document.activeElement),'New template… focuses the name');
-    await name.fill(` ${bug.name} `); await text.fill(bug.text);
+    assert.ok(await text.evaluate(n=>n===document.activeElement),'New template… focuses the title');
+    assert.equal(await sourceValue(text),'# ');
+    await page.keyboard.type(bug.name); await page.keyboard.press('Enter');
+    await page.keyboard.type('Steps to reproduce'); await page.keyboard.press('Enter');
+    await page.keyboard.type('Expected'); await page.keyboard.press('Enter');
+    assert.equal(await sourceValue(text),bug.text+'\n- ','Enter starts and continues the list');
+    await page.keyboard.press('Enter');
+    assert.equal(await sourceValue(text),bug.text+'\n','Enter on an empty bullet ends the list');
+    await page.keyboard.press('Backspace');
     assert.equal(await page.locator('#settings-tab-templates').getAttribute('aria-label'),'Templates, unsaved changes');
     await text.press('Control+s'); await settingsSaved(page,'Templates');
-    assert.deepEqual(await saved(),[bug],'Ctrl+S saves the trimmed name');
+    assert.deepEqual(await saved(),[bug],'Ctrl+S uses the task title as the template name');
     await pane.getByRole('heading',{name:bug.name,exact:true}).waitFor();
     assert.equal(await page.locator('#settings-tab-templates').getAttribute('aria-label'),'Templates');
     // Invalid input is reported and not saved; unsaved edits ask before another template replaces them.
     await pane.getByRole('button',{name:'New template',exact:true}).click();
-    await name.fill('BUG REPORT'); await text.fill('# Other');
+    await text.fill('# BUG REPORT ');
     await pane.getByRole('button',{name:'Save template',exact:true}).click();
     await pane.getByText('A template named “BUG REPORT” already exists.',{exact:true}).waitFor();
     assert.deepEqual(await saved(),[bug]);
@@ -1617,7 +1624,7 @@ try {
     await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
     await pane.getByRole('heading',{name:bug.name,exact:true}).waitFor();
     assert.equal(await list.getByRole('button',{name:bug.name,exact:true}).getAttribute('aria-pressed'),'true');
-    assert.equal(await text.inputValue(),bug.text);
+    assert.equal(await sourceValue(text),bug.text);
     await closeSettings(page);
     // An empty composer is prefilled silently, with the cursor at the end of the first line.
     await page.getByRole('button',{name:'Insert template',exact:true}).click();
@@ -1625,9 +1632,10 @@ try {
     await menu.waitFor({state:'detached'});
     assert.equal(await sourceValue(composer),bug.text);
     await page.keyboard.type(' crash');
-    assert.equal(await sourceValue(composer),'# Bug: crash\n- Steps to reproduce');
+    const edited = '# Bug report crash\n- Steps to reproduce\n- Expected';
+    assert.equal(await sourceValue(composer),edited);
     // Other text asks first, from the keyboard: Cancel keeps it, Replace swaps it.
-    for (const [choice, expected] of [['Cancel','# Bug: crash\n- Steps to reproduce'],['Replace',bug.text]]) {
+    for (const [choice, expected] of [['Cancel',edited],['Replace',bug.text]]) {
       await page.getByRole('button',{name:'Insert template',exact:true}).click();
       await page.keyboard.type('bug'); await page.keyboard.press('Enter');
       await replace.getByText('The input already has text. Replace it with “Bug report”?',{exact:true}).waitFor();
@@ -1649,9 +1657,11 @@ try {
     await page.getByRole('button',{name:'Insert template',exact:true}).click();
     await menu.getByRole('button',{name:bug.name,exact:true}).click({button:'right'});
     await pane.getByRole('heading',{name:bug.name,exact:true}).waitFor();
-    await text.fill('# Bug:\n- Expected'); await pane.getByRole('button',{name:'Save template',exact:true}).click();
+    assert.equal(await sourceValue(text),'# Bug:\n- Steps to reproduce');
+    await text.press('Control+End'); await text.press('Enter'); await page.keyboard.type('Expected');
+    await pane.getByRole('button',{name:'Save template',exact:true}).click();
     await settingsSaved(page,'Templates');
-    assert.deepEqual(await saved(),[{...bug,text:'# Bug:\n- Expected'}]);
+    assert.deepEqual(await saved(),[{name:'Bug:',text:'# Bug:\n- Steps to reproduce\n- Expected'}],'Editing an older template adopts its title');
     await pane.getByRole('button',{name:'Delete template…',exact:true}).click();
     await page.getByRole('dialog',{name:'Delete template?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click();
     await list.getByText('No templates. Use + to add one.',{exact:true}).waitFor();
