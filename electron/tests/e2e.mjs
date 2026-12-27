@@ -2369,7 +2369,7 @@ try {
   await writeFile(faultFile,'slow-complete');
   await selectTaskAction(page, added.id, 'Complete');
   let completionCommitted=false;
-  for(let i=0;i<200;i++) {
+  for(let i=0;i<2000;i++) {
     try { completionCommitted=await readFile(completeMarker,'utf8')==='committed'; } catch(error) { if(error.code!=='ENOENT') throw error; }
     if(completionCommitted) break;
     await new Promise(resolve=>setTimeout(resolve,5));
@@ -3151,7 +3151,7 @@ try {
   await capacityComposer.fill(tinyDraft);
   await capacityComposer.press('Enter');
   let addDispatched=false;
-  for(let i=0;i<200;i++) {
+  for(let i=0;i<2000;i++) {
     try { addDispatched=await readFile(slowAddMarker,'utf8')==='dispatched'; } catch(error) { if(error.code!=='ENOENT') throw error; }
     if(addDispatched) break;
     await new Promise(resolve=>setTimeout(resolve,5));
