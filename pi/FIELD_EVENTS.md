@@ -399,6 +399,12 @@ a minute.
 - Pi triggers one worker turn per current alert; several PR alerts arrive as one
   group. Busy workers defer delivery until idle, then recheck ownership,
   selection and status. A closed Pi is never launched.
+- Merge conflicts from the bundled PR watchers alert one PR per repository at a
+  time, because each merge can conflict every other open PR again. The next
+  conflicting PR is alerted once the first is merged, closed or no longer on an
+  open task, or after an hour of conflicts, failures or unavailable checks. Until
+  then its status stays red. An updated PR awaiting its merge keeps the turn.
+  Manager events are not held back.
 - Only current alerts are kept: a failure that resolves while Pi is closed is not
   delivered later.
 - Worker messages use fixed instructions plus explicitly untrusted observations.
