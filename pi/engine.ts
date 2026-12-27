@@ -549,7 +549,9 @@ export type TaskMetadata = Pick<AgentTask, 'id' | 'tag' | 'state' | 'fields'>;
 export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'textTruncated' | 'requestChangesFeedback' | 'requestChangesFeedbackTruncated'>;
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
 /** Only task and checks go in the message. Command image references also enable pinote_get_image. */
-export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; commandHasImage?: boolean };
+export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; commandHasImage?: boolean; requestHash?: string };
+export const requestHash = ({ id, text, requestChangesFeedback }: TaskRequest) =>
+  createHash('sha256').update(JSON.stringify([id, text, requestChangesFeedback])).digest('hex');
 export const hasImage = (text: string) => /pinote:sha256-[0-9a-f]{64}/.test(text);
 const encodeContext = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
   (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
@@ -621,6 +623,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   }
   let data: AgentTask = { id: task.id, text, tag: task.tag, state: task.state,
     fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !hidden.has(name))) };
+  const original = data; // Truncation replaces data, leaving the complete request here.
   const feedback = task.agent_feedback;
   if (state.dispatchedId === task.id && state.worker?.reviewFeedbackHash && typeof feedback === 'string' && reviewFeedbackHash(feedback) === state.worker.reviewFeedbackHash) {
     data.requestChangesFeedback = feedback;
@@ -647,6 +650,8 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
       return items.length ? [{ ...status, result: { ...result, items } }] : [];
     });
   const result: AgentContext = { task: data };
+  // A metadata write can change both the cutoff and the revision in the notice.
+  if (data !== original) result.requestHash = requestHash(original);
   if (commandHasImage) result.commandHasImage = true;
   if (!statuses.length) return result;
   // Values already appear in the task's fields. Preserve the complete task

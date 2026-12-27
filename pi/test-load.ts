@@ -299,6 +299,21 @@ test('default package loads through Pi and two sessions share real local notes',
       await assert.rejects(run(['tags']), /unavailable/);
       extensions.pop();
     }
+    // Growing a field moves the cut point, but only a real edit (even beyond it) is a new request.
+    writeFileSync(settingsPath, JSON.stringify(settings));
+    const editLong = (suffix: string) => execFileSync(process.env.PINOTE_NOTE_COMMAND!,
+      ['--no-notify', 'edit', String(task.id), '<'.repeat(12_000) + suffix]);
+    editLong('A');
+    const long = await turnContext();
+    assert.ok(JSON.parse(long.content).task.textTruncated);
+    assert.doesNotMatch(long.content, /requestHash/);
+    await call(first, 'set_next', { value: 'Longer handoff to move the text cutoff' }, ctx);
+    modelMessages = [];
+    const metadata = JSON.parse((await turnContext()).content).task;
+    assert.equal(metadata.text, undefined);
+    assert.equal(metadata.fields.Next, 'Longer handoff to move the text cutoff');
+    editLong('B');
+    assert.ok(JSON.parse((await turnContext()).content).task.textTruncated);
     process.env.PINOTE_NOTE_COMMAND = join(temp, 'missing-note');
     const unavailable = await turnContext();
     assert.match(unavailable.content, /UNAVAILABLE/);
