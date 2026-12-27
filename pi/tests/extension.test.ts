@@ -952,6 +952,59 @@ test('custom and forced prompts keep the offer policy when a task is deselected 
   }
 });
 
+test('Direct tools follow selection and previews; switching interfaces waits for session start', async t => {
+  const footer = { fields: [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true },
+    { name: 'Next', instructions: 'Save the next step.' }] };
+  const config = { agentInterface: 'tools', taskOfferPolicy: 'never', footer };
+  const h = await extensionHarness(t, config, true);
+  await h.emit('session_start', { reason: 'startup' });
+  const idle = ['read', 'bash', 'pinote_propose', 'pinote_list_tags'];
+  const selected = ['read', 'bash', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_add_worktrees', 'pinote_set_next', 'pinote_get_image'];
+  assert.deepEqual(h.active(), idle);
+  const propose = h.tools.get('pinote_propose');
+  assert.match(propose.description, /accepts or declines/);
+  assert.deepEqual(propose.parameters, h.tools.get('pinote_create_follow_up').parameters);
+  assert.deepEqual(propose.parameters.required, ['title', 'tag']);
+  assert.equal(propose.parameters.additionalProperties, false);
+  assert.equal(propose.defaultActive, false);
+  const checkDirect = async () => {
+    const preview = h.preview()[0].promptGuidelines;
+    const options = { promptGuidelines: [] };
+    await h.emit('before_agent_start', { systemPromptOptions: options });
+    assert.deepEqual(options.promptGuidelines, preview);
+    assert.match(preview.join('\n'), /Do not offer Pinote tasks/);
+    assert.deepEqual(h.preview(h.active(), true).map(item => item.section), ['pinote_task_offers']);
+    assert.doesNotMatch(JSON.stringify([preview, h.sources()]), /pinote_cli|propose TITLE|follow-up ID|COMMAND/);
+  };
+  await checkDirect();
+  h.state.task.text += ` ![image](pinote:sha256-${'a'.repeat(64)})`;
+  await h.select(7);
+  assert.deepEqual(h.active(), selected);
+  await assert.rejects(propose.execute('call', { title: 'Wrong selection', tag: 'Work' }), /already selected/);
+  assert.equal(h.calls.mock.callCount(), 0);
+  h.setActive([...selected, 'pinote_propose']);
+  await checkDirect();
+  assert.deepEqual(h.active(), selected);
+  const save = (agentInterface: string) => writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ ...config, agentInterface }));
+  save('cli');
+  await h.select(null);
+  await checkDirect();
+  assert.deepEqual(h.active(), idle);
+  await h.select(7);
+  assert.deepEqual(h.active(), selected);
+  await h.emit('session_start', { reason: 'reload' });
+  if (process.platform !== 'win32') {
+    assert.deepEqual(h.active(), ['read', 'bash', 'pinote_set_next', 'pinote_get_image']);
+    assert.match(h.preview()[0].promptGuidelines.join('\n'), /follow-up ID.*pr ID VALUE.*worktree ID VALUE/);
+  }
+  await h.select(null);
+  assert.ok(!h.active().includes('pinote_propose'));
+  save('tools');
+  await h.emit('session_start', { reason: 'new' });
+  await checkDirect();
+  assert.deepEqual(h.active(), idle);
+});
+
 test('mid-run selection keeps write tools and deselection keeps the CLI proposal instructions', { skip: process.platform === 'win32' }, async t => {
   const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true }];
   const h = await extensionHarness(t, { footer: { fields } }, true);

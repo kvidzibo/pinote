@@ -11,7 +11,7 @@ import { parsePullRequests, pullRequestValues, watcherPullRequests } from './pul
 import { fieldItems, fieldOptions, fieldTexts, fieldType, fieldTypes, isListType, optionLabel, withoutDiff, type FieldValue } from './field-values.ts';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { stripVTControlCharacters } from 'node:util';
-import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, hiddenFields, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
+import { defaultFooterField, defaultFieldInstructions, defaultHandoffPrompt, defaultNewSessionPrompt, disabledFieldNames, hiddenFields, effectiveFooterFields, footerBarNames, footerCatalog, footerDisplayFields, type FooterField, parseAgentInterface, parseHandoffPrompt, parseKittyOneTaskPerTab, parseNewSessionPrompt, parseTaskOfferPolicy, readFooterDocument, saveAgentInterface, saveFooterConfig, taskOfferPolicies } from './footer-config.ts';
 import { proposalText } from './proposal.ts';
 import { prDisplay, prObservation, type FieldAutomation, type FieldResult, type FieldStatus } from './field-events.ts';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable, type FieldWatcherConfig } from './field-watchers.ts';
@@ -213,7 +213,7 @@ function settings() {
   const handoffPrompt = 'handoffPrompt' in root ? parseHandoffPrompt(root.handoffPrompt) : defaultHandoffPrompt;
   const newSessionPrompt = 'newSessionPrompt' in root ? parseNewSessionPrompt(root.newSessionPrompt) : defaultNewSessionPrompt;
   const policy = parseTaskOfferPolicy(root);
-  return { ...document, handoffPrompt, newSessionPrompt, policy, oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
+  return { ...document, handoffPrompt, newSessionPrompt, policy, agentInterface: parseAgentInterface(root), oneTaskPerTab: parseKittyOneTaskPerTab(root), watchers: discoverFieldWatchers(root) };
 }
 async function snapshot(state: State, signal: AbortSignal, automation?: FieldAutomation, contextId?: string, receipts: readonly string[] = [], groupReceipts = false) {
   const cli = await prepareNote(signal);
@@ -384,12 +384,15 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     action('proposal:dismiss', 'Dismiss suggestion', { icon: icons.cross });
   }
   action('screen:tasks', 'Tasks', { icon: icons.note });
-  action('screen:settings', 'Settings', { description: 'Prompts, task offers, Kitty tabs and footer fields; affects every Pi session using this configuration' });
+  action('screen:settings', 'Settings', { description: 'Prompts, agent interface, task offers, Kitty tabs and footer fields; affects every Pi session using this configuration' });
   if (state.screen === 'settings') {
-    title = 'Pinote · Settings'; body = 'Shared pi-note.json · changes affect every Pi session using this configuration and save after confirmation.';
+    title = 'Pinote · Settings'; body = 'Shared pi-note.json · changes affect every Pi session using this configuration.';
     for (const [id, label, value] of [['handoffPrompt', 'Task prompt', config.handoffPrompt], ['newSessionPrompt', 'New session prompt', config.newSessionPrompt]] as const) {
       controls.push({ id, label, value, kind: 'text', multiline: true, description: id === 'newSessionPrompt' ? 'Stored for compatibility; /new does not insert this prompt. Tabs/newlines allowed; editor limit 20000 characters.' : 'Inserted into the composer only on request; never submitted. Must be nonblank; tabs/newlines allowed; editor limit 20000 characters.', confirm: 'Save this global prompt?' });
     }
+    controls.push({ id: 'agentInterface', label: 'Agent interface', kind: 'select', value: config.agentInterface,
+      description: 'Saves immediately. Use /reload or start a new session to apply.',
+      options: [{ label: 'CLI', value: 'cli' }, { label: 'Direct tools', value: 'tools' }] });
     controls.push({ id: 'taskOfferPolicy', label: 'Task offers', kind: 'select', value: config.policy, options: taskOfferPolicies.map((value) => ({ label: value, value })), confirm: 'Save this global task-offer policy?' });
     controls.push({ id: 'kittyOneTaskPerTab', label: 'One task per Kitty tab', kind: 'toggle', value: config.oneTaskPerTab, description: 'When another pane in the Kitty tab has a different task, selecting a task moves this pane to a new tab beside it. Off renames the shared tab.', confirm: 'Save this global Kitty tab setting?' });
     for (const [key, label, description] of [['titleWidth', 'Task title width', '3–1000 terminal cells.'], ['fieldWidth', 'Default field width', '3–1000 terminal cells; inherited by fields without a width override.'], ['maxFields', 'Maximum visible fields', '0–64 fields; 0 hides all task fields.']] as const) controls.push({ id: key, label, description, kind: 'number', value: config.config[key], confirm: 'Save this global footer setting?' });
@@ -783,6 +786,9 @@ return {
   } else if (action === 'done') {
     await note(['agent', 'done', String(before.task!.id), '--expected-updated-at', before.task!.updated_at], signal);
     next.selectedId = null;
+  } else if (action === 'agentInterface') {
+    signal.throwIfAborted();
+    saveAgentInterface(value, before.config.raw);
   } else {
     const cfg = structuredClone(before.config.config);
     let handoff = before.config.handoffPrompt, newSession = before.config.newSessionPrompt, policy = before.config.policy;

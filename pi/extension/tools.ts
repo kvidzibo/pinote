@@ -1,7 +1,7 @@
-import { Type, type TSchema } from 'typebox';
+import { Type, type Static, type TSchema } from 'typebox';
 import { proposalTitleOptions, proposalDescriptionOptions, proposalText } from '../proposal.ts';
 import { formatDimensionNote, resizeImage, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { defaultFieldInstructions, type FooterField } from '../footer-config.ts';
+import { defaultFieldInstructions, type AgentInterface, type FooterField } from '../footer-config.ts';
 import { fieldOptions, fieldType, isListType, type FieldType } from '../field-values.ts';
 import type { PinoteSession } from './session.ts';
 
@@ -70,42 +70,64 @@ export function fieldTools(fields: readonly FooterField[]): { tools: { field: Fo
 
 export interface CommandField { command: string; field: string; instructions: string }
 
-function taskResult(value: unknown) {
+const taskParameters = Type.Object({
+  title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
+  tag: Type.String({ minLength: 1, maxLength: 64, description: 'Choose a saved tag from pinote_list_tags.' }),
+}, { additionalProperties: false });
+
+async function submitTask(current: PinoteSession, task_id: number | null, task: Static<typeof taskParameters>, signal?: AbortSignal) {
+  if (task_id === null && current.view?.state.selectedId != null) throw new Error('A task is already selected.');
+  proposalText(task.title, task.description);
+  const value = task_id === null
+    ? await current.tool('propose', task, signal)
+    : await current.tool('create_follow_up', { task_id, task }, signal);
   if (value && typeof value === 'object' && 'error' in value && typeof value.error === 'string') throw new Error(value.error);
   return value;
+}
+
+function updateField(current: PinoteSession, task_id: number, field: string, type: FieldType, value: string, signal?: AbortSignal) {
+  if (isListType(type) && (!value.trim() || /[\r\n]/.test(value))) throw new Error('value must be one nonblank line.');
+  return current.tool('update_field', { task_id, field, type, value }, signal);
 }
 
 export async function runCommand(current: PinoteSession, ctx: ExtensionContext, fields: CommandField[], args: string[], signal: AbortSignal) {
   if (args[0] === 'tags' && args.length === 1) return current.tool('tags', {}, signal);
   if (args[0] === 'propose') {
     if (args.length !== 4) throw new Error('Usage: propose TITLE DESCRIPTION TAG');
-    if (current.view?.state.selectedId != null) throw new Error('A task is already selected.');
     const [, title, description, tag] = args;
-    proposalText(title, description);
-    return taskResult(await current.tool('propose', { title, description, tag }, signal));
+    return submitTask(current, null, { title, description, tag }, signal);
   }
   const [command, id, value, description, tag] = args;
   const task_id = writeTarget(current, ctx);
   if (String(task_id) !== id) throw new Error(CHANGED);
   if (command === 'follow-up') {
     if (args.length !== 5) throw new Error('Usage: follow-up ID TITLE DESCRIPTION TAG');
-    proposalText(value, description);
-    return taskResult(await current.tool('create_follow_up', { task_id, task: { title: value, description, tag } }, signal));
+    return submitTask(current, task_id, { title: value, description, tag }, signal);
   }
   const field = fields.find(item => item.command === command);
   if (!field || args.length !== 3) throw new Error('Unknown or unavailable Pinote command or wrong argument count.');
-  if (!value.trim() || /[\r\n]/.test(value)) throw new Error('value must be one nonblank line.');
-  return current.tool('update_field', { task_id, field: field.field, type: 'unique-list', value }, signal);
+  return updateField(current, task_id, field.field, 'unique-list', value, signal);
 }
 
 /** Registers tools for the configuration read at session start. Returns the tool names for each selection state;
  * `image` joins the selected set only while the task shown to the model references an image. */
-export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[]) {
+export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fields: readonly FooterField[], agentInterface: AgentInterface = 'cli') {
   const fieldRules = new Map<string, string>();
-  const taskParameters = Type.Object({
-    title: Type.String(proposalTitleOptions), description: Type.Optional(Type.String(proposalDescriptionOptions)),
-    tag: Type.String({ minLength: 1, maxLength: 64, description: 'Choose a saved tag from pinote_list_tags.' }),
-  }, { additionalProperties: false });
+  const unselected = ['pinote_list_tags'];
+  if (agentInterface === 'tools') {
+    unselected.unshift('pinote_propose');
+    pi.registerTool({
+      name: 'pinote_propose', label: 'Pinote propose', namespace, defaultActive: false,
+      description: 'Propose a new task only when none is selected. The user accepts or declines in the UI.',
+      promptSnippet: 'Propose a new Pinote task for the user to accept',
+      parameters: taskParameters,
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async execute(_id, args, signal) {
+        const current = session();
+        return result(current, JSON.stringify(await submitTask(current, null, args, signal)));
+      },
+    });
+  }
   pi.registerTool({
     name: 'pinote_create_follow_up', label: 'Pinote create follow-up', namespace, defaultActive: false,
     description: 'Create a follow-up linked to the active task without switching tasks. Use only after explicit user approval.',
@@ -115,8 +137,7 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     async execute(_id, args, signal, _update, ctx) {
       const current = session(), task_id = writeTarget(current, ctx);
-      proposalText(args.title, args.description);
-      return result(current, JSON.stringify(taskResult(await current.tool('create_follow_up', { task_id, task: args }, signal))));
+      return result(current, JSON.stringify(await submitTask(current, task_id, args, signal)));
     },
   });
   pi.registerTool({
@@ -166,13 +187,11 @@ export function registerTools(pi: ExtensionAPI, session: () => PinoteSession, fi
       annotations: { readOnlyHint: false, destructiveHint: !add, openWorldHint: false },
       async execute(_id, args, signal, _update, ctx) {
         const { value } = args as { value: string };
-        if (add && (!value.trim() || /[\r\n]/.test(value))) throw new Error('value must be one nonblank line.');
-        const current = session();
-        const task_id = writeTarget(current, ctx);
-        return result(current, JSON.stringify(await current.tool('update_field', { task_id, field: field.name, type, value }, signal)));
+        const current = session(), task_id = writeTarget(current, ctx);
+        return result(current, JSON.stringify(await updateField(current, task_id, field.name, type, value, signal)));
       },
     });
   }
-  return { unselected: ['pinote_list_tags'], selected: ['pinote_create_follow_up', 'pinote_list_tags', ...tools.map((tool) => tool.name)],
+  return { agentInterface, unselected, selected: ['pinote_create_follow_up', 'pinote_list_tags', ...tools.map((tool) => tool.name)],
     image: 'pinote_get_image', fieldRules, skipped, routine, commands, toolFields: new Map(tools.map(({ name, field }) => [name, field.name])) };
 }
