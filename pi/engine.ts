@@ -260,9 +260,6 @@ export class ProposalRejected extends Error {
   }
 }
 function staleAction(): never { throw new StaleAction(); }
-function secondaryActions(meta: Record<string, unknown> | undefined): boolean {
-  return z.object({ footerSecondaryActions: z.literal(true) }).safeParse(meta?.['native-ui/features']).success;
-}
 function footerFeatures(meta: Record<string, unknown> | undefined) {
   return {
     footerNativeActions: z.object({ footerNativeActions: z.literal(true) }).safeParse(meta?.['native-ui/features']).success,
@@ -291,7 +288,7 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   }));
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
-type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
+type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
 const footerLine = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 /** Ordinary field text, including any non-PR lines alongside a PR group. */
 function fieldContent(field: FooterField, raw: string | undefined, label: string) {
@@ -365,7 +362,7 @@ function fullPreview(task: { text: string; agent_report?: string | null; agent_n
   const document = task.text + report + notes;
   return document.length <= 20_000 ? document : 'Full preview exceeds the 20000-character display limit. Nothing has been truncated here: read the complete task and handoff notes through the Pinote CLI.';
 }
-function view(data: Snapshot, scoped = false, secondary = false, features: { footerNativeActions?: boolean; footerStyles?: boolean; footerDoubleActions?: boolean; fieldReceiptGroups?: boolean; fieldEvents?: boolean; fieldWatchers?: boolean; watcherDiagnostics?: boolean } = {}, watcherLogPath?: string) {
+function view(data: Snapshot, scoped = false, features: { footerNativeActions?: boolean; footerStyles?: boolean; footerDoubleActions?: boolean; fieldReceiptGroups?: boolean; fieldEvents?: boolean; fieldWatchers?: boolean; watcherDiagnostics?: boolean } = {}, watcherLogPath?: string) {
   const { tasks, task, suggestion, config, revision } = data;
   const state = Context.parse({ conversationId: 'outgoing-state', state: { ...data.state, selectedId: task?.id ?? null } }).state;
   const controls: Control[] = [];
@@ -485,7 +482,7 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
     if (!task.agent_status) footer.push({ text: `${icons.check} `, action: 'done', width: 3 });
     footer.push({ text: `${task.tag ? `[${task.tag}] ` : ''}${taskTitle(task.text).slice(0, 2000)}`, action: 'preview', width: config.config.titleWidth });
   } else if (state.proposal) {
-    footer.push({ text: `${icons.add} `, action: 'proposal:accept', ...(secondary ? { secondaryAction: 'proposal:dismiss' } : {}), width: 3 });
+    footer.push({ text: `${icons.add} `, action: 'proposal:accept', width: 3 });
     footer.push({ text: `[${suggestion!.tag}] ${taskTitle(suggestion!.text).slice(0, 2000)}`, action: 'proposal:preview', ...(features.footerStyles ? { style: { italic: true, color: 'accent' } as const } : {}), width: config.config.titleWidth });
   } else footer.push({ text: 'Pinote · no task', width: config.config.titleWidth });
   const slots = 128;
@@ -702,7 +699,7 @@ const close = () => {
   if (timer) clearTimeout(timer);
   paths.forEach((path, index) => unwatchFile(path, listeners[index]));
 };
-const features = (meta: Record<string, unknown> | undefined) => [scopedActions(meta), secondaryActions(meta), footerFeatures(meta)] as const;
+const features = (meta: Record<string, unknown> | undefined) => [scopedActions(meta), footerFeatures(meta)] as const;
 return {
   view: (meta: Record<string, unknown> | undefined, signal: AbortSignal) => sharedSerial(async () => {
     const caller = context(meta);
@@ -719,7 +716,7 @@ return {
   const before = await snapshot(state, signal, options.fieldAutomation, owner, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups);
   const scoped = scopedActions(params._meta);
   const { action, value } = params;
-  const control = view(before, scoped, secondaryActions(params._meta), footerFeatures(params._meta)).controls.find((item) => item.id === action);
+  const control = view(before, scoped, footerFeatures(params._meta)).controls.find((item) => item.id === action);
   if (!control || (control.revision ?? before.revision) !== params.revision) staleAction();
   const next: State = { ...before.state };
   // A launcher filter is one-shot; read-only previews preserve it.
@@ -863,7 +860,7 @@ return {
     if (reset) options.fieldAutomation?.reset(reset);
   }
   if (next.selectedId && (action.startsWith('select:') || action === 'proposal:accept' || action === 'add')) options.fieldAutomation?.claim(next.selectedId, owner, true);
-  const result = { view: view(await snapshot(next, signal, options.fieldAutomation, owner, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups), scoped, secondaryActions(params._meta), footerFeatures(params._meta), options.watcherLogPath), ...(draft ? { draft } : {}), ...(preview ? { preview } : {}) };
+  const result = { view: view(await snapshot(next, signal, options.fieldAutomation, owner, caller.fieldReceipts, footerFeatures(params._meta).fieldReceiptGroups), scoped, footerFeatures(params._meta), options.watcherLogPath), ...(draft ? { draft } : {}), ...(preview ? { preview } : {}) };
   changed();
   return result;
   }),

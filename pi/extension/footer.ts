@@ -67,7 +67,7 @@ export class NativeFooter implements Component {
             return style.italic ? this.theme.italic(colored) : colored;
           });
         const end = x + visibleWidth(text);
-        if (end > x && (item.openApp || item.managed || item.action || item.doubleAction || item.secondaryAction)) {
+        if (end > x && (item.openApp || item.managed || item.action || item.doubleAction)) {
           this.hits.push({ uri, view, item, x, end, y });
         }
         rendered += text;
@@ -115,8 +115,6 @@ export class NativeFooter implements Component {
     let open = false;
     if (event.button === 'right') {
       this.cancelSingleClick();
-      if (this.pending) return { handled: true, render: false };
-      action = hit.item.secondaryAction;
     } else if (event.button === 'left') {
       const count = event.clickCount ?? 1;
       if (count === 1 && !this.pending) {
