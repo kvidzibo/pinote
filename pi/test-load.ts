@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ import { ENTRY_TYPE, SCOPE } from './extension/session.ts';
 import { createEventBus, ExtensionRunner } from '@earendil-works/pi-coding-agent';
 
 const root = dirname(fileURLToPath(import.meta.url));
-test('default package loads through Pi and two sessions share real local notes', async () => {
+test('default package loads through Pi and two sessions share real local notes', async t => {
   const temp = mkdtempSync(join(tmpdir(), 'pinote-http-load-'));
   const original = { ...process.env };
   const entries: any[] = [], otherEntries: any[] = [];
@@ -39,9 +39,9 @@ test('default package loads through Pi and two sessions share real local notes',
     const piEntry = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'));
     const { loadExtensions } = await import(pathToFileURL(join(dirname(piEntry), 'core/extensions/loader.js')).href);
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    const load = async (branch: any[], shell = false) => {
+    const load = async (branch: any[], shell = false, directory = root) => {
       const bus = createEventBus();
-      const loaded = await loadExtensions(manifest.pi.extensions.map((path: string) => join(root, path)), temp, bus);
+      const loaded = await loadExtensions(manifest.pi.extensions.map((path: string) => join(directory, path)), temp, bus);
       assert.deepEqual(loaded.errors, []);
       loaded.runtime.appendEntry = (customType: string, data: unknown) => branch.push({ type: 'custom', customType, data });
       let active = shell ? ['read', 'bash'] : ['read'];
@@ -133,8 +133,16 @@ test('default package loads through Pi and two sessions share real local notes',
         });
         return JSON.parse(stdout);
       };
-      const { extension: shell, setActive } = await load(entries, true);
-      const shellCtx = { ...ctx, signal: new AbortController().signal };
+      // Replace a private installation in place, not the checkout running the tests.
+      const installed = join(temp, 'pi-note'), pkg = join(installed, 'package.json');
+      mkdirSync(installed);
+      for (const file of manifest.files) cpSync(join(root, file), join(installed, file), { recursive: true });
+      symlinkSync(join(root, 'node_modules'), join(installed, 'node_modules'));
+      writeFileSync(pkg, JSON.stringify(manifest));
+      const { extension: shell, setActive } = await load(entries, true, installed);
+      t.mock.timers.enable({ apis: ['setInterval'] });
+      let idle = true;
+      const shellCtx = { ...ctx, hasUI: true, isIdle: () => idle, signal: new AbortController().signal };
       await event(shell, 'session_start', shellCtx);
       const options = { cwd: temp, selectedTools: activeTools.get(entries)!() };
       assert.deepEqual(options.selectedTools, ['read', 'bash', 'pinote_set_next']);
@@ -143,6 +151,28 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.match(prompt, /Only with a selected task.*pr ID URL.*worktree ID PATH/);
       assert.doesNotMatch(prompt, /pinote_(add_prs|add_worktrees)/);
       const cli = prompt.match(/run `(node .*?) COMMAND`/)![1];
+      const warnings = () => notices.filter(message => message.includes('/reload'));
+      const count = modelMessages.length;
+      writeFileSync(pkg, '{');
+      await event(shell, 'agent_settled', shellCtx);
+      const install = (version: string) => writeFileSync(pkg, JSON.stringify({ ...manifest, version }));
+      idle = false;
+      install('99.0.0');
+      const updated = { cwd: temp, selectedTools: activeTools.get(entries)!() };
+      await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: updated });
+      assert.equal(buildSystemPrompt(updated), prompt, 'The live guide and socket stay together');
+      t.mock.timers.tick(60_000);
+      assert.deepEqual(warnings(), [], 'Do not interrupt a busy session');
+      idle = true;
+      await event(shell, 'agent_settled', shellCtx);
+      assert.equal(warnings().length, 1);
+      assert.ok(warnings()[0].includes(manifest.version) && warnings()[0].includes('99.0.0'));
+      t.mock.timers.tick(60_000);
+      assert.equal(warnings().length, 1, 'Do not repeat the warning after settlement');
+      install('99.0.1');
+      t.mock.timers.tick(60_000);
+      assert.equal(warnings().length, 2, 'An idle session notices an update without a new run');
+      assert.equal(modelMessages.length, count, 'The warning is not model input');
       setActive(['read', 'pinote_set_next']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: {} });
       assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next', 'pinote_add_prs', 'pinote_add_worktrees']);
@@ -181,9 +211,30 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.doesNotMatch(buildSystemPrompt(hiddenOptions), /pr ID URL/);
       await assert.rejects(run(['pr', id, 'hidden']));
       assert.deepEqual(get(task.id).agent_notes.PRs, [url]);
-      await event(shell, 'session_shutdown', shellCtx, { reason: 'quit' });
+      await event(shell, 'session_shutdown', shellCtx, { reason: 'reload' });
       await assert.rejects(run(['pr', id, url]), /unavailable/);
       extensions.pop();
+      install('99.0.2');
+      t.mock.timers.tick(60_000);
+      assert.equal(warnings().length, 2, 'Shutdown cancels the old session’s check');
+      t.mock.timers.reset();
+      writeFileSync(settingsPath, JSON.stringify({ footer: { fields } }));
+      for (const reason of ['reload', 'startup']) {
+        const { extension } = await load(entries, true, installed);
+        await event(extension, 'session_start', shellCtx, { reason });
+        const next = { cwd: temp, selectedTools: activeTools.get(entries)!() };
+        await event(extension, 'before_agent_start', shellCtx, { systemPromptOptions: next });
+        const guide = buildSystemPrompt(next);
+        assert.match(guide, /add --tag TAG TEXT.*agent tags.*pr ID URL.*worktree ID PATH/);
+        assert.doesNotMatch(guide, /propose TITLE|follow-up ID|tags \(saved tags\)/);
+        const prefix = guide.match(/run `(node .*?) COMMAND`/)![1];
+        assert.notEqual(prefix, cli);
+        await command(prefix, ctx.sessionManager.getSessionId())(['pr', id, url]);
+        await event(extension, 'agent_settled', shellCtx);
+        assert.equal(warnings().length, 2, 'Updated instances need no warning');
+        await event(extension, 'session_shutdown', shellCtx, { reason: 'quit' });
+        extensions.pop();
+      }
     }
     // Growing a field moves the cut point, but only a real edit (even beyond it) is a new request.
     writeFileSync(settingsPath, JSON.stringify(settings));
