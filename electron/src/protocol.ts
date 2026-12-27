@@ -309,6 +309,8 @@ export type LaunchSelection = LaunchOptions & { kittyStartCommand?: string };
 export const LAUNCH_HISTORY_LIMIT = 100;
 export type UIState = LaunchSelection & {
   launchHistory?: LaunchSelection[];
+  /** What each launch picker held before it was last cleared. */
+  clearedLaunch?: LaunchSelection;
   draft: string; filters: string[] | null; read: Record<string, number>;
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;

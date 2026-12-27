@@ -222,10 +222,11 @@ last tabs. Settings reopens on the tab used last.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection applies to every [Start in Kitty](#start-in-kitty),
   including existing tasks. It stays on this device across restarts, even if
-  you hide the picker. Right-click or choose **None** to clear it.
+  you hide the picker. Right-click or choose **None** to clear it; right-click
+  the cleared picker to restore its last selection.
 - **Launch model** (CPU) and **Launch thinking** (brain) work the same way:
   both persist and override [Start in Kitty](#start-in-kitty) without changing
-  task fields. Right-click or choose **None** to clear either.
+  task fields, and clear and restore the same way.
   The command and model lists show the most recent successful Kitty launches
   first. Choosing a model restores its last thinking level. Choosing
   a command restores both overrides from its last launch, including **None**.
