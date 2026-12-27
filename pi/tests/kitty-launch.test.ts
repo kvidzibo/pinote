@@ -225,7 +225,7 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   const task = cli('agent', 'create', '--text=Keep going', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
   const notes = new Store(database);
   t.after(() => notes.close());
-  const lost = () => LocalStore.lostSessions(database, notes.notes().filter(n => n.state === 'in_progress'));
+  const lost = () => LocalStore.lostSessions(database, notes.notes().filter(n => n.state === 'in_progress').map(n => n.id));
   const quit = (client: typeof first, reason = 'quit') => client.handlers.get('session_shutdown')!({ reason }, client.ctx);
   const first = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
   const session = first.ctx.sessionManager.getSessionId();
@@ -245,6 +245,14 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   assert.deepEqual(lost(), { [task.id]: session }, 'the session moved to another task');
   await quit(resumed);
   assert.deepEqual(lost(), { [task.id]: session, [other.id]: session });
+  // /new carries the task into a conversation the task itself doesn't list.
+  const before = await open(undefined, structuredClone(resumed.entries), 'startup', '', 'tui', session);
+  const carried = await open(undefined, [], 'new');
+  assert.equal(carried.selection().selectedId, other.id);
+  assert.equal(lost()?.[other.id], undefined);
+  writeFileSync(carried.ctx.sessionManager.getSessionFile(), '');
+  await quit(carried); await quit(before);
+  assert.equal(lost()?.[other.id], carried.ctx.sessionManager.getSessionId());
   // A worker's exit is final for its Manager, but its session still holds the task.
   const inbox = LocalStore.open(database)!, id = notes.add('Delegated', { assign: true }), launch_id = crypto.randomUUID();
   t.after(() => inbox.close());

@@ -355,16 +355,22 @@ test('snapshot names the last Pi session of started tasks with no live one', asy
   t.after(() => { db.close(); local.close(); store.close(); });
   const id = store.add('Resume me'), file = paths.database;
   const lost = async () => (await call('snapshot', { view: 'active' })).lostSessions?.[String(id)];
-  const row = (session: string, used: number, pid: number | null, identity: string | null = null, saved = file) =>
-    db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,?,?)').run(id, session, saved, pid, identity, used);
-  for (const session of ['one', 'two', 'unsaved']) store.transition(id, 'start', { pi_session_id: session, allow_unchanged: true });
+  const row = (session: string, used: number, open: 0 | 1, pid = process.pid, identity: string | null = null, saved = file) =>
+    db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,?,?,?)').run(id, session, saved, pid, identity, open, used);
+  store.transition(id, 'start');
   assert.equal(await lost(), undefined, 'untracked sessions are unknown');
-  row('one', 1, null); row('two', 2, 2147483647); row('unsaved', 3, null, null, file + '.missing'); row('unlinked', 4, null);
+  row('one', 1, 0); row('two', 2, 1, 2147483647); row('unsaved', 3, 0, process.pid, null, file + '.missing');
   assert.equal(await lost(), 'two');
-  row('one', 1, process.pid);
-  assert.equal(await lost(), undefined, 'any live session holds the task');
-  row('one', 5, process.pid, 'previous boot');
-  assert.equal(await lost(), 'one', 'a reused PID is not the session');
+  row('two', 2, 1);
+  assert.equal(await lost(), undefined, 'another process still has the session open');
+  row('two', 2, 1, process.pid, 'previous boot');
+  assert.equal(await lost(), 'two', 'a reused PID is not the session');
+  LocalStore.openTask(paths.database, 'two', file, Number(id));
+  row('two', 2, 1, 2147483647);
+  assert.equal(await lost(), undefined, 'a second process ending leaves the first');
+  row('one', Date.now() + 60_000, 0);
+  LocalStore.openTask(paths.database, 'two', file, null);
+  assert.equal(await lost(), 'one', 'closing an idle session is not using it');
   store.transition(id, 'reset');
   assert.equal(await lost(), undefined);
 });

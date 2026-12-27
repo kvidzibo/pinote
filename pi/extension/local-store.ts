@@ -162,8 +162,8 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS last_messages (
         launch_id TEXT PRIMARY KEY REFERENCES executions(launch_id) ON DELETE CASCADE, revision TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS task_sessions (
-        task_id INTEGER NOT NULL, session TEXT NOT NULL, file TEXT NOT NULL, pid INTEGER, identity TEXT, used INTEGER NOT NULL,
-        PRIMARY KEY(task_id,session));`);
+        task_id INTEGER NOT NULL, session TEXT NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
+        open INTEGER NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(task_id,session,pid));`);
   }
 
   private static path(database: string, create: boolean) {
@@ -209,16 +209,16 @@ export class LocalStore {
   close() { this.db.close(); }
 
   // Record the one task this process has open in a Pi session; null when it has none.
-  // A NULL pid means the session left the task.
+  // Several processes can have the same session open. `used` is the last turn or selection, not the close.
   static openTask(database: string, session: string, file: string, task: number | null) {
     const store = LocalStore.open(database, task !== null);
     if (!store) return;
     try {
       store.write(() => {
-        store.db.prepare('UPDATE task_sessions SET pid=NULL,identity=NULL,used=? WHERE session=? AND pid=? AND task_id IS NOT ?')
-          .run(Date.now(), session, process.pid, task);
-        if (task !== null) store.db.prepare(`INSERT INTO task_sessions VALUES(?,?,?,?,?,?) ON CONFLICT(task_id,session)
-          DO UPDATE SET file=excluded.file,pid=excluded.pid,identity=excluded.identity,used=excluded.used`)
+        store.db.prepare('UPDATE task_sessions SET open=0 WHERE session=? AND pid=? AND task_id IS NOT ?').run(session, process.pid, task);
+        if (task === null) return;
+        store.db.prepare('DELETE FROM task_sessions WHERE task_id=? AND session=? AND (open=0 OR pid=?)').run(task, session, process.pid);
+        store.db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,?,1,?)')
           .run(task, session, file, process.pid, processIdentity(process.pid) ?? null, Date.now());
       });
     } finally { store.close(); }
@@ -227,19 +227,19 @@ export class LocalStore {
   // Started tasks whose recorded Pi sessions are all gone, with the most recently used
   // one Pi can reopen: it saves no file before the first reply. Tasks never opened in a
   // tracked session are unknown, not lost.
-  static lostSessions(database: string, tasks: { id: bigint; pi_sessions: string[] }[]) {
+  static lostSessions(database: string, tasks: bigint[]) {
     if (!tasks.length) return;
     try {
       const path = LocalStore.path(database, false);
       if (!path) return;
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
       try {
-        const read = db.prepare('SELECT session,file,pid,identity FROM task_sessions WHERE task_id=? ORDER BY used DESC');
+        const read = db.prepare('SELECT session,file,pid,identity,open FROM task_sessions WHERE task_id=? ORDER BY used DESC');
         const lost: Record<string, string> = {};
-        for (const { id, pi_sessions } of tasks) {
+        for (const id of tasks) {
           const rows = read.all(id);
-          if (rows.some(row => row.pid !== null && !dead(Number(row.pid), row.identity))) continue;
-          const last = rows.find(row => pi_sessions.includes(String(row.session)) && existsSync(String(row.file)));
+          if (rows.some(row => row.open && !dead(Number(row.pid), row.identity))) continue;
+          const last = rows.find(row => existsSync(String(row.file)));
           if (last) lost[String(id)] = String(last.session);
         }
         return Object.keys(lost).length ? lost : undefined;

@@ -2863,7 +2863,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
 }
 /** Resumes `lost`, or asks which of several sessions to resume. */
 async function resumeSession(task: Task, lost?: string): Promise<void> {
-  if (actionBlocked(task, 'resume') || !task.pi_sessions.length) return;
+  if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
   const run = (session: string) => launch(task, false, 'Resume in Kitty', async current => {
     await submit(true, () => api.runAction({ session }, target(current)) as Promise<Result<Mutation>>);
   });

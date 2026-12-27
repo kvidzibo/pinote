@@ -685,10 +685,12 @@ try {
   }
   // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
   const lostTask = note('agent','start',String(multiple.id),'--expected-updated-at',multiple.updated_at);
+  const carried = 'c1234567-89ab-4cde-8fab-0123456789ab';
   const openTask = pid => {
     const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
     db.exec('PRAGMA busy_timeout=2000');
-    for (const [session,used] of [[one,2],[two,1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,?)').run(lostTask.id,session,iconFile,pid,used);
+    db.exec('DELETE FROM task_sessions');
+    for (const [session,used] of [[carried,2],[one,1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(lostTask.id,session,iconFile,pid,used);
     db.close();
   };
   LocalStore.open(join(env.XDG_DATA_HOME,'pinote/notes.db'),true).close();
@@ -707,7 +709,7 @@ try {
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the plug asked for a tab');
   assert.equal(await picker.count(),0);
   const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+one]);
+  assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+carried]);
   openTask(process.pid);
   await plug.waitFor({state:'detached'});
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{
