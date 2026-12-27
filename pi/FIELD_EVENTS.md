@@ -413,10 +413,17 @@ a minute.
 
 **Failures.** In Pi's terminal, execution failures produce one grouped notice,
 such as `Pinote watchers failing: GitHub PR [PR], Deploy [Build, URL].`, when the
-failure set changes and once after recovery. It causes no model turn or
-transcript entry. `watchers.log`, beside the watcher state, records each failed
-invocation with a fixed safe reason; field values, script output and credentials
-are never copied. To debug, run the script manually with synthetic input.
+failure set changes and once after recovery. A field is included after two
+consecutive failed checks, so a single failure followed by a success shows
+nothing. The notice causes no model turn or transcript entry.
+
+`watchers.log`, beside the watcher state, records every failed check, including
+single ones, with a fixed safe reason. For the bundled PR watchers, `causes`
+lists the categories of the PR lookups that failed: `timeout` (including PRs the
+batch deadline left unchecked), `authentication`, `rate limit`, `network`,
+`not found`, `server error`, `invalid response`, `configuration` (`gh` could not
+be started or `pi-note.json` is invalid) or `other`. Field values, URLs, script
+output and credentials are never copied. To debug, run the script manually with synthetic input.
 
 ## Read field history locally
 

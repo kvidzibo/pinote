@@ -1,5 +1,19 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+/** Fixed cause categories for failed checks: the only error detail that leaves a watcher. */
+export const FAILURE_CAUSES = /** @type {const} */ (['timeout', 'authentication', 'rate limit', 'network', 'not found', 'server error', 'invalid response', 'configuration', 'other']);
+export class CheckError extends Error {
+    /** @param {typeof FAILURE_CAUSES[number]} category @param {string} message */
+    constructor(category, message) {
+        super(message);
+        this.category = category;
+    }
+}
+function failureCause(error) {
+    if (error instanceof CheckError) return error.category;
+    if (['AbortError', 'TimeoutError'].includes(error?.name)) return 'timeout';
+    return error instanceof SyntaxError ? 'invalid response' : 'other';
+}
 /** Only report a complete pair from a single PR snapshot. */
 export function prDiff({ additions, deletions }) {
     return Number.isSafeInteger(additions) && additions >= 0 && Number.isSafeInteger(deletions) && deletions >= 0
@@ -26,14 +40,14 @@ export async function checkPRBatch(event, requests, check, errorResult) {
     const items = new Array(requests.length);
     const resume = event.previousResult?.items?.find((_, index) => event.previousResult.summary === resumeSummary(index));
     const start = Math.max(0, requests.findIndex((request) => request.url === resume?.url));
-    function unavailable(url, deferred) {
+    function unavailable(url, deferred, cause) {
         const previous = event.previousResult?.items?.find((item) => item.url === url);
         // A merge is final. Large batches may never fit in one pass: a deadline
         // must not erase a confirmed merge for this exact URL. Closed can reopen.
         if (deferred && previous?.state === 'merged')
             return previous;
         // Don't present a stale state or make a retained failure notification actionable.
-        return { url, ...errorResult(),
+        return { url, ...errorResult(), cause,
             ...(deferred && previous?.summary ? { summary: previous.summary } : {}),
             ...(previous?.notification ? { notification: previous.notification } : {}) };
     }
@@ -47,8 +61,8 @@ export async function checkPRBatch(event, requests, check, errorResult) {
             try {
                 items[index] = { url: request.url, ...await check(request, signal) };
             }
-            catch {
-                items[index] = unavailable(request.url, signal.aborted);
+            catch (error) {
+                items[index] = unavailable(request.url, signal.aborted, failureCause(error));
                 // The first wave already had the full budget. Give later checks cut short
                 // by the deadline priority in launch order, not abort callback order.
                 if (signal.aborted && position >= workers) interrupted = Math.min(interrupted, position);
@@ -58,7 +72,7 @@ export async function checkPRBatch(event, requests, check, errorResult) {
     await Promise.all(Array.from({ length: workers }, worker));
     for (let i = next; i < requests.length; i++) {
         const index = (start + i) % requests.length;
-        items[index] = unavailable(requests[index].url, true);
+        items[index] = unavailable(requests[index].url, true, 'timeout');
     }
     const retry = Math.min(interrupted, next);
     const result = { state: 'multiple', items };
@@ -83,6 +97,8 @@ export async function runPRWatcher(meta, handleFieldEvent, errorResult, failure)
     // import.meta.main needs Node 22.18/24.2; Node runs the entry point from its real path.
     if (!(meta.main ?? (() => { try { return meta.filename === realpathSync(process.argv[1]); } catch { return false; } })())) return;
     let event;
+    // Older schedulers reject unknown result properties, so causes are sent only on request.
+    const write = (result) => process.stdout.write(`${JSON.stringify(result, (key, value) => key === 'cause' && event?.reportCause !== true ? undefined : value)}\n`);
     try {
         let input = '';
         // Decoded as one stream: a multibyte character can span two reads.
@@ -91,9 +107,9 @@ export async function runPRWatcher(meta, handleFieldEvent, errorResult, failure)
             input += chunk;
             if (Buffer.byteLength(input) > 1024 * 1024) throw new Error('Input too large');
         }
-        process.stdout.write(`${JSON.stringify(await handleFieldEvent(event = JSON.parse(input)))}\n`);
-    } catch {
+        write(await handleFieldEvent(event = JSON.parse(input)));
+    } catch (error) {
         process.stderr.write(`${failure}\n`);
-        process.stdout.write(`${JSON.stringify(withInterval(event, errorResult()))}\n`);
+        write(withInterval(event, { ...errorResult(), cause: failureCause(error) }));
     }
 }

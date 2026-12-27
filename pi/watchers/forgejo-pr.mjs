@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getAgentDir } from '../config-path.js';
 import { instanceURL, parseInstances } from '../forgejo-instances.js';
-import { checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
+import { CheckError, checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 import { watcherPullRequests } from '../pull-requests.js';
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -20,19 +20,32 @@ const scalar = (value) => ['string', 'number', 'boolean'].includes(typeof value)
 const fields = (row, ...keys) => keys.map((key) => scalar(row[key]));
 
 async function instances() {
-  let root;
-  try { root = JSON.parse(await readFile(join(getAgentDir(), 'pi-note.json'), 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-  if (!object(root)) throw new Error('Invalid configuration');
-  return parseInstances(root.forgejoInstances === undefined ? [] : root.forgejoInstances);
+  try {
+    const root = JSON.parse(await readFile(join(getAgentDir(), 'pi-note.json'), 'utf8'));
+    if (!object(root)) throw new Error('Invalid configuration');
+    return parseInstances(root.forgejoInstances === undefined ? [] : root.forgejoInstances);
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw new CheckError('configuration', 'Invalid configuration');
+  }
+}
+
+const statusCause = (status) => status === 401 || status === 403 ? 'authentication' : status === 404 ? 'not found'
+  : status === 429 ? 'rate limit' : status === 408 || status === 504 ? 'timeout' : status >= 500 ? 'server error' : 'other';
+/** fetch reports connection failures, interrupted bodies and refused redirects as a TypeError. */
+function fetchFailure(error) {
+  if (!(error instanceof TypeError)) return error;
+  const category = error.cause?.message === 'unexpected redirect' ? 'invalid response'
+    : /TIMEOUT|ETIMEDOUT/.test(error.cause?.code ?? '') ? 'timeout' : 'network';
+  return new CheckError(category, 'Request failed');
 }
 
 function validatePR(pr) {
   if (!object(pr) || !['open', 'closed'].includes(pr.state) || typeof pr.merged !== 'boolean'
-    || pr.draft !== undefined && typeof pr.draft !== 'boolean') throw new Error('Invalid PR');
+    || pr.draft !== undefined && typeof pr.draft !== 'boolean') throw new CheckError('invalid response', 'Invalid PR');
   // Deleted source branches can leave terminal PRs without a resolvable head.
   if (!pr.merged && pr.state === 'open' && (typeof pr.mergeable !== 'boolean'
-    || !object(pr.head) || typeof pr.head.sha !== 'string' || !sha.test(pr.head.sha))) throw new Error('Invalid PR');
+    || !object(pr.head) || typeof pr.head.sha !== 'string' || !sha.test(pr.head.sha))) throw new CheckError('invalid response', 'Invalid PR');
   return pr;
 }
 
@@ -82,17 +95,17 @@ async function commitStatuses(request, head, manager) {
   // JSON total_count/state describe only the current page on some Forgejo versions.
   // Continue to an empty page rather than trusting totals or a server-capped limit.
   for (let page = 1; ; page++) {
-    if (page > 20) throw new Error('Too many status pages');
+    if (page > 20) throw new CheckError('invalid response', 'Too many status pages');
     const combined = await request(`commits/${head}/status?page=${page}&limit=50`);
     if (!object(combined) || !Number.isSafeInteger(combined.total_count) || combined.total_count < 0
-      || !(Array.isArray(combined.statuses) || combined.total_count === 0 && combined.statuses === null)) throw new Error('Invalid statuses');
+      || !(Array.isArray(combined.statuses) || combined.total_count === 0 && combined.statuses === null)) throw new CheckError('invalid response', 'Invalid statuses');
     const statuses = combined.statuses ?? [];
-    if (statuses.length > 50 || combined.total_count < statuses.length || !statuses.length && combined.total_count !== 0) throw new Error('Invalid status count');
+    if (statuses.length > 50 || combined.total_count < statuses.length || !statuses.length && combined.total_count !== 0) throw new CheckError('invalid response', 'Invalid status count');
     if (!statuses.length) break;
-    if (fullSHA(combined.sha) !== head.toLowerCase()) throw new Error('Unexpected commit');
+    if (fullSHA(combined.sha) !== head.toLowerCase()) throw new CheckError('invalid response', 'Unexpected commit');
     for (const check of statuses) {
       if (!object(check) || typeof check.context !== 'string' || !check.context || check.context.length > 1000
-        || !states.has(check.status) || contexts.has(check.context)) throw new Error('Invalid status');
+        || !states.has(check.status) || contexts.has(check.context)) throw new CheckError('invalid response', 'Invalid status');
       contexts.add(check.context);
       checks.push({ context: check.context, status: check.status,
         ...(manager && { attempt: fields(check, 'id', 'created_at', 'updated_at', 'run_id', 'run_attempt', 'attempt', 'rerun_count', 'target_url') }) });
@@ -204,7 +217,7 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
   const headers = { Accept: 'application/json' };
   if (instance.tokenEnv !== undefined) {
     const token = process.env[instance.tokenEnv];
-    if (!token || unsafe.test(token)) throw new Error('Missing token');
+    if (!token || unsafe.test(token)) throw new CheckError('authentication', 'Missing token');
     headers.Authorization = `token ${token}`;
   }
   const timeout = AbortSignal.timeout(20_000);
@@ -213,16 +226,18 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
   async function request(path, deadline) {
     // Never follow API redirects or URLs returned by the server with credentials.
     const response = await fetch(path ? `${api}/${path}` : api, { headers, redirect: 'error',
-      signal: deadline ? AbortSignal.any([signal, deadline]) : signal });
-    if (!response.ok) throw new Error('API request failed');
+      signal: deadline ? AbortSignal.any([signal, deadline]) : signal }).catch((error) => { throw fetchFailure(error); });
+    if (!response.ok) throw new CheckError(statusCause(response.status), 'API request failed');
     let body = '';
     let size = 0;
     const decoder = new TextDecoder();
-    for await (const chunk of response.body) {
-      size += chunk.byteLength;
-      if (size > 1024 * 1024) throw new Error('Response too large');
-      body += decoder.decode(chunk, { stream: true });
-    }
+    try {
+      for await (const chunk of response.body ?? []) {
+        size += chunk.byteLength;
+        if (size > 1024 * 1024) throw new CheckError('invalid response', 'Response too large');
+        body += decoder.decode(chunk, { stream: true });
+      }
+    } catch (error) { throw fetchFailure(error); }
     return JSON.parse(body + decoder.decode());
   }
   const pr = validatePR(await request(`pulls/${number}`));
@@ -238,7 +253,7 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
   // deadlines leave time for the final read.
   let repository, runs;
   if (!checks.length && pr.mergeable && !pr.draft) {
-    repository = await request('', AbortSignal.timeout(5_000)).catch(() => null);
+    repository = await request('', AbortSignal.timeout(5_000)).catch((error) => error);
     // Actions publishes each queued job as a commit status; also look for runs that have yet to queue one.
     // An unavailable runs API is no evidence.
     if (repository?.has_actions === true) runs = await request(`actions/runs?head_sha=${pr.head.sha}`
@@ -280,7 +295,8 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
   if (checks.length) return passing('checks passing');
   // Mergeability changed during the check: no Actions evidence was collected.
   if (repository === undefined) return pending('checks pending');
-  if (!object(repository) || typeof repository.has_actions !== 'boolean') throw new Error('Invalid repository');
+  if (repository instanceof Error) throw repository;
+  if (!object(repository) || typeof repository.has_actions !== 'boolean') throw new CheckError('invalid response', 'Invalid repository');
   if (!repository.has_actions) return passing('has no checks');
   // Any active, uncounted or unrecognized run evidence never lets a PR pass without checks.
   if (!object(runs) || !Array.isArray(runs.workflow_runs) || runs.workflow_runs.length || runs.total_count !== 0) return pending('checks pending');

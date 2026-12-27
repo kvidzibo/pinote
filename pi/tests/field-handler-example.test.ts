@@ -179,6 +179,41 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   }
 });
 
+test('GitHub failures report only a fixed cause category, and only to schedulers that ask', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'field-handler-cause-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const gh = join(directory, 'gh'), script = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
+  const url = 'https://github.com/owner/timeout/pull/42';
+  writeFileSync(gh, `#!${process.execPath}\nprocess.stdout.write(process.env.OUT === 'oversized' ? 'x'.repeat(1024 * 1024 + 1) : process.env.OUT); process.stderr.write(process.env.ERR); process.exitCode = Number(process.env.CODE);`, { mode: 0o700 });
+  const run = (field: string, [stderr, code = 1, stdout = '']: [string, number?, string?], reportCause = true) => {
+    const result = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 5000,
+      input: JSON.stringify({ version: 1, event: 'added', taskId: 1, field, value: url, previousValue: null, eventId: 'cause', ...(reportCause && { reportCause }) }),
+      env: { PATH: directory, ERR: `${stderr} SECRET`, CODE: String(code), OUT: stdout } });
+    assert.doesNotMatch(result.stdout + result.stderr, /SECRET/);
+    const output = JSON.parse(result.stdout);
+    return field === 'PRs' ? output.items[0] : output;
+  };
+  for (const [expected, ...failure] of [
+    ['authentication', 'HTTP 401: Bad credentials (https://api.github.com/graphql)'],
+    ['authentication', 'To get started with GitHub CLI, please run:  gh auth login', 4],
+    ['rate limit', 'HTTP 403: API rate limit exceeded for user ID 1.'],
+    ['rate limit', 'GraphQL: API rate limit already exceeded for user ID 1.'],
+    ['not found', "GraphQL: Could not resolve to a Repository with the name 'owner/timeout'. (repository)"],
+    ['network', 'Post "https://api.github.com/graphql": dial tcp 127.0.0.1:9: connect: connection refused'],
+    ['network', 'error connecting to api.github.com'],
+    ['timeout', 'Post "https://api.github.com/graphql": net/http: TLS handshake timeout'],
+    ['server error', 'HTTP 502: Bad Gateway (https://api.github.com/graphql)'],
+    ['invalid response', '', 0, 'not JSON'], ['invalid response', '', 0, '{"state":"NEW"}'],
+    ['invalid response', '', 0, 'oversized'],
+    ['other', 'unexpected failure'],
+  ] as [string, string, number?, string?][]) {
+    for (const field of ['PR', 'PRs']) assert.equal(run(field, failure).cause, expected, `${field}: ${failure[0]}`);
+  }
+  for (const field of ['PR', 'PRs']) assert.equal('cause' in run(field, ['HTTP 401'], false), false, 'Older schedulers reject unknown properties');
+  rmSync(gh);
+  assert.equal(run('PRs', ['']).cause, 'configuration', 'gh is not installed');
+});
+
 test('GitHub manager observations track checks and feedback without exposing PR text', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'field-handler-manager-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -425,7 +460,7 @@ if (number === '1') {
   const result = spawnSync(process.execPath, [script], {
     input: JSON.stringify({ version: 1, event: 'check', taskId: 1, field: 'PRs',
       value: Array.from({ length: 12 }, (_, i) => `https://github.com/owner/repo/pull/${i + 1}`).join('\n'),
-      previousValue: null, eventId: 'deadline' }),
+      previousValue: null, eventId: 'deadline', reportCause: true }),
     encoding: 'utf8', timeout: 29_000,
     env: { PATH: directory, CALL_LOG: log, PINOTE_WATCHER_STATE_DIR: directory },
   });
@@ -436,7 +471,7 @@ if (number === '1') {
   assert.equal(output.state, 'multiple');
   assert.equal(output.items.length, 12);
   assert.equal(output.items[0].state, 'merged');
-  assert.ok(output.items.slice(1).every((item: { state: string }) => item.state === 'error'));
+  assert.ok(output.items.slice(1).every((item: { state: string; cause: string }) => item.state === 'error' && item.cause === 'timeout'));
   assert.equal(output.recheckAfterSeconds, 60);
   const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(calls.length, 9); // one fast success, four 20s timeouts, four aborted at 25s

@@ -72,6 +72,13 @@ echo '{"state":"MERGED","mergeable":"UNKNOWN","statusCheckRollup":[],"headRefOid
     assert.equal((await stat(log)).mode & 0o777, 0o600);
     const entries = (await lines(log)).map((line) => JSON.parse(line));
     assert.deepEqual(entries, [1, 2].map((item) => ({ at: new Date(entries[item - 1].at).toISOString(), taskId: task.id, field: 'PRs', event: 'added', item })));
+    for (const deadline = Date.now() + 10_000; !(await lines(host.logPath)).length;) {
+      assert.ok(Date.now() < deadline, 'Expected a watchers.log entry');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const failures = (await lines(host.logPath)).join('\n');
+    assert.match(failures, /"causes":\["other"\]/);
+    assert.doesNotMatch(failures, /private|https?:/);
   } finally { await host.close(); }
 });
 
@@ -125,6 +132,9 @@ test('an unbound single PR cannot confirm the first github.com check after a fai
   await writeFile(join(dir, 'state'), 'unavailable\n');
   await automation.tick();
   assert.equal(automation.statuses(task)[0].result.state, 'error');
+  assert.deepEqual(automation.failures(), []);
+  db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)");
+  await automation.tick();
   assert.deepEqual(automation.failures()[0].fields, ['PR']);
   await writeFile(join(dir, 'state'), 'OPEN\n');
   for (const expected of ['pending', 'passing']) {
