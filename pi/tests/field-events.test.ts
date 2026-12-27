@@ -582,7 +582,7 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
       await check('merged', 'crash');
       const [held] = automation.statuses(tasks[1]);
       assert.deepEqual([held.stale, held.result.items![0].state], [true, state]);
-      assert.deepEqual(alerted(), [], 'The hour counts from the last successful check, not from the older alert');
+      assert.deepEqual(alerted(), [], 'A check that has just started failing keeps the turn, however old the alert');
       const age = (ms: number) => sql(`UPDATE fw_conflict_turns SET since=0; UPDATE fw_jobs SET job=json_set(job,'$.checkedAt','${new Date(Date.now() - ms).toISOString()}') WHERE task_id=${tasks[1].id}`);
       age(59 * 60_000);
       assert.deepEqual(alerted(), [], 'Unavailable checks keep the turn within the hour');

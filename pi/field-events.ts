@@ -476,7 +476,7 @@ export class FieldAutomation {
         .map(({ event, result, stale, checkedAt }) => ({ stale, checkedAt,
           state: prResults(watcher, event.field, event.value ?? '', result ?? {})?.find((item) => item.url === turn.url)?.state ?? 'error' }));
       // An updated PR keeps its turn until it merges; an abandoned conflict or failure does not.
-      // While its checks fail, the time limit counts from the last successful one.
+      // A stale result says nothing about now: it renews the time limit only as of its check.
       const now = Date.now();
       const since = Math.max(turn.since, ...items.filter(({ state }) => state === 'passing' || state === 'pending')
         .map(({ stale, checkedAt }) => stale ? Date.parse(checkedAt ?? '') || 0 : now));
