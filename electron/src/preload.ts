@@ -40,6 +40,7 @@ const api: PinoteApi = {
   saveCustomActions: actions => ipcRenderer.invoke('save-custom-actions', actions),
   chooseActionIcon: () => ipcRenderer.invoke('choose-action-icon'),
   actionFolder: task => ipcRenderer.invoke('action-folder', task),
+  duplicateOpen: target => ipcRenderer.invoke('duplicate-open', target),
   runAction: (action, target) => ipcRenderer.invoke('run-action', action, target),
   previewAction: (command, target, startInKitty) => ipcRenderer.invoke('expand-action', command, target, startInKitty),
   exportNote: note => ipcRenderer.invoke('export-note', note),

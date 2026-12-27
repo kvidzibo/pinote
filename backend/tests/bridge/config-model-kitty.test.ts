@@ -97,7 +97,7 @@ test('application id uses canonical database without exposing paths', () => {
 });
 function fakeTools() {
   const bin = join(root, 'bin'); mkdirSync(bin); const log = join(root, 'kitty.log');
-  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
+  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls'))process.stdout.write(process.env.TEST_KITTY_LS||'[]');if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
   for (const name of ['pi', 'run']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
   process.env.PATH = bin + ':' + env.PATH; process.env.TEST_KITTY_LOG = log;
   return { bin, log, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
@@ -293,6 +293,29 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   for (const bad of [{ command: [] }, { command: [''] }, { command: ['a\0'] }, { command: Array(65).fill('a') }, { handoff: 'yes' }])
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, ...bad } }, paths)).error.code, 'invalid');
   assert.equal(tools.calls().length, before);
+});
+test('duplicate_open copies only a task a running Pi in Kitty holds, with only the kept fields', async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const id = await model.add('# Task\nbody', { tag: 'work' });
+  const note = store(s => s.update_agent(id, { PRs: ['https://example.test/1'], Worktrees: ['/tmp/w'], Next: 'Review', Model: 'sonnet' }, [], { expected_updated_at: s.get(id).updated_at }));
+  const send = (params = {}) => respond({ protocol: 1, operation: 'duplicate_open', params: { id: Number(id), revision: note.updated_at, keepFields: ['Model', 'Absent'], ...params } }, paths);
+  const listed = (task: string, ...programs: string[]) => { process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ windows: [{}, { user_vars: { pinote_task: task }, foreground_processes: programs.map(name => ({ cmdline: [name, '-c'] })) }] }] }]); };
+  const unchanged = { protocol: 1, ok: true, result: { changed: false, id } };
+  try {
+    assert.deepEqual(await send(), unchanged);
+    listed(`${id}0`, 'pi'); assert.deepEqual(await send(), unchanged);
+    listed(String(id), '/bin/sh'); assert.deepEqual(await send(), unchanged, 'A crashed Pi leaves its marker behind');
+    listed(String(id), '/bin/sh', 'pi');
+    assert.equal((await send({ revision: 'old' })).error.code, 'conflict');
+    assert.equal((await send({ keepFields: 'Model' })).error.code, 'invalid');
+    assert.equal(store(s => s.notes({ all_states: true }).length), 1);
+    const { result } = await send(); assert.equal(result.changed, true);
+    const copy = store(s => s.get(BigInt(result.id)));
+    assert.deepEqual([copy.text, copy.tag, copy.state, copy.agent_notes, copy.pi_sessions], [note.text, 'work', 'active', { Model: 'sonnet' }, []]);
+    assert.deepEqual(store(s => s.get(id)), note);
+    process.env.TEST_KITTY_FAIL = 'ls'; assert.match((await send()).error.message, /remote control failed/);
+    assert.equal(tools.calls().some((args: string[]) => args.includes('launch')), false);
+  } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; }
 });
 test('a field named with a | is still read, and values brought into the prompt keep to its rules', async () => {
   const id = await model.add('Task');

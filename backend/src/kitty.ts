@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { spawn, execFile } from 'node:child_process';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { getAgentDir } from '../../pi/config-path.js';
 import { GuiConfig } from './config.ts';
 import { promisify } from 'node:util';
@@ -90,6 +90,16 @@ export async function address(kitty: string, match?: string): Promise<string | n
     } catch (error) { if ((error as Error).name === 'AbortError') throw error; /* Inaccessible or unavailable instance. */ }
   }
   return null;
+}
+// Whether a running Pi has the task selected: pi-note names it in its pane's user variables. A crashed Pi leaves the
+// variable behind, so Pi must also be in the pane's foreground. Pi sets its process title to `pi`.
+export async function open_in_kitty(id: bigint): Promise<boolean> {
+  const kitty = locate('kitty'), target = kitty && await address(kitty);
+  if (!target) return false;
+  type Window = { user_vars?: Record<string, string>; foreground_processes?: { cmdline?: string[] }[] };
+  const listed = JSON.parse(await remote(kitty, target, 'ls')) as { tabs: { windows: Window[] }[] }[];
+  return listed.some(os => os.tabs.some(tab => tab.windows.some(window => window.user_vars?.pinote_task === String(id) &&
+    window.foreground_processes?.some(({ cmdline }) => basename(cmdline?.[0] ?? '') === 'pi'))));
 }
 export function validate_directory(directory: string): string {
   try {

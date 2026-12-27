@@ -72,6 +72,10 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(mutating('duplicate') && validParams('duplicate', { id: 1, revision: 'rev' }));
   assert.ok(!validParams('duplicate', { id: 1 }) && !validParams('duplicate', { id: 1, revision: 'rev', text: 'override' }));
   assert.ok(!validEnvelope('duplicate', { protocol: 1, ok: true, result: { changed: true } }));
+  assert.ok(mutating('duplicate_open') && validParams('duplicate_open', { id: 1, revision: 'rev', keepFields: ['Model'] }));
+  assert.ok(!validParams('duplicate_open', { id: 1, revision: 'rev' }) && !validParams('duplicate_open', { id: 1, revision: 'rev', keepFields: 'Model' }));
+  assert.ok(validEnvelope('duplicate_open', { protocol: 1, ok: true, result: { changed: false, id: 1 } }));
+  assert.ok(!validEnvelope('duplicate_open', { protocol: 1, ok: true, result: { changed: true } }));
   assert.ok(validParams('edit', { id: 1, revision: 'rev', text: '🌱'.repeat(32768) }) && !validParams('add', { text: 'x'.repeat(65537), tag: null }));
   assert.ok(!validParams('edit', { id: 1, revision: 'rev', text: 'x', executable: '/bin/sh' }));
   assert.ok(!validParams('edit', { id: true, revision: 'rev', text: 'x' }));
@@ -188,7 +192,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
     assert.ok(!validState({ ...initialState(), launchHistory }));
   for (const kittyStartCommand of [null, false, '', '/go', 'go arg', 'x'.repeat(129)])
     assert.ok(!validState({ ...initialState(), kittyStartCommand }));
-  assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}' }));
+  assert.ok(validState({ ...initialState(), kittyTabTitle: '{tag}{title}', kittyDuplicateOpen: true }));
+  assert.ok(!validState({ ...initialState(), kittyDuplicateOpen: 'yes' }));
   for (const kittyStartPrompt of ['', 'Check scope\n\tthen wait 🌱', '🌱'.repeat(4000)]) assert.ok(validState({ ...initialState(), kittyStartPrompt }));
   assert.ok(validState({ ...initialState(), tagBaseFolder: '/home/me/projects' }));
   assert.ok(validState({ ...initialState(), exportFolder: '/home/me/notes' }));
