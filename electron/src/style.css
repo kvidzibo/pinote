@@ -228,7 +228,7 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .recovery-text { width: 100%; height: 90px; }
 #toolbar > .launch-picker, .toolbar-preview > .launch-picker { flex-shrink: 1; max-width: 140px; }
 .launch-picker span:empty { display: none; }
-.launch-picker.chosen, #assign-agent[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+.launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
 /* Queue manager: a distinct toolbar button, with a light-dismiss status card. */
 .manager-control { position: relative; min-width: 68px; color: #c7e0ff; background: #293b56; border-color: #6286bc; }
 .manager-control:hover, .manager-control[aria-expanded="true"] { filter: brightness(1.16); background: #293b56; border-color: #6286bc; }

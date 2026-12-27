@@ -249,7 +249,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'space', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number] | LayoutFieldId;
 /** Shown always: Settings is where the toolbar is changed back. */
@@ -267,8 +267,8 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar(), fields:
   // Built-ins added since this layout was saved follow the saved ones, with their default visibility.
   const defaults = defaultToolbar();
   for (const [index, id] of TOOLBAR_ITEMS.entries()) if (!order.includes(id)) {
-    // Keep the manager and launch pickers beside their default predecessor, even on a reordered toolbar.
-    if (['manager', 'startCommand', 'launchModel', 'launchThinking'].includes(id))
+    // Keep the manager, launch pickers and phone switch beside their default predecessor, even on a reordered toolbar.
+    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'phone'].includes(id))
       order.splice(order.indexOf(TOOLBAR_ITEMS[index - 1]) + 1, 0, id);
     else order.push(id);
     if (defaults.hidden.includes(id)) hidden.add(id);
@@ -494,6 +494,8 @@ export type PinoteApi = BackendApi & {
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;
+  /** The phone link was switched on or off, also by its idle time. */
+  onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;
 };
 declare global { interface Window { pinote: PinoteApi; pinotePreview: PreviewApi } }
