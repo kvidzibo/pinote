@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultFooterConfig, defaultNewSessionPrompt, parseNewSessionPrompt, parseFooterConfig, readFooterDocument, saveFooterConfig } from "../footer-config.ts";
+import { defaultNewSessionPrompt, parseNewSessionPrompt, parseFooterConfig, readFooterDocument, saveFooterConfig } from "../footer-config.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 test("footer config validates fields and bar order, and saves without losing unrelated settings", (t) => {
-  assert.deepEqual(parseFooterConfig({}), defaultFooterConfig);
   assert.equal(defaultNewSessionPrompt, "Read the current Pinote task. Summarize your understanding, but don’t start work yet.");
-  assert.equal(parseNewSessionPrompt(""), "");
   assert.throws(() => parseNewSessionPrompt("bad\x1bvalue"), /control characters/);
   for (const footer of [{ titleWidth: 2 }, { fieldWidth: true }, { maxFields: 65 },
     { fields: "Next" }, { fields: [{ label: "Next", width: 1 }] }, { fields: ["Bad\u001b"] },

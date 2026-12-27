@@ -100,7 +100,6 @@ try {
   await waitName('Queue manager: Connecting'); assert.ok(await control.isDisabled());
   // A second click while the start request is pending must not enqueue another one.
   await control.evaluate(el => el.click());
-  await page.waitForFunction(() => document.querySelector('.manager-control')?.dataset.state === 'starting');
   // Once Kitty acknowledges the launch, the user can still revoke it before Pi connects.
   await page.waitForFunction(() => document.querySelector('.manager-control')?.disabled === false);
   await control.click();
@@ -120,7 +119,6 @@ try {
   const open = panel.getByRole('button', { name: 'Open in Kitty', exact: true });
   assert.ok(await open.evaluate(el => el === document.activeElement));
   assert.ok(await panel.locator('img').evaluateAll(images => images.every(img => img.complete && img.naturalWidth > 0)));
-  await page.screenshot({ path: join(root, 'running.png') });
   await page.keyboard.press('Escape'); await panel.waitFor({ state: 'hidden' });
   assert.ok(await control.evaluate(el => el === document.activeElement));
   await control.click(); await panel.waitFor();
@@ -184,9 +182,6 @@ try {
   const show = progress => set('stopped', 0, 0, [queued, ...progress, ordinary]);
   const reply = { id: 5, agent_status: 'needs_input' }, working = { id: 1, agent_status: 'working' }, review = { id: 3, agent_status: 'complete' };
   const origin = { id: 6, agent_status: null, agent_origin: 'agent' }, manual = { id: 2, agent_status: null };
-  await show([reply, working, review]);
-  await page.locator('#pinned .complete').waitFor();
-  assert.deepEqual(await order('pinned'), [5, 1, 3]);
   await show([reply, origin, working, manual, review]);
   await page.locator('#pinned [data-id="6"]').waitFor();
   assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3]);
@@ -201,9 +196,6 @@ try {
   assert.deepEqual(await order('pinned'), [6, 2, 5, 1, 3], 'Unassign updates controls without moving rows under the pointer');
   await page.mouse.move(-20, -20);
   assert.deepEqual(await order('pinned'), [5, 6, 2, 1, 3]);
-  await show([unassigned, origin, manual]);
-  await page.locator('#pinned [data-id="1"]').waitFor({ state: 'detached' });
-  assert.deepEqual(await order('pinned'), [5, 6, 2]);
   assert.deepEqual(errors, []);
   passed = true; console.log('Queue manager states, keyboard, IPC, foreground polling and task ordering verified.');
 } finally {

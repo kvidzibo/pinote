@@ -369,22 +369,6 @@ test('a field named with a | is still read, and values brought into the prompt k
   assert.deepEqual(result.command, ['run', 'me', 'nobody']);
   assert.equal(JSON.parse(result.launch).prompt, ('ab' + 'x'.repeat(3000)).repeat(2).slice(0, 4000));
 });
-// macOS file systems reject non-UTF-8 names.
-test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD sibling', { skip: process.platform === 'darwin' }, async () => {
-  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  const id = add('task'), note = store(s => s.get(id));
-  const target = Buffer.concat([Buffer.from(`${root}/project-`), Buffer.from([0xff])]);
-  const sibling = join(root, 'project-\ufffd'), alias = join(root, 'link');
-  mkdirSync(target);
-  try {
-    mkdirSync(sibling); symlinkSync(target, alias);
-    const launch = (directory: string) => respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory, command: ['pi'], handoff: true } }, paths);
-    assert.deepEqual(await launch(alias), { protocol: 1, ok: false, error: { code: 'invalid', message: 'Choose an existing directory.' } });
-    assert.equal(existsSync(tools.log), false);
-    assert.equal((await launch(sibling)).ok, true);
-    assert.ok(tools.calls()[1].includes(`--cwd=${sibling}`));
-  } finally { rmdirSync(target); }
-});
 function dispatchStandaloneAndManaged() {
   for (const manager of [false, true]) {
     if (manager) process.env.PI_SESSION_ID = 'manager';

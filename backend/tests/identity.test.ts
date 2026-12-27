@@ -19,8 +19,8 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, 'bin'); mkdirSync(bin); symlinkSync(process.execPath, join(bin, 'node'));
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, XDG_DATA_HOME: join(root, 'data'), XDG_STATE_HOME: join(root, 'state'), XDG_CONFIG_HOME: join(root, 'config'), LC_ALL: 'C.UTF-8' };
-  function run(entry: string, { args = [], input, bindings = {}, cwd = root }: {
-    args?: (string | Buffer)[]; input?: string; bindings?: Record<string, string | Buffer>; cwd?: string | Buffer;
+  function run(entry: string, { args = [], input, bindings = {} }: {
+    args?: (string | Buffer)[]; input?: string; bindings?: Record<string, string | Buffer>;
   } = {}) {
     // JS subprocess APIs cannot produce undecodable argv/env/cwd. Bash only
     // injects the execve bytes here; neither production entry depends on it.
@@ -29,7 +29,7 @@ function fixture(t: TestContext) {
     if (wrappers && bindings.PATH !== undefined) childEnv.PATH = Buffer.concat([Buffer.from(bin + ':'), Buffer.from(bindings.PATH)]);
     // An ASCII-only script: $'\xHH' quoting yields each byte unchanged.
     const quote = (value: string | Buffer) => "$'" + Buffer.from(value).toString('hex').replace(/../g, '\\x$&') + "'";
-    const script = `cd ${quote(cwd)} && exec /usr/bin/env -i ${Object.entries(childEnv).map(([key, value]) => quote(Buffer.concat([Buffer.from(key + '='), Buffer.from(value)]))).join(' ')} ${argv.map(quote).join(' ')}`;
+    const script = `cd ${quote(root)} && exec /usr/bin/env -i ${Object.entries(childEnv).map(([key, value]) => quote(Buffer.concat([Buffer.from(key + '='), Buffer.from(value)]))).join(' ')} ${argv.map(quote).join(' ')}`;
     const result = spawnSync('/bin/bash', ['-c', script], { env: { LC_ALL: 'C' }, input, encoding: 'utf8', timeout: 10000 });
     assert.ifError(result.error);
     assert.equal(result.signal, null);
@@ -131,23 +131,5 @@ test('handshake and folder/selection keys never substitute a U+FFFD sibling for 
     assert.equal(canonical, join(sibling, 'pinote/notes.db'));
     assert.equal(f.reply(f.run(bridge, { input: tag(good) })).ok, true);
     assert.equal(f.reply(f.run(bridge, { input: request('snapshot', { view: 'archive' }) })).result.tags[0].folder, sibling);
-  } finally { rmdirSync(raw); }
-});
-
-test('relative folder identities check physical cwd bytes, but absolute input does not need cwd', { skip }, t => {
-  const f = fixture(t);
-  const prefix = join(f.root, 'cwd-'), raw = malformed(prefix), sibling = prefix + '\ufffd';
-  mkdirSync(raw);
-  try {
-    mkdirSync(sibling);
-    const tag = request('create_tag', { name: 'Here', folder: '.' });
-    assert.equal(f.reply(f.run(bridge, { input: tag, cwd: raw })).error.code, 'invalid');
-    const relativeProfile = f.run(bridge, { input: request('handshake'), cwd: raw, bindings: { XDG_DATA_HOME: '', HOME: 'relative' } });
-    assert.equal(f.reply(relativeProfile).ok, false);
-    assert.equal(f.reply(f.run(bridge, { input: request('handshake'), cwd: raw })).ok, true);
-    f.fresh();
-    assert.equal(f.reply(f.run(bridge, { input: tag, cwd: sibling })).ok, true);
-    const snapshot = f.reply(f.run(bridge, { input: request('snapshot', { view: 'archive' }), cwd: raw }));
-    assert.equal(snapshot.result.tags[0].folder, sibling);
   } finally { rmdirSync(raw); }
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,4 +127,20 @@ export function kittySession(t: TestContext) {
     }
   });
   return { cli, open, temp, clients, setExec: (run: typeof exec) => { exec = run; } };
+}
+
+export function launchFixture(t: TestContext) {
+  const session = kittySession(t);
+  const { cli, temp } = session;
+  const request = (text: string, startCommand?: string) => {
+    const task = cli('add', '--json', '--', text);
+    const started = cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
+    return { task_id: task.id, updated_at: started.updated_at, ...(startCommand ? { startCommand } : { prompt: 'is task clear?' }) };
+  };
+  const configure = (value: object) => writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify(value));
+  return { ...session, request, configure };
+}
+
+export function contextTexts(client: { entries: { customType: string; content: string }[] }): string[] {
+  return client.entries.filter(entry => entry.customType === 'pinote-context').map(entry => JSON.parse(entry.content).task.text);
 }

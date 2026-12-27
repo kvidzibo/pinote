@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
@@ -231,6 +231,7 @@ setTimeout(()=>{fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({name:
   t.after(() => automation.close());
   const delivered = () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
 
+  const passCooldown = skipTime(t);
   const began = Date.now();
   await automation.tick();
   assert.ok(Date.now() - began < 5000, 'The 1-second time limit replaces the default 30 seconds');
@@ -244,7 +245,7 @@ setTimeout(()=>{fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({name:
   writeFileSync(state, JSON.stringify({ tail: 2, events: [1, 2].map((id) => ({ id, taskId: id, event: 'completed', fields: {} })) }));
   await automation.tick(); await automation.tick();
   assert.deepEqual(delivered().filter((call) => call.name !== 'a' && call.name !== 'b').map((call) => `${call.name}:${call.eventId}`), ['cool:1'], 'Startup runs once; the cooldown holds the next event');
-  await new Promise((resolve) => setTimeout(resolve, 2100));
+  passCooldown();
   await automation.tick();
   assert.deepEqual(delivered().filter((call) => call.name === 'cool').map((call) => call.eventId), ['1', '2'], 'A held event runs once the cooldown ends');
   // A backlog held by one watcher's cooldown does not delay another watcher's events.
@@ -257,6 +258,14 @@ setTimeout(()=>{fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({name:
   await automation.tick();
   assert.deepEqual(delivered().filter((call) => call.event === 'startup').map((call) => call.name).sort(), ['a', 'a', 'b', 'b', 'late']);
 });
+
+// Moves only this process's clock, so the scheduler sees a finished 2-second cooldown at once.
+function skipTime(t: TestContext) {
+  const now = Date.now;
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => now() + ahead);
+  return () => { ahead += 2100; };
+}
 
 test('run command passes arguments without a shell; a coalescing watcher runs once for completions held by its cooldown', { timeout: 30_000 }, async (t) => {
   const dir = profile(t), note = join(dir, 'note.mjs'), state = join(dir, 'history.json'), calls = join(dir, 'calls.log'), command = join(dir, 'record.sh');
@@ -301,6 +310,7 @@ console.log(JSON.stringify({ cursor: events.length === limit ? events.at(-1).id 
   assert.deepEqual([watcher.name, watcher.appEvents, watcher.taskEvents, watcher.coalesceTaskEvents, watcher.timeoutSeconds, watcher.problem], ['Run command', ['startup'], ['completed'], true, 300, undefined]);
   const automation = await FieldAutomation.open({ path: join(dir, 'state.db'), noteCommand: note, watchers: () => discoverFieldWatchers({ fieldWatchers: entries }) });
   t.after(() => automation.close());
+  const passCooldown = skipTime(t);
   const runs = () => existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').length : 0;
   const until = async (count: number) => { for (let i = 0; i < 50 && runs() < count; i++) { await automation.tick(); await new Promise((resolve) => setTimeout(resolve, 100)); } };
   await until(1);
@@ -309,10 +319,10 @@ console.log(JSON.stringify({ cursor: events.length === limit ? events.at(-1).id 
   history(Array.from({ length: 40 }, (_, i) => i + 1));
   for (let i = 0; i < 3; i++) await automation.tick();
   assert.equal(runs(), 1, 'The cooldown holds the completions');
-  await new Promise((resolve) => setTimeout(resolve, 2100));
+  passCooldown();
   await until(2);
   for (let i = 0; i < 3; i++) await automation.tick();
-  await new Promise((resolve) => setTimeout(resolve, 2100));
+  passCooldown();
   for (let i = 0; i < 3; i++) await automation.tick();
   assert.equal(runs(), 2, 'One run covers every completion queued before it');
   assert.equal(readFileSync(calls, 'utf8'), 'app:startup check\ntask:completed check\n');
@@ -320,9 +330,9 @@ console.log(JSON.stringify({ cursor: events.length === limit ? events.at(-1).id 
   history(Array.from({ length: 80 }, (_, i) => i + 1));
   await until(3);
   for (let i = 0; i < 4; i++) await automation.tick();
-  await new Promise((resolve) => setTimeout(resolve, 2100));
+  passCooldown();
   await until(4);
-  await new Promise((resolve) => setTimeout(resolve, 2100));
+  passCooldown();
   for (let i = 0; i < 3; i++) await automation.tick();
   assert.equal(runs(), 4, 'Events read during the cooldown merge into one run');
   // Coalescing declared while events wait: they run as one.
@@ -336,9 +346,9 @@ console.log(JSON.stringify({ cursor: events.length === limit ? events.at(-1).id 
   history(Array.from({ length: 86 }, (_, i) => i + 1));
   for (let i = 0; i < 3; i++) await automation.tick();
   writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), coalesceTaskEvents: true }));
-  await new Promise((resolve) => setTimeout(resolve, 2100));
+  passCooldown();
   await until(6);
-  await new Promise((resolve) => setTimeout(resolve, 2100));
+  passCooldown();
   for (let i = 0; i < 3; i++) await automation.tick();
   assert.equal(runs(), 6, 'Turning coalescing on merges the events already queued');
 });

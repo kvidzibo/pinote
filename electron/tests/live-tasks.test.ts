@@ -84,6 +84,30 @@ test('live operations cannot be smuggled through a copy or addressed to another 
   assert.equal(plugin.page(peer, run, 0)?.status, 'closed');
 });
 
+test('an overlapping retry of a live start neither imports nor launches a second time', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'live-overlap-'));
+  mkdirSync(join(root, 'electron'));
+  const store = await LiveStore.open(join(root, 'notes.db'));
+  const task = { id: 45, text: 'Task', tag: 'Project', state: 'in_progress', updated_at: 'a' };
+  const calls: string[] = [];
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const grant = new LiveTasks(store, randomUUID(), async op => {
+    calls.push(op);
+    if (op === 'snapshot') return { result: { notes: [task], tags: [{ name: task.tag, folder: root, available: true }] } };
+    if (op === 'phone_transfer') { await held; return { result: { report: { added: [{ id: task.id }] } } }; }
+    return { result: { changed: true } };
+  });
+  t.after(() => { grant.close(); rmSync(root, { recursive: true, force: true }); });
+  const request = { run: randomUUID(), after: 0, start: { id: 77, text: task.text, tag: task.tag } };
+  const first = grant.handle(request);
+  const retry = grant.handle(request);
+  release();
+  assert.equal((await retry).ok, false);
+  assert.equal((await first).ok, true);
+  assert.deepEqual(calls.filter(op => op !== 'snapshot'), ['phone_transfer', 'kitty']);
+});
+
 test('live replies negotiate referenced images and queue the whole reply once', async t => {
   const root = mkdtempSync(join(tmpdir(), 'live-images-'));
   mkdirSync(join(root, 'electron'));

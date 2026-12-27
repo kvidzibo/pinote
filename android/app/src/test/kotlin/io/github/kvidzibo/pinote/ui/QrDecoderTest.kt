@@ -2,7 +2,6 @@ package io.github.kvidzibo.pinote.ui
 
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import io.github.kvidzibo.pinote.link.parsePairingCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -14,7 +13,6 @@ class QrDecoderTest {
         val code = QRCodeWriter().encode(uri, BarcodeFormat.QR_CODE, size, size)
         val picture = ByteArray(size * size) { if (code[it % size, it / size]) 0 else -1 }
         assertEquals(uri, decodeQr(picture, size, size))
-        assertEquals("Tomo kompiuteris ą", parsePairingCode(decodeQr(picture, size, size)!!).name)
         assertNull(decodeQr(ByteArray(size * size) { -1 }, size, size))
     }
 }

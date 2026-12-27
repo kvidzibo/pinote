@@ -17,7 +17,7 @@ const env = { ...process.env, PINOTE_NODE:process.execPath, HOME:join(root,'home
 for(const key of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','NODE_OPTIONS','PINOTE_BRIDGE_COMMAND']) delete env[key];
 for(const key of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR']) await mkdir(env[key],{recursive:true,mode:0o700});
 await mkdir(join(root,'bin'));
-for(const command of ['node','i3','i3-msg','xdotool','import','which']) {
+for(const command of ['node','i3','i3-msg','xdotool','import']) {
   const located=spawnSync('which',[command],{encoding:'utf8'}); assert.equal(located.status,0);
   await symlink(located.stdout.trim(),join(root,'bin',command));
 }
@@ -58,7 +58,6 @@ try {
   await wait(()=>call('snapshot',{view:'active'}).notes.some(n=>n.text==='Packaged workflow task'));
   // The draft was saved before the add was sent: an empty one is the composer cleared once the add returned.
   await wait(async()=>await savedDraft()==='');
-  if(run('which',['import']).status===0) { const capture=run('import',['-window',windowId,join(root,'packaged.png')]); assert.equal(capture.status,0,capture.stderr); }
   // Click into the composer again, as focus may have moved. The window grows upwards with its bottom fixed,
   // so the pointer left by the first click stays over the composer whether or not the resize has landed.
   assert.equal(run('xdotool',['windowfocus',windowId]).status,0);

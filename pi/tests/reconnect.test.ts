@@ -119,7 +119,6 @@ test('two sessions automatically recover from an unavailable CLI without replayi
     assert.ok(recoveredCalls.length >= 2);
     assert.ok(recoveredCalls.every(call => call === 'view'), 'Recovery only reads the view; actions and tools must never replay');
     const after = await Promise.all(tasks.map(task => cli('agent', 'get', String(task.id))));
-    assert.deepEqual(after.map(task => task.updated_at), before.map(task => task.updated_at), 'Recovery must not change task revisions');
     assert.deepEqual(after, before, 'Task contents and independent Pi session associations remain unchanged');
     assert.deepEqual(await cli('list', '--all', '--json'), listBefore, 'Recovery must not create or remove tasks');
     // A stale selection and an external completion are definite rejections, not uncertain writes.

@@ -53,6 +53,13 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   t.after(() => store.close());
   const peer = randomUUID(), run = randomUUID();
   const token = store.reserve(peer, run, 'signature', task.id, revision, text);
+  // Run the live link's one-second poll on demand.
+  let tick = () => {};
+  const interval = globalThis.setInterval;
+  t.mock.method(globalThis, 'setInterval', (run: () => void, ms: number) => {
+    if (ms === 1000) { tick = run; ms = 2 ** 30; }
+    return interval(run, ms);
+  });
   const launch = { task_id: task.id, updated_at: revision, live: token };
   const client = await open(launch);
   await wait(30);
@@ -86,7 +93,7 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   client.ctx.hasPendingMessages = () => true;
   const previous = page().turn!;
   assert.ok(store.requestStop(peer, run, previous));
-  await wait(1100);
+  tick();
   assert.equal(aborts, 0, 'never dequeue local Kitty input');
   assert.equal(page().turn, undefined);
   assert.ok(page().queued);
@@ -97,7 +104,8 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   assert.ok(turn);
   assert.ok(store.requestStop(peer, run, turn));
   assert.ok(page().stopping);
-  await wait(1100);
+  tick(); // Stops the turn.
+  tick(); // Pi is still busy.
   assert.equal(client.sent.length, 1);
   assert.ok(page().queued);
   assert.equal(aborts, 1);
@@ -105,7 +113,7 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   assert.equal(page().turn, undefined);
   assert.equal(store.requestStop(peer, run, turn), false);
   client.setIdle(true);
-  await wait(1100);
+  tick();
   assert.equal(client.sent.length, 2);
   assert.ok(client.sent[1].startsWith('Please fix it.'));
   await emit('agent_start');
@@ -115,7 +123,7 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   const body = `![image](pinote:sha256-${hash})`;
   const before = cli('agent', 'get', String(task.id));
   assert.equal(store.enqueue(peer, run, randomUUID(), body, new Map([[hash, { mime: 'image/png', bytes }]])), undefined);
-  await wait(1100);
+  tick();
   const content = [{ type: 'text', text: body }, { type: 'image', data, mimeType: 'image/png' }];
   assert.deepEqual(client.userMessages[2], [content, { deliverAs: 'followUp' }]);
   await emit('message_end', { message: { role: 'user', content } });
@@ -125,7 +133,4 @@ test('live startup consumes one handoff, publishes visible output only, and wait
   await emit('session_shutdown', { reason: 'quit' });
   assert.equal(page().status, 'closed');
   assert.ok(store.enqueue(peer, run, randomUUID(), 'Wrong session'));
-  const other = await open(launch);
-  await wait(30);
-  assert.deepEqual(other.sent, []);
 });

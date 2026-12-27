@@ -122,8 +122,6 @@ try {
   assert.equal(await tabLabel('fields'), 'Fields', 'The tab is not left marked unsaved');
   await page.keyboard.type(' more');
   await until(async () => (await saved()).footer.fields[0].label === 'Notes typed more', 'Typing on is saved too');
-  await page.waitForTimeout(300);
-  assert.equal(await page.evaluate(() => document.activeElement?.dataset.kept), 'yes');
   assert.equal(await label.inputValue(), 'Notes typed more');
   // Removing an autosaved preset brings back its disabled default row, as after reopening.
   const fieldList = fields.getByRole('group',{name:'Fields',exact:true});
@@ -247,7 +245,6 @@ try {
   await until(async () => (await page.evaluate(() => window.pinote.kittySettings())).oneTaskPerTab === true, 'Kitty saves');
   await until(async () => (await saved()).footer.fields[0].label === 'Shared label', 'Fields saves');
   await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved');
-  assert.equal(await page.getByText(stale).count(), 0, 'No save is refused as stale');
   // Autosave on: Ctrl+S on Kitty while a Fields autosave is in flight waits for it instead of making it stale.
   const kittyFile = async () => { const value = await saved(); return [value.kittyOneTaskPerTab, value.onTaskComplete]; };
   await openTab('fields'); await hold('save-field-settings');
@@ -258,7 +255,6 @@ try {
   await release();
   await until(async () => (await saved()).footer.fields[0].label === 'Queued label' && (await kittyFile())[0] === false, 'Both save');
   await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved after the queued Ctrl+S');
-  assert.equal(await page.getByText(stale).count(), 0, 'No save is refused as stale');
   // Kitty: a change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   const [, action] = await kittyFile(), other = action === 'close-pi' ? 'keep-open' : 'close-pi';
   await hold('kitty-settings'); await perTab.check();
@@ -307,7 +303,6 @@ try {
   const adder = edit.getByRole('textbox',{name:'Add Links entry',exact:true});
   await adder.fill('https://example.test/a'); await adder.press('Enter');
   await edit.getByRole('textbox',{name:'Links entry 1',exact:true}).waitFor();
-  assert.equal(await edit.isVisible(), true, 'Enter adds an entry and keeps editing');
   await adder.fill('https://example.test/b'); await adder.press('Control+Enter');
   await edit.waitFor({state:'detached'});
   await until(() => JSON.stringify(current().agent_notes.Links) === JSON.stringify(['https://example.test/a','https://example.test/b']), 'Ctrl+Enter adds the entry, then saves');

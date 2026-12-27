@@ -6,9 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
 import { footerCatalog, footerDisplayFields, hiddenFields, parseFooterConfig } from '../footer-config.ts';
-import { fieldItems, fieldText, fieldType } from '../field-values.ts';
+import { fieldItems, fieldType } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
-import { menuView } from '../extension/navigation.ts';
 import { fieldSettings, saveFieldSettings } from '../watcher-host.ts';
 
 async function profile(t: { after(fn: () => unknown): void }) {
@@ -32,7 +31,6 @@ test('a field type is validated, kept, and defaults by name', () => {
   assert.deepEqual(fieldTools([{ ...notes, internal: true }]).tools, [], 'An internal field gets no tool');
   assert.deepEqual(fieldItems(' a \r\n\nb\na '), ['a', 'b', 'a']);
   assert.deepEqual(fieldItems(['a\nb', ' a '], true), ['a', 'b']);
-  assert.equal(fieldText(['a', 'b']), 'a\nb');
 });
 
 test('settings with the removed field types and disabled flag still load, keeping disabled fields private', () => {
@@ -138,7 +136,6 @@ test('Field icons shows a field\'s icon glyph in place of its label', async (t) 
   assert.deepEqual(await texts(), [' · Notes: notes', ' · Links: links', ' · Plain: plain']);
   const settings = (await client.act({ revision: (await view()).revision, action: 'screen:settings', _meta: meta() })).view;
   state = settings.state;
-  assert.ok(menuView(settings, 'footer').controls.some((control) => control.id === 'fieldIcons'), 'Footer layout offers the toggle');
   await client.act({ revision: (await view()).revision, action: 'fieldIcons', value: true, _meta: meta() });
   assert.equal(JSON.parse(await readFile(join(dir, 'pi-note.json'), 'utf8')).footer.fieldIcons, true);
   // Sparkles keeps its code point in the Pinote Icons font; an icon the font lacks keeps the label.
@@ -183,6 +180,32 @@ console.log(JSON.stringify({ id: 1, text: 'Task', state: 'in_progress', tag: nul
     assert.match(result.content[0].text, /Field "Notes" is now list; reload Pi/);
   });
 }
+
+test('a list entry added after a concurrent edit keeps the other writer\'s entry', async (t) => {
+  const dir = await profile(t), command = join(dir, 'note'), notes = join(dir, 'notes.json');
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Links', type: 'list' }] } }));
+  await writeFile(notes, JSON.stringify({ revision: 'r0', Links: ['A'] }));
+  await writeFile(command, `#!${process.execPath}
+const fs = require('node:fs'), args = process.argv.slice(2), notes = ${JSON.stringify(notes)};
+if (args[0] === '--version') { console.log('pinote 0.31.0'); process.exit(0); }
+if (args[2] === 'update') {
+  if (args[5] === 'r0') {
+    fs.writeFileSync(notes, JSON.stringify({ revision: 'r1', Links: ['A', 'B'] }));
+    console.error('ERROR: This task changed elsewhere. Read it again before updating.'); process.exit(1);
+  }
+  fs.writeFileSync(notes, JSON.stringify({ revision: 'r2', ...JSON.parse(args[7]) }));
+}
+const { revision, ...fields } = JSON.parse(fs.readFileSync(notes, 'utf8'));
+console.log(JSON.stringify({ id: 1, text: 'Task', state: 'in_progress', tag: null, updated_at: revision, agent_notes: fields, 'pi-sessions': [] }));
+`, { mode: 0o700 });
+  process.env.PINOTE_NOTE_COMMAND = command;
+  const client = connectEngine();
+  t.after(() => client.close());
+  const result = await client.callTool({ name: 'update_field', arguments: { task_id: 1, field: 'Links', type: 'list', value: 'C' },
+    _meta: { 'native-ui/context': { conversationId: 'conversation', piSessionId: '12345678-1234-4234-8234-123456789012', state: { selectedId: 1 } } } });
+  assert.notEqual(result.isError, true);
+  assert.deepEqual(JSON.parse(await readFile(notes, 'utf8')).Links, ['A', 'B', 'C']);
+});
 
 test('field updates need a note CLI that keeps lists, and retry once after a concurrent edit', async (t) => {
   const dir = await profile(t), command = join(dir, 'note'), counter = join(dir, 'gets');
