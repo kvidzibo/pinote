@@ -270,10 +270,13 @@ async function pruneImages(): Promise<void> {
   } catch (e) { report(`Unused images were not deleted: ${message(e)}`); }
   finally { pruning = false; if (pruneQueued) void pruneImages(); }
 }
-function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit);
+// The refresh loop repeats its reads every second, so only lasting contention needs a notice.
+const BUSY_POLLS = 5;
+let busyPolls = 0;
+function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
+  return submit(name !== 'snapshot' && name !== 'completions', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
-async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false): Promise<T | null> {
+async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
   // Flush the submitted text before dispatch; debounce alone cannot protect fast failures.
   if (write) {
@@ -284,10 +287,12 @@ async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEd
   try {
     const result = await track(send());
     if (!result.ok) {
+      if (polled && result.error.code === 'busy' && ++busyPolls < BUSY_POLLS) return null;
       report(`${result.error.code}: ${result.error.message}${result.error.code === 'unknown' ? ' Outcome unknown; inspect current tasks before explicitly retrying. Nothing will be replayed automatically.' : ''}`);
       if (result.error.code === 'unknown') recoveryWarning(result.error.message, true);
       return null;
     }
+    if (polled) busyPolls = 0;
     if (result.warning) recoveryWarning(result.warning, true);
     return result.result;
   } catch (e) {
@@ -4760,7 +4765,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
   const update = async () => {
     if (view === 'later') { draw(); return; }
     if (loading || !layers.includes(modal)) return; loading = true;
-    try { const result = await call('snapshot', { view }); if (result && layers.includes(modal)) { snapshot = result; draw(); } } finally { loading = false; }
+    try { const result = await call('snapshot', { view }, false, true); if (result && layers.includes(modal)) { snapshot = result; draw(); } } finally { loading = false; }
   };
   // Called from the single refresh loop, so auxiliary reads never overlap themselves.
   modal.update = () => { void track(update()); };
@@ -4779,7 +4784,7 @@ function refresh(): Promise<void> {
 async function poll(): Promise<void> {
   const epoch = editEpoch;
   try {
-    const next = await call('snapshot', { view: 'active' }); if (!next || epoch !== editEpoch) return;
+    const next = await call('snapshot', { view: 'active' }, false, true); if (!next || epoch !== editEpoch) return;
     const old = active;
     if (old) {
       manager.tasksUpdated(old.notes, next.notes);
@@ -4803,7 +4808,7 @@ async function poll(): Promise<void> {
     }
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
-    if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }); for (const id of done ?? []) animateDone(id); }
+    if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation.
     for (const id of exiting) if (next.notes.some(t => t.id === id)) { exiting.delete(id); undoable.get(id)?.cancel(); undoable.delete(id); rowNodes.get(id)?.classList.remove('completed'); rowKeys.delete(id); }
