@@ -505,8 +505,8 @@ test('stats is a read-only operation with a validated result', () => {
     assert.ok(!validEnvelope('stats', { protocol: 1, ok: true, result: bad }));
 });
 test('template uses are a read-only operation with a validated result', () => {
-  assert.ok(validParams('template_uses', { tag: 'Work', titles: ['# Bug'] }) && !mutating('template_uses'));
-  for (const bad of [{ tag: null, titles: [] }, { tag: 'Work' }, { tag: 'Work', titles: [1] }, { tag: 'Work', titles: Array(101).fill('#') }]) assert.ok(!validParams('template_uses', bad));
+  assert.ok(validParams('template_uses', { tag: 'Work', texts: ['# Bug'] }) && !mutating('template_uses'));
+  for (const bad of [{ tag: null, texts: [] }, { tag: 'Work' }, { tag: 'Work', texts: [1] }, { tag: 'Work', texts: Array(101).fill('#') }]) assert.ok(!validParams('template_uses', bad));
   assert.ok(validEnvelope('template_uses', { protocol: 1, ok: true, result: ['2026-12-27T03:45:27.572127+00:00', null] }));
   for (const bad of [{}, ['yesterday'], [1]]) assert.ok(!validEnvelope('template_uses', { protocol: 1, ok: true, result: bad }));
 });

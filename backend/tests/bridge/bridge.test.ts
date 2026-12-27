@@ -585,9 +585,9 @@ test('template uses report the last task the user added per tag and title', asyn
     s.add('# Bug crash', { tag: 'work' }); s.add('# Review', { tag: 'home' }); s.add('# Review');
     s.addFollowUp(parent, '# Review', 'work');
   } finally { s.close(); }
-  assert.deepEqual(await call('template_uses', { tag: 'work', titles: ['# Bug', '# Review', '# bug'] }), [last, null, null]);
-  assert.deepEqual(await call('template_uses', { tag: 'gone', titles: ['# Bug'] }), [null]);
-  for (const bad of [{ tag: null, titles: [] }, { tag: 'work', titles: [1] }, { tag: 'work', titles: '# Bug' }])
+  assert.deepEqual(await call('template_uses', { tag: 'work', texts: ['\u0085\n# Bug\n- new', '# Review', '# bug', '\ufeff# Bug'] }), [last, null, null, null]);
+  assert.deepEqual(await call('template_uses', { tag: 'gone', texts: ['# Bug'] }), [null]);
+  for (const bad of [{ tag: null, texts: [] }, { tag: 'work', texts: [1] }, { tag: 'work', texts: '# Bug' }])
     assert.equal((await respond(request('template_uses', bad), paths)).error.code, 'invalid');
 });
 test('bad config and unsupported database IDs return bounded errors', async () => {

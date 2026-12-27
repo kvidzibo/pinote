@@ -3834,8 +3834,8 @@ function templatesMenu(): void {
   searchableList(search, list, draw);
   const templates = state.templates ?? [];
   if (!tag || !templates.length) return;
-  // Saved tasks are trimmed, so their titles are too. Rows are kept: one may already have focus.
-  void call('template_uses', { tag, titles: templates.map(t => lf(t.text).trim().split('\n')[0]!) }, false, true).then(result => {
+  // Rows are kept: one may already have focus.
+  void call('template_uses', { tag, texts: templates.map(t => lf(t.text)) }, false, true).then(result => {
     result?.forEach((used, i) => { if (used) uses.set(templates[i]!, used); });
     for (const [b, template] of rows) showUse(b, template);
   });
