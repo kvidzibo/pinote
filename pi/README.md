@@ -14,7 +14,7 @@ conversation/branch.
 ## Install
 
 Requires **Pi 1.4.0+**, **Node.js 22.19+** and the Node **note 0.26.0+** CLI on
-`PATH` ([CLI install](../docs/usage.md#install)). `pinote_get_image` needs note 0.30.0+;
+`PATH` ([CLI install](../docs/usage.md#install)). Viewing task images needs note 0.30.0+;
 field tools need note 0.31.0+.
 
 ```sh
@@ -356,7 +356,7 @@ The selected task arrives automatically in both modes. In **CLI** mode,
 Pinote uses Pi's built-in Bash on Linux or macOS to run session commands.
 **Direct tools** exposes native tools instead, without starting the session CLI
 or adding command instructions to the prompt. Both modes use the local
-`note` backend. Image and custom-field tools stay native in both modes.
+`note` backend. Custom-field tools stay native in both modes.
 
 | CLI command | Direct tool |
 | --- | --- |
@@ -414,8 +414,12 @@ The available actions follow the selection:
   inbox until the CLI returns a valid receipt or a definite rejection. After
   success, a separately approved follow-up gets a new ID even if its contents
   are identical.
-  Pi also offers **`pinote_get_image`** while the task text or launch
-  command arguments reference a [stored image](../docs/usage.md#attach-the-selected-design).
+  If the task text or launch command arguments reference a
+  [stored image](../docs/usage.md#attach-the-selected-design), the task message
+  says where to `read` it. Pinote copies the first 20 images to a
+  `pinote-images-…` folder in the system temporary directory, readable only by
+  you. It leaves cleanup to the system and restores missing files on the next
+  context read.
   Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**
   use `pr` and `worktree`. Other enabled [fields](#field-types) with instructions
   keep their tools:

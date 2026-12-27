@@ -503,10 +503,12 @@ async function boot() {
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
     if (!snapshot.ok) throw new Error(snapshot.error.message);
-    const { notes, tags } = snapshot.result as Snapshot, note = notes.find(task => task.id === id);
+    const { notes, tags, lostSessions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id];
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
-    return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, sessions: note.pi_sessions };
+    return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
+      // A conversation carried over by /new holds the task without being recorded on it.
+      sessions: [...note.pi_sessions, ...(lost ? [lost] : [])] };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
       if (op === 'handshake' || op === 'image' || op === 'stats' || op === 'pr_review' || !validParams(op,params)) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} };

@@ -14,9 +14,10 @@ import { launchDescription } from './extension/task-images.ts';
 import { clean, editorText } from './extension/protocol.ts';
 import { taskCompleted } from './extension/completion.ts';
 import { localSessions, NOTICE, ownerRule, queueRule } from './extension/local.ts';
+import { LocalStore } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hasImage, hiddenFields, redactHiddenContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
+import { agentMessage, database, hiddenFields, redactHiddenContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -28,8 +29,8 @@ const AUTOSTART = 'pinote-autostart';
 type CliGuide = 'none' | 'unselected' | 'all';
 type Snapshot = { content: string; details?: { requestHash: string } };
 
-function instructions({ id, text, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated }: AgentTask): TaskRequest {
-  return { id, text, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated };
+function instructions({ id, text, images, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated }: AgentTask): TaskRequest {
+  return { id, text, images, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated };
 }
 
 // Look through metadata updates, never past a switch, deselection or failed read.
@@ -94,8 +95,7 @@ export default function pinote(pi: ExtensionAPI): void {
   let autostart: 'context' | { text: string; command?: 'task' | 'personal' } | undefined;
   let latestContextOnly = false, turnStarted = false;
   // Tool sets follow the selection once startup has settled it; undefined means not yet applied.
-  // Image references can come from the visible task text or the command arguments.
-  let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined, imageTask: number | undefined;
+  let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined;
   const ours = new Set<string>();
   let cli: string | undefined;
   let hiddenForSources: Set<string> | undefined;
@@ -120,29 +120,28 @@ export default function pinote(pi: ExtensionAPI): void {
   const getSession = () => { if (!session) throw new PinoteFailure(); return session; };
   /** A selection change swaps the whole set. For an unchanged selection, enforce agent visibility
    * without restoring tools the user switched off. */
-  let applied: { id: number | null; image: boolean; shell: boolean } | undefined;
+  let applied: { id: number | null; shell: boolean } | undefined;
   const applyTools = () => {
     if (!tools || shownSelection === undefined) return;
-    const id = shownSelection, image = id !== null && imageTask === id, active = pi.getActiveTools();
+    const id = shownSelection, active = pi.getActiveTools();
     const same = applied?.id === id;
     const shell = active.includes('bash') && (cliGuide === 'all' || id === null && cliGuide === 'unselected');
-    const { toolFields, routine, image: imageTool } = tools;
+    const { toolFields, routine } = tools;
     const hidden = refreshHiddenFields();
     const offered = (id === null ? tools.unselected : tools.selected)
       .filter(name => !hidden.has(toolFields.get(name) ?? '') && !(shell && routine.has(name)));
-    if (image) offered.push(imageTool);
     // Drop stale or externally restored tools even if the selection hasn't changed.
     // Switching bash on/off changes just the commands with direct fallbacks.
-    const swap = (name: string) => !same || (name === imageTool ? !applied?.image : applied?.shell !== shell && routine.has(name));
+    const swap = (name: string) => !same || applied?.shell !== shell && routine.has(name);
     const kept = active.filter(name => !ours.has(name) || !swap(name) && offered.includes(name));
     const next = [...kept, ...offered.filter(swap)];
-    applied = { id, image, shell };
+    applied = { id, shell };
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
   };
   /** The context message the model needs now, or undefined when it already has it. Throws when Pinote cannot be read. */
   const dueContext = async (ctx: ExtensionContext, signal?: AbortSignal) => {
     try {
-      const { task, checks, commandHasImage, requestHash: hash } = await getSession().context(signal);
+      const { task, checks, requestHash: hash } = await getSession().context(signal);
       const last = latestContext(ctx), pending = deferred;
       if (pending && (ctx.isIdle() || ctx.sessionManager.getBranch().slice(pending.since).some((entry) =>
         entry.type === 'custom_message' && entry.customType === CONTEXT && entry.content === pending.content))) deferred = undefined; // Appended by now.
@@ -150,7 +149,6 @@ export default function pinote(pi: ExtensionAPI): void {
       // Unselected: say so only to replace an earlier context message. That includes an UNAVAILABLE notice:
       // recovering to no selection sends task:null on purpose, as the notice told the model not to infer no task.
       // agentMessage measures the delivered string; an oversized task throws like a failed read.
-      imageTask = task && (commandHasImage || hasImage(task.text)) ? task.id : undefined;
       if (!task && seen === undefined) return;
       const content = agentMessage({ task, checks });
       if (!hash && content === seen) return;
@@ -178,15 +176,31 @@ export default function pinote(pi: ExtensionAPI): void {
     try { snapshot = await dueContext(ctx); } catch { return; } // before_agent_start reports unavailable context.
     if (snapshot) deliver(ctx, snapshot);
   }).catch(() => {});
+  /** Tell the desktop list which task this session has open, so it can show one whose session is gone. */
+  let opened: number | null | undefined, trackRetry: ReturnType<typeof setTimeout> | undefined;
+  const trackTask = (ctx: ExtensionContext, id: number | null, used = false) => {
+    // Only a saved interactive session can be resumed.
+    const piSession = ctx.sessionManager.getSessionId(), saved = ctx.sessionManager.getSessionFile();
+    if (id === opened && !used || ctx.mode !== 'tui' || !piSession || !saved) return;
+    opened = id;
+    clearTimeout(trackRetry);
+    // The write never waits for the Manager's lock: that would freeze typing. Retry for ten seconds instead.
+    const save = (retries: number) => {
+      try { LocalStore.openTask(database(), piSession, saved, id); }
+      catch { if (retries) trackRetry = setTimeout(() => save(retries - 1), 250).unref(); else opened = undefined; }
+    };
+    save(40);
+  };
   /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
     live.check(); local.check();
     const view = session?.view;
     if (!ready || !view) return;
+    trackTask(ctx, typeof view.state.selectedId === 'number' ? view.state.selectedId : null);
     const id = !view.reviewing && typeof view.state.selectedId === 'number' ? view.state.selectedId : null;
     if (id === shownSelection) return;
     shownSelection = id;
-    if (id === null) applyTools(); // A task's set waits for the read that tells whether it has images.
+    if (id === null) applyTools(); // A task's set waits for the context read, which also applies it.
     await sync(ctx);
   };
   /** Freeze the interface and field definitions together until /reload or a new session. */
@@ -198,7 +212,7 @@ export default function pinote(pi: ExtensionAPI): void {
       fields = footerCatalog(parseFooterConfig(value));
     } catch { /* Invalid settings: no field tools. */ }
     tools = registerTools(pi, getSession, fields, agentInterface);
-    for (const name of [...tools.unselected, tools.image, ...tools.selected]) ours.add(name);
+    for (const name of [...tools.unselected, ...tools.selected]) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
   };
   registerTaskEntries(pi);
@@ -225,7 +239,7 @@ export default function pinote(pi: ExtensionAPI): void {
     const request = launchRequest; launchRequest = undefined; // Never replay an uncertain start.
     ui?.detach(); await session?.stop();
     ui = undefined; session = undefined; watcherDispatchPending = false; startupTask = undefined; autostart = undefined;
-    ready = false; shownSelection = undefined; imageTask = undefined; applied = undefined; deferred = undefined;
+    ready = false; shownSelection = undefined; applied = undefined; deferred = undefined;
     try {
       session = new PinoteSession((saved) => pi.appendEntry(ENTRY_TYPE, saved));
       if (reason === 'reload' && !request && !manager) local.restore(database(), session, ctx);
@@ -435,7 +449,10 @@ export default function pinote(pi: ExtensionAPI): void {
       } else if (run) pi.sendUserMessage(run.text, { deliverAs: 'followUp' });
     }, 1000).unref();
   });
-  pi.on('session_shutdown', async (event) => {
+  pi.on('session_shutdown', async (event, ctx) => {
+    if (event.reason !== 'reload' && opened) trackTask(ctx, null);
+    // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
+    clearTimeout(trackRetry); opened = undefined;
     live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
@@ -449,7 +466,10 @@ export default function pinote(pi: ExtensionAPI): void {
     const stopped = session?.stop(event.reason);
     await ui?.release(); await stopped;
   });
-  pi.on('agent_start', () => { turnStarted = true; watcherDispatchPending = false; });
+  pi.on('agent_start', (_event, ctx) => {
+    turnStarted = true; watcherDispatchPending = false;
+    if (opened) trackTask(ctx, opened, true);
+  });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
   // A deselection or UNAVAILABLE message supersedes a task just as a newer snapshot does.
