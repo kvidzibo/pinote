@@ -245,8 +245,8 @@ last tabs. Settings reopens on the tab used last.
   or you cancel the folder chooser, the task stays in the list. The button is off
   while **Assign next task to agent** is on, or when Start in Kitty is limited to
   other tags. Right-click the button to make **Enter** in the new-task editor do
-  the same; the button and editor turn green while it does. Right-click again to
-  return Enter to only adding.
+  the same; the button and editor turn green while it does. While green, either
+  left-click or right-click the button to turn this off without submitting the draft.
   The choice is kept across restarts. While the button is off, Enter only adds;
   hiding the button turns the choice off.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or

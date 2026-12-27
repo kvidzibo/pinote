@@ -495,14 +495,20 @@ assignControl.id = 'assign-agent';
 const addStartIcon = { src: customIconUrl('kitty') };
 /** Why the next task cannot be started in Kitty as it is added, or an empty string. */
 const startBlocked = () => assignNext ? 'turn off Assign next task to agent first' : actionForTag(customAction('kitty')!, creationTag) ? '' : 'Start in Kitty is not available for this tag';
-const addStartControl = button(addStartIcon, 'Add and start in Kitty', () => { composer.focus(); return addTask(true); });
+function toggleEnterStarts(): void {
+  state.enterStarts = !state.enterStarts; saveSoon(); renderToolbar(); composer.focus();
+}
+const addStartControl = button(addStartIcon, 'Add and start in Kitty', () => {
+  if (enterStarts()) return toggleEnterStarts();
+  composer.focus(); return addTask(true);
+});
 addStartControl.id = 'add-start';
 /** Enter adds normally while the button is off. */
 const enterStarts = () => !!state.enterStarts && !startBlocked();
 addStartControl.addEventListener('contextmenu', e => {
   e.preventDefault();
   if (addStartControl.disabled || closing) return;
-  state.enterStarts = !state.enterStarts; saveSoon(); renderToolbar(); composer.focus();
+  toggleEnterStarts();
 });
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
@@ -601,7 +607,8 @@ function renderToolbar(): void {
   const blocked = startBlocked();
   addStartControl.disabled = readonly || adding || !!blocked;
   addStartControl.setAttribute('aria-pressed', String(enterStarts()));
-  addStartControl.title = `Add and start in Kitty${blocked ? `: ${blocked}` : enterStarts() ? ' · Enter does this too; right-click to turn off' : ' · Right-click to make Enter do this'}`;
+  addStartControl.title = enterStarts() ? 'Enter adds and starts in Kitty · Click to turn off'
+    : `Add and start in Kitty${blocked ? `: ${blocked}` : ' · Right-click to make Enter do this'}`;
   composerHint.textContent = `Enter adds${enterStarts() ? ' and starts' : ''} · Shift+Enter newline`;
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
