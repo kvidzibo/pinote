@@ -353,9 +353,10 @@ The available actions follow the selection:
   `propose 'Review backups' '' ops`. **`tags`** lists saved tags on demand.
   Pinote checks the tag against the current saved tags without reloading Pi.
   Nothing is created or selected until the user accepts it in the UI.
-  With note 0.47.0+, accepted suggestions are marked as agent-created.
+  Accepting a suggestion requires note 0.73.0+ so the exact saved tag is
+  checked again at insertion. If it changed, propose again with a saved tag.
   The creator is the Pi session that proposed the task (if known), even
-  when a fork accepts and starts it. Older CLIs create ordinary tasks.
+  when a fork accepts and starts it.
   Tasks entered manually in **New task** are always ordinary tasks. With
   note 0.52.0+, use pi-note 0.89.0+ for this form.
   Assigning a task to an agent in Electron makes it unavailable for ordinary

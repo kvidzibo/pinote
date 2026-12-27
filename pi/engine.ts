@@ -122,7 +122,7 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     managedFooter = supports(58);
     if (identity !== null) supported.set(identity, managedFooter);
     if (forCreation) {
-      capabilities = { agentCreate: supports(47), addJson: supports(52), followUp: supports(64) };
+      capabilities = { addJson: supports(52), followUp: supports(64), savedTag: supports(73) };
     }
   }
   return {
@@ -253,6 +253,12 @@ function actionRevision(data: Snapshot, control: Control): string {
 }
 /** The displayed view no longer matches storage; nothing was written. */
 export class StaleAction extends Error { constructor() { super('View changed; refresh before acting'); } }
+export class ProposalRejected extends Error {
+  constructor(reason: 'unsupported' | 'tag_changed') {
+    super(reason === 'unsupported' ? 'No task created. Accepting suggestions requires note 0.73.0+.' :
+      'No task created. Suggestion tag no longer saved. Choose a saved tag and propose again.');
+  }
+}
 function staleAction(): never { throw new StaleAction(); }
 function secondaryActions(meta: Record<string, unknown> | undefined): boolean {
   return z.object({ footerSecondaryActions: z.literal(true) }).safeParse(meta?.['native-ui/features']).success;
@@ -716,13 +722,18 @@ return {
     const proposal = before.state.proposal;
     if (!proposal || before.task) throw new Error('Suggestion no longer available');
     const cli = action === 'proposal:accept' ? await prepareNote(signal, { forCreation: true }) : null;
-    if (cli && !(await savedTags(signal)).includes(proposal.tag)) throw new Error('Suggestion tag no longer saved. Choose a saved tag and propose again.');
+    if (cli && !cli.savedTag) throw new ProposalRejected('unsupported');
+    if (cli && !(await savedTags(signal)).includes(proposal.tag)) throw new ProposalRejected('tag_changed');
     await consume(proposal.id); // Fail closed before any task mutation; never replay uncertain creation.
     next.proposal = null;
     if (cli) {
       // A fork may start a task proposed in a different session.
-      const creator = cli.agentCreate && proposal.creatorSession ? ['--pi-session-id', proposal.creatorSession] : [];
-      const task: Task = JSON.parse(await cli.run(['agent', cli.agentCreate ? 'create' : 'add', `--text=${proposal.text}`, `--tag=${proposal.tag}`, ...creator]));
+      const creator = proposal.creatorSession ? ['--pi-session-id', proposal.creatorSession] : [];
+      const receipt = await cli.run(['agent', 'create', '--require-saved-tag', `--text=${proposal.text}`, `--tag=${proposal.tag}`, ...creator]).catch(error => {
+        if (error.code === 1 && error.stdout && JSON.parse(error.stdout).outcome === 'tag_changed') throw new ProposalRejected('tag_changed');
+        throw error;
+      });
+      const task: Task = JSON.parse(receipt);
       await note(['agent', 'start', String(task.id), '--expected-updated-at', task.updated_at, ...sessionArgs], signal); next.selectedId = task.id;
     }
   } else if (action.startsWith('screen:')) next.screen = action.slice(7) as State['screen'];

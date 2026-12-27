@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { database, StaleAction } from '../engine.ts';
 import { Store } from '../../backend/src/store.ts';
+import { failure } from '../extension/client.ts';
 import { LocalStore } from '../extension/local-store.ts';
 import { ViewSchema } from '../extension/protocol.ts';
 import { connectEngine } from './host.ts';
@@ -512,6 +513,56 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(JSON.parse(await readFile(config, 'utf8')).taskOfferPolicy, null);
     assert.ok(![...agentTools([{ name: 'Notes', label: 'Notes', link: true, format: '<value>' }]).keys()].some((name) => /settings|action|select|done/.test(name)), 'UI writes are not model tools');
   } finally { await client.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('suggestion acceptance checks the saved tag at insertion and never replays a dispatched create', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-proposal-'));
+  const env = process.env;
+  const command = join(dir, 'note.mjs');
+  process.env = { ...env, PINOTE_NOTE_COMMAND: command, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
+  t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
+  await mkdir(join(dir, 'pinote'));
+  const store = new Store(database());
+  t.after(() => store.close());
+  // Interpose only at the last boundary, after the engine has read the saved tags.
+  await writeFile(command, `#!${process.execPath}
+import { spawnSync } from 'node:child_process';
+import { Store } from ${JSON.stringify(new URL('../../backend/src/store.ts', import.meta.url).href)};
+const args = process.argv.slice(2), create = args[2] === 'create';
+if (create && process.env.RACE !== 'lost') {
+  const store = new Store(${JSON.stringify(database())});
+  if (process.env.RACE === 'rename') store.rename_tag('Docs', 'Manuals');
+  else store.delete_tag('Docs');
+  store.close();
+}
+const result = spawnSync(${JSON.stringify(fileURLToPath(new URL('../../backend/bin/note', import.meta.url)))}, args,
+  { stdio: create && process.env.RACE === 'lost' ? 'ignore' : 'inherit' });
+process.exitCode = create && process.env.RACE === 'lost' ? 2 : result.status;
+`, { mode: 0o700 });
+  for (const race of ['rename', 'delete', 'lost']) {
+    process.env.RACE = race;
+    store.create_tag('Docs');
+    const client = connectEngine();
+    t.after(() => client.close());
+    const caller = { conversationId: 'proposal', state: {} };
+    const meta = { 'native-ui/context': caller };
+    const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Review', tag: 'Docs' }, _meta: meta });
+    caller.state = proposed.state!;
+    const { revision } = JSON.parse(await client.readView(meta));
+    const accept = () => client.act({ revision, action: 'proposal:accept', _meta: meta });
+    await assert.rejects(accept(), error => {
+      const result = failure(error, true);
+      assert.equal(result.uncertain, race === 'lost');
+      if (race !== 'lost') assert.match(result.message, /No task created.*tag no longer saved/);
+      return true;
+    });
+    assert.deepEqual(store.tags(), race === 'rename' ? ['Manuals'] : race === 'delete' ? [] : ['Docs']);
+    if (race === 'rename') store.delete_tag('Manuals');
+    store.create_tag('Docs');
+    assert.equal(JSON.parse(await client.readView(meta)).state.proposal, null);
+    await assert.rejects(accept(), StaleAction);
+    assert.equal(store.history().length, race === 'lost' ? 1 : 0);
+  }
 });
 
 test('a parked review and its queued correction retain the footer selection without agent context', async t => {
