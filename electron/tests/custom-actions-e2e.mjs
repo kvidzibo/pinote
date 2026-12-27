@@ -294,6 +294,30 @@ try {
   assert.equal(shippedRequest.startCommand,'review');
   assert.equal(current().text,'Run me');
 
+  // Add and start: the draft becomes a task in progress with a Kitty tab; an empty draft adds nothing.
+  const addStart = page.locator('#toolbar').getByRole('button',{name:'Add and start in Kitty',exact:true});
+  const draft = page.getByRole('textbox',{name:'Add a task…',exact:true});
+  const tasks = () => call('snapshot',{view:'active'}).notes;
+  const count = tasks().length;
+  await writeFile(kittyLog,'');
+  await page.locator('#toolbar .creation-tag').click();
+  await page.getByRole('dialog').getByRole('button',{name:/work/}).first().click();
+  await addStart.click();
+  await draft.fill('Straight from the editor');
+  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
+  assert.ok(await addStart.isDisabled(),'Assigning and starting exclude each other');
+  await page.getByRole('button',{name:'Assign next task to agent',exact:true}).click();
+  await shot('add-and-start');
+  await addStart.click();
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab from the editor');
+  assert.equal(tasks().length,count+1);
+  const direct = tasks().find(note=>note.text==='Straight from the editor');
+  assert.deepEqual([direct.state,direct.tag,direct.agent_status??null],['in_progress','work',null]);
+  const directLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).filter(args=>args.includes('launch'));
+  assert.equal(directLaunch.length,1);
+  assert.equal(JSON.parse(directLaunch[0].find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,direct.id);
+  assert.equal(await draft.textContent(),'Add a task…');
+
   // The model and command can have different last-used thinking levels.
   await startCommand.click();
   await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
