@@ -347,6 +347,16 @@ try {
   assert.equal(await addStart.getAttribute('aria-pressed'),'true','The choice returns after the assigned task');
   await addStart.click({button:'right'});
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  // Left-clicking the green button turns the mode off without submitting the draft.
+  await addStart.click({button:'right'});
+  await draft.fill('Keep this draft');
+  const beforeClick = tasks().length;
+  await addStart.click();
+  assert.equal(await addStart.getAttribute('aria-pressed'),'false');
+  assert.equal(await draft.textContent(),'Keep this draft');
+  assert.ok(await draft.evaluate(node=>node===document.activeElement));
+  assert.deepEqual(await editorColours(),normal);
+  assert.equal(tasks().length,beforeClick);
   assert.equal((await enter('Only added with Enter')).state,'active');
   assert.equal(await launches(),1,'Only one Enter started a task');
   await until(async()=>(await saved()).enterStarts===false,'The cleared Enter choice is saved');
