@@ -466,10 +466,10 @@ async function boot() {
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
   const actionOptions = async (command: string[], prompt?: string) => {
-    const model = command.some(part => part.includes('{launch:model}'));
+    const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
     const options = {
       ...(model && state.launchModel && { launchModel: state.launchModel }),
-      ...(state.launchThinking && command.some(part => part.includes('{launch:thinking}')) && { launchThinking: state.launchThinking }),
+      ...(state.launchThinking && command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part)) && { launchThinking: state.launchThinking }),
     };
     // Don't require readable fields settings unless the expansion can use task fields.
     if ((!model || options.launchModel) && !prompt?.includes('{field:') && !command.some(part => part.includes('{field:'))) return options;

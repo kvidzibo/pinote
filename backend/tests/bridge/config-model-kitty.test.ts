@@ -233,6 +233,10 @@ test('launch arguments override task defaults independently without changing fie
   assert.deepEqual((await expand({ disabledFields: ['Model'], launchThinking })).result.command, ['pi', '--thinking', 'off']);
   assert.deepEqual((await expand({ launchModel, command: ['run', '--use={launch:model}', '{field:Model}'] })).result.command,
     ['run', '--use=two/org/astra', 'one/opus:high']);
+  const defaults = ['pi', '--model', '{launch:model|sonnet}', '--thinking={launch:thinking|low}'];
+  assert.deepEqual((await expand({ command: defaults })).result.command, ['pi', '--model', 'one/opus:high', '--thinking=low']);
+  assert.deepEqual((await expand({ command: defaults, disabledFields: ['Model'] })).result.command, ['pi', '--model', 'sonnet', '--thinking=low']);
+  assert.deepEqual((await expand({ command: defaults, launchModel, launchThinking })).result.command, ['pi', '--model', launchModel, '--thinking=off']);
   for (const bad of [{ launchModel: 'missing-provider' }, { launchThinking: 'none' }]) assert.equal((await expand(bad)).ok, false);
 });
 test('custom action commands expand to literal arguments, drop empty ones with their flag and run in the tab or come back', async () => {

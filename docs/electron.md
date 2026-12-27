@@ -700,7 +700,8 @@ whatever the value holds:
 | `{launch:thinking}` | Command only: the selected thinking level, otherwise empty |
 
 - Text after `|` stands in for an empty value: `{field:Model|sonnet}`,
-  `{tag|none}`. A field whose own name holds `|` is read only for a task that
+  `{tag|none}`. In commands, `{launch:model|sonnet}` uses `sonnet` only
+  when neither a launch model nor a task model is set. A field whose own name holds `|` is read only for a task that
   has a value under it.
 - In a start prompt, an empty value without such text leaves nothing; control
   characters a value brings are removed, and the result is cut to 4000

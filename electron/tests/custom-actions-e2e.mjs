@@ -259,7 +259,7 @@ try {
   assert.equal(await launchModel.textContent(),'org/astra');
   assert.equal(await thinking.textContent(),'low');
   const example = await page.evaluate(target=>window.pinote.previewAction(
-    ['pi','--model','{launch:model}','--thinking','{launch:thinking}','{field:Model}'],target),{id:task.id,revision:current().updated_at});
+    ['pi','--model','{launch:model|sonnet}','--thinking','{launch:thinking|high}','{field:Model}'],target),{id:task.id,revision:current().updated_at});
   assert.deepEqual(example.command,['pi','--model','example/org/astra','--thinking','low','one/opus:high']);
   await selectTaskAction(page,task.id,'Fail loudly');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab');

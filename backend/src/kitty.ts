@@ -125,14 +125,13 @@ const first_line = (note: Note) => note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028
 // with commas. Text after the first `|` replaces an empty value: {field:Model|sonnet}. A field the task has under the
 // whole name, `|` included, is read as before that syntax existed. `each` hears every value.
 function fill(template: string, note: Note, folder: string, each?: (value: string) => void, launch?: LaunchOptions): string {
-  return template.replace(/\{(?:(id|tag|title|text|folder|state)(?:\|([^{}]*))?|field:([^{}]+)|launch:(model|thinking))\}/g, (match, name?: string, fallback?: string, whole?: string, option?: string) => {
+  return template.replace(/\{(?:(id|tag|title|text|folder|state|launch:model|launch:thinking)(?:\|([^{}]*))?|field:([^{}]+))\}/g, (match, name?: string, fallback?: string, whole?: string) => {
     // Launch preferences apply only to arguments, never prompts. Read the fallback from the same masked task.
-    if (option && !launch) return match;
-    if (option === 'model') whole = 'Model';
-    let field = whole;
+    if (name?.startsWith('launch:') && !launch) return match;
+    let field = name === 'launch:model' ? 'Model' : whole;
     if (whole !== undefined && !Object.hasOwn(note.agent_notes, whole) && whole.indexOf('|') > 0) { field = whole.slice(0, whole.indexOf('|')); fallback = whole.slice(field.length + 1); }
     const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
-    const text = (option === 'thinking' ? launch?.launchThinking : option === 'model' && launch?.launchModel ? launch.launchModel
+    const text = (name === 'launch:thinking' ? launch?.launchThinking : name === 'launch:model' && launch?.launchModel ? launch.launchModel
       : name === 'id' ? String(note.id) : name === 'tag' ? note.tag ?? '' : name === 'title' ? strip(first_line(note)) : name === 'text' ? note.text
       : name === 'folder' ? folder : name === 'state' ? note.state : Array.isArray(found) ? found.join(',') : found) || (fallback ?? '');
     each?.(text);
