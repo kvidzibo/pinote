@@ -1,5 +1,5 @@
 import { fieldIconUrl, type FieldDisplay, type ReviewPR, type Task } from './protocol';
-import { fieldItems, fieldText, isListType, optionLabel } from '../../pi/field-values.ts';
+import { fieldItems, fieldText, isListType } from '../../pi/field-values.ts';
 import { previewChipText } from './field-format';
 import { parsePR } from '../../pi/pr-url.js';
 import { parsePullRequests } from '../../pi/pull-requests.js';
@@ -220,9 +220,6 @@ export function fillPreview(parent: HTMLElement, task: Task, options: PreviewOpt
       }
       agent.append(heading);
       if (list) { agent.append(fieldChips(key, fieldItems(value), display, options)); continue; }
-      if (display?.type === 'checkbox') { agent.append(el('p', fieldText(value))); continue; }
-      // A choice shows its option's label; a value whose option was removed shows as saved.
-      if (display?.type === 'choice') { agent.append(el('p', optionLabel(display.options, fieldText(value)))); continue; }
       // Match the watcher's saved lines before adding Markdown bullets to old list values.
       let remaining = value;
       if (options.review && name === 'PRs') {

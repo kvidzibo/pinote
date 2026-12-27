@@ -87,7 +87,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command') {
-    allowed = [...allowed, ...['prompt', 'disabledFields', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
+    allowed = [...allowed, ...['prompt', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
     if (Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
   }
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
@@ -102,7 +102,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'piLaunch') { if (v !== true) invalid(); }
     else if (key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
-    else if (key === 'disabledFields' || key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
+    else if (key === 'keepFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }
     else if (key === 'assign' || key === 'handoff' || key === 'archive' || key === 'autosave') { if (typeof v !== 'boolean') invalid(); }
     else if (v === null && ['tag', 'folder', 'folderIfNew'].includes(key)) continue;
     // A null field value removes that field; labels and values are validated below.
@@ -150,11 +150,7 @@ function actionNote(store: Store, p: Record<string, any>): Note {
   // Changing a tag's folder doesn't bump the task revision. Compare the saved path, not its
   // availability: the main process may have settled a native pick while the path was offline.
   if (Object.hasOwn(p, 'tag') && (note.tag !== p.tag || folder !== p.folder)) conflict();
-  const disabled = p.disabledFields;
-  if (!disabled?.length) return note;
-  const agent_notes = { ...note.agent_notes };
-  for (const name of disabled) delete agent_notes[name];
-  return { ...note, agent_notes };
+  return note;
 }
 
 // Reserve under the same display lock as Stop and CLI dispatch. A toolbar

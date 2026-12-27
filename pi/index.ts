@@ -16,7 +16,7 @@ import { taskCompleted } from './extension/completion.ts';
 import { localSessions, NOTICE, ownerRule, queueRule } from './extension/local.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
+import { agentMessage, database, hasImage, hiddenFields, redactHiddenContext, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -463,7 +463,7 @@ export default function pinote(pi: ExtensionAPI): void {
         return index === original?.index ? [{ ...message, content: agentMessage({ task: original.request }) }] : [];
       }
       if (hidden?.size === 0 || typeof message.content !== 'string') return [message];
-      const content = redactDisabledContext(message.content, hidden);
+      const content = redactHiddenContext(message.content, hidden);
       if (content === message.content) return [message];
       changed = true;
       return [{ ...message, content }];

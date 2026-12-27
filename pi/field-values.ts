@@ -1,26 +1,10 @@
 // No Node imports: the desktop's renderer bundles this file too.
 /** A handoff field holds Markdown text or a list of single-line items. */
 export type FieldValue = string | string[];
-export const fieldTypes = ['text', 'list', 'unique-list', 'choice', 'checkbox'] as const;
+export const fieldTypes = ['text', 'list', 'unique-list'] as const;
 export type FieldType = typeof fieldTypes[number];
-/** Whether a type holds entries, one per line. Text, choice and checkbox hold one value. */
+/** Whether a type holds entries, one per line. */
 export const isListType = (type: FieldType): boolean => type === 'list' || type === 'unique-list';
-/** One option of a choice field: tasks store the value and show the label, where it has one. */
-export type FieldOption = { value: string; label?: string };
-/** The desktop editor and shared config reader accept the same single-line checked value. */
-export function checkboxValue(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || /[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Cs}]/u.test(raw)) return undefined;
-  const value = raw.normalize('NFC').trim();
-  return value && Array.from(value).length <= 256 ? value : undefined;
-}
-/** The values a composer control or field tool may set. Unchecking removes the field. */
-export function fieldOptions(field: { type?: FieldType; checkedValue?: string; options?: FieldOption[] }): FieldOption[] | undefined {
-  if (field.type === 'checkbox') return field.checkedValue ? [{ value: field.checkedValue }] : [];
-  return field.type === 'choice' ? field.options ?? [] : undefined;
-}
-export const optionLabel = (options: readonly FieldOption[] | undefined, value: string): string =>
-  options?.find((option) => option.value === value)?.label || value;
-
 /** A field's type when its definition names none. */
 export const defaultFieldType = (name: string): FieldType =>
   name === 'PRs' || name === 'PR' || name === 'Worktrees' ? 'unique-list' : 'text';

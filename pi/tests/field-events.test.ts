@@ -13,7 +13,6 @@ import { Store } from '../../backend/src/store.ts';
 import { connectEngine } from './host.ts';
 import { FieldAutomation, prDisplay, runFieldHandler, type FieldStatus, type WatcherFailureLog } from '../field-events.ts';
 import { discoverFieldWatchers } from '../field-watchers.ts';
-import { disabledFieldNames, parseFooterConfig, readConfigDocument } from '../footer-config.ts';
 import { ViewSchema } from '../extension/protocol.ts';
 import { agentMessage, prStatus } from '../engine.ts';
 
@@ -48,7 +47,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
   let changes = 0, errors = 0;
   const diagnostics: WatcherFailureLog[] = [];
   const open = () => FieldAutomation.open({ watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] })
-    .map((watcher) => watcher.path === handler ? { ...watcher, bundled: true, name: 'GitHub PR' } : watcher), disabledFields: () => disabledFieldNames(parseFooterConfig(readConfigDocument().value)), path, noteCommand: command, changed: () => changes++, log: (failure) => { errors++; if (failure) diagnostics.push(failure); } });
+    .map((watcher) => watcher.path === handler ? { ...watcher, bundled: true, name: 'GitHub PR' } : watcher), path, noteCommand: command, changed: () => changes++, log: (failure) => { errors++; if (failure) diagnostics.push(failure); } });
   const forceDue = (field?: string) => {
     const db = new DatabaseSync(path);
     try {
@@ -111,21 +110,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       [['check', beforeUndo[0].eventId, pr]], 'only the original scheduled check resumes');
     assert.deepEqual(automation.notices(task, 'session-a'), notices);
 
-    // Disabling the canonical definition pauses the legacy PR job and hides its notices.
     const configPath = join(dir, 'pi-note.json'), originalConfig = await readFile(configPath, 'utf8');
-    const updatedConfig = JSON.parse(originalConfig);
-    updatedConfig.footer.fields = [{ name: 'PRs', disabled: true }];
-    await writeFile(configPath, JSON.stringify(updatedConfig));
-    const beforeDisable = (await callLog()).length;
-    forceDue(); await automation.tick();
-    assert.equal((await callLog()).length, beforeDisable);
-    assert.deepEqual(automation.statuses(task), []);
-    assert.deepEqual(automation.notices(task, 'session-a'), []);
-    await writeFile(configPath, originalConfig);
-    await automation.tick();
-    assert.equal((await callLog()).length, beforeDisable + 1, 'A paused check resumes after re-enabling');
-    assert.deepEqual(automation.notices(task, 'session-a'), notices);
-
     // Views and agent context use the same durable status, without changing the URL/task revision.
     client = connectEngine({ fieldAutomation: automation, watcherLogPath: join(dir, 'app.log') });
     const meta = (feature = true, selectedId: number | null = task.id) => ({ 'native-ui/context': { conversationId: 'session-a', state: { selectedId } }, 'native-ui/features': { fieldEvents: feature, watcherDiagnostics: feature, footerNativeActions: true } });
@@ -433,7 +418,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.equal(edited.prStatus, 'unknown', 'A PR without a current status is unknown on the tab');
 
     // Valid large fields/results must not break otherwise-readable task context.
-    await update({ ...Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, 'v'.repeat(900)])), Model: 'provider/kept-out:high' }, ['PR', 'PRs', 'Next']);
+    await update(Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, 'v'.repeat(900)])), ['PR', 'PRs', 'Next']);
     await setMode({ state: 'passing', summary: 's'.repeat(1000), notification: { key: 'large', message: 'n'.repeat(1000) } });
     await automation.tick();
     for (let index = 0; index < 33; index++) await automation.tick();
@@ -441,7 +426,6 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.ok(largeContext.length <= 64_000);
     assert.match(largeContext, /"omitted":[1-9]/);
     assert.ok(largeContext.includes('v'.repeat(900)), 'complete field values remain in task context');
-    assert.doesNotMatch(largeContext, /kept-out|Model/, 'An internal field, as the Model preset is, stays out');
     // The budget applies to the delivered message, where each markup character takes six.
     await update(Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`Field${index}`, '<&>'.repeat(100)])), ['PR', 'PRs', 'Next']);
     for (let index = 0; index < 34; index++) await automation.tick();

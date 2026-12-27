@@ -39,7 +39,7 @@ const fieldValue = (v: unknown) => str(v) || Array.isArray(v) && v.length <= 256
 // The store holds 32 KiB of fields per task; the total is bounded as well as each part.
 const agentFields = (v: unknown, removable = false) => record(v) && Object.keys(v).length <= 64 && JSON.stringify(v).length <= 131072 && Object.entries(v).every(([k, value]) => str(k, 256) && (removable && value === null || fieldValue(value)));
 const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= CUSTOM_ACTION_LIMITS.arguments && [...v].every(part => str(part, CUSTOM_ACTION_LIMITS.command) && part !== '');
-const disabledFields = (v: unknown) => v === undefined || Array.isArray(v) && v.length <= 65 &&
+const fieldNames = (v: unknown) => Array.isArray(v) && v.length <= 65 &&
   [...v].every(name => typeof name === 'string' && /^[^\x00-\x1f\x7f-\x9f\p{Cs}]{1,64}$/u.test(name));
 const actionOptions = {
   piLaunch: (v: unknown) => v === undefined || v === true,
@@ -57,17 +57,17 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
-  duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: v => v !== undefined && disabledFields(v) }, checkpoint: { id, revision: str },
+  duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: fieldNames }, checkpoint: { id, revision: str },
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
   rename_tag: { name: str, newName: str }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
-  kitty: { id, revision: str, ...actionOptions, directory: str, disabledFields, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
+  kitty: { id, revision: str, ...actionOptions, directory: str, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     startCommand: v => v === undefined || validPromptName(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
-  action_command: { id, revision: str, ...actionOptions, directory: str, disabledFields, command: v => command(v), handoff: v => typeof v === 'boolean',
+  action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
   image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {},
@@ -97,16 +97,14 @@ export function validWindowStartup(value: unknown): value is WindowStartup {
     (value.position === undefined || ints(value.position, ['x', 'y'], () => -100000)) &&
     (value.size === undefined || ints(value.size, ['width', 'height'], k => MIN_WINDOW[k as 'width' | 'height']));
 }
-const fieldOptions = (v: unknown) => Array.isArray(v) && v.length <= 64 && [...v].every(option => record(option) && Object.keys(option).every(k => ['value', 'label'].includes(k)) &&
-  str(option.value, 1024) && (option.label === undefined || str(option.label, 256)));
 const workerCost = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 export function validPreviewData(value: unknown): value is PreviewData {
   return record(value) && Object.keys(value).every(k => ['task','markdown','unread','fields','workerCost'].includes(k)) &&
     (value.workerCost === undefined || workerCost(value.workerCost)) &&
     validTask(value.task) && typeof value.markdown === 'boolean' && typeof value.unread === 'boolean' &&
     (value.fields === undefined || Array.isArray(value.fields) && value.fields.length <= 128 && [...value.fields].every(field => record(field) &&
-      Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'options', 'icon'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
-      (field.options === undefined || fieldOptions(field.options)) && (field.icon === undefined || str(field.icon, 64)))) &&
+      Object.keys(field).every(k => ['name', 'type', 'link', 'format', 'icon'].includes(k)) && str(field.name, 256) && (fieldTypes as readonly unknown[]).includes(field.type) && typeof field.link === 'boolean' && str(field.format, 4096) &&
+      (field.icon === undefined || str(field.icon, 64)))) &&
     Buffer.byteLength(JSON.stringify(value)) <= MAX_STATE_PAYLOAD_BYTES;
 }
 export function validPreviewRequest(value: unknown): value is PreviewRequest {
@@ -172,6 +170,7 @@ export function validState(value: unknown): value is UIState {
   if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyStartCommand','launchModel','launchThinking','launchHistory','clearedLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
+  // Saved by versions with new-task field pickers.
   const creationFields = value.creationFields;
   if (Object.hasOwn(value, 'creationFields') && (!record(creationFields) || Object.keys(creationFields).length > 64 ||
     !Object.entries(creationFields).every(([name, picked]) => str(name, 256) && str(picked, 1024)))) return false;

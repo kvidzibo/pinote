@@ -418,13 +418,13 @@ The available actions follow the selection:
   use `pr` and `worktree`. Other enabled [fields](#field-types) with instructions
   keep their tools:
   `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
-  replaces text, chooses an option or checks a checkbox. `<name>` is the field name in lowercase, with other
+  replaces text. `<name>` is the field name in lowercase, with other
   characters replaced by `_`. A field without instructions gets no tool, so
   field names taken from task data never become tools. Fields without a
   distinct name of at most 64 characters get no tool; Pi warns once.
   Writes use the task's current revision; one rejected by a concurrent edit is
-  retried once on a fresh read. Pi rechecks the field’s visibility, type and
-  allowed values after each read. A write goes only to the task in the latest
+  retried once on a fresh read. Pi rechecks the field’s visibility and type
+  after each read. A write goes only to the task in the latest
   context message the model has seen: if the selection changed since, it is
   refused until the model has the new context message.
 
@@ -432,15 +432,7 @@ Field commands, tools and instructions are read at session start; changes
 apply to new, resumed or reloaded sessions. After a type change, writes are
 refused until Pi reloads.
 
-**Disable field globally** (`footer.fields[].disabled: true` in `pi-note.json`)
-hides a field from Pi’s footer (even in an explicit layout), task preview, agent
-tools and structured task context. Definitions, layout and saved task values are
-retained. Unlike global disable, turning off `enabled` only turns off automatic
-agent maintenance and default footer placement. Reload Pi after re-enabling to
-restore its tool.
-
-Before each model request, Pi removes globally disabled fields and fields marked
-**Hide from agents** from every Pinote snapshot it sends, including earlier
+Before each model request, Pi removes fields marked **Hide from agents** from every Pinote snapshot it sends, including earlier
 snapshots and their field checks. If Pi cannot read the settings, it omits all
 fields and checks. This does not erase session history, past tool results or
 compaction summaries. The CLI and trusted local integrations can still read the
@@ -499,22 +491,10 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
 | `text` (default) | Markdown string | `pinote_set_<name>` replaces the value |
 | `list` | JSON array | `pinote_add_<name>` appends one single-line entry |
 | `unique-list` (default for `PRs`, `Worktrees`) | JSON array | `pinote_add_<name>` appends an entry, skipping one already present |
-| `choice` | String: the option's value | `pinote_set_<name>` sets one of the options |
-| `checkbox` | String: `checkedValue` when checked; absent otherwise | `pinote_set_<name>` can only set the checked value |
 
-- A `choice` definition lists its `options`: up to 64 entries, each a `value`
-  (up to 256 characters on one line, no repeats) with an optional `label` of
-  up to 64 characters, or a bare string. Tasks store the value; the footer,
-  the desktop and the tool's description show the label. The tool accepts only
-  the options saved when it writes, and a choice without options gets no tool.
-  `"composer": true` adds the desktop's
-  [new-task picker](../docs/electron.md#composer-and-editor).
-- A `checkbox` definition requires a nonblank `checkedValue` (up to 256 characters
-  on one line). `"composer": true` shows it beside the new-task input. The desktop
-  hides new checkboxes from agents by default. Upgrade to pi-note 0.72.0+ and
-  desktop 0.71.0+ first: older versions reject field settings with this type.
-  As for choices, `note agent update` does not read definitions and can store
-  other text.
+- Definitions saved by earlier versions still load: `choice` and `checkbox`
+  become `text`, and `"disabled": true` becomes `"internal": true` with
+  `"enabled": false`. Task values are unchanged.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions
@@ -524,11 +504,9 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   `note agent get` still prints it. A watcher's alert on the field is shown
   to you, not sent to the agent, and a tool registered before the field was
   hidden refuses to write. While `pi-note.json` cannot be read, the context
-  is reported unavailable instead. The **Model** preset is one: a choice the
-  desktop passes to `pi --model` when it
-  [starts a task in Kitty](../docs/electron.md#model).
-- `"icon"` names one of the desktop's shipped icons (such as `"sparkles"`, the
-  **Model** preset's), shown before the field name there (pi-note 0.67.0+; an
+  is reported unavailable instead.
+- `"icon"` names one of the desktop's shipped icons (such as `"sparkles"`),
+  shown before the field name there (pi-note 0.67.0+; an
   earlier version drops it when it saves the settings). With
   [Field icons](#field-icons) on, Pi's footer shows it instead of the label
   (pi-note 0.68.0+ and desktop 0.57.0+; an earlier one turns the setting off

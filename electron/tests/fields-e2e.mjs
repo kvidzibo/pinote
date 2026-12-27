@@ -64,25 +64,12 @@ try {
   // Definitions with their effective types; unsaved presets follow the saved ones.
   await list.getByRole('button',{name:/^Notes: text, enabled$/}).waitFor();
   assert.deepEqual(await list.locator('.tag-choice').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
-    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, not maintained by agents, preset','Model: choice, hidden from agents, preset']);
+    ['Notes: text, enabled','Links: list, enabled','PRs: unique list, enabled','Worktrees: unique list, not maintained by agents, preset']);
   assert.equal(await save.isDisabled(),true,'Nothing to save before a change');
   await capture('fields-760');
   await list.getByRole('button',{name:/^Links:/}).click();
   assert.equal(await type.inputValue(),'list');
-  const hiddenFromAgents = dialog.getByRole('checkbox',{name:'Hide from agents',exact:true});
-  await type.selectOption('checkbox');
-  assert.ok(await hiddenFromAgents.isChecked(),'Checkbox defaults to hidden');
-  const hidden = list.getByRole('button',{name:'Links: checkbox, hidden from agents',exact:true});
-  assert.ok(await hidden.locator('.watcher-dot.off').isVisible(),'Hidden overrides agent maintenance without disabling the default Pi bar');
-  assert.ok(await dialog.getByRole('checkbox',{name:'Visible in Pi',exact:true}).isChecked());
   const format = dialog.getByRole('textbox',{name:'Format',exact:true});
-  assert.equal(await format.isVisible(),false);
-  await dialog.getByText('Display options',{exact:true}).click();
-  assert.ok(await format.isVisible());
-  await type.selectOption('list');
-  assert.equal(await hiddenFromAgents.isChecked(),false,'Trying Checkbox does not hide the original field');
-  assert.ok(await list.getByRole('button',{name:'Links: list, enabled'}).locator('.watcher-dot.on').isVisible());
-  assert.ok(await save.isDisabled(),'Switching back leaves no changes');
   await type.selectOption('unique-list');
   await status.getByText('Unsaved changes.',{exact:true}).waitFor();
   await list.getByRole('button',{name:'Links: unique list, enabled',exact:true}).waitFor();
@@ -235,26 +222,11 @@ try {
     await closed;
   }
 
-  // A choice field: options with labels, a picker beside the new-task input, a dropdown in the task editor.
+  // A custom text field, shown in the task list.
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Fields',exact:true}).click();
   await addField('Engine');
-  await type.selectOption('choice');
-  const options = dialog.getByRole('group',{name:'Options',exact:true});
-  const addOption = async (label, value) => {
-    await options.getByRole('textbox',{name:'New option label',exact:true}).fill(label);
-    await options.getByRole('textbox',{name:'New option value',exact:true}).fill(value);
-    await options.getByRole('button',{name:'Add option',exact:true}).click();
-  };
-  await addOption('Opus high','opus:high'); await addOption('haiku:off',''); await addOption('Sonnet','opus:high');
-  await status.getByText('Not saved: Engine: option values must differ.',{exact:true}).waitFor();
-  await options.getByRole('textbox',{name:'Option 3 value',exact:true}).fill('sonnet:medium');
-  await options.getByRole('button',{name:'Reorder option 3',exact:true}).press('ArrowUp');
-  await dialog.getByRole('checkbox',{name:'Show in composer',exact:true}).check();
   const model = async () => (await saved()).footer.fields.find(field => field.name === 'Engine');
-  await until(async () => (await model())?.composer === true,'The choice field saves');
-  assert.deepEqual(await model(),{ name:'Engine', label:'Engine', enabled:true, instructions:'', link:true, format:'<value>', type:'choice',
-    options:[{ value:'opus:high', label:'Opus high' },{ value:'sonnet:medium', label:'Sonnet' },{ value:'haiku:off' }], composer:true });
-  // An icon goes before the name: only a shipped one, as Pi shares the definition. The Model preset has sparkles.
+  // An icon goes before the name: only a shipped one, as Pi shares the definition.
   await dialog.getByRole('button',{name:'Choose icon…',exact:true}).click();
   const icons = page.getByRole('dialog',{name:'Icon',exact:true});
   assert.equal(await icons.getByRole('button',{name:'Use an SVG or PNG file…',exact:true}).count(),0,'No own image for a field');
@@ -264,8 +236,7 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),'Choose icon…','Focus returns to the icon button');
   const iconOf = locator => locator.locator('img.field-icon').getAttribute('src');
   assert.match(await iconOf(list.getByRole('button',{name:/^Engine:/})),/icons\/lucide-brain-circuit\.svg$/);
-  assert.match(await iconOf(list.getByRole('button',{name:/^Model:/})),/icons\/lucide-sparkles\.svg$/);
-  assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow with options');
+  assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow');
   // An already open Actions pane picks up the field as soon as its definition saves.
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
   const actions = page.locator('#settings-pane-actions'), previewRow = actions.getByRole('group',{name:'Row order'});
@@ -276,91 +247,30 @@ try {
   assert.ok(await dialog.getByRole('checkbox',{name:'Small size',exact:true}).isChecked());
   await dialog.getByRole('checkbox',{name:'Show icon',exact:true}).check();
   await until(async () => (await model())?.taskListIcon === true,'Task list settings save');
-  await page.screenshot({path:join(root,'fields-choice-760.png')});
+  await page.screenshot({path:join(root,'fields-custom-760.png')});
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
   const rowEngine = previewRow.getByRole('button',{name:'Reorder Engine in row'});
   await rowEngine.waitFor();
   await until(async () => (await engineStyle.inputValue()) === 'both','Actions inherits Show icon');
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
-  // The picker sets the value on each new task and remembers it.
-  await page.getByRole('button',{name:'Engine for the new task: Not set',exact:true}).click();
-  const picker = page.getByRole('dialog',{name:'Engine',exact:true});
-  assert.deepEqual(await picker.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Close Engine','Not set','Opus high','Sonnet','haiku:off']);
-  await page.screenshot({path:join(root,'composer-choice-menu.png')});
-  await picker.getByRole('button',{name:'Opus high',exact:true}).click();
-  const picked = page.getByRole('button',{name:'Engine for the new task: Opus high',exact:true});
-  await picked.waitFor();
-  assert.match(await picked.locator('img').getAttribute('src'),/icons\/lucide-brain-circuit\.svg$/,'The picker shows the field icon');
-  await page.locator('#draft').click(); await page.keyboard.type('Choice task'); await page.keyboard.press('Enter');
-  const row = page.locator('.task-row',{hasText:'Choice task'});
+  await page.locator('#draft').click(); await page.keyboard.type('Engine task'); await page.keyboard.press('Enter');
+  const row = page.locator('.task-row',{hasText:'Engine task'});
   await row.waitFor();
   const chosen = Number(await row.getAttribute('data-id')), chosenNotes = () => note('agent','get',String(chosen)).agent_notes;
-  await until(() => chosenNotes().Engine === 'opus:high','A new task gets the picked value');
-  await picked.waitFor();
+  note('agent','update',String(chosen),'--expected-updated-at',note('agent','get',String(chosen)).updated_at,'--set-json',JSON.stringify({ Engine:'opus:high' }));
   const chip = row.locator('.task-field.small');
-  assert.equal(await chip.textContent(),'Opus high');
+  await chip.waitFor();
+  assert.equal(await chip.textContent(),'opus:high');
   assert.match(await iconOf(chip),/icons\/lucide-brain-circuit\.svg$/);
   assert.equal(await page.locator('.task-field').count(),1,'Empty values are omitted');
-  await page.screenshot({path:join(root,'composer-choice.png')});
-  await resize(420);
-  assert.equal(await page.locator('#toolbar').evaluate(node=>node.scrollWidth<=node.clientWidth),true,'The picker fits a narrow toolbar');
-  await page.screenshot({path:join(root,'composer-choice-420.png')});
-  await resize(760);
-  assert.equal(await row.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).count(),0,'Your own pick is not an unread agent update');
-  // Disabling a field masks even stored values. Its picker, row and definition return intact.
-  const beforeDisable = await model();
-  const enableEngine = async enabled => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click();
-    await page.getByRole('tab',{name:'Fields',exact:true}).click();
-    await list.getByRole('button',{name:/^Engine:/}).click();
-    await dialog.getByRole('checkbox',{name:'Enabled',exact:true}).setChecked(enabled);
-    await settingsSaved(page,'Fields');
-    if (!enabled) await list.getByRole('button',{name:'Engine: choice, disabled',exact:true}).waitFor();
-    assert.deepEqual(await model(),enabled ? beforeDisable : {...beforeDisable,disabled:true});
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor({state:'detached'});
-  };
-  await enableEngine(false);
-  await picked.waitFor({state:'detached'});
-  await chip.waitFor({state:'detached'});
   await selectTaskAction(page, chosen, 'Edit text…');
-  const disabledEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true});
-  await disabledEditor.waitFor();
-  assert.equal(await disabledEditor.getByRole('combobox',{name:'Agent field Engine',exact:true}).count(),0);
-  await page.keyboard.press('Escape'); await disabledEditor.waitFor({state:'detached'});
-  {
-    const opened = app.waitForEvent('window');
-    await row.getByRole('button',{name:'Preview full task',exact:true}).click();
-    const view = await opened;
-    await view.getByText('Choice task',{exact:true}).waitFor();
-    assert.equal(await view.locator('.agent').count(),0);
-    const closed = view.waitForEvent('close');
-    await view.keyboard.press('Escape').catch(error => { if (!view.isClosed()) throw error; });
-    await closed;
-  }
-  assert.equal(chosenNotes().Engine,'opus:high');
-  await row.locator('.task-title').click({modifiers:['Control']});
-  await page.getByRole('button',{name:'Edit selected tasks'}).click();
-  const disabledName = page.getByPlaceholder('New text field name');
-  await disabledName.fill('Engine'); await disabledName.press('Enter');
-  await page.getByText('Re-enable Engine in Settings → Fields before adding it.',{exact:true}).waitFor();
-  assert.equal(await disabledName.inputValue(),'Engine');
-  assert.ok(await disabledName.evaluate(node => node === document.activeElement));
-  await page.keyboard.press('Escape'); await disabledName.waitFor({state:'detached'});
-  await page.keyboard.press('Escape'); await row.waitFor();
-  await enableEngine(true);
-  await picked.waitFor(); await chip.waitFor();
-  // The task editor offers the options; a value whose option was removed is kept until changed.
-  await selectTaskAction(page, chosen, 'Edit text…');
-  const choiceEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true}), select = choiceEditor.getByRole('combobox',{name:'Agent field Engine',exact:true});
-  assert.equal(await select.inputValue(),'opus:high');
-  assert.match(await select.locator('xpath=..').locator('img.field-icon').getAttribute('src'),/icons\/lucide-brain-circuit\.svg$/);
-  assert.deepEqual(await select.locator('option').allTextContents(),['Not set','Opus high','Sonnet','haiku:off']);
-  await select.selectOption('haiku:off');
-  await until(() => chosenNotes().Engine === 'haiku:off','A picked option saves');
-  await page.screenshot({path:join(root,'editor-choice.png')});
-  await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
-  // Bulk changes are explicit even with autosave. A choice stores its value, not its label.
+  const engineEditor = page.getByRole('dialog',{name:`Edit task ${chosen}`,exact:true}), value = engineEditor.getByRole('textbox',{name:'Agent field Engine',exact:true});
+  assert.equal(await value.inputValue(),'opus:high');
+  assert.match(await iconOf(value.locator('xpath=..')),/icons\/lucide-brain-circuit\.svg$/);
+  await value.fill('haiku:off');
+  await until(() => chosenNotes().Engine === 'haiku:off','An edited value saves');
+  await page.keyboard.press('Escape'); await engineEditor.waitFor({state:'detached'});
+  // Bulk changes are explicit even with autosave.
   const other = note('agent','create','--text=Review keyboard shortcuts','--tag=Pinote');
   const otherTask = () => note('agent','get',String(other.id)), untouched = notes();
   await page.locator('.task-row',{hasText:other.text}).waitFor();
@@ -382,9 +292,9 @@ try {
   await row.locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:other.text}).click();
   await page.getByRole('button',{name:'Edit selected tasks'}).click();
-  const bulk = page.getByRole('dialog',{name:'Edit 2 tasks'}), engine = bulk.getByRole('combobox',{name:'Agent field Engine'});
-  assert.equal(await engine.locator('option:checked').textContent(),'Mixed values');
-  await engine.selectOption({label:'Opus high'});
+  const bulk = page.getByRole('dialog',{name:'Edit 2 tasks'}), engine = bulk.getByRole('textbox',{name:'Agent field Engine'});
+  assert.equal(await engine.getAttribute('placeholder'),'Mixed values');
+  await engine.fill('opus:high');
   await bulk.getByRole('combobox',{name:'Tag',exact:true}).selectOption('Pinote');
   await bulk.getByRole('textbox',{name:'Agent field Notes',exact:true}).fill('Keep existing notes');
   await bulk.getByRole('checkbox',{name:'Change Notes'}).uncheck();
@@ -420,23 +330,10 @@ try {
   await page.getByRole('button',{name:'Dismiss notice'}).click();
   await row.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).waitFor();
   await selectTaskAction(page, chosen, 'Edit text…');
-  assert.equal(await select.inputValue(),'gone');
-  assert.deepEqual(await select.locator('option:disabled').allTextContents(),['gone (removed option)']);
-  await select.selectOption('');
-  await until(() => !Object.hasOwn(chosenNotes(),'Engine'),'Not set removes the value');
-  // Definitions changed outside the window are read when it regains focus: the picker forgets a removed option,
-  // and the open editor no longer offers it.
-  const changed = await saved(); changed.footer.fields.find(field => field.name === 'Engine').options.shift();
-  await writeFile(settingsFile,JSON.stringify(changed));
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.getByRole('button',{name:'Engine for the new task: Not set',exact:true}).waitFor();
-  // Picked by keyboard without a new focus, the removed option is refused; the open editor then shows it disabled.
-  await select.evaluate(node => { node.value = 'opus:high'; node.dispatchEvent(new Event('change',{bubbles:true})); });
-  assert.equal(await select.inputValue(),'','A removed option returns to the saved value');
-  assert.deepEqual(await select.locator('option:disabled').allTextContents(),['Opus high','gone (removed option)']);
-  await page.waitForTimeout(900);
-  assert.equal(Object.hasOwn(chosenNotes(),'Engine'),false,'A removed option is not written');
-  await page.keyboard.press('Escape'); await choiceEditor.waitFor({state:'detached'});
+  assert.equal(await value.inputValue(),'gone');
+  await value.fill('');
+  await until(() => !Object.hasOwn(chosenNotes(),'Engine'),'Clearing removes the value');
+  await page.keyboard.press('Escape'); await engineEditor.waitFor({state:'detached'});
   // Place the field before the title and show only icons, independently for this state.
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('tab',{name:'Actions',exact:true}).click();
@@ -465,6 +362,7 @@ try {
   await resize(420);
   await page.screenshot({path:join(root,'multi-select-settings.png')});
   // Two long list values share the original field budget, even when placed before the title.
+  const changed = await saved();
   for (const field of changed.footer.fields) if (['Links','PRs'].includes(field.name)) field.taskList = true;
   await writeFile(settingsFile,JSON.stringify(changed));
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
@@ -480,7 +378,7 @@ try {
   await fieldIcon.waitFor();
   assert.equal(await fieldIcon.textContent(),'');
   assert.match(await iconOf(fieldIcon),/icons\/lucide-brain-circuit\.svg$/);
-  assert.equal(await fieldIcon.getAttribute('title'),'Engine: opus:high','Removed option still has a tooltip');
+  assert.equal(await fieldIcon.getAttribute('title'),'Engine: opus:high','An icon keeps a tooltip');
   assert.equal(await styled.locator('.badge').textContent(),'');
   assert.equal(await styled.getByRole('img',{name:'Pinote',exact:true}).getAttribute('title'),'Pinote');
   assert.equal(await row.locator('.task-field').count(),0,'An unset field shows no icon');
@@ -515,25 +413,25 @@ try {
   note('agent','update',String(sample.id),'--expected-updated-at',sample.updated_at,'--set-json',JSON.stringify({Notes:'External field'}));
   const config = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
   await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true});
-  const definitions = await saved(), disabled = structuredClone(definitions);
-  disabled.footer.fields.find(field => field.name === 'Notes').disabled = true;
+  const definitions = await saved(), asList = structuredClone(definitions);
+  asList.footer.fields.find(field => field.name === 'Notes').type = 'list';
   const refocus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const auxList = page.locator('.aux-list');
   const article = auxList.getByRole('article').filter({hasText:'Refresh preview'});
   const checkRefresh = async view => {
     const body = article.locator('.preview'), formatted = body.locator('strong:text-is("Formatted")');
-    const field = body.getByText('External field',{exact:true});
+    const field = body.locator('.agent p',{hasText:'External field'}), chip = body.locator('.field-chips li',{hasText:'External field'});
     await formatted.waitFor(); await field.waitFor();
     await auxList.evaluate(node => { node.scrollTop = 80; });
     const checkScroll = async () => assert.equal(await auxList.evaluate(node => node.scrollTop),80,`${view} keeps its scroll position`);
     await checkScroll();
-    await writeFile(settingsFile,JSON.stringify(disabled)); await refocus();
-    await field.waitFor({state:'detached'});
+    await writeFile(settingsFile,JSON.stringify(asList)); await refocus();
+    await chip.waitFor(); await field.waitFor({state:'detached'});
     assert.ok(await formatted.isVisible(),`${view} stays expanded with Markdown`);
     await checkScroll();
     await writeFile(config,'[gui]\nmarkdown_preview = false\n'); await refocus();
     await body.locator('pre.literal').filter({hasText:'**Formatted**'}).waitFor();
-    assert.equal(await field.count(),0);
+    await chip.waitFor();
     await checkScroll();
     await writeFile(settingsFile,JSON.stringify(definitions)); await rm(config); await refocus();
     await formatted.waitFor(); await field.waitFor();

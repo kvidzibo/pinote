@@ -48,7 +48,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
     case 'field':
       title = `Pinote / Settings / Fields / ${clean(String(view.state.field ?? ''))}`;
       body = view.body ?? 'Shared display definition. Task values are unchanged.';
-      controls = take('disabled', 'enabled', 'instructions', 'label', 'format', 'width', 'link', 'remove-field');
+      controls = take('enabled', 'instructions', 'label', 'format', 'width', 'link', 'remove-field');
       break;
   }
   return { ...view, title, body, controls };

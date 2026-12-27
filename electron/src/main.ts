@@ -239,6 +239,7 @@ async function boot() {
     if (Buffer.byteLength(raw) > MAX_STATE_FILE_BYTES) throw new Error('Oversized state');
     const value: unknown = JSON.parse(raw);
     if (!validState(value)) throw new Error('Invalid state');
+    delete (value as { creationFields?: unknown }).creationFields; // New-task field pickers were removed.
     state = durableState = value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.'; }
@@ -484,23 +485,19 @@ async function boot() {
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
-  // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
-  const actionOptions = async (action: CustomAction) => {
+  // Expansion stays in the backend, with the checked task revision.
+  const actionOptions = (action: CustomAction) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
     const startCommand = start && action.mode === 'kitty' && action.handoff ? state.kittyStartCommand : undefined;
     const piLaunch = start && /(?:^|\/)pi$/.test(command[0]) && !!(state.launchModel || state.launchThinking);
     const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? state.kittyStartPrompt;
     const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
-    const options = {
+    return {
       command, ...(startCommand && { startCommand }), ...(prompt === undefined ? {} : { prompt }),
       ...(piLaunch && { piLaunch }),
       ...(state.launchModel && (piLaunch || model) && { launchModel: state.launchModel }),
       ...(state.launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking: state.launchThinking }),
     };
-    // Don't require readable fields settings unless the expansion can use task fields.
-    if ((!model || options.launchModel) && !prompt?.includes('{field:') && !command.some(part => part.includes('{field:'))) return options;
-    const { disabledFields } = (await watcherHost()).fieldSettings() as { disabledFields: string[] };
-    return disabledFields.length ? { ...options, disabledFields } : options;
   };
   // Remember the saved path even when it is unavailable and a native pick is needed.
   const tagFolder = async (id: number) => {

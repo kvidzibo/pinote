@@ -206,12 +206,11 @@ last tabs. Settings reopens on the tab used last.
 - **Settings → Editor → Toolbar** arranges the toolbar under the new-task editor,
   with a live preview. Drag an item or press **↑** / **↓** on its handle to
   reorder it: top to bottom is left to right, and items after **Flexible space**
-  sit at the right edge. Each field with **Show in composer** enabled has its own
-  row. **Show** hides or shows just that item; **Settings** always
+  sit at the right edge. **Show** hides or shows just that item; **Settings** always
   stays. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, all three launch pickers, the filter and each field picker. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
+  **Template**, all three launch pickers and the filter. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
   drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
-  hidden tag or field picker keeps its value for new tasks, and without **Move
+  hidden tag picker keeps its value for new tasks, and without **Move
   window** the window moves only through the window manager. The reset button
   beside the heading restores the default. The layout is saved on this device.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
@@ -231,42 +230,20 @@ last tabs. Settings reopens on the tab used last.
   first. Choosing a model restores its last thinking level. Choosing
   a command restores both overrides from its last launch, including **None**.
   New choices leave the other pickers unchanged.
-  The model list comes from `pi --list-models` in your home folder when
+  The model button leaves out the provider and `claude-`; its tooltip shows the
+  full ID. The model list comes from `pi --list-models` in your home folder when
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
-- **Add and start in Kitty** (cat icon) adds the draft with its tag and picked
-  values, then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
+- **Add and start in Kitty** (cat icon) adds the draft with its tag,
+  then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. The button is off
   while **Assign next task to agent** is on, or when Start in Kitty is limited to
-  other tags. Right-click the button to highlight it and make **Enter** in the
-  new-task editor do the same; right-click again to return Enter to only adding.
+  other tags. Right-click the button to make **Enter** in the new-task editor do
+  the same; the button and editor turn green while it does. Right-click again to
+  return Enter to only adding.
   The choice is kept across restarts. While the button is off, Enter only adds;
   hiding the button turns the choice off.
-- **Choice pickers**, beside Template, appear for each choice field with
-  **Show in composer** on under **Settings → Fields**. A picker shows its
-  current option after the field's icon (only the icon in narrow windows); a new task gets the picked
-  value right after it is added. Right-click a picker, or pick **Not set**, to
-  clear it. Definitions changed outside the window are read again when it
-  regains focus.
-- **Checkbox** fields with **Show in composer** on appear beside the choice
-  pickers. With **Icon only**, the field icon (a checklist by default) is
-  highlighted when checked. Choose the icon under **Fields → Display options**.
-  Checking one adds its **Checked value** to new tasks; unchecking
-  leaves the field unset. The selection is remembered and never changes
-  existing tasks. If a picker is missing, check **Show** on its row under
-  **Settings → Editor → Toolbar**. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
-  one: older versions cannot read field settings containing this type.
-- <a id="model"></a>**Model** is a preset task field. Its picker is hidden on
-  new installations and after a toolbar reset. Show it in **Settings → Editor
-  → Toolbar** to give new tasks a model. The preset choices are **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
-  option's value is what `pi --model` takes, `provider/model:thinking`
-  (`claude-bridge/fable:medium`); change the options under **Settings →
-  Fields** to match your providers. [Start in Kitty](#start-in-kitty) uses
-  this value unless you select a launch model. The field is hidden from agents, and its icon is
-  **sparkles**. A **Model** field
-  you defined before takes the preset's place as it is: turn on **Hide from
-  agents**, an icon and, for a choice, **Show in composer** yourself.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates. Write a template like a task: the first line
   is the title and, without the Markdown heading marker, the template name
@@ -307,7 +284,7 @@ last tabs. Settings reopens on the tab used last.
   the reminder picker. **Undo** brings the whole batch back.
   **Edit** opens a bulk editor. Changing a value checks its row; uncheck it to leave
   that field alone. Checking an empty mixed text or list field clears it on
-  Apply. Choices such as **Model** use dropdowns. **Add field**
+  Apply. **Add field**
   adds a text field by name, not a shared definition. Lists replace all entries,
   one per line. **Apply** is explicit even with Autosave. Writes stop at the
   first failure; already saved changes, including a tag saved before fields,
@@ -315,10 +292,8 @@ last tabs. Settings reopens on the tab used last.
 - **Agent fields**, below the text, lists the task's saved handoff fields plus
   those configured under **Settings → Fields**. A text field is one Markdown value;
   a list is one entry per row, added with **Enter** or **+** (pasting several
-  lines adds several). A unique list refuses repeats. A choice is a dropdown of
-  its options, shown by label; a value whose option was removed stays, marked,
-  until you change it. A checkbox shows its checked value; a previous value
-  stays until you uncheck it. Edits save like the text; clearing a
+  lines adds several). A unique list refuses repeats.
+  Edits save like the text; clearing a
   value or removing every entry removes the field. Your own edit does not mark
   the task as an unread agent update.
 - **Settings → Fields** edits the field definitions shared with Pi
@@ -326,30 +301,24 @@ last tabs. Settings reopens on the tab used last.
   maintain it and their instructions, **Hide from agents** (no tool, and the
   value is left out of the task agents are given), **Icon**, label, format, footer width, link,
   order and **Visible in Pi**, which shows the field in Pi's bottom bar.
-  Turn off **Enabled** to hide a field from the composer, task list, editors,
-  previews, Pi footer and agents. Its definition and saved values stay intact.
-  Turn it back on to restore its previous settings. **Maintained by agents**
-  controls automatic maintenance separately.
+  **Maintained by agents** controls automatic maintenance.
   **+** names a new field; the box beside it searches the list. Drag a field's
-  handle, or press **↑** / **↓** on it, to change the order; choice options and
-  the bar order move the same way. The format's chips insert its placeholders.
+  handle, or press **↑** / **↓** on it, to change the order; the bar
+  order moves the same way. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
   line counts in Pi's footer. Agent review shows available counts automatically;
   the separate floating preview omits them.
   **Show in task list** adds a movable, read-only value to the task row, skipping
-  empty fields. Checked boxes show only their label (or field name if unlabeled).
-  For other fields, hover to see the field name and full value.
+  empty fields. Hover to see the field name and full value.
   **Show icon** includes the field's icon by default; clear **Small size** to use normal text.
-  **Choice** fields have options (label and value; tasks store the value).
-  **Checkbox** fields have a **Checked value** and start with **Hide from
-  agents** on. A green dot means **Maintained by agents** is on and the
-  field isn't hidden from agents. Both types offer **Show in composer**.
-  **Visible in Pi** is separate: Pi's footer shows the checkbox value only
-  for tasks where it was checked. Expand **Display options** for the other
-  checkbox display settings. The
+  A green dot means **Maintained by agents** is on and the field isn't hidden
+  from agents. Choice and checkbox fields saved by earlier versions become text
+  and keep their task values; disabled ones become **Hide from agents**.
+  Saved commands and prompts that name a formerly disabled field with
+  `{field:Name}` now get its task values; remove the placeholder if unwanted. The
   icon, one of the shipped icons below, shows before the field name in the
-  task editor, previews, these settings and the choice picker; with none
-  only the name shows, and the picker keeps its list icon.
+  task editor, previews and these settings; with none
+  only the name shows.
   **Pi footer layout** sets the title and field widths, the maximum number of
   fields, the bar order and **Icons instead of labels**, which shows a field's
   icon in place of its label in Pi's footer
@@ -710,13 +679,13 @@ whatever the value holds:
 | `{text}` | The whole task text |
 | `{folder}` | The folder the command runs in |
 | `{state}` | `active` or `in_progress`; after **Start the task first**, `in_progress` |
-| `{field:Name}` | The task's value for the field `Name`, of any type; a list joins its entries with commas; a choice gives its saved value |
-| `{launch:model}` | Command only: the launch model, otherwise the task's `{field:Model}` |
+| `{field:Name}` | The task's value for the field `Name`, of any type; a list joins its entries with commas |
+| `{launch:model}` | Command only: the selected launch model, otherwise empty |
 | `{launch:thinking}` | Command only: the selected thinking level, otherwise empty |
 
 - Text after `|` stands in for an empty value: `{field:Model|sonnet}`,
   `{tag|none}`. In commands, `{launch:model|sonnet}` uses `sonnet` only
-  when neither a launch model nor a task model is set. A field whose own name holds `|` is read only for a task that
+  when no launch model is set. A field whose own name holds `|` is read only for a task that
   has a value under it.
 - In a start prompt, an empty value without such text leaves nothing; control
   characters a value brings are removed, and the result is cut to 4000
@@ -727,7 +696,7 @@ whatever the value holds:
   ticket, and so does `--ticket={field:Ticket}`. A flag that takes no value,
   placed just before an optional argument, is dropped the same way: put it
   elsewhere.
-- A disabled field or one the task has no value for is empty. The editor warns about names
+- A field the task has no value for is empty. The editor warns about names
   that match no field in **Settings → Fields**; a value a task still holds
   under such a name is used. A placeholder with text after `|` is not warned
   about.
@@ -768,8 +737,7 @@ Electron only.
 
 ### Preview
 
-A row's eye opens a floating Markdown preview with saved agent fields
-(except disabled fields), full Pi session IDs, and
+A row's eye opens a floating Markdown preview with saved agent fields, full Pi session IDs, and
 unread updates. A list field's entries appear as chips in the field's format,
 including a value still saved as text. **Escape**, **Close** or losing focus dismisses it; **Edit**
 opens the editor. Raw HTML and remote images are not loaded, and links open
@@ -790,11 +758,9 @@ fork instead. Decline to avoid creating a separate conversation.
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
 Pinote and runs `pi --model {launch:model} --thinking {launch:thinking}`.
-The launch model replaces the task's whole [Model](#model) value, including
-any thinking suffix. Without either model, Pi chooses its default. A launch
-thinking level overrides even a saved suffix: for example, a task with
-`one/opus:high` and **Launch thinking → low** runs
-`pi --model one/opus:high --thinking low`. Empty flags are omitted.
+Without a launch model or thinking level, that flag is omitted and Pi uses its
+default. To take the model from a task field instead, edit the command to use
+`{field:Name}`.
 
 If you edited Start in Kitty and it runs `pi` directly, the pickers still
 work. Pinote replaces each selected option or adds it if missing, before
@@ -812,17 +778,6 @@ before launching; on failure, progress is retained and the error names the
 cause. A `pi` that exits with a non-zero status keeps its tab open until you
 press **Enter**. If the error says the outcome is
 uncertain, check for a new Kitty tab or window before retrying.
-
-To pass an optional flag such as `--pi-child` to a Pi setup that supports it:
-
-1. In **Settings → Fields**, add a field named `Child`, choose **Checkbox**
-   and enter `--pi-child` as its **Checked value**. Set **Label** to `Pi child`,
-   turn on **Show in composer** and leave **Hide from agents** on.
-2. In **Settings → Actions**, edit **Start in Kitty**. Append `{field:Child}`
-   on its own line after `{launch:thinking}`, then save and confirm the command.
-   The argument is omitted for tasks without a value. As with any command
-   placeholder, only use task values you trust: another client can store
-   a different value.
 
 Requirements:
 
@@ -926,7 +881,7 @@ Invalid configuration reports an error; Pinote never creates or overwrites the f
 Electron, the CLI, and Pi share `notes.db` and the display lock. Electron refreshes
 external changes and refuses stale saves.
 
-Restarting restores the new-task tag, choice picks and checkboxes, task templates, tag filters, composer and edit drafts,
+Restarting restores the new-task tag, task templates, tag filters, composer and edit drafts,
 collapsed state, scroll positions, task-action and editor preferences (including Autosave), Kitty
 settings, the tag base folder, the export folder, the last Settings tab, agent read cursors, and
 window position and size. Dialogs, menu search text, unsaved settings, and pending deletion marks are not kept.

@@ -195,9 +195,9 @@ test('default package loads through Pi and two sessions share real local notes',
     await assert.rejects(call(first, 'set_next', { value: 'Should not write' }, ctx));
     writeFileSync(settingsPath, JSON.stringify(settings));
     assert.equal(JSON.parse((await turnContext()).content).task.fields.Next, 'Continue elsewhere');
-    writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...settings.footer.fields[0], disabled: true }] } }));
+    writeFileSync(settingsPath, JSON.stringify(internal));
     assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
-    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags'], 'A running Pi stops offering the disabled tool');
+    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags'], 'A running Pi stops offering the hidden tool');
     const filtered = await runner.emitContext(modelMessages);
     assert.equal(filtered.length, modelMessages.length, 'Append-only still keeps the previous snapshots');
     assert.ok(filtered.every((message: any) => !message.content.includes('Continue elsewhere')));
