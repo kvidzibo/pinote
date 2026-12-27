@@ -18,6 +18,10 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
+**Upgrading to 0.80.0:** Agents can't start tasks through the CLI. Commands run
+from Pi's shell (with `PI_SESSION_ID`) can't start, select, assign or interactively
+launch a task. See [Agent handoffs](#agent-handoffs).
+
 **Upgrading to 0.70.0:** `pinote agent create` requires `--tag`, including
 for follow-ups. Manual tasks can still be created without a tag.
 
@@ -102,6 +106,10 @@ pinote agent tag 2 --expected-updated-at 'REVISION' --clear
 Use the returned `updated_at` for guarded starts, updates, tagging, and
 completion; a stale revision fails without changing anything.
 
+- **Starting is up to you.** From Pi's shell, `start`, `agent start`, `agent select`,
+  `agent assign`, `agent create --cwd` and `kitty` without `--dispatch` fail without
+  changing anything. Agents can still create unstarted tasks and dispatch tasks you
+  assigned. This prevents accidental starts; it is not a security boundary.
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,
   removal and scheduling clear selections; restoring does not reselect.

@@ -23,7 +23,7 @@ assert.ok(part === undefined || (['1', '2', '3'].includes(part) && !handoffOnly)
 const root = await mkdtemp(join(tmpdir(), 'pinote-electron-e2e-'));
 const backend = process.env.PINOTE_BRIDGE_COMMAND || resolve('../backend/bin/pinote-electron-backend');
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: backend, HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'), XDG_RUNTIME_DIR: join(root,'runtime'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory' };
-for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE']) delete env[name];
+for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_LISTEN_ON','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PI_SESSION_ID']) delete env[name];
 // The desktop's watcher scheduler must use this checkout's CLI and temporary data.
 env.PINOTE_NOTE_COMMAND=resolve('../backend/bin/note');
 env.PI_CODING_AGENT_DIR=join(root,'pi-agent');
