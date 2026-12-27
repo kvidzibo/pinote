@@ -513,6 +513,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
         if (commandPrefix(text, at) != null) KeyboardCapitalization.None else KeyboardCapitalization.Sentences
     }
     val written = model.written
+    BackHandler(written || model.all.isNotEmpty(), model::showTasks)
     val reminders = (context.applicationContext as PinoteApp).reminders
     val due = if (written) reminders.scheduled(model.id) else null
     val unfinished = model.all.none { it.id == model.id && it.state == TaskState.DONE }
@@ -524,7 +525,7 @@ private fun ColumnScope.EditorScreen(model: Model) {
         }
     }
     Bar {
-        IconAction(R.drawable.ic_list, "Tasks") { model.save(); model.screen = Screen.TASKS }
+        IconAction(R.drawable.ic_list, "Tasks", onClick = model::showTasks)
         Box {
             Chooser("Tag", { over = Over.TAGS }) {
                 Icon(painterResource(R.drawable.ic_tag), null, Modifier.size(18.dp))
@@ -667,7 +668,7 @@ private fun SelectionBar(model: Model, shown: List<Task>, send: () -> Unit, dele
     }
     val all = state == ToggleableState.On
     Bar {
-        IconAction(R.drawable.ic_close, "Cancel selection", onClick = model::backFromTasks)
+        IconAction(R.drawable.ic_close, "Cancel selection") { model.selection = null }
         Text("$count of ${shown.size}", Modifier.weight(1f), autoSize = TextAutoSize.StepBased(10.sp, 16.sp), maxLines = 2)
         Row(
             Modifier.weight(1.6f).height(48.dp).triStateToggleable(state, enabled = shown.isNotEmpty(), role = Role.Checkbox) {
@@ -688,7 +689,8 @@ private fun SelectionBar(model: Model, shown: List<Task>, send: () -> Unit, dele
 @Composable
 private fun TasksScreen(model: Model) {
     val selecting = model.selection != null
-    BackHandler { model.backFromTasks() }
+    // Editors back out to this list, so Back here leaves the app.
+    BackHandler(selecting) { model.selection = null }
     var customize by rememberSaveable { mutableStateOf(false) }
     if (customize) CustomizeBar(model) { customize = false }
     var backups by rememberSaveable { mutableStateOf(false) }

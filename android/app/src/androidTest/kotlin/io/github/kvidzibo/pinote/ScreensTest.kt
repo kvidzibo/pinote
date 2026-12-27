@@ -198,7 +198,7 @@ class ScreensTest : AppTest() {
             back()
             await("IN PROGRESS")
             assertTrue(app.model.selected.isEmpty())
-            back()
+            tap("New task")
             written("# ")
             assertTrue(app.model.id != 1L)
             type("Buy batteries")
@@ -881,6 +881,28 @@ class ScreensTest : AppTest() {
         await("No tasks to show.")
     }
 
+    @Test fun backFromTheEditorOpensTheListAndBackFromTheListLeaves() {
+        type("Alpha")
+        back() // Before the pause that saves.
+        await("OPEN")
+        assertEquals("# Alpha", app.model.all.single().text)
+        tap("New task")
+        back()
+        await("OPEN")
+        tap("Alpha")
+        written("# Alpha")
+        back()
+        await("OPEN")
+        back()
+        awaitLeft()
+    }
+
+    @Test fun backFromTheEditorLeavesWithoutTasks() {
+        written("# ")
+        back()
+        awaitLeft()
+    }
+
     @Test fun tasksAreStartedCompletedFilteredAndDeleted() {
         type("Alpha")
         tap("Next task")
@@ -1076,7 +1098,7 @@ class ScreensTest : AppTest() {
             }
             await("From the desk")
             assertTrue(shown(hasText("From the desk") and hasStateDescription("Received from computer")))
-            back()
+            tap("Mine")
             written("# Mine")
             tap("Next task")
             type("Keep")
