@@ -89,14 +89,12 @@ function rememberLaunch({ startCommand, launchModel, launchThinking }: Operation
   if (!startCommand && !launchModel) return;
   const latest = { ...(startCommand && { kittyStartCommand: startCommand }), ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }) };
   const commands = new Set<string>(), models = new Set<string>();
-  const launchHistory = [latest, ...(state.launchHistory ?? [])].filter(item => {
+  state.launchHistory = [latest, ...(state.launchHistory ?? [])].filter(item => {
     const keep = item.kittyStartCommand && !commands.has(item.kittyStartCommand) || item.launchModel && !models.has(item.launchModel);
     if (item.kittyStartCommand) commands.add(item.kittyStartCommand);
     if (item.launchModel) models.add(item.launchModel);
     return keep;
   }).slice(0, LAUNCH_HISTORY_LIMIT);
-  // Never put a draft over the storage limit for the sake of history.
-  if (validState({ ...state, launchHistory })) state.launchHistory = launchHistory;
 }
 // A proposed list joins the saved state only once written, so a write queued meanwhile
 // never carries a rejected list: every write reads the lists when it runs.
@@ -107,7 +105,12 @@ function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
     const { templates, later } = proposal ?? state;
     if (later === undefined) delete snapshot.later; else snapshot.later = structuredClone(later);
     if (templates === undefined) delete snapshot.templates; else snapshot.templates = structuredClone(templates);
-    if (!validState(snapshot) || Buffer.byteLength(JSON.stringify(snapshot)) > MAX_STATE_FILE_BYTES) throw new Error('Draft state exceeds its storage limit');
+    const fits = () => validState(snapshot) && Buffer.byteLength(JSON.stringify(snapshot)) <= MAX_STATE_FILE_BYTES;
+    if (!fits()) {
+      // Keep history in memory only while drafts and settings need the space.
+      delete snapshot.launchHistory;
+      if (!fits()) throw new Error('Draft state exceeds its storage limit');
+    }
     return atomic(join(dataDir, 'state.json'), snapshot);
   }).then(() => {
     durableState = snapshot;
@@ -654,17 +657,17 @@ async function boot() {
     // A new base folder must come from the folder picker: the backend creates tag folders inside it.
     'save-state': async (_event, value: unknown) => {
       if (state.tagBaseFolder !== undefined) approvedFolders.add(state.tagBaseFolder);
-      // Custom actions change only through save-custom-actions: the saved list replaces whatever the page sent.
+      // Only the main process updates custom actions and launch history. Exclude the page's
+      // stale history before checking the size of the proposed drafts and settings.
       if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const { customActions: _sent, ...rest } = value as Record<string, unknown>;
+        const { customActions: _sent, launchHistory: _history, ...rest } = value as Record<string, unknown>;
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
       const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, previousActions = state.taskActions, previousBulk = state.bulkActions, { templates, later } = next;
       if (state.later === undefined) delete next.later; else next.later = state.later;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
-      // A renderer save can be older than the last successful launch.
-      if (state.launchHistory === undefined) delete next.launchHistory; else next.launchHistory = state.launchHistory;
+      if (state.launchHistory) next.launchHistory = state.launchHistory;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); } catch (error) {

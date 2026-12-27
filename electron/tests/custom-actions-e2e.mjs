@@ -307,6 +307,19 @@ try {
   await thinking.click({button:'right'});
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await saved()).launchHistory?.[0]?.launchModel==='other/mini','New /test overrides saved');
+
+  // A stale task revision reaches the Kitty operation but fails before a tab can open.
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'high',exact:true}).click();
+  await until(async()=>(await saved()).launchThinking==='high','Overrides for a rejected launch saved');
+  const rejected = await page.evaluate(async id=>{
+    await window.pinote.actionFolder(id);
+    return window.pinote.runAction('start-in-kitty',{id,revision:'old'});
+  },task.id);
+  assert.equal(rejected.error.code,'conflict');
+  // The rankings and levels below must still come from the successful launches.
   await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
   await launchModel.click();
   const astra = models.getByRole('button',{name:'example/org/astra',exact:true});
@@ -627,6 +640,22 @@ try {
     return window.pinote.runAction({session},{id,revision:updated_at});
   },{...single,session:two});
   assert.equal(invalid.error.code,'invalid','A renderer cannot choose an unrelated session');
+
+  // Even a renderer that loaded history can fill the entire 1 MiB draft budget.
+  {
+    const original = await page.evaluate(()=>window.pinote.loadState());
+    assert.ok(original.launchHistory.length);
+    const {launchHistory,...full} = structuredClone(original);
+    for (let id=1;id<=16;id++) full.edits[id] = {text:'x'.repeat(65536),revision:'rev'};
+    const excess = Buffer.byteLength(JSON.stringify(full)) - 1024 * 1024;
+    full.edits[16].text = full.edits[16].text.slice(0,65536-excess);
+    await page.evaluate(state=>window.pinote.saveState(state),{...full,launchHistory});
+    const stored = await saved();
+    assert.equal(stored.launchHistory,undefined);
+    assert.deepEqual(stored.edits,full.edits);
+    await page.evaluate(state=>window.pinote.saveState(state),original);
+    assert.deepEqual((await saved()).launchHistory,launchHistory,'History persists again once there is room');
+  }
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {
