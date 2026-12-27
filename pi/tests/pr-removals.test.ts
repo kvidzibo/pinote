@@ -32,7 +32,7 @@ else {
 import fs from 'node:fs';
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([input.taskId, input.event]) + '\\n');
-console.log(JSON.stringify(input.value === null ? {} : { state: 'failed', notification: { key: 'head', message: 'CI failed' }, recheckAfterSeconds: 60 }));`, { mode: 0o700 });
+console.log(JSON.stringify(input.value === null ? {} : { state: 'failed', items: [{ url: input.value, state: 'failed', notification: { key: 'head', message: 'CI failed' } }], recheckAfterSeconds: 60 }));`, { mode: 0o700 });
   const watchers = () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true, fieldEvents: ['added', 'changed', 'removed'], fields: ['PRs', 'PR'], cooldownSeconds }] })
     .filter((watcher) => watcher.path === handler).map((watcher) => ({ ...watcher, bundled }));
   let automation: FieldAutomation | undefined;
@@ -88,6 +88,7 @@ test('incoming removals clear results and notices without running the script', a
   f.change(url);
   await automation.tick(); await automation.tick();
   assert.equal(automation.notices(f.task, 'owner').length, 1);
+  assert.equal(f.rows('fw_pr_notices'), 1);
   f.change(null);
   for (let taskId = 1; taskId <= 40; taskId++) f.change(null, taskId);
   for (let i = 0; i < 4; i++) await automation.tick();
