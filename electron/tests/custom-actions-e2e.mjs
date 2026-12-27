@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
@@ -368,7 +368,9 @@ try {
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   };
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
-  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{cmdline:['pi']}]}]}]}]);
+  // Its environment names the database, as Pi's does.
+  const holder = spawn('sleep',['600'],{env,stdio:'ignore'}); holder.unref();
+  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
   {
     const launched = async () => {
       await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Start in Kitty…');
@@ -466,7 +468,7 @@ try {
   await kitty.getByRole('button',{name:`Test run: run the saved action for task #${task.id} now, without starting the task`,exact:true}).click();
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The test run asked Kitty for a tab');
   assert.deepEqual(activeIds(),beforeTest);
-  await writeFile(env.TEST_KITTY_LS,'[]');
+  await writeFile(env.TEST_KITTY_LS,'[]'); holder.kill();
   await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();
   await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'Start in Kitty is reset');

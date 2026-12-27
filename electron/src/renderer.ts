@@ -1129,8 +1129,9 @@ function configureKitty(modal: Pane): void {
     return !!settings && !!next && (Object.keys(next) as (keyof KittyShared)[]).some(key => JSON.stringify(next[key]) !== JSON.stringify(settings![key]));
   };
   // What is saved: also what Discard returns to.
-  const fill = () => {
-    name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; duplicate.checked = state.kittyDuplicateOpen === true;
+  // The shared settings load later and leave edits to the Electron-only ones alone.
+  const fill = (local = true) => {
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; duplicate.checked = state.kittyDuplicateOpen === true; }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1140,7 +1141,7 @@ function configureKitty(modal: Pane): void {
     }
     update(); drawPriority();
   };
-  const load = () => api.kittySettings().then(loaded => { settings = loaded; failure = ''; fill(); }, error => { failure = `Could not load Kitty settings: ${ipcMessage(error)}`; update(); });
+  const load = () => api.kittySettings().then(loaded => { settings = loaded; failure = ''; fill(false); }, error => { failure = `Could not load Kitty settings: ${ipcMessage(error)}`; update(); });
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
   const save = button('save', 'Save Kitty settings', async () => {
     if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.value) || !validKittyStartPrompt(prompt.value) || sharedProblem()) return;

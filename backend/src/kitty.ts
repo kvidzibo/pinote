@@ -108,8 +108,8 @@ export async function open_in_kitty(id: bigint, database: string): Promise<boole
   }
   return false;
 }
-// Task IDs repeat across databases, and pi-note finds its own from its environment. Where that cannot be read, as on
-// macOS, the ID alone decides.
+// Task IDs repeat across databases, and pi-note finds its own from its environment. macOS has no /proc to read it
+// from: there the ID alone decides.
 function uses_database(pid: number | undefined, database: string): boolean {
   try {
     const env = Object.fromEntries(Array.from(nulFields(readFileSync(`/proc/${pid}/environ`)), field => {
@@ -117,7 +117,7 @@ function uses_database(pid: number | undefined, database: string): boolean {
       return [text.slice(0, equals), text.slice(equals + 1)];
     }));
     return resolvePath(discoverPaths(env).database) === resolvePath(database);
-  } catch { return true; }
+  } catch { return macos(); }
 }
 export function validate_directory(directory: string): string {
   try {

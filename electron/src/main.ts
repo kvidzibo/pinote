@@ -759,8 +759,11 @@ async function boot() {
       const { id } = target as { id: number }, settled = actionFolders.get(id);
       if (!settled || !state.kittyDuplicateOpen) throw new Error('Invalid action');
       // Keep what only the user sets. Fields agents maintain, PRs and Worktrees belong to the work on the original.
-      const { footer } = (await watcherHost()).fieldSettings() as { footer: FooterSettings };
-      const copied = await callBackend('duplicate_open', { ...target as object, keepFields: footer.fields.filter(field => (field.internal || !field.enabled) && !['PRs', 'PR', 'Worktrees'].includes(field.name)).map(field => field.name) }) as Result<Operations['duplicate_open']['result']>;
+      let footer: FooterSettings;
+      // Reported as a refusal: nothing was written yet.
+      try { ({ footer } = (await watcherHost()).fieldSettings() as { footer: FooterSettings }); }
+      catch { return { protocol:1,ok:false,error:{code:'invalid',message:'Cannot read the field settings to copy this open task.'} }; }
+      const copied = await callBackend('duplicate_open', { ...target as object, keepFields: footer.fields.filter(field => (field.internal || !field.enabled) && !['PRs', 'Worktrees'].includes(field.name)).map(field => field.name) }) as Result<Operations['duplicate_open']['result']>;
       if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
       return copied;
     },

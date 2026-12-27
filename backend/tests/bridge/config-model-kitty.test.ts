@@ -299,25 +299,18 @@ test('duplicate_open copies only a task a running Pi in Kitty holds, with only t
   const id = await model.add('# Task\nbody', { tag: 'work' });
   const note = store(s => s.update_agent(id, { PRs: ['https://example.test/1'], Worktrees: ['/tmp/w'], Next: 'Review', Model: 'sonnet' }, [], { expected_updated_at: s.get(id).updated_at }));
   const send = (params = {}) => respond({ protocol: 1, operation: 'duplicate_open', params: { id: Number(id), revision: note.updated_at, keepFields: ['Model', 'Absent'], ...params } }, paths);
-  const listed = (task: string, ...programs: string[]) => { process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ id: 7, windows: [{}, { user_vars: { pinote_task: task }, foreground_processes: programs.map(name => ({ cmdline: [name, '-c'] })) }] }] }]); };
+  // Stands in for Pi: its environment names the database. A Mac has no /proc, where the ID alone decides.
+  const proc = existsSync('/proc/self/environ'); if (!proc) setPlatform('darwin');
+  const holder = (data: string) => spawn('sleep', ['60'], { env: { ...process.env, XDG_DATA_HOME: data } });
+  const pi = holder(process.env.XDG_DATA_HOME!), foreign = holder(join(root, 'other')); await Promise.all([pi, foreign].map(child => once(child, 'spawn')));
+  const listed = (task: string, programs: string[], { pid } = pi) => { process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ windows: [{}, { user_vars: { pinote_task: task }, foreground_processes: programs.map(name => ({ pid, cmdline: [name, '-c'] })) }] }] }]); };
   const unchanged = { protocol: 1, ok: true, result: { changed: false, id } };
   try {
     assert.deepEqual(await send(), unchanged);
-    listed(`${id}0`, 'pi'); assert.deepEqual(await send(), unchanged);
-    listed(String(id), '/bin/sh'); assert.deepEqual(await send(), unchanged, 'A crashed Pi leaves its marker behind');
-    listed(String(id), '/bin/sh', 'pi');
-    // The same ID in another database, told apart by the environment of the Pi holding it.
-    if (existsSync('/proc/self/environ')) for (const [data, open] of [[join(root, 'other'), false], [process.env.XDG_DATA_HOME!, true]] as const) {
-      const pi = spawn('sleep', ['60'], { env: { ...process.env, XDG_DATA_HOME: data } });
-      try {
-        await once(pi, 'spawn'); listed(String(id), '/bin/sh', 'pi');
-        process.env.TEST_KITTY_LS = process.env.TEST_KITTY_LS!.replaceAll('"cmdline"', `"pid":${pi.pid},"cmdline"`);
-        const { ok, error } = await send(open ? { revision: 'old' } : {});
-        assert.equal(open ? error.code : ok, open ? 'conflict' : true);
-      } finally { pi.kill(); }
-    }
-    assert.equal(store(s => s.notes({ all_states: true }).length), 1);
-    listed(String(id), '/bin/sh', 'pi');
+    listed(`${id}0`, ['pi']); assert.deepEqual(await send(), unchanged);
+    listed(String(id), ['/bin/sh']); assert.deepEqual(await send(), unchanged, 'A crashed Pi leaves its marker behind');
+    if (proc) { listed(String(id), ['/bin/sh', 'pi'], foreign); assert.deepEqual(await send(), unchanged, 'The same ID in another database'); }
+    listed(String(id), ['/bin/sh', 'pi']);
     assert.equal((await send({ revision: 'old' })).error.code, 'conflict');
     assert.equal((await send({ keepFields: 'Model' })).error.code, 'invalid');
     assert.equal(store(s => s.notes({ all_states: true }).length), 1);
@@ -332,11 +325,11 @@ test('duplicate_open copies only a task a running Pi in Kitty holds, with only t
     const servers = [1, 2].map(pid => createServer().listen(join(root, `mykitty-${pid}`)));
     try {
       await Promise.all(servers.map(server => server.listening || once(server, 'listening')));
-      listed(`${id}0`, 'pi'); assert.deepEqual(await send(), unchanged);
+      listed(`${id}0`, ['pi']); assert.deepEqual(await send(), unchanged);
       assert.deepEqual(tools.calls().slice(-2).map((args: string[]) => args[2]), [1, 2].map(pid => `unix:${root}/mykitty-${pid}`));
     } finally { for (const server of servers) server.close(); }
     assert.equal(tools.calls().some((args: string[]) => args.includes('launch')), false);
-  } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; delete process.env.TEST_KITTY_PREFIX; }
+  } finally { pi.kill(); foreign.kill(); delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; delete process.env.TEST_KITTY_PREFIX; }
 });
 test('a field named with a | is still read, and values brought into the prompt keep to its rules', async () => {
   const id = await model.add('Task');
