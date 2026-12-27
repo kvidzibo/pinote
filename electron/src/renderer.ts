@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, freshToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -3874,7 +3874,7 @@ function insertTemplate(template: Template): void {
   confirmAction('Replace draft?', `The input already has text. Replace it with “${template.name}”?`, async () => apply(), 'Replace');
 }
 // Unlike creation fields, launch preferences apply to existing tasks too.
-type LaunchKey = 'kittyStartCommand' | 'launchModel' | 'launchThinking';
+type LaunchKey = keyof LaunchSelection;
 function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: string, searchFor: string, hint: string,
   load: () => Promise<readonly NonNullable<UIState[K]>[] | null>) {
   const icon = { src: `icons/lucide-${iconName}.svg` };
@@ -3883,9 +3883,15 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
   node.addEventListener('contextmenu', e => { e.preventDefault(); pick(); });
-  function pick(value?: UIState[K]) {
-    if (readonly || closing || value === state[key]) return;
+  function pick(value?: UIState[K], previous?: LaunchSelection) {
+    if (readonly || closing) return;
     if (value) state[key] = value; else delete state[key];
+    if (previous) {
+      if (key === 'kittyStartCommand') {
+        if (previous.launchModel) state.launchModel = previous.launchModel; else delete state.launchModel;
+      }
+      if (previous.launchThinking) state.launchThinking = previous.launchThinking; else delete state.launchThinking;
+    }
     renderToolbar(); saveSoon();
   }
   function display(value?: string) {
@@ -3905,9 +3911,10 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     const list = el('div', undefined, 'tag-list scroll');
     list.setAttribute('role', 'group'); list.setAttribute('aria-label', searchFor);
     menu.panel.append(search, list, el('p', hint, 'tag-hint'));
+    const recent = new Map<string, { selection: LaunchSelection; rank: number }>();
     const add = (name?: UIState[K]) => {
       const label = display(name);
-      const b = button(icon, label, () => { pick(name); menu.close(); });
+      const b = button(icon, label, () => { pick(name, name ? recent.get(name)?.selection : undefined); menu.close(); });
       b.className = name === state[key] ? 'tag-choice chosen' : 'tag-choice';
       b.setAttribute('aria-pressed', String(name === state[key]));
       b.append(el('span', label)); list.append(b);
@@ -3926,8 +3933,18 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
       if (!matches.length) list.append(el('p', names.length ? 'No matches.' : `No ${searchFor} found.`, 'empty'));
     };
     searchableList(search, list, draw);
-    names = await load();
-    if (menu.panel.isConnected) draw();
+    const [available, history] = await Promise.all([load(), key === 'launchThinking' ? [] : api.launchHistory()]);
+    if (!menu.panel.isConnected) return;
+    for (const item of history) {
+      const name = item[key];
+      if (name && !recent.has(name)) recent.set(name, { selection: item, rank: recent.size });
+    }
+    names = available;
+    if (available && recent.size) {
+      const rank = (name: string) => recent.get(name)?.rank ?? recent.size;
+      names = [...available].sort((a, b) => rank(a) - rank(b));
+    }
+    draw();
   }
   return { icon, label, node, render };
 }

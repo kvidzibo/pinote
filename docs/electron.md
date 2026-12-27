@@ -224,8 +224,12 @@ last tabs. Settings reopens on the tab used last.
   including existing tasks. It stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it.
 - **Launch model** (CPU) and **Launch thinking** (brain) work the same way:
-  each persists independently and overrides [Start in Kitty](#start-in-kitty)
-  without changing task fields. Right-click or choose **None** to clear either.
+  both persist and override [Start in Kitty](#start-in-kitty) without changing
+  task fields. Right-click or choose **None** to clear either.
+  The command and model lists show the most recent successful Kitty launches
+  first. Choosing a model restores its last thinking level. Choosing
+  a command restores both overrides from its last launch, including **None**.
+  New choices leave the other pickers unchanged.
   The model list comes from `pi --list-models` in your home folder when
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests

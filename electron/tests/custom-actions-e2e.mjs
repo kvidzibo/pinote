@@ -238,6 +238,7 @@ try {
   // A persistent launch preference, not a field of the already-created task or an option for other actions.
   await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
   await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'Review this task.');
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','test.md'),'Test this task.');
   const startCommand = page.getByRole('button',{name:/^Start command:/});
   const launchModel = page.getByRole('button',{name:/^Launch model:/});
   const thinking = page.getByRole('button',{name:/^Launch thinking:/});
@@ -292,6 +293,42 @@ try {
   assert.equal(shippedRequest.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
   assert.equal(shippedRequest.startCommand,'review');
   assert.equal(current().text,'Run me');
+
+  // The model and command can have different last-used thinking levels.
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
+  assert.equal(await thinking.textContent(),'low','An unused command leaves the overrides alone');
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'off',exact:true}).click();
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await saved()).launchHistory?.[0]?.launchThinking==='off','Second use of Astra saved');
+  await launchModel.click();
+  await models.getByRole('button',{name:'other/mini',exact:true}).click();
+  await thinking.click({button:'right'});
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await saved()).launchHistory?.[0]?.launchModel==='other/mini','New /test overrides saved');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await launchModel.click();
+  const astra = models.getByRole('button',{name:'example/org/astra',exact:true});
+  await astra.waitFor();
+  assert.deepEqual(await models.getByRole('group').getByRole('button').allTextContents(),
+    ['None','other/mini','example/org/astra','example/claude-opus-5-6']);
+  await astra.click();
+  assert.equal(await thinking.textContent(),'off','Astra remembers its latest use across commands');
+  await startCommand.click();
+  const review = commandPicker.getByRole('button',{name:'/review',exact:true});
+  await review.waitFor();
+  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','/test','/review']);
+  await review.click();
+  assert.equal(await thinking.textContent(),'low','The command wins over the model’s newer level');
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
+  assert.equal(await launchModel.textContent(),'mini');
+  assert.equal(await thinking.textContent(),'','A remembered None clears a previous override');
+  await startCommand.click();
+  await review.click();
+  assert.equal(await launchModel.textContent(),'org/astra');
+  assert.equal(await thinking.textContent(),'low');
   await writeFile(kittyLog,'');
   assert.equal(current().agent_notes.Model,'one/opus:high');
   await launchModel.click({button:'right'});
