@@ -350,6 +350,25 @@ for (const status of ['working','needs_input']) test(`desktop force complete rel
   assert.equal((await force()).error.code, 'invalid');
 });
 
+test('snapshot names the last Pi session of started tasks with no live one', async t => {
+  const store = new Store(paths.database), local = LocalStore.open(paths.database, true)!, db = new DatabaseSync(paths.database + '.local.db');
+  t.after(() => { db.close(); local.close(); store.close(); });
+  const id = store.add('Resume me'), file = paths.database;
+  const lost = async () => (await call('snapshot', { view: 'active' })).lostSessions?.[String(id)];
+  const row = (session: string, used: number, pid: number | null, identity: string | null = null, saved = file) =>
+    db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,?,?)').run(id, session, saved, pid, identity, used);
+  for (const session of ['one', 'two', 'unsaved']) store.transition(id, 'start', { pi_session_id: session, allow_unchanged: true });
+  assert.equal(await lost(), undefined, 'untracked sessions are unknown');
+  row('one', 1, null); row('two', 2, 2147483647); row('unsaved', 3, null, null, file + '.missing'); row('unlinked', 4, null);
+  assert.equal(await lost(), 'two');
+  row('one', 1, process.pid);
+  assert.equal(await lost(), undefined, 'any live session holds the task');
+  row('one', 5, process.pid, 'previous boot');
+  assert.equal(await lost(), 'one', 'a reused PID is not the session');
+  store.transition(id, 'reset');
+  assert.equal(await lost(), undefined);
+});
+
 test('review metrics follow the current launch, not edits, historical sessions or acceptance', async t => {
   const store = new Store(paths.database);
   const local = LocalStore.open(paths.database, true)!;

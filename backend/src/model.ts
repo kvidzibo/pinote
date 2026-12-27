@@ -52,13 +52,16 @@ export class ReminderModel {
       // A sibling of notes: older protocol-1 clients validate task keys strictly.
       const runs = view === 'active' ? agentRuns(store, notes, this.paths.database) : undefined;
       const costs = view === 'scheduled' ? undefined : LocalStore.desktopCosts(store.connection, this.paths.database, view === 'archive');
+      // A finished report waits for the user, not for its session.
+      const lostSessions = view === 'active' ? LocalStore.lostSessions(this.paths.database,
+        notes.filter(n => n.state === 'in_progress' && n.agent_status !== 'complete')) : undefined;
       const folders = store.tag_folders();
       const latest = new Map(store.query('SELECT tag, MAX(created_at) AS latest FROM notes WHERE tag IS NOT NULL GROUP BY tag').map(r => [r.tag, r.latest]));
       store.connection.exec('COMMIT');
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs, ...costs };
+      return { notes, tags, agentRuns: runs, lostSessions, ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

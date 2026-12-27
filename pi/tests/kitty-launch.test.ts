@@ -218,6 +218,52 @@ test('Resume in Kitty selects its task only in the resumed session, without a tu
   assert.equal((await resume(resumed.entries, request())).selection().selectedId, task.id);
 });
 
+test('the desktop learns which started tasks lost every Pi session, until one is resumed', async t => {
+  const { cli, temp, open } = kittySession(t);
+  const { Store } = await import('../../backend/src/store.ts');
+  const database = join(temp, 'data/pinote/notes.db');
+  const task = cli('agent', 'create', '--text=Keep going', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
+  const notes = new Store(database);
+  t.after(() => notes.close());
+  const lost = () => LocalStore.lostSessions(database, notes.notes().filter(n => n.state === 'in_progress'));
+  const quit = (client: typeof first, reason = 'quit') => client.handlers.get('session_shutdown')!({ reason }, client.ctx);
+  const first = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
+  const session = first.ctx.sessionManager.getSessionId();
+  assert.equal(lost(), undefined);
+  await quit(first, 'reload');
+  assert.equal(lost(), undefined, 'the process keeps the task through /reload');
+  await first.handlers.get('session_start')!({ reason: 'reload' }, first.ctx);
+  await quit(first);
+  assert.equal(lost(), undefined, 'Pi cannot reopen a session it never saved');
+  writeFileSync(first.ctx.sessionManager.getSessionFile(), '');
+  assert.deepEqual(lost(), { [task.id]: session });
+  const resumed = await open(undefined, structuredClone(first.entries), 'startup', '', 'tui', session);
+  assert.equal(resumed.selection().selectedId, task.id);
+  assert.equal(lost(), undefined);
+  await resumed.choose('Clear'); await resumed.choose('Other');
+  assert.equal(resumed.selection().selectedId, other.id);
+  assert.deepEqual(lost(), { [task.id]: session }, 'the session moved to another task');
+  await quit(resumed);
+  assert.deepEqual(lost(), { [task.id]: session, [other.id]: session });
+  // A worker's exit is final for its Manager, but its session still holds the task.
+  const inbox = LocalStore.open(database)!, id = notes.add('Delegated', { assign: true }), launch_id = crypto.randomUUID();
+  t.after(() => inbox.close());
+  const updated_at = notes.get(id).updated_at;
+  notes.reserveDispatch(id, updated_at, launch_id, 'manager');
+  inbox.reserve(launch_id, Number(id), updated_at, 'manager', true);
+  const worker = await open({ dispatch: true, task_id: Number(id), launch_id, updated_at });
+  const key = worker.ctx.sessionManager.getSessionId();
+  writeFileSync(worker.ctx.sessionManager.getSessionFile(), '');
+  assert.equal(lost()?.[String(id)], undefined);
+  await quit(worker);
+  assert.equal(lost()?.[String(id)], key);
+  const again = await open(undefined, structuredClone(worker.entries), 'startup', '', 'tui', key);
+  assert.equal(again.selection().selectedId, Number(id));
+  assert.equal(notes.get(id).agent_status, 'working');
+  assert.equal(lost()?.[String(id)], undefined);
+  assert.ok(inbox.exited(Number(id), launch_id, 'manager', key));
+});
+
 test('Electron Unassign keeps only the current worker selected, live and on resume, without its manager', async t => {
   const { cli, temp, open } = kittySession(t);
   const { Store } = await import('../../backend/src/store.ts');

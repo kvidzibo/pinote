@@ -756,6 +756,16 @@ Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
 fork instead. Decline to avoid creating a separate conversation.
 
+An amber plug marks a started task that no open Pi session has selected: Pi
+was closed, crashed or moved to another task. Click it to resume the task's most
+recently used session, without the picker. It disappears once a session has
+the task again. An idle session still counts as open. The plug needs backend
+0.79.0+ and pi-note 0.117.0+ and tracks interactive sessions only. Restart Pi
+sessions opened before the update. Tasks never opened in a tracked session, and
+reports waiting for **Review**, show no plug. A session closed before its
+first reply can't be reopened, so it isn't offered. Resuming an exited agent worker
+continues its session but doesn't reconnect it to the Manager.
+
 ### Start in Kitty
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with

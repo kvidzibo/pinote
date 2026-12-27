@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
 import { selectTaskAction } from './task-actions.mjs';
+import { LocalStore } from '../../pi/extension/local-store.ts';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -681,6 +683,33 @@ try {
       { task_id:item.id,updated_at:item.updated_at,resume:one });
     assert.deepEqual(note('agent','get',String(item.id)),item);
   }
+  // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
+  const lostTask = note('agent','start',String(multiple.id),'--expected-updated-at',multiple.updated_at);
+  const openTask = pid => {
+    const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
+    db.exec('PRAGMA busy_timeout=2000');
+    for (const [session,used] of [[one,2],[two,1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,?)').run(lostTask.id,session,iconFile,pid,used);
+    db.close();
+  };
+  LocalStore.open(join(env.XDG_DATA_HOME,'pinote/notes.db'),true).close();
+  openTask(process.pid);
+  const plug = page.locator('.lost-session'), lostRow = page.locator(`.task-row.progress[data-id="${lostTask.id}"]`);
+  await lostRow.waitFor(); assert.equal(await plug.count(),0);
+  openTask(2147483647);
+  await lostRow.locator('.lost-session').waitFor();
+  assert.equal(await plug.count(),1);
+  assert.equal(await plug.getAttribute('aria-label'),`Pi session closed — resume task ${lostTask.id} in Kitty`);
+  await until(()=>plug.locator('img').evaluate(img=>img.naturalWidth>0),'plug icon loaded');
+  assert.ok(await lostRow.locator('.task-content').evaluate(content=>content.scrollWidth<=content.clientWidth),'the plug fits a narrow row');
+  await shot('lost-session');
+  await writeFile(kittyLog,'');
+  await plug.click();
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'the plug asked for a tab');
+  assert.equal(await picker.count(),0);
+  const reopened = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.deepEqual(reopened.slice(-3),[`:${join(bin,'pi')}`,':--session',':'+one]);
+  openTask(process.pid);
+  await plug.waitFor({state:'detached'});
   const invalid = await page.evaluate(async ({id,updated_at,session})=>{
     await window.pinote.actionFolder(id);
     return window.pinote.runAction({session},{id,revision:updated_at});
