@@ -153,7 +153,7 @@ untrusted data: never interpolate them into shell commands.
 - `check`: a requested scheduled check. `eventId` and `previousValue` identify
   the originating change; `previousResult` holds the last stored result, if any.
 - A removed field has `value: null`; its result cannot style, notify or reschedule.
-  The bundled PR watchers do not run for removals (pi-note 0.121.1+): the
+  The bundled PR watchers do not run for removals (pi-note 0.122.1+): the
   scheduler clears the field's saved status and alerts itself. Custom scripts,
   including customized copies of these, still receive them.
 - A list field's `value` is its entries joined by newlines; saving text as an

@@ -19,7 +19,9 @@ const shells: Map<string, ShellProgress> = ((globalThis as any)[shellKey] ??= ne
 type Result = { outcome: 'response' | 'error' | 'interrupted'; text?: string; cost: number | null };
 type Verify = (kitty?: KittyPane, signal?: AbortSignal) => Promise<boolean>;
 type Link = { database: string; key: Binding; task: number; manager: string; result?: Result };
-type Reload = Link & { leaf?: string | null; verify?: Verify; settled?: boolean; metrics: WorkerMetrics };
+type Final = { text: string; reason: string };
+type Reload = Link & { leaf?: string | null; verify?: Verify; settled?: boolean; metrics: WorkerMetrics;
+  held?: true; final?: Final };
 // A one-use handoff between runtimes in this process only. Never reconstruct
 // consent from a saved selection, a launch marker or a resumed session file.
 const reloadKey = Symbol.for('pinote.local.reload.v1');
@@ -67,7 +69,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   type Worker = Link & {
     store: LocalStore; session: PinoteSession; ctx: ExtensionContext; usage: Usage;
     trackCost: boolean; reconnecting?: boolean; saving?: boolean;
-    startup?: number; pending?: number; running?: boolean; released?: boolean; expected?: string; final?: { text: string; reason: string };
+    startup?: number; pending?: number; running?: boolean; released?: boolean; expected?: string; final?: Final;
   };
   // Unlike the response inbox, this capability survives release for review.
   // Only the original process gets it, never a resume, fork or manager.
@@ -84,7 +86,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
   }) | undefined;
   let worker: Worker | undefined, listener: LocalStore | undefined;
   let timer: ReturnType<typeof setInterval> | undefined, listenerTimer: ReturnType<typeof setInterval> | undefined;
-  let checking = false, managed = false;
+  let checking = false, managed = false, held: ReturnType<typeof setInterval> | undefined;
   let managerToken: string | undefined;
   let wake: { manager: string; token: string; session: ExtensionContext['sessionManager']; since: number; leaf?: string;
     ids: string[]; task: number } | undefined;
@@ -343,7 +345,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
     busy();
     const d = detached;
     if (!d || d.exitOnly) return;
-    const ready = d.ctx.isIdle() ? 'settled' : undefined;
+    const ready = d.ctx.isIdle() && !held ? 'settled' : undefined;
     const shell = d.shell ?? { since: d.ctx.sessionManager.getEntries().length, count: 0, returned: 0 };
     shell.count++;
     shell.ready = ready;
@@ -369,7 +371,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
         // before Pi becomes idle, but the editor awaits the entire operation.
         try { await submit(text); }
         finally {
-          if (detached?.shell && detached.ctx.isIdle()) {
+          if (detached?.shell && detached.ctx.isIdle() && !held) {
             detached.shell.ready ??= 'settled';
             shellChanged();
           }
@@ -386,6 +388,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
     };
   }
   pi.on('agent_start', () => {
+    release();
     if (review) {
       if (review.settled && !worker?.pending) review = undefined;
       else review.settled = false;
@@ -459,14 +462,43 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
 
   pi.on('agent_settled', async (event, ctx) => {
     finishWake(ctx);
-    if (review) review.settled = !event.aborted && worker?.final?.reason !== 'aborted';
+    release();
+    const aborted = event.aborted || worker?.final?.reason === 'aborted';
+    if (!aborted && backgroundWork()) hold(ctx);
+    else await settle(aborted);
+  });
+
+  // pi-job and pi-delegate answer synchronously while they still owe Pi a
+  // wake-up. Until then the turn has ended, but not the work.
+  function backgroundWork() {
+    let busy = false;
+    pi.events.emit('delegate:query-busy', { reply: (value: unknown) => { busy ||= value === true; } });
+    return busy;
+  }
+
+  // Background work can also end without waking Pi.
+  function hold(ctx: ExtensionContext, after = 0) {
+    held = setInterval(() => {
+      if (Date.now() < after || worker?.reconnecting || !ctx.isIdle() || ctx.hasPendingMessages?.() || backgroundWork()) return;
+      release();
+      void settle(false).then(() => { if (detached?.afterWatchers) activity(detached.afterWatchers); });
+    }, 500).unref();
+  }
+
+  function release() {
+    clearInterval(held);
+    held = undefined;
+  }
+
+  async function settle(aborted: boolean) {
+    if (review) review.settled = !aborted;
     const w = worker;
     if (!w?.running) {
-      if (detached) detached.afterWatchers = event.aborted ? 'interrupted' : 'settled';
+      if (detached) detached.afterWatchers = aborted ? 'interrupted' : 'settled';
       return;
     }
     const { reason, text } = w.final ?? {};
-    w.usage.metrics.endReview(event.aborted || reason === 'aborted' ? 'cancelled' : 'incomplete');
+    w.usage.metrics.endReview(aborted ? 'cancelled' : 'incomplete');
     publishUsage(w.usage, true);
     let cost: number | null = null;
     if (w.trackCost && w.ctx.sessionManager.getSessionId() === w.key.worker_session) {
@@ -474,10 +506,10 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
     }
     w.running = false;
     w.final = undefined;
-    const outcome = event.aborted || reason === 'aborted' ? 'interrupted' : reason === 'stop' ? 'response' : 'error';
+    const outcome = aborted ? 'interrupted' : reason === 'stop' ? 'response' : 'error';
     w.result = { outcome, text: outcome === 'response' ? text : undefined, cost };
     await saveResult(w, w.result);
-  });
+  }
 
   // Retry only the settlement, never the Pi turn. finish is conditional on
   // the launch still being running; a prior successful commit is idempotent.
@@ -525,10 +557,14 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
     if (!link || link.database !== database || ctx.mode !== 'tui') return;
     const store = LocalStore.open(database);
     if (!store) return;
-    const { leaf, verify, settled, metrics, ...binding } = link;
+    const { leaf, verify, settled, metrics, held, final, ...binding } = link;
     const w = attach(store, session, ctx, binding, true, metrics);
     if (leaf !== ctx.sessionManager.getLeafId?.()) stop();
     else {
+      if (held) {
+        Object.assign(w, { running: true, final });
+        hold(ctx, Date.now() + 5000); // Other extensions may still be starting.
+      }
       publishUsage(w.usage);
       if (verify) review = { key: link.key, task: link.task, session, verify, settled };
     }
@@ -565,9 +601,15 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
           detached = { key, session: restored, ctx, task: key.task_id, store,
             exitOnly: !!restored.view && restored.view.state.selectedId !== key.task_id };
           const pending = store.deferred(key);
-          if (pending) activity(pending);
+          // After /tree the wake-up is still coming.
+          const waiting = backgroundWork();
+          if (waiting) hold(ctx);
+          if (pending) activity(waiting && pending === 'settled' ? 'busy' : pending);
           const shell = shells.get(key.launch_id);
-          if (shell) trackShell(shell);
+          if (shell) {
+            if (waiting) shell.ready = undefined;
+            trackShell(shell);
+          }
         }
       } catch { ctx.ui.notify('Pinote could not restore worker exit tracking.', 'warning'); }
       finally { if (!detached) store?.close(); }
@@ -661,14 +703,15 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
       stopListening(reload);
       if (reload && worker && !worker.released && worker.ctx.sessionManager.getSessionId() === worker.key.worker_session) {
         clearInterval(timer);
-        const { key, task, database, manager, result, ctx, usage } = worker;
+        const { key, task, database, manager, result, ctx, usage, final } = worker;
         usage.metrics.endReview('cancelled');
         publishUsage(usage, false, 0);
         // Pi reloads while idle. If shutdown raced a reserved turn, leave
         // an interruption for the owner rather than replaying the prompt.
         reloads.set(key.worker_session, { key, task, database, manager, leaf: ctx.sessionManager.getLeafId?.(),
           verify: review?.verify, settled: review?.settled, metrics: usage.metrics,
-          result: result ?? (worker.pending || worker.running || worker.startup ? { outcome: 'interrupted', cost: null } : undefined) });
+          ...(held && { held: true, final }),
+          result: result ?? (!held && (worker.pending || worker.running || worker.startup) ? { outcome: 'interrupted', cost: null } : undefined) });
         worker.store.close();
         worker = undefined;
       }
@@ -678,6 +721,9 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
       try {
         if (outcome === 'exited' && detached) detached.store.finish(detached.key, 'exited');
         else if (detached?.afterReconnect) detached.store.defer(detached.key, detached.afterReconnect, true);
+        // The next runtime cannot tell whether a wake-up is still coming.
+        else if (detached?.shell && held) detached.shell.ready ??= 'settled';
+        else if (detached && held) detached.store.defer(detached.key, 'settled', true);
       } catch { /* The Manager reaps missed shutdowns by PID. */ }
       finally {
         clearTimeout(detached?.retry);
@@ -689,6 +735,7 @@ export function localSessions(pi: ExtensionAPI, kitty?: KittyPane) {
         detached?.store.close();
         detached = undefined;
       }
+      release();
       managed = false;
     },
     beginWatcher(task: number, dispatched: boolean) {
