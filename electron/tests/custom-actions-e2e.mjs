@@ -56,7 +56,7 @@ const elsewhereProject = join(root,'elsewhere'); await mkdir(elsewhereProject);
 call('create_tag',{name:'misc',folder:elsewhereProject});
 const other = note('agent','create','--text=Elsewhere','--tag=misc');
 
-let app, passed = false; const errors = [];
+let app, holder, passed = false; const errors = [];
 try {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
@@ -369,7 +369,7 @@ try {
   };
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.
-  const holder = spawn('sleep',['600'],{env,stdio:'ignore'}); holder.unref();
+  holder = spawn('sleep',['600'],{env,stdio:'ignore'});
   const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
   {
     const launched = async () => {
@@ -468,7 +468,7 @@ try {
   await kitty.getByRole('button',{name:`Test run: run the saved action for task #${task.id} now, without starting the task`,exact:true}).click();
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The test run asked Kitty for a tab');
   assert.deepEqual(activeIds(),beforeTest);
-  await writeFile(env.TEST_KITTY_LS,'[]'); holder.kill();
+  await writeFile(env.TEST_KITTY_LS,'[]');
   await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();
   await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'Start in Kitty is reset');
@@ -714,6 +714,7 @@ try {
   console.error(`Custom actions e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
+  holder?.kill();
   const closed = await closeApp(app);
   if (passed) await until(async()=>{ try { process.kill(Number(await readFile(join(project,'pid'),'utf8')),0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
   // A failure keeps its artifacts for inspection and CI upload.
