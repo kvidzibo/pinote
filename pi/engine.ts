@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { profileDatabase } from './notes-version.ts';
+import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -549,15 +550,52 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
 }
 /** Truncation notices appear only when the corresponding text was cut from its end. */
 export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>;
+  /** Where to read the referenced images. */
+  images?: string;
   textTruncated?: string; requestChangesFeedback?: string; requestChangesFeedbackTruncated?: string };
 export type TaskMetadata = Pick<AgentTask, 'id' | 'tag' | 'state' | 'fields'>;
-export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'textTruncated' | 'requestChangesFeedback' | 'requestChangesFeedbackTruncated'>;
+export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'images' | 'textTruncated' | 'requestChangesFeedback' | 'requestChangesFeedbackTruncated'>;
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
-/** Only task and checks go in the message. Command image references also enable pinote_get_image. */
-export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; commandHasImage?: boolean; requestHash?: string };
-export const requestHash = ({ id, text, requestChangesFeedback }: TaskRequest) =>
-  createHash('sha256').update(JSON.stringify([id, text, requestChangesFeedback])).digest('hex');
-export const hasImage = (text: string) => /pinote:sha256-[0-9a-f]{64}/.test(text);
+/** Only task and checks go in the message. */
+export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; requestHash?: string };
+export const requestHash = ({ id, text, images, requestChangesFeedback }: TaskRequest) =>
+  createHash('sha256').update(JSON.stringify([id, text, requestChangesFeedback, ...(images ? [images] : [])])).digest('hex');
+const imageLimit = 20; // Every context read looks up the files that are missing.
+/** Copy referenced images to private files, so the model can open them with its ordinary read tool.
+ * Paths depend only on the database and hash: a new path would make the task message look changed.
+ * Runs with every context read, which restores files a temporary-directory cleanup removed. */
+async function imageFiles(text: string, signal: AbortSignal): Promise<string | undefined> {
+  const hashes = [...new Set([...text.matchAll(/pinote:sha256-([0-9a-f]{64})/g)].map((match) => match[1]))];
+  if (!hashes.length) return;
+  const uid = process.getuid?.(), profile = createHash('sha256').update(database()).digest('hex').slice(0, 12);
+  const directory = join(tmpdir(), `pinote-images-${uid ?? 'user'}-${profile}`);
+  try {
+    await fs.mkdir(directory, { mode: 0o700 }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
+    // Another user can take the name first in a shared temporary directory.
+    const stat = await fs.lstat(directory);
+    if (!stat.isDirectory() || uid !== undefined && (stat.uid !== uid || stat.mode & 0o077)) return;
+  } catch { return; }
+  await Promise.all(hashes.slice(0, imageLimit).map(async (hash) => {
+    const path = join(directory, hash), partial = `${path}.${randomUUID()}`;
+    if (await fs.access(path).then(() => true, () => false)) return;
+    try {
+      const image = await storedImage(hash, signal);
+      if (typeof image?.data !== 'string') return;
+      await fs.writeFile(partial, Buffer.from(image.data, 'base64'), { mode: 0o600, flag: 'wx' });
+      await fs.rename(partial, path);
+    } catch {
+      await fs.rm(partial, { force: true }).catch(() => {});
+      signal.throwIfAborted(); // Otherwise an unreadable image must not hide the task; the next read retries.
+    }
+  }));
+  return `Read the image pinote:sha256-HASH from ${join(directory, 'HASH')}. If there is no such file, the image is unavailable.${hashes.length > imageLimit ? ` Only the first ${imageLimit} images are provided.` : ''}`;
+}
+/** Null when it was deleted or never stored in this database. */
+async function storedImage(hash: string, signal: AbortSignal): Promise<{ mime?: unknown; data?: unknown; unsupported?: true } | null> {
+  // The hash is already valid, so a usage error (exit 2) means a note CLI before 0.30.0, which is otherwise still usable.
+  try { return JSON.parse(await note(['agent', 'image', hash], signal)); }
+  catch (error) { if ((error as { code?: unknown }).code !== 2) throw error; return { unsupported: true }; }
+}
 const encodeContext = (value: unknown) => JSON.stringify(value).replace(/[<>&\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
   (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const contextLimit = 64_000;
@@ -617,16 +655,16 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     return { task: null };
   }
   const hidden = hiddenFields();
-  let text = task.text, commandHasImage = false;
+  let text = task.text;
   if (state.launchCommandHash) {
     const description = launchDescription(text);
     if (state.launchCommandHash === launchCommandHash(task, description)) {
       const line = description.lastIndexOf('\n');
-      commandHasImage = hasImage(description.slice(line + 1));
       text = line < 0 ? text.slice(description.length).trimStart() : description.slice(0, line) + text.slice(description.length);
     }
   }
-  let data: AgentTask = { id: task.id, text, tag: task.tag, state: task.state,
+  const images = await imageFiles(task.text, signal); // Including those in a launch command left out above.
+  let data: AgentTask = { id: task.id, text, ...(images && { images }), tag: task.tag, state: task.state,
     fields: Object.fromEntries(Object.entries(task.agent_notes).filter(([name]) => !hidden.has(name))) };
   const original = data; // Truncation replaces data, leaving the complete request here.
   const feedback = task.agent_feedback;
@@ -657,7 +695,6 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
   const result: AgentContext = { task: data };
   // A metadata write can change both the cutoff and the revision in the notice.
   if (data !== original) result.requestHash = requestHash(original);
-  if (commandHasImage) result.commandHasImage = true;
   if (!statuses.length) return result;
   // Values already appear in the task's fields. Preserve the complete task
   // ahead of optional automation details, with an explicit omission count.
@@ -876,9 +913,7 @@ return {
     } else if (name === 'get_current') result = await selected(state, signal);
     else if (name === 'get_image') {
       const args = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/) }).strict().parse(input);
-      // The hash is already valid, so a usage error (exit 2) means a note CLI before 0.30.0, which is otherwise still usable.
-      try { result = JSON.parse(await note(['agent', 'image', args.hash], signal)); }
-      catch (error) { if ((error as { code?: unknown }).code !== 2) throw error; result = { unsupported: true }; }
+      result = await storedImage(args.hash, signal);
     } else if (name === 'tags') result = await savedTags(signal);
     else if (name === 'update_field') {
       // A list type appends one entry; the others replace the value: the semantics of the type the tool was registered with,
