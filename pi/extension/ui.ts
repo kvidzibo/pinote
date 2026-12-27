@@ -2,7 +2,7 @@ import { getMarkdownTheme, resizeImage, type ExtensionAPI, type ExtensionContext
 import { Container, getCapabilities, Image, Markdown, Text, truncateToWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
 import { NativeFooter } from './footer.ts';
 import { taskImages } from './task-images.ts';
-import { clean, cleanMarkdown, editorText, footerText, strikePart, type NativeControl, type NativeView } from './protocol.ts';
+import { clean, cleanMarkdown, editorText, footerText, strikeText, type NativeControl, type NativeView } from './protocol.ts';
 import { PinoteFailure } from './client.ts';
 import { PinoteSession } from './session.ts';
 import { pinoteMenu, type MenuState } from './menu.ts';
@@ -104,7 +104,7 @@ export class PinoteUI {
     }
     const theme = this.ctx.ui.theme;
     this.ctx.ui.setStatus('pinote-remote', this.session.fullscreen ? undefined : this.session.view ? footerText(this.session.view, truncateToWidth, (text, style) => {
-      const struck = strikePart(text, style.strikethrough, (part) => theme.strikethrough(part));
+      const struck = strikeText(text, style, (part) => theme.strikethrough(part));
       const rendered = style.color ? theme.fg(style.color, struck) : struck;
       return style.italic ? theme.italic(rendered) : rendered;
     }) : disconnected);

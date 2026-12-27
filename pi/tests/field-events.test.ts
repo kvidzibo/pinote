@@ -190,8 +190,8 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     forceDue(); await automation.tick();
     const merged = await view();
     assert.deepEqual(merged.watcherDiagnostics?.failures, []);
-    assert.ok(merged.footer!.some((item) => item.text.includes('#42') && item.style?.color === 'accent' && item.style.strikethrough === '#42'),
-      'Merged PRs use the theme accent and strike only the PR number');
+    assert.ok(merged.footer!.some((item) => item.text.includes('#42') && item.style?.color === 'accent' && item.style.strikethrough),
+      'Merged PRs use the theme accent and strikethrough');
     assert.ok(merged.footer!.some((item) => item.url === pr), 'link stays clickable');
     assert.deepEqual(merged.fieldNotifications, []);
     assert.doesNotMatch(await agentContext(), /"checks"/, 'Routine results stay in the UI; recovery clears the failure');
@@ -291,7 +291,7 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       assert.deepEqual(links.map((item) => item.style?.color), ['success', 'error', 'warning', 'accent', 'muted', 'muted']);
       assert.equal(multiple.prStatus, 'failing', 'The tab status shows the most urgent PR');
       assert.ok(links.every((item, index) => item.text.includes(`#${42 + index}`)));
-      assert.deepEqual(links.map((item) => item.style?.strikethrough), [undefined, undefined, undefined, '#45', undefined, undefined], 'Only the merged PR is struck');
+      assert.deepEqual(links.map((item) => item.style?.strikethrough), [undefined, undefined, undefined, true, undefined, undefined], 'Only the merged PR is struck');
       assert.ok(multiple.footer!.some((item) => item.text.includes('Next: Review all')), 'PRs consume only one field slot');
     }
     const formatDiff = (width: number) => writeFile(configPath, JSON.stringify({ footer: { maxFields: 2, fields: [{ ...diffField, width }, 'Next'] } }));
@@ -310,6 +310,20 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.match(narrow, /#42 #43 #44 #45 #46 #47 · Next: Review all$/, 'Resizing favours links over counts without a new watcher check');
     assert.equal(footer.render(160)[0], wide);
     footer.dispose();
+    await writeFile(configPath, JSON.stringify({ footer: { fields: [{ ...diffField, label: 'PRs', format: '<diff> #<number>', width: 100 }] } }));
+    await setMode({ state: 'multiple', items: [{ url: urls[0], state: 'merged', diff: { additions: 1, deletions: 2 } }] });
+    await update({ PRs: urls[0] }, ['PR']);
+    for (let index = 0; index < 3; index++) await automation.tick();
+    const mergedView = await view();
+    const mergedFooter = new NativeFooter(() => [{ uri: 'pinote://ui', view: mergedView }], theme, async () => false, () => {});
+    const mergedWide = mergedFooter.render(160)[0];
+    for (const row of [mergedWide, mergedFooter.render(visibleWidth(mergedWide) - 1)[0]]) {
+      assert.deepEqual(row.match(/\x1b\[9m.*?\x1b\[29m/g), ['\x1b[9m#42\x1b[29m'], 'Labels stay plain and resizing keeps the number struck');
+    }
+    mergedFooter.dispose();
+    await update({ PR: pr, PRs: urls.map((url) => `[Review](${url})`).join('\n') });
+    await setMode(batchResult);
+    for (let index = 0; index < 3; index++) await automation.tick();
     await formatDiff(28);
     assert.equal(prText(await view()), ' · #42 #43 #44 #45 #46 #47', 'Drop counts before clipping PR links');
     await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'PR', label: '', format: '<value>', width: 1000 }] } }));

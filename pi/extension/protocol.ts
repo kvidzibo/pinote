@@ -26,7 +26,7 @@ export const ViewSchema = z.object({
       ctx.addIssue({ code: 'custom', message: 'Receipt IDs must be unique and include the notice ID' });
     }
   })).max(64).optional(),
-  footer: z.array(z.object({ text, compact: text.optional(), managed: text.optional(), openApp: z.literal(true).optional(), url: z.string().max(2048).optional(), action: z.string().min(1).max(256).optional(), secondaryAction: z.string().min(1).max(256).optional(), doubleAction: z.string().min(1).max(256).optional(), style: z.object({ italic: z.boolean().optional(), strikethrough: z.string().min(1).max(20_000).optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(), width: z.number().int().min(3).max(1000).optional() }).strict()).max(128).optional(),
+  footer: z.array(z.object({ text, compact: text.optional(), managed: text.optional(), openApp: z.literal(true).optional(), url: z.string().max(2048).optional(), action: z.string().min(1).max(256).optional(), secondaryAction: z.string().min(1).max(256).optional(), doubleAction: z.string().min(1).max(256).optional(), style: z.object({ italic: z.boolean().optional(), strikethrough: z.boolean().optional(), strikeFrom: z.number().int().nonnegative().optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(), width: z.number().int().min(3).max(1000).optional() }).strict()).max(128).optional(),
 }).strict().superRefine((view, ctx) => {
   if (new Set(view.controls.map((c) => c.id)).size !== view.controls.length) ctx.addIssue({ code: 'custom', message: 'Duplicate control IDs' });
   for (const item of view.footer ?? []) {
@@ -71,10 +71,11 @@ export function editorText(text: string): string {
   if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text)) throw new Error('Unsupported terminal controls in editor text');
   return text;
 }
-/** Strike only the named part, leaving the separator and field label plain. Clipped parts stay plain. */
-export function strikePart(text: string, part: string | undefined, strike: (text: string) => string): string {
-  const at = part ? text.lastIndexOf(part) : -1;
-  return at < 0 ? text : text.slice(0, at) + strike(part!) + text.slice(at + part!.length);
+/** Strike visible text from an offset, leaving the separator, field label and outer spaces plain. */
+export function strikeText(text: string, style: { strikethrough?: boolean; strikeFrom?: number }, strike: (text: string) => string): string {
+  if (!style.strikethrough) return text;
+  const from = style.strikeFrom ?? 0;
+  return text.slice(0, from) + text.slice(from).replace(/\S(?:.*\S)?/, (part) => strike(part));
 }
 export function footerText(view: NativeView, clip: (text: string, width: number) => string = (text) => text, styleText: (text: string, style: NonNullable<NonNullable<NativeView['footer']>[number]['style']>) => string = (text) => text): string {
   return (view.footer ?? []).map(({ text, url, style, width }) => {

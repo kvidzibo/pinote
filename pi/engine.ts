@@ -291,7 +291,7 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   }));
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
-type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean; strikethrough?: string } & Pick<NonNullable<FieldResult['display']>, 'color'>; width?: number };
+type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
 const footerLine = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 /** Ordinary field text, including any non-PR lines alongside a PR group. */
 function fieldContent(field: FooterField, raw: string | undefined, label: string) {
@@ -327,19 +327,19 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
       // Split the template, never a substituted label. Keep the original link for terminal resizes.
       const parts = diff ? field.format.split('<diff>') : [plainFormat];
       const compact = diff && features.footerNativeActions ? (plainFormat ? prefix + format(plainFormat) : '') : undefined;
-      const append = (plain: string, count?: 'success' | 'error', narrow = '', strike = '') => {
+      const append = (plain: string, count?: 'success' | 'error', narrow = '', strikeFrom = 0) => {
         if (!plain) return true;
         if (room <= 0 || items.length >= slots) return false;
         const text = truncateToWidth(plain.slice(0, 20_000), room);
         items.push({ text, width: Math.max(3, room), ...(field.link ? { url: pr.url } : {}),
           ...(compact !== undefined ? { compact: narrow } : {}),
-          ...(features.fieldEvents ? { style: { color: count ?? color, ...(strike && display.state === 'merged' && text.includes(strike) ? { strikethrough: strike } : {}), ...(count ? { italic: true } : {}) } } : {}) });
+          ...(features.fieldEvents ? { style: { color: count ?? color, ...(!count && display.state === 'merged' ? { strikethrough: true, strikeFrom } : {}), ...(count ? { italic: true } : {}) } } : {}) });
         room -= visibleWidth(text);
         return text === plain;
       };
-      if (!append(prefix + format(parts[0]), undefined, compact, format(parts[0]).trim())) return expanded ? undefined : { items, room };
+      if (!append(prefix + format(parts[0]), undefined, compact, prefix.length)) return expanded ? undefined : { items, room };
       if (diff) for (const part of parts.slice(1)) {
-        if (!append(`+${diff.additions}`, 'success') || !append(` −${diff.deletions}`, 'error') || !append(format(part), undefined, '', format(part).trim())) return;
+        if (!append(`+${diff.additions}`, 'success') || !append(` −${diff.deletions}`, 'error') || !append(format(part))) return;
       }
     }
     if (expanded && remainder) {
