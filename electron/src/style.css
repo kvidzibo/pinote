@@ -228,7 +228,11 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .recovery-text { width: 100%; height: 90px; }
 #toolbar > .launch-picker, .toolbar-preview > .launch-picker { flex-shrink: 1; max-width: 140px; }
 .launch-picker span:empty { display: none; }
-.launch-picker.chosen, :is(#assign-agent, #add-start, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+.launch-picker.chosen, :is(#assign-agent, #phone-connection)[aria-pressed="true"] { background: #354c6b; border-color: #89b4fa; }
+/* Green while Enter starts the task at once: the button and the editor. */
+#add-start[aria-pressed="true"] { background: #2c4a38; border-color: #a6e3a1; }
+#composer:has(#add-start[aria-pressed="true"]) .cm-editor { background: #1d3029; border-color: #5f8f6b; }
+#composer:has(#add-start[aria-pressed="true"]) :is(.cm-editor, .cm-content) { outline-color: #a6e3a1; }
 /* Queue manager: a distinct toolbar button, with a light-dismiss status card. */
 .manager-control { position: relative; min-width: 68px; color: #c7e0ff; background: #293b56; border-color: #6286bc; }
 .manager-control:hover, .manager-control[aria-expanded="true"] { filter: brightness(1.16); background: #293b56; border-color: #6286bc; }
