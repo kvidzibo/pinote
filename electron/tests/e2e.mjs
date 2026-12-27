@@ -1848,8 +1848,8 @@ try {
     await pane.getByLabel('Show Scheduled reminders in the toolbar',{exact:true}).check();
     await pane.getByLabel('Show Move window in the toolbar',{exact:true}).uncheck();
     await pane.getByRole('button',{name:'Reorder Scheduled reminders',exact:true}).focus();
-    // From last but two to just before the flexible space: the left group.
-    for(let i=0;i<6;i++) await page.keyboard.press('ArrowUp');
+    // From after Settings to just before the flexible space: the left group.
+    for(let i=0;i<7;i++) await page.keyboard.press('ArrowUp');
     const expected = before.filter(name => name !== 'Drag to move window'); expected.splice(expected.indexOf('toolbar-space'),0,'Scheduled reminders');
     assert.deepEqual(await pane.locator('.toolbar-preview > *').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace(/:.*/,'') ?? node.className)),expected,'The preview follows the draft');
     await store();

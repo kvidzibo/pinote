@@ -210,14 +210,25 @@ if (operation !== 'kitty') {
   await again.toggle.click(); await again.pane.locator('.phone-address').waitFor({ state:'hidden' });
   await assert.rejects(poll());
   await switchOn(page, again);
+  const shortcut = page.locator('#toolbar').getByRole('button',{name:'Allow phone connection',exact:true});
+  const shows = on => page.waitForFunction(on => document.querySelector('#toolbar #phone-connection').getAttribute('aria-pressed') === String(on), on);
+  await shows(true);
   // Ten minutes without a request, here by a clock moved on as when a suspended computer wakes: the port closes and Settings shows it.
   await app.evaluate(() => { globalThis.__realNow = Date.now; Date.now = () => globalThis.__realNow() + 11 * 60 * 1000; });
   await again.toggle.and(page.locator(':not(:checked)')).waitFor();
   await assert.rejects(poll());
+  await shows(false);
   await app.evaluate(() => { Date.now = globalThis.__realNow; });
   // Sending with the link off starts it without a native dialog.
   await answer(app, 1);
   await page.keyboard.press('Escape');
+  // The toolbar switches the same saved pairing on and off.
+  await shortcut.click(); await shows(true);
+  assert.deepEqual(await poll(), {ok:true});
+  assert.match(await shortcut.getAttribute('title'), /^Allow phone connection: (On|This computer has no local network address\.) · Pair/);
+  await page.screenshot({path:join(root,'phone-toolbar.png')});
+  await shortcut.click(); await shows(false);
+  await assert.rejects(poll());
   await page.locator('.task-row',{hasText:'On the computer'}).locator('.task-title').click({modifiers:['Control']});
   await page.locator('.bulk-task',{hasText:'Collect the parcel'}).click();
   await page.screenshot({path:join(root,'phone-selection.png')});

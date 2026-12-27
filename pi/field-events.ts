@@ -98,6 +98,9 @@ function prResults(watcher: FieldWatcher, field: string, value: string, result: 
 // Released GitHub keys preserved owner/repository casing; GitHub treats it as insignificant.
 const prKey = (watcher: FieldWatcher, key: string) => watcher.name === 'GitHub PR'
   ? key.replace(/^pr:([^:]+):/, (_, repository: string) => `pr:${repository.toLowerCase()}:`) : key;
+const prRepository = (url: string) => url.replace(/\/pulls?\/\d+$/, '');
+/** How long an alerted conflict may stay unresolved before another PR of the repository is alerted instead. */
+const CONFLICT_TURN_MS = 60 * 60_000;
 const prMessage = (url: string, message: string) => `PR #${url.split('/').at(-1)} ${url}: ${message}`;
 /** Saved results depend on these settings: changing them checks the watcher's fields afresh. */
 const settings = (watcher: FieldWatcher) => JSON.stringify([watcher.fieldEvents, watcher.fields, watcher.params]);
@@ -228,6 +231,7 @@ export class FieldAutomation {
       CREATE TABLE IF NOT EXISTS owners (task_id INTEGER PRIMARY KEY, context_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS fw_notices (watcher_id TEXT NOT NULL, task_id INTEGER NOT NULL, field TEXT NOT NULL, id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(watcher_id,task_id,field));
       CREATE TABLE IF NOT EXISTS fw_pr_notices (watcher_id TEXT NOT NULL, task_id INTEGER NOT NULL, url TEXT NOT NULL, notification_key TEXT NOT NULL, id TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(watcher_id,task_id,url));
+      CREATE TABLE IF NOT EXISTS fw_conflict_turns (watcher_id TEXT NOT NULL, repository TEXT NOT NULL, task_id INTEGER NOT NULL, url TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(watcher_id,repository));
       INSERT OR IGNORE INTO fw_scheduler(id) VALUES (1);`);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('fw_watchers') WHERE name='config'").get()) db.exec("ALTER TABLE fw_watchers ADD COLUMN config TEXT NOT NULL DEFAULT ''");
       if (migrate) {
@@ -458,6 +462,33 @@ export class FieldAutomation {
       return fields.length ? [{ watcherId: watcher.id, name: watcher.name.slice(0, 256), fields: fields.slice(0, 8), moreFields: Math.max(0, fields.length - 8) }] : [];
     });
   }
+  /** Every merge can conflict all other open PRs of a repository. Alert one at a time, so the
+   * rest update once after it merges instead of after each merge. */
+  private takeConflictTurn(watcher: FieldWatcher, taskId: number, url: string): boolean {
+    const repository = prRepository(url);
+    const turn = this.db.prepare('SELECT task_id,url,since FROM fw_conflict_turns WHERE watcher_id=? AND repository=?')
+      .get(watcher.id, repository) as { task_id: number; url: string; since: number } | undefined;
+    if (turn && (turn.task_id !== taskId || turn.url !== url)) {
+      // An edited field has no result yet and a failed lookup reports an error: neither shows that the PR is done.
+      const states = (this.db.prepare("SELECT job FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field IN ('PR','PRs')").all(watcher.id, turn.task_id) as Row[])
+        .map(({ job }) => JSON.parse(job) as Job)
+        .filter(({ event }) => watcherPullRequests(event.value ?? undefined).some((item) => item.url === turn.url))
+        .map(({ event, result }) => prResults(watcher, event.field, event.value ?? '', result ?? {})?.find((item) => item.url === turn.url)?.state ?? 'error');
+      // An updated PR keeps its turn until it merges; an abandoned conflict or failure does not.
+      if (states.some((state) => state === 'passing' || state === 'pending')) {
+        this.db.prepare('UPDATE fw_conflict_turns SET since=? WHERE watcher_id=? AND repository=? AND task_id=? AND url=?')
+          .run(Date.now(), watcher.id, repository, turn.task_id, turn.url);
+        return false;
+      }
+      if (states.some((state) => state !== 'merged' && state !== 'closed') && Date.now() - turn.since < CONFLICT_TURN_MS) return false;
+    }
+    // Sessions read concurrently: only the one that replaces the turn it saw gets it. Reading its own
+    // undelivered alert again renews the turn, so the time limit counts from delivery.
+    return this.db.prepare(`INSERT INTO fw_conflict_turns(watcher_id,repository,task_id,url,since) VALUES (?,?,?,?,?)
+      ON CONFLICT(watcher_id,repository) DO UPDATE SET task_id=excluded.task_id,url=excluded.url,since=excluded.since
+      WHERE task_id=? AND url=? AND since=?`)
+      .run(watcher.id, repository, taskId, url, Date.now(), turn?.task_id ?? null, turn?.url ?? null, turn?.since ?? null).changes > 0;
+  }
   notices(task: Task, contextId: string, receipts: readonly string[] = [], grouped = false): FieldNotice[] {
     this.claim(task.id, contextId);
     const owner = this.db.prepare('SELECT context_id FROM owners WHERE task_id=?').get(task.id);
@@ -487,6 +518,7 @@ export class FieldAutomation {
         .all(watcher.id, task.id) as PRNoticeRow[]).flatMap((row) => {
         const observation = observations.get(row.url);
         if (received.has(row.id) || !observation?.item.notification || prKey(watcher, observation.item.notification.key) !== row.notification_key) return [];
+        if (observation.item.state === 'conflict' && !this.takeConflictTurn(watcher, task.id, row.url)) return [];
         return [{ ...row, field: observation.field }];
       }).slice(0, 64);
       let group: typeof active = [], length = 0;

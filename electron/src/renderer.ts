@@ -606,6 +606,19 @@ const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
 });
 assignControl.id = 'assign-agent';
+// Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
+let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
+const phoneIcon = { src: customIconUrl('smartphone') };
+const phoneControl = button(phoneIcon, 'Allow phone connection', async () => {
+  if (phoneSwitching) return;
+  phoneSwitching = true;
+  try { const status = await api.setPhoneLink(!phoneEnabled, false); if (status.problem) report(status.problem); }
+  catch (error) { report(ipcMessage(error)); }
+  finally { phoneSwitching = false; }
+});
+phoneControl.id = 'phone-connection';
+function showPhoneStatus(status: PhoneStatus): void { phoneEnabled = status.enabled; phoneProblem = status.problem ?? ''; renderToolbar(); }
+api.onPhoneStatus(showPhoneStatus);
 const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
@@ -626,6 +639,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   ...launchPickers,
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
+  phone: { icon: phoneIcon, label: 'Allow phone connection', node: phoneControl },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
   move: { icon: 'move', label: 'Move window', node: moveControl }, menu: { icon: 'menu', label: 'Menu', node: menuControl },
   settings: { icon: 'settings', label: 'Settings', node: button('settings', 'Settings', () => openSettings()) },
@@ -697,6 +711,9 @@ function renderToolbar(): void {
   for (const picker of Object.values(launchPickers)) picker.render();
   assignControl.disabled = readonly || adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
+  phoneControl.disabled = readonly && !phoneEnabled;
+  phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
+  phoneControl.title = `Allow phone connection: ${phoneProblem || (phoneEnabled ? 'On' : 'Off')} · Pair in Settings → Phone`;
   showTag(tagControl, tagLabel, creationTag);
   tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
   const hiddenTask = notice.querySelector<HTMLElement>('[data-hidden-task]')?.dataset.hiddenTask;
@@ -4931,6 +4948,8 @@ async function init(): Promise<void> {
     recoveryWarning(state.warning);
   }
   resizeComposer(); renderToolbar();
+  // A reloaded window may find the link on.
+  void api.phoneLink().then(showPhoneStatus, () => undefined);
   // The first refresh can finish after the user has moved focus, for example into Settings: keep it there.
   await refresh(); if (!document.activeElement || document.activeElement === document.body) composerEditor.view.focus();
   // Removes images left unreferenced, for example by a crash before their task was saved.

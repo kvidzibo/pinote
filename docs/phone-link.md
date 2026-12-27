@@ -15,7 +15,8 @@ the updated sender asks you to update it rather than dropping attachments.
 The phone side is [Pinote for Android](android.md).
 
 1. Open **Settings → Phone** in the Electron window and turn on **Allow
-   connection**. Pinote starts listening on the local network.
+   connection**. Pinote starts listening on the local network. The phone button
+   in the toolbar is the same switch.
 2. In the app on the phone, open **Tasks → More → Pair with computer** and scan
    the QR code. The code holds this computer's local addresses, the port and
    the pairing key. This is needed once: the phone stays paired while the link
