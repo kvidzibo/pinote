@@ -546,6 +546,8 @@ test('custom actions are validated, placed like built-in actions and dropped fro
   for (const prompt of ['', 1, '\x1b[31m', 'x'.repeat(4001)]) assert.equal(validCustomActions([{ ...action, prompt }]), false, JSON.stringify(prompt));
   // Only the main process may send a command to the backend; both operations are well-formed there.
   assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['a'], handoff: true }));
+  assert.ok(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['pi', '--session', 's'], handoff: true, resume: 's' }));
+  assert.equal(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['pi'], handoff: true, resume: 1 }), false);
   assert.equal(validParams('action_command', { id: 1, revision: 'r', directory: '/x', command: [], handoff: true }), false);
   assert.equal(validParams('kitty', { id: 1, revision: 'r', directory: '/x', command: ['pi'], handoff: true, piLaunch: 'yes' }), false);
   assert.equal(mutating('action_command'), false);
