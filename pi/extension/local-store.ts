@@ -930,7 +930,7 @@ export class LocalStore {
     });
   }
 
-  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; token?: string; event?: string; replyRevision?: string | null; feedback?: string | null; resume?: (worker: string) => string; prEvent?: string; prLinks?: string[] }) {
+  queue(task: number, manager: string, revision: string, text: string, target?: { launch: string; token?: string; event?: string; replyRevision?: string | null; feedback?: string | null; resume?: (worker: string) => string; clarify?: (worker: string) => string; prEvent?: string; prLinks?: string[] }) {
     return this.write(() => {
       if (!this.allowsManager(manager, target?.token)) return;
       const run = this.latest(task);
@@ -946,8 +946,15 @@ export class LocalStore {
       if (pending && target?.feedback != null && text !== target.feedback) return;
       const event = this.reviewed(run.launch_id);
       if (!event || (target?.event !== undefined && event !== target.event)) return;
-      if (target?.prEvent !== undefined) {
+      if (target?.clarify || target?.prEvent !== undefined) {
         if (!target.event || pending || run.status !== 'idle' || this.pendingActivity(run.launch_id)) return;
+      }
+      if (target?.clarify) {
+        if (target.prEvent !== undefined) return;
+        // Withdraw the report under the same inbox lock as publishReview.
+        // Delivery must check the new working revision, not the saved one.
+        revision = target.clarify(run.worker_session);
+      } else if (target?.prEvent !== undefined) {
         // Consume the current issue together with the worker reservation. A
         // stale event, removed link or concurrent retry cannot start a turn.
         if (!this.db.prepare(`UPDATE pr_events SET work=0 WHERE event_id=? AND launch_id=? AND work<>0

@@ -59,7 +59,7 @@ export interface Arguments {
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean; agent_status?: string; dispatch?: boolean;
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
-  launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string; pr_event?: string;
+  launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string; pr_event?: string; clarify?: boolean;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
   preview?: string; alt?: string; attachment?: Preview;
   help?: boolean; version?: boolean; agent_text?: string; require_saved_tag?: boolean; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; request_id?: string; message?: string;
@@ -99,7 +99,10 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
   if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
-  if (args.command === 'message') allowValue('--reply-to', '--expected-updated-at', '--pr-event');
+  if (args.command === 'message') {
+    allowed.add('--clarify');
+    allowValue('--reply-to', '--expected-updated-at', '--pr-event');
+  }
   if (args.command === 'agent') {
     const action = args.agent_action!;
     if (['selected', 'select', 'create'].includes(action)) allowValue('--cwd');
@@ -134,6 +137,7 @@ export function arguments_(input: string[]): Arguments {
         case '--no-notify': args.no_notify = true; break;
         case '--json': args.json = true; break;
         case '--dispatch': args.dispatch = true; break;
+        case '--clarify': args.clarify = true; break;
         case '--agent-status':
           args.agent_status = value === 'needs-input' ? 'needs_input' : value;
           if (!AGENT_STATUSES.includes(args.agent_status!)) throw new ArgumentError(`--agent-status must be one of: ${AGENT_STATUSES.join(', ')}`);
@@ -167,7 +171,8 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'message') {
     count = 2;
     if (args.pr_event !== undefined && !args.pr_event.trim()) throw new ArgumentError('--pr-event requires a nonempty event');
-    if (args.reply_to !== undefined || args.expected_updated_at !== undefined || args.pr_event !== undefined) {
+    if (args.clarify && args.pr_event !== undefined) throw new ArgumentError('Use --clarify without --pr-event for missing verification.');
+    if (args.reply_to !== undefined || args.expected_updated_at !== undefined || args.pr_event !== undefined || args.clarify) {
       if (!args.reply_to?.trim() || !args.expected_updated_at?.trim()) throw new ArgumentError('Use --reply-to EVENT and --expected-updated-at REVISION together');
     }
     if (!positionals[1]?.trim()) throw new ArgumentError('message requires a task ID and nonempty text');
@@ -492,15 +497,36 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
               const prTarget = args.pr_event === undefined ? {} : { prEvent: args.pr_event,
                 prLinks: [note.agent_notes.PRs, note.agent_notes.PR].flatMap(value =>
                   watcherPullRequests(Array.isArray(value) ? value.join('\n') : value).map(pr => pr.url)) };
-              // While awaiting merges, require a PR event or an explicit continuation of an interrupted turn.
+              if (args.clarify && !note.waiting_for_prs)
+                throw new NoteError('--clarify requires a saved report (waiting_for_prs). Check pinote agent executions.');
+              const launch = note.worker_launch_id;
+              if (note.waiting_for_prs && !args.clarify && args.pr_event === undefined &&
+                  !(args.reply_to && launch && local?.inspect(launch, manager)?.worker_state === 'paused'))
+                throw new NoteError('Report saved. For missing verification from an idle worker use --clarify --reply-to WORKER_EVENT --expected-updated-at REV. Use --pr-event only for PR remediation.');
               const resume = note.agent_status === 'assigned';
-              const result = (resume || note.agent_status === 'working') && note.worker_launch_id &&
-                (!note.waiting_for_prs || args.pr_event !== undefined ||
-                  (args.reply_to !== undefined && local?.inspect(note.worker_launch_id, manager)?.worker_state === 'paused')) &&
-                local?.queue(task, manager, note.updated_at, args.message!, { launch: note.worker_launch_id, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
-                  replyRevision: store.replyRevision(note.worker_launch_id), feedback: note.agent_feedback, ...prTarget,
+              const replyRevision = launch ? store.replyRevision(launch) : null;
+              const result = (resume || note.agent_status === 'working') && launch &&
+                local?.queue(task, manager, note.updated_at, args.message!, { launch, token: checkedEnv('PINOTE_MANAGER_LEASE'), event: args.reply_to,
+                  replyRevision, feedback: note.agent_feedback, ...prTarget,
+                  clarify: args.clarify ? worker => store.agentAction(args.id!, 'clarify', note.updated_at, undefined,
+                    { manager, launchId: launch, worker, inbox: local }).updated_at : undefined,
                   resume: resume ? worker => store.agentAction(args.id!, 'resume', note.updated_at, undefined,
-                    { manager, launchId: note.worker_launch_id, worker, inbox: local }).updated_at : undefined });
+                    { manager, launchId: launch, worker, inbox: local }).updated_at : undefined });
+              if (!result && (args.clarify || args.pr_event !== undefined)) {
+                const worker = launch && local?.inspect(launch, manager);
+                if (!worker || worker.worker_state !== 'idle')
+                  throw new NoteError('This requires your current idle worker. Check pinote agent executions; do not resume a pause or interrupt takeover.');
+                if (note.agent_status === 'needs_input')
+                  throw new NoteError('Task status is needs_input. Wait for the human answer before requesting PR work.');
+                if (launch && local?.pendingReply(launch, replyRevision))
+                  throw new NoteError('Check pinote agent executions for pending_human_reply. Forward the exact agent_feedback once without --pr-event before requesting PR work.');
+                if (note.agent_status !== 'working')
+                  throw new NoteError('PR follow-ups require a working task. Check pinote agent executions.');
+                if (args.clarify || worker.unread || worker.last_event_id !== args.reply_to)
+                  throw new NoteError('Read pinote response ID --json and use --reply-to with the latest worker event on this launch.');
+                throw new NoteError('--pr-event requires a current linked PR with an unhandled failure, conflict or actionable feedback. Passing checks alone do not qualify.' +
+                  (note.waiting_for_prs ? ' For missing verification use --clarify instead of --pr-event.' : ''));
+              }
               if (!result) throw new NoteError('No current worker waiting for a reply. Check pinote agent executions and read the latest response first.');
               print(jsonStringify(result));
             }
@@ -618,7 +644,7 @@ function help(args: Arguments): string {
     'field-events': 'read bounded active field changes as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     'task-events': 'read bounded task changes (created, edited, tagged, started, completed, removed, restored, scheduled) as JSON\n  --after CURSOR\n  --limit LIMIT  1–1000 (default: 256)',
     response: 'read local Pi worker events (JSON)\n  ID --json',
-    message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT [--reply-to WORKER_EVENT --expected-updated-at REVISION [--pr-event EVENT]]',
+    message: 'queue one plain follow-up to the current worker (JSON)\n  ID TEXT [--reply-to WORKER_EVENT --expected-updated-at REVISION [--clarify | --pr-event EVENT]]\n  --clarify  withdraw a saved PR report and ask the idle worker for verification; resubmit after checking\n  --pr-event  address a current failure, conflict or actionable PR feedback',
     kitty: 'launch Pi in the task tag folder (JSON)\n  ID [--expected-updated-at REVISION] [--json]\n  ID --dispatch --expected-updated-at REVISION  claim an assigned task in Pi and start once\n  Exit 3: uncertain launch. Check Kitty before retrying.',
     show: 'show or reopen the desktop reminder\n  show ID --json  read one task without refreshing the desktop', import: 'import a Markdown file once, without changing it\n  path  Markdown file',
     export: 'write active notes as Markdown to stdout\n  --all  include active/in-progress/done notes',

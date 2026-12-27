@@ -411,6 +411,13 @@ export class Store {
           if(session!==null) this.recordSession(id,r.pi_sessions,session);
           break;
         }
+        case 'clarify':
+          if(status!=='working'||!manager||!owner.inbox||dispatch?.manager_session!==manager||
+              dispatch.launch_id!==launchId||dispatch.pi_session_id!==owner.worker||
+              !this.row('SELECT 1 FROM pending_reviews WHERE note_id=?',id)) throw invalid();
+          // Invalidate the saved report and any in-flight release without
+          // releasing the dispatch, its slot or recording human feedback.
+          change(null,'in_progress',{status:'working',feedback}); break;
         case 'needs_input':
           if(status!=='working'||!text) throw invalid();
           change(null,'in_progress',{status:action,report:text,feedback}); break;

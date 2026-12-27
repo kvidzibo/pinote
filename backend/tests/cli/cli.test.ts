@@ -591,7 +591,7 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
   if (manager) {
     const send = (event: string) => f.cli('message', '1', 'Continue', '--reply-to', event, '--expected-updated-at', rev()).status;
     const first = local.response(Number(id), manager)!.events[0];
-    assert.equal(send(first.event_id), 1, 'do not wake a worker awaiting merges');
+    assert.equal(send(first.event_id), 1, 'do not wake a worker awaiting merges implicitly');
     assert.ok(local.beginWatcher(key));
     local.finish(key, 'interrupted', '', rev());
     assert.equal(publish(), undefined, 'a paused worker still owns the task');
@@ -599,6 +599,8 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
     assert.equal(paused.status, 'paused');
     assert.deepEqual(paused.events.map((e: { outcome: string }) => e.outcome), ['response', 'interrupted']);
     const event = paused.events.at(-1).event_id;
+    assert.match(f.cli('message', '1', 'Verify', '--clarify', '--reply-to', event, '--expected-updated-at', rev()).stdout, /idle worker/);
+    assert.equal(store.get(id).waiting_for_prs, true);
     assert.equal(f.cli('message', '1', 'Continue').status, 1, 'a pause requires explicit event and revision');
     assert.equal(send(first.event_id), 1);
     assert.equal(send(event), 0);
@@ -623,8 +625,11 @@ for (const managed of [true, false]) test(`a saved ${managed ? 'managed' : 'stan
     assert.ok(old);
     local.detached(key, 'busy');
     local.detached(key, 'settled');
-    if (manager) local.response(Number(id), manager);
-    else assert.notEqual(submit().status, 0, 'standalone verification needs the event ID');
+    if (manager) {
+      const event = local.response(Number(id), manager)!.events.at(-1)!.event_id;
+      assert.match(f.cli('message', '1', 'Verify', '--clarify', '--reply-to', event, '--expected-updated-at', rev()).stdout, /idle worker/);
+      assert.equal(store.get(id).waiting_for_prs, true);
+    } else assert.notEqual(submit().status, 0, 'standalone verification needs the event ID');
     assert.match(f.cli(...command(verified, old)).stdout, /--reply-to EVENT/);
     assert.equal(publish(), undefined, 'reading the settlement is not verification');
     assert.equal(save(verified, inspect()).waiting_for_prs, true);
@@ -660,7 +665,7 @@ for (const field of ['PRs', 'PR']) test(`message uses a recorded PR event for a 
   const message = ['message', String(id), 'Resolve the conflicts'];
   const reply = (revision = rev()) => [...message, '--reply-to', workerEvent, '--expected-updated-at', revision];
   const send = (revision = rev()) => [...reply(revision), '--pr-event', prEvent];
-  assert.equal(f.cli(...reply()).status, 1, 'an idle worker awaiting merges needs a PR event');
+  assert.equal(f.cli(...reply()).status, 1, 'no implicit follow-up on a saved report');
   const stale = rev();
   setLink('https://github.com/org/repo/pull/354');
   assert.equal(f.cli(...send()).status, 1, 'a PR event cannot authorize work on a link that was replaced');
@@ -672,6 +677,20 @@ for (const field of ['PRs', 'PR']) test(`message uses a recorded PR event for a 
   local.finish(key, 'response', 'Conflicts resolved', rev());
   workerEvent = readWorker();
   assert.equal(f.cli(...send()).status, 1, 'a fresh worker response does not make the PR event reusable');
+
+  store.agentAction(id, 'needs_input', rev(), 'Which platform?', { manager });
+  local.recordPRs(Number(id), key.launch_id, [{ url, state: 'failed', observation: { head: 'b'.repeat(40) } }]);
+  const failure = local.prNotices(f.database, manager).at(-1)!.event_id;
+  const fix = () => [...reply(), '--pr-event', failure];
+  assert.match(f.cli(...fix()).stdout, /needs_input/);
+  store.agentAction(id, 'reply', rev(), 'Linux');
+  assert.match(f.cli(...fix()).stdout, /pending_human_reply/);
+  assert.equal(local.queued(key), undefined);
+  f.ok('message', String(id), 'Linux', '--reply-to', workerEvent, '--expected-updated-at', rev());
+  assert.ok(local.take(key, workerEvent));
+  local.finish(key, 'response', 'Using Linux', rev());
+  workerEvent = readWorker();
+  assert.equal(JSON.parse(f.ok(...fix())).reply_to, workerEvent, 'the PR issue was not consumed');
 });
 
 for (const quit of [true, false]) test(`standalone ${quit ? 'quit' : 'reap'} releases just the exited slot across restart`, t => {
@@ -1206,9 +1225,11 @@ test('invalid agent creation and worker options fail before opening the database
   assert.ok(!existsSync(f.database));
   assert.ok(!existsSync(join(f.root, 'data/pinote/display.lock')));
 });
-test('message PR events require a worker event and revision before opening the database', t => {
+test('message PR remediation and clarification are exclusive and require a worker event and revision before opening the database', t => {
   const f = fixture(t), message = ['message', '1', 'Resolve the conflicts'];
   for (const flags of [
+    ['--clarify'], ['--clarify', '--reply-to=w'], ['--clarify', '--expected-updated-at=r'],
+    ['--clarify', '--pr-event=p', '--reply-to=w', '--expected-updated-at=r'],
     ['--pr-event=p'], ['--pr-event=p', '--reply-to=w'], ['--pr-event=p', '--expected-updated-at=r'],
     ['--pr-event= ', '--reply-to=w', '--expected-updated-at=r'],
     ['--pr-event=p', '--reply-to=w', '--expected-updated-at=r', '--pr-links=https://github.com/org/repo/pull/353'],
@@ -1229,7 +1250,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.73.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.74.0\n');
   const help = f.ok('agent', '--help');
   assert.match(help, /create --text TEXT .*\[--cwd CWD\]/);
   assert.doesNotMatch(help, /,add,|add --text/);
