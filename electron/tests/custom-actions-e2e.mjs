@@ -389,6 +389,21 @@ try {
   await review.click();
   assert.equal(await launchModel.textContent(),'org/astra');
   assert.equal(await thinking.textContent(),'low');
+  // A right-click clears a picker; another restores just that picker, also after a restart or a clear with None.
+  await startCommand.click({button:'right'});
+  assert.equal(await startCommand.textContent(),'');
+  await until(async()=>(await saved()).clearedLaunch?.kittyStartCommand==='review','The cleared command is saved');
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  assert.equal(await startCommand.getAttribute('title'),'Start command: None · Right-click to restore /review');
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'None',exact:true}).click();
+  assert.equal(await thinking.textContent(),'');
+  await startCommand.click({button:'right'});
+  assert.equal(await startCommand.textContent(),'/review');
+  assert.equal(await thinking.textContent(),'','Restoring the command leaves the other pickers alone');
+  await thinking.click({button:'right'});
+  assert.equal(await thinking.textContent(),'low');
+  assert.equal(await launchModel.textContent(),'org/astra');
   await writeFile(kittyLog,'');
   assert.equal(current().agent_notes.Model,'one/opus:high');
   await launchModel.click({button:'right'});

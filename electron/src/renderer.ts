@@ -3931,6 +3931,11 @@ function insertTemplate(template: Template): void {
 }
 // Unlike creation fields, launch preferences apply to existing tasks too.
 type LaunchKey = keyof LaunchSelection;
+function setLaunch<K extends LaunchKey>(key: K, value?: UIState[K]) {
+  if (value) { state[key] = value; return; }
+  if (state[key]) (state.clearedLaunch ??= {})[key] = state[key];
+  delete state[key];
+}
 function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: string, searchFor: string, hint: string,
   load: () => Promise<readonly NonNullable<UIState[K]>[] | null>) {
   const icon = { src: `icons/lucide-${iconName}.svg` };
@@ -3938,15 +3943,13 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   node.className = 'launch-picker composer-field';
   node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
-  node.addEventListener('contextmenu', e => { e.preventDefault(); pick(); });
+  node.addEventListener('contextmenu', e => { e.preventDefault(); pick(state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); });
   function pick(value?: UIState[K], previous?: LaunchSelection) {
     if (readonly || closing) return;
-    if (value) state[key] = value; else delete state[key];
+    setLaunch(key, value);
     if (previous) {
-      if (key === 'kittyStartCommand') {
-        if (previous.launchModel) state.launchModel = previous.launchModel; else delete state.launchModel;
-      }
-      if (previous.launchThinking) state.launchThinking = previous.launchThinking; else delete state.launchThinking;
+      if (key === 'kittyStartCommand') setLaunch('launchModel', previous.launchModel);
+      setLaunch('launchThinking', previous.launchThinking);
     }
     renderToolbar(); saveSoon();
   }
@@ -3954,11 +3957,11 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     return value ? key === 'kittyStartCommand' ? `/${value}` : value : 'None';
   }
   function render() {
-    const value = state[key];
+    const value = state[key], cleared = state.clearedLaunch?.[key];
     node.disabled = readonly;
     node.classList.toggle('chosen', !!value);
     caption.textContent = !value ? '' : key === 'launchModel' ? value.slice(value.indexOf('/') + 1) : display(value);
-    node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : ''}`;
+    node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     node.setAttribute('aria-label', node.title);
   }
   async function open() {
