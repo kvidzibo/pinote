@@ -135,7 +135,7 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const order = value.order;
   if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
-  const elements = [...ids, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'actions'];
+  const elements = [...ids, 'task-id', 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'actions'];
   if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
   const fields = value.row.filter(validLayoutField);
   if (fields.length > MAX_LAYOUT_FIELDS || !uniqueList(value.row, [...elements, ...fields]) ||
