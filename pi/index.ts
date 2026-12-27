@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { validPromptName } from './config-path.js';
 import { PinoteFailure } from './extension/client.ts';
@@ -23,6 +24,16 @@ import { agentMessage, database, hiddenFields, noteCommand, redactHiddenContext,
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
 const key = Symbol.for('pinote.remote.new-transfer.v1');
 const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map());
+
+// Pi can reuse the loaded factory across sessions. Snapshot the release with the
+// code that generates the instructions and handles the session socket, not at session_start.
+function installedVersion(): string | undefined {
+  try {
+    const { name, version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+    if (name === 'pi-note' && typeof version === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(version)) return version;
+  } catch { /* The package may be mid-install. */ }
+}
+const loadedVersion = installedVersion();
 
 const WATCHER = 'pinote-field-watcher';
 const AUTOSTART = 'pinote-autostart';
@@ -86,6 +97,14 @@ export default function pinote(pi: ExtensionAPI): void {
   let tools: ReturnType<typeof registerTools> | undefined, ready = false, shownSelection: number | null | undefined;
   const ours = new Set<string>();
   let cli: string | undefined;
+  let warnedVersion: string | undefined;
+  function checkVersion(ctx: ExtensionContext) {
+    if (!loadedVersion || !ctx.hasUI || !ctx.isIdle()) return;
+    const installed = installedVersion();
+    if (!installed || installed === loadedVersion || installed === warnedVersion) return;
+    warnedVersion = installed;
+    ctx.ui.notify(`Pinote: this session still uses pi-note ${loadedVersion} instructions and commands. Run /reload when ready to use ${installed}.`, 'warning');
+  }
   let hiddenForSources: Set<string> | undefined;
   function refreshHiddenFields() {
     try { hiddenForSources = hiddenFields(); }
@@ -381,6 +400,12 @@ export default function pinote(pi: ExtensionAPI): void {
       ctx.ui.notify(error instanceof PinoteFailure ? error.message : 'Pinote unavailable or launch task changed: check the note CLI and task revision. Use /pinote to select manually; launch requests are never retried.', 'warning');
     }
     if (registering) register(ctx);
+    // Catch updates between runs, even in a tab left idle. Never reload on the user's behalf.
+    if (session && !session.signal.aborted && ctx.hasUI && loadedVersion) {
+      checkVersion(ctx);
+      const timer = setInterval(() => checkVersion(ctx), 60_000).unref();
+      session.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+    }
     cli = session && tools?.agentInterface === 'cli' && tools.commands.length ? await sessionCli(pi, ctx, session, tools.commands).catch(() => undefined) : undefined;
     hiddenForSources = undefined;
     cliExplained = !!cli;
@@ -482,6 +507,7 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
+    checkVersion(ctx);
     session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.
     await sync(ctx);
     if (!event.aborted && session?.hasPendingFieldNotifications) {

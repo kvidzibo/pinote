@@ -29,6 +29,14 @@ pi install ./pi
 - Load the package once per Pi process. Installation never edits personal Pi,
   shell, systemd or desktop configuration.
 
+After updating pi-note, run **`/reload`** in each existing Pi session when
+you’re ready. The session keeps its loaded instructions and command handlers
+until then. Starting with pi-note 0.123.1, a running session warns once per
+changed package version while idle or when a run settles. Older sessions
+cannot show this warning. For example, if you still see the session commands
+`tags`, `propose` and `follow-up`, reload to pick up the 0.123.0 interface
+(`note add --tag` and `note agent tags`).
+
 ## Use
 
 Open **`/pinote`** for the searchable task list, newest first, with **+ New task**
