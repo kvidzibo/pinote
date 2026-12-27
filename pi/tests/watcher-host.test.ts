@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { z } from 'zod';
 import { connectPeer } from '../extension/client.ts';
 import { Store } from '../../backend/src/store.ts';
 import { LocalStore } from '../extension/local-store.ts';
@@ -209,6 +210,60 @@ test('desktop releases the saved report only after every linked GitHub PR merges
   assert.equal(review.agent_report, 'Verified');
   assert.equal(review.state, 'in_progress');
   assert.equal(review.waiting_for_prs, undefined);
+});
+
+test('an opted-in watcher wakes a standalone worker once, when every linked PR is merged', async t => {
+  const { cli, note, dir } = await githubFixture(t);
+  const path = fileURLToPath(new URL('../watchers/github-pr.mjs', import.meta.url));
+  const configure = (params?: object) => writeFile(join(dir, 'pi-note.json'), JSON.stringify({ fieldWatchers: [{ path, enabled: true, ...(params && { params }) }] }));
+  const link = async (PRs: string[]) => {
+    const { updated_at } = await cli('agent', 'get', '1');
+    return cli('agent', 'update', '1', '--expected-updated-at', updated_at, '--set-json', JSON.stringify({ PRs }));
+  };
+  const url = (n: number) => 'https://github.com/org/repo/pull/' + n;
+  await cli('add', '--json', '--', 'Follow up');
+  let task = await link([url(352), url(353)]);
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  let automation = await FieldAutomation.open({ noteCommand: note });
+  t.after(() => automation.close());
+  const settle = async () => { for (let i = 0; i < 3; i++) await automation.tick(); };
+  const recheck = async () => {
+    const db = new DatabaseSync(automation.path);
+    // Only checks still scheduled: a finished field is never checked again.
+    try { db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0) WHERE json_extract(job,'$.due') IS NOT NULL"); } finally { db.close(); }
+    await settle();
+  };
+  await settle();
+  assert.ok(automation.statuses(task)[0].result.items?.every(item => item.state === 'merged'));
+  assert.deepEqual(automation.notices(task, 'worker'), [], 'off by default');
+
+  await writeFile(join(dir, 'state'), 'OPEN\n');
+  await configure({ wakeOnMerge: true });
+  await settle();
+  assert.deepEqual(automation.notices(task, 'worker'), [], 'one PR is still open');
+  await writeFile(join(dir, 'state'), 'CLOSED\n');
+  await recheck();
+  assert.deepEqual(automation.notices(task, 'worker'), [], 'closed is not merged');
+  await writeFile(join(dir, 'state'), 'MERGED\n');
+  await recheck();
+  const [notice, ...rest] = automation.notices(task, 'worker');
+  assert.deepEqual(rest, []);
+  assert.ok(z.string().uuid().safeParse(notice.id).success, 'a valid receipt');
+  assert.deepEqual([notice.field, notice.message], ['PRs', 'All 2 linked PRs are merged']);
+  assert.deepEqual(automation.notices(task, 'other'), [], 'only the owning conversation');
+  assert.deepEqual(automation.notices({ ...task, waiting_for_prs: true }, 'worker'), [], 'a held report is released instead');
+
+  await automation.close();
+  automation = await FieldAutomation.open({ noteCommand: note });
+  assert.deepEqual(automation.notices(task, 'worker', [notice.id]), [], 'acknowledged across restarts');
+  task = await link([url(352), url(353), 'https://forgejo.example/org/repo/pulls/1']);
+  await settle();
+  assert.deepEqual(automation.notices(task, 'worker', [notice.id]), [], 'an unchecked PR of another provider blocks the alert');
+  task = await link([url(352), url(353), url(354)]);
+  await settle();
+  const again = automation.notices(task, 'worker', [notice.id]);
+  assert.equal(again.length, 1, 'a further merged PR alerts anew');
+  assert.notEqual(again[0].id, notice.id);
 });
 
 test('managed PRs wake only their owner through CI, close, restart and final review', async t => {

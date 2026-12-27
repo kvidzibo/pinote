@@ -55,7 +55,7 @@ class FieldHandlerFailure extends Error {}
 export type FieldStatus = { watcherId: string; field: string; value: string; result: FieldResult; checkedAt?: string; stale: boolean };
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
 // Watchers see a list in its text form, as the CLI's field events report it.
-type Task = { id: number; worker_launch_id?: string; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
+type Task = { id: number; worker_launch_id?: string; waiting_for_prs?: boolean; state: string; updated_at: string; agent_notes: Record<string, FieldValue> };
 export type PublishReview = (params: { database: string; id: number; revision: string; merged: string[] }) => Promise<void>;
 const noteText = (task: Pick<Task, 'agent_notes'>, field: string): string | undefined => Object.hasOwn(task.agent_notes, field) ? fieldText(task.agent_notes[field]) : undefined;
 type PRResult = FieldResult | NonNullable<FieldResult['items']>[number];
@@ -111,6 +111,11 @@ function prResults(watcher: FieldWatcher, field: string, value: string, result: 
 // Released GitHub keys preserved owner/repository casing; GitHub treats it as insignificant.
 const prKey = (watcher: FieldWatcher, key: string) => watcher.name === 'GitHub PR'
   ? key.replace(/^pr:([^:]+):/, (_, repository: string) => `pr:${repository.toLowerCase()}:`) : key;
+/** PR and PRs may refer to the same URL: a newer observation supersedes an older one. */
+const allMerged = (links: readonly string[], observations: readonly { items: NonNullable<FieldResult['items']> }[]) => {
+  const states = new Map(observations.flatMap(({ items }) => items.map((item) => [item.url, item.state] as const)));
+  return links.every((url) => states.get(url) === 'merged');
+};
 const prRepository = (url: string) => url.replace(/\/pulls?\/\d+$/, '');
 /** How long an alerted conflict may stay unresolved before another PR of the repository is alerted instead. */
 const CONFLICT_TURN_MS = 60 * 60_000;
@@ -445,6 +450,26 @@ export class FieldAutomation {
       return [{ watcherId: watcher.id, field: job.event.field, value: job.event.value, result: job.result, checkedAt: job.checkedAt, stale: job.stale ?? false }];
     }));
   }
+  /** Current results of the bundled PR watchers, oldest first. */
+  private prObservations(statuses: readonly FieldStatus[]) {
+    return statuses.filter((status) => !status.stale).sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? '')).flatMap((status) => {
+      const watcher = this.enabled.find((w) => w.id === status.watcherId);
+      return watcher && builtinPR(watcher) ? [{ watcher, status, items: prResults(watcher, status.field, status.value, status.result) ?? [] }] : [];
+    });
+  }
+  /** Opt-in alert once every linked PR is merged. The ID names the set of links, so receipts keep it to one turn per set. */
+  private mergeNotice(task: Task, statuses: readonly FieldStatus[]): FieldNotice | undefined {
+    if (task.waiting_for_prs) return; // The merge releases the saved report for review instead.
+    const observations = this.prObservations(statuses);
+    if (!observations.some(({ watcher, items }) => watcher.params.wakeOnMerge === true && items.length)) return;
+    const links = reviewLinks(task.agent_notes);
+    if (!links?.length || !allMerged(links, observations)) return;
+    // Receipts are UUIDs: version 8 is reserved for custom ones such as this hash.
+    const id = createHash('sha256').update(JSON.stringify([task.id, ...links.sort()])).digest('hex')
+      .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-8$3-8$4-$5');
+    return { id, taskId: task.id,
+      field: observations.at(-1)!.status.field, message: links.length === 1 ? 'The linked PR is merged' : `All ${links.length} linked PRs are merged` };
+  }
   // Check the durable snapshot on startup too: every PR may have merged before
   // the manager submitted the report, with no further watcher runs scheduled.
   private async releaseReviews(valid: () => boolean): Promise<void> {
@@ -455,13 +480,8 @@ export class FieldAutomation {
       const task = { id: row.id, agent_notes: JSON.parse(row.agent_notes) };
       const links = reviewLinks(task.agent_notes);
       if (!links) continue;
-      // PR and PRs may refer to the same URL. A newer observation supersedes an older one.
-      const states = new Map<string, string | undefined>();
-      for (const status of this.statuses(task).sort((a, b) => (a.checkedAt ?? '').localeCompare(b.checkedAt ?? ''))) {
-        const watcher = this.enabled.find(w => w.id === status.watcherId);
-        if (!watcher || !builtinPR(watcher) || status.stale) continue;
-        const items = prResults(watcher, status.field, status.value, status.result) ?? [];
-        for (const item of items) states.set(item.url, item.state);
+      const observations = this.prObservations(this.statuses(task));
+      for (const { watcher, status, items } of observations) {
         // Closed PRs can reopen. Keep checking even without a managed launch.
         if (items.some(item => item.state === 'closed')) {
           const due = status.checkedAt ? Date.parse(status.checkedAt) + recheckSeconds(watcher) * 1000 : Date.now();
@@ -470,7 +490,7 @@ export class FieldAutomation {
             .run(due, watcher.id, task.id, status.field);
         }
       }
-      if (links.every(url => states.get(url) === 'merged')) await this.publishReview({ database: this.notes.database, id: row.id, revision: row.updated_at, merged: links });
+      if (allMerged(links, observations)) await this.publishReview({ database: this.notes.database, id: row.id, revision: row.updated_at, merged: links });
     }
   }
   /** Scheduler-wide health, separate from task results and worker alerts. A single failed check is only logged. */
@@ -571,6 +591,8 @@ export class FieldAutomation {
       const field = row.watcher_id + ':' + row.field;
       if (!managed.has(field) && fields.has(field) && !received.has(row.id)) result.push({ id: row.id, taskId: task.id, field: row.field, message: row.message });
     }
+    const merged = this.mergeNotice(task, statuses);
+    if (merged && !received.has(merged.id)) result.push(merged);
     return result.slice(0, 64);
   }
   start(): void {
@@ -854,18 +876,20 @@ export class FieldAutomation {
     const saved = this.transaction(() => {
       if (!unchanged()) return false;
       if (event.value === null) { this.clear(job.watcherId, event.taskId, event.field); this.prunePRNotices(job.watcherId, event.taskId); return true; }
-      const items = managerLaunch ? prResults(watcher, event.field, event.value, result) : undefined;
+      const items = prResults(watcher, event.field, event.value, result);
       if (managerLaunch && items?.length) {
         if (latest.worker_launch_id !== managerLaunch || this.notes.managedDispatches().get(task.id) !== managerLaunch) return false;
         const local = LocalStore.open(this.notes.database);
         if (!local) throw new Error('Manager inbox unavailable');
         try { local.recordPRs(task.id, managerLaunch, items); } finally { local.close(); }
         // Keep provider metadata out of the worker context and subsequent
-        // script inputs. A closed PR can reopen even before report submission.
+        // script inputs.
         delete result.observation;
         for (const item of items) delete item.observation;
-        if (!result.recheckAfterSeconds && items.some(item => item.state === 'closed')) result.recheckAfterSeconds = recheckSeconds(watcher);
       }
+      // A closed PR can reopen and merge, even before report submission.
+      if ((managerLaunch || builtinPR(watcher) && watcher.params.wakeOnMerge === true) && !result.recheckAfterSeconds
+        && items?.some(item => item.state === 'closed')) result.recheckAfterSeconds = recheckSeconds(watcher);
       const managed = this.recordPRNotices(watcher, job, latest, result);
       const notification = result.notification;
       if (managed || !notification) this.db.prepare('DELETE FROM fw_notices WHERE watcher_id=? AND task_id=? AND field=?').run(job.watcherId, event.taskId, event.field);
