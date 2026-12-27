@@ -554,6 +554,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
     but movable. You can also move the agent badge and the **Body character count**
     independently. Fields enabled with **Show in task list** start after the
     title and its indicators. Move each one independently.
+  - Check **Task ID** under the preview to show each task's number, such as
+    `#1706`, before its tag. It is off by default and movable like the rest.
+    On rows too narrow for it, the number is hidden.
   - Uncheck **Agent origin** under the preview to hide the robot for that
     state, including during multi-select. You can still click the task title
     to open its review. Agent status badges stay visible. The **Assigned

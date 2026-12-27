@@ -38,7 +38,7 @@ test('an explicit retry recovers a committed follow-up after losing the CLI resp
   const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(note, ['--no-notify', ...args])).stdout);
   const parent = await cli('agent', 'create', '--text=Parent', '--tag=Docs');
   await session.start([], 'conversation', { scope: 'local', contextId: 'retry', state: { selectedId: parent.id } }, 'creator');
-  const create = (title: string) => session.tool('create_follow_up', { task_id: parent.id, task: { title, tag: 'Docs' } });
+  const create = (title: string, check = false) => session.tool('create_follow_up', { task_id: parent.id, task: { title, tag: 'Docs' }, check });
   // Run the real CLI through commit, then drop just its reply. Reconnecting must not itself replay the tool.
   const wrapper = join(dir, 'lose-reply');
   await writeFile(wrapper, `#!${process.execPath}
@@ -55,9 +55,10 @@ process.stdout.write(output);
   assert.equal(tasks.length, 2);
   const first = tasks.find((task: { id: number }) => task.id !== parent.id);
   await create('Other follow-up');
-  const recovered = await create('Check docs');
+  const recovered = await create('Check docs', true);
   assert.deepEqual(recovered, { id: first.id, related_task_id: parent.id });
   assert.equal((await cli('list', '--all', '--json')).length, 3);
+  assert.match((await create('Check docs', true) as { status: string }).status, /Nothing created/);
   assert.notDeepEqual(await create('Check docs'), recovered, 'A separate approval can create an identical follow-up');
   assert.equal((await cli('list', '--all', '--json')).length, 4);
   assert.equal(session.view?.state.selectedId, parent.id);

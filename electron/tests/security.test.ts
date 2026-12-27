@@ -315,11 +315,11 @@ test('task row validation requires unique tag and text and allows optional reord
   for (const key of TASK_ACTION_STATES) {
     const defaults = defaultTaskActions();
     const accepts = (row: unknown) => validState({ ...initialState(), taskActions: { ...defaults, [key]: { ...defaults[key], row } } });
-    for (const row of [['task-text', 'task-tag'], ['actions', 'preview', 'task-text', 'copy', 'task-tag'], [...taskActionIds(key), 'actions', 'task-tag', 'task-text']]) assert.ok(accepts(row));
+    for (const row of [['task-text', 'task-tag'], ['task-id', 'task-tag', 'task-text'], ['actions', 'preview', 'task-text', 'copy', 'task-tag'], [...taskActionIds(key), 'actions', 'task-tag', 'task-text']]) assert.ok(accepts(row));
     for (const row of [null, undefined, 'task-tag', [], ['task-tag'], ['task-text'],
       ['task-tag', 'task-text', 'task-tag'], ['task-tag', 'task-text', 'task-text'],
       ['task-tag', 'task-text', 'agent-status', 'agent-status'], ['task-tag', 'task-text', 'more-lines', 'more-lines'],
-      ['task-tag', 'task-text', 'preview', 'preview'], ['task-tag', 'task-text', 'actions', 'actions'],
+      ['task-id', 'task-tag', 'task-text', 'task-id'], ['task-tag', 'task-text', 'preview', 'preview'], ['task-tag', 'task-text', 'actions', 'actions'],
       ['task-tag', 'task-text', 'unknown'], ['task-tag', 'task-text', ...Array(1)],
       Object.assign(Array(3), { 0: 'task-tag', 2: 'task-text' }),
     ]) assert.ok(!accepts(row), JSON.stringify(row));
@@ -332,12 +332,12 @@ test('row indicators migrate next to the title and keep independent positions ou
   assert.ok(validState({ ...initialState(), taskActions: settings }));
   assert.deepEqual(normalizeTaskActions(settings).active.row,
     ['task-text', 'agent-status', 'more-lines', 'field:Notes', 'preview', 'task-tag']);
-  settings.active.row = ['more-lines', 'task-tag', 'task-text', 'preview', 'agent-status'];
+  settings.active.row = ['more-lines', 'task-id', 'task-tag', 'task-text', 'preview', 'agent-status'];
   assert.deepEqual(normalizeTaskActions(settings), settings);
   applyTaskActions(settings, 'active');
   assert.deepEqual(settings.in_progress.row, settings.active.row);
   assert.ok(validState({ ...initialState(), taskActions: settings }));
-  for (const id of ['agent-status', 'more-lines']) {
+  for (const id of ['agent-status', 'more-lines', 'task-id']) {
     const active = { ...settings.active, order: [...settings.active.order, id] };
     assert.ok(!validState({ ...initialState(), taskActions: { ...settings, active } }));
   }

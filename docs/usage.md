@@ -18,6 +18,9 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
+**Upgrading to 0.82.0:** From Pi's shell, creating a note first returns the open
+notes. See [Agent handoffs](#agent-handoffs).
+
 **Upgrading to 0.80.0:** Agents can't start tasks through the CLI. Commands run
 from Pi's shell (with `PI_SESSION_ID`) can't start, select, assign or interactively
 launch a task. See [Agent handoffs](#agent-handoffs).
@@ -110,6 +113,13 @@ completion; a stale revision fails without changing anything.
   `agent assign`, `agent create --cwd` and `kitty` without `--dispatch` fail without
   changing anything. Agents can still create unstarted tasks and dispatch tasks you
   assigned. This prevents accidental starts; it is not a security boundary.
+- **Agents check for duplicates first.** From Pi's shell, `add` and `agent create`
+  create nothing on the first call if there are open notes to compare. They exit 1 with
+  `outcome: "check_open_notes"` and the ID, tag and title of each active, in-progress
+  or scheduled note (only those with the given `--tag`, if any). If none covers the work,
+  the agent repeats the command with `--checked` right after the command name.
+  `pinote agent open [--tag TAG]` returns the same list. Your own commands and
+  Electron are unaffected.
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,
   removal and scheduling clear selections; restoring does not reselect.

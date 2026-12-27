@@ -259,6 +259,10 @@ export class LocalStore {
 
   // Share only outstanding requests across reconnects. A late acknowledgement
   // must never clear a newer approval for the same details.
+  pendingFollowUp(fingerprint: string) {
+    return !!this.db.prepare('SELECT 1 FROM pending_follow_ups WHERE fingerprint=?').get(fingerprint);
+  }
+
   followUpRequest(fingerprint: string) {
     return this.write(() => {
       const pending = this.db.prepare('SELECT request_id FROM pending_follow_ups WHERE fingerprint=?').get(fingerprint);
