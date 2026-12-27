@@ -169,7 +169,7 @@ function validLaunchSelection(value: Record<string, unknown>) {
 const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> => record(value) && validLaunchSelection(value) &&
   Object.keys(value).every(k => ['kittyStartCommand','launchModel','launchThinking'].includes(k));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyStartCommand','launchModel','launchThinking','launchHistory','clearedLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyStartCommand','launchModel','launchThinking','launchHistory','clearedLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   const creationFields = value.creationFields;
@@ -180,6 +180,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'composerAtTop') && typeof value.composerAtTop !== 'boolean') return false;
   if (Object.hasOwn(value, 'slashOnLastLine') && typeof value.slashOnLastLine !== 'boolean') return false;
   if (Object.hasOwn(value, 'autosave') && typeof value.autosave !== 'boolean') return false;
+  if (Object.hasOwn(value, 'enterStarts') && typeof value.enterStarts !== 'boolean') return false;
   if (Object.hasOwn(value, 'kittyTabTitle') && (typeof value.kittyTabTitle !== 'string' || !validKittyTabTitle(value.kittyTabTitle))) return false;
   if (!validLaunchSelection(value)) return false;
   const history = value.launchHistory;
