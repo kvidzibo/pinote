@@ -317,6 +317,29 @@ try {
   assert.equal(directLaunch.length,1);
   assert.equal(JSON.parse(directLaunch[0].find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).task_id,direct.id);
   assert.equal(await draft.textContent(),'Add a task…');
+  // Another client's edit right after the add is not launched.
+  await app.evaluate(({ipcMain})=>{
+    const backend = ipcMain._invokeHandlers.get('backend');
+    ipcMain.removeHandler('backend');
+    ipcMain.handle('backend',async(event,op,params)=>{
+      const reply = await backend(event,op,params);
+      if (op==='add') {
+        ipcMain.removeHandler('backend'); ipcMain.handle('backend',backend);
+        await new Promise(resolve=>{globalThis.__releaseAdd=resolve;});
+      }
+      return reply;
+    });
+  });
+  await writeFile(kittyLog,'');
+  await draft.fill('Retagged while adding'); await addStart.click();
+  await until(()=>app.evaluate(()=>!!globalThis.__releaseAdd),'The add reply is held');
+  const raced = tasks().find(note=>note.text==='Retagged while adding');
+  call('tag',{id:raced.id,revision:raced.updated_at,tag:'misc'});
+  await app.evaluate(()=>{globalThis.__releaseAdd(); delete globalThis.__releaseAdd;});
+  await page.locator('#notice').getByText(/was added but not started/).waitFor();
+  assert.equal(tasks().find(note=>note.id===raced.id).state,'active');
+  assert.equal(await readFile(kittyLog,'utf8'),'');
+  await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
 
   // The model and command can have different last-used thinking levels.
   await startCommand.click();

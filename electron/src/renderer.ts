@@ -365,6 +365,8 @@ function setComposerDraft(text: string): void {
 async function addTask(start = false): Promise<void> {
   // A paste still being stored belongs to this task.
   await composerEditor.imagesSettled();
+  // The tag or assignment can change during that wait.
+  if (start && startBlocked()) { report(`Not added: ${startBlocked()}.`); return; }
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion;
   // What the pickers show at submission.
@@ -392,7 +394,10 @@ async function addTask(start = false): Promise<void> {
     }
     showSaved(result.id);
     added = active?.notes.find(task => task.id === result!.id);
-    if (start && !added) report(`Task ${result.id} was added but not started: start it from the list.`);
+    // Never launch what another client changed meanwhile.
+    if (start && (!added || added.text.trim() !== text.trim() || added.tag !== tag)) {
+      added = undefined; report(`Task ${result.id} was added but not started: it is missing or changed. Check it in the list.`);
+    }
   } finally {
     adding = false; renderToolbar();
     handleManagerWake(result?.managerWake, priorNotice);
@@ -611,6 +616,8 @@ const assignControl = button(bot, 'Assign next task to agent', () => {
 });
 assignControl.id = 'assign-agent';
 const addStartIcon = { src: customIconUrl('kitty') };
+/** Why the next task cannot be started in Kitty as it is added, or an empty string. */
+const startBlocked = () => assignNext ? 'turn off Assign next task to agent first' : actionForTag(customAction('kitty')!, creationTag) ? '' : 'Start in Kitty is not available for this tag';
 const addStartControl = button(addStartIcon, 'Add and start in Kitty', () => { composer.focus(); return addTask(true); });
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
@@ -718,9 +725,9 @@ function renderToolbar(): void {
   for (const picker of Object.values(launchPickers)) picker.render();
   assignControl.disabled = readonly || adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
-  const startsTag = actionForTag(customAction('kitty')!, creationTag);
-  addStartControl.disabled = readonly || adding || assignNext || !startsTag;
-  addStartControl.title = `Add and start in Kitty${assignNext ? ': turn off Assign next task to agent first' : startsTag ? '' : ': not available for this tag'}`;
+  const blocked = startBlocked();
+  addStartControl.disabled = readonly || adding || !!blocked;
+  addStartControl.title = `Add and start in Kitty${blocked && `: ${blocked}`}`;
   phoneControl.disabled = readonly && !phoneEnabled;
   phoneControl.setAttribute('aria-pressed', String(phoneEnabled));
   phoneControl.title = `Allow phone connection: ${phoneProblem || (phoneEnabled ? 'On' : 'Off')} · Pair in Settings → Phone`;
