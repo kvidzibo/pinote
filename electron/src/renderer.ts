@@ -512,6 +512,20 @@ tagControl.addEventListener('contextmenu', e => { e.preventDefault(); creationTa
 const templateControl = button('template', 'Insert template', () => templatesMenu());
 templateControl.className = 'template-control'; templateControl.setAttribute('aria-haspopup', 'dialog');
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
+// Unlike creation fields, this is a preference for every Start in Kitty, including existing tasks.
+const startIcon = { src: 'icons/lucide-square-terminal.svg' };
+const startControl = button(startIcon, 'Start command', startCommandMenu);
+startControl.className = 'start-command composer-field';
+startControl.setAttribute('aria-haspopup', 'dialog');
+const startLabel = el('span');
+startControl.append(startLabel);
+startControl.addEventListener('contextmenu', e => { e.preventDefault(); pickStartCommand(); });
+function pickStartCommand(name?: string): void {
+  if (readonly || closing || name === state.kittyStartCommand) return;
+  if (name) state.kittyStartCommand = name; else delete state.kittyStartCommand;
+  renderToolbar();
+  saveSoon();
+}
 // Composer choices and checkboxes, including the unsaved Model preset. A new task gets the selected values.
 let creationFields: Record<string, string> = {};
 let toolbarFields: LayoutFieldId[] = [];
@@ -594,7 +608,7 @@ const assignControl = button(bot, 'Assign next task to agent', () => {
 assignControl.id = 'assign-agent';
 const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
-const filterCount = el('span'); filterControl.append(filterCount);
+const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
 async function toggleChecklist(): Promise<void> {
   const next = !collapsed; if (next) closeFind(false);
   await api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next;
@@ -609,6 +623,7 @@ const laterIcon = { src: 'icons/lucide-bookmark.svg' };
 const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; node: HTMLElement }> = {
   tag: { icon: 'tag', label: 'New-task tag', node: tagControl }, template: { icon: 'template', label: 'Template', node: templateControl },
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
+  startCommand: { icon: startIcon, label: 'Start command', node: startControl },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   filter: { icon: 'filter', label: 'Filter', node: filterControl }, collapse: { icon: 'collapse', label: 'Collapse', node: collapseControl },
@@ -679,6 +694,12 @@ function placeToolbar(): void {
   fitWindow();
 }
 function renderToolbar(): void {
+  const start = state.kittyStartCommand;
+  startControl.disabled = readonly;
+  startControl.classList.toggle('chosen', !!start);
+  startLabel.textContent = start ? `/${start}` : '';
+  startControl.title = start ? `Start command: /${start} · Right-click to clear` : 'Start command: None';
+  startControl.setAttribute('aria-label', startControl.title);
   assignControl.disabled = readonly || adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   showTag(tagControl, tagLabel, creationTag);
@@ -3846,6 +3867,33 @@ function insertTemplate(template: Template): void {
   composer.focus();
   confirmAction('Replace draft?', `The input already has text. Replace it with “${template.name}”?`, async () => apply(), 'Replace');
 }
+async function startCommandMenu(): Promise<void> {
+  const menu = layer('Start command', 'start-command');
+  const search = el('input'); search.type = 'search'; search.placeholder = 'Search personal prompts…'; search.setAttribute('aria-label', 'Search personal prompts');
+  const list = el('div', undefined, 'tag-list scroll');
+  list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Start commands');
+  menu.panel.append(search, list, el('p', 'Applies to every Start in Kitty instead of a task command or autostart. Choose None to restore normal behavior.', 'tag-hint'));
+  const add = (name?: string) => {
+    const label = name ? `/${name}` : 'None';
+    const b = button(startIcon, label, () => { pickStartCommand(name); menu.close(); });
+    b.className = name === state.kittyStartCommand ? 'tag-choice chosen' : 'tag-choice';
+    b.setAttribute('aria-pressed', String(name === state.kittyStartCommand));
+    b.append(el('span', label)); list.append(b);
+  };
+  let names: string[] | undefined;
+  const draw = () => {
+    const query = search.value.trim().replace(/^\//, '').toLocaleLowerCase();
+    list.replaceChildren();
+    if (!query) add();
+    if (!names) return;
+    const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
+    for (const name of matches) add(name);
+    if (!matches.length) list.append(el('p', names.length ? 'No matching prompts.' : 'No personal Pi prompts found.', 'empty'));
+  };
+  searchableList(search, list, draw);
+  names = await api.piPromptNames();
+  if (menu.panel.isConnected) draw();
+}
 function templatesMenu(): void {
   const menu = layer('Template', 'templates');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search templates…'; search.setAttribute('aria-label', 'Search templates');
@@ -3871,6 +3919,9 @@ function templatesMenu(): void {
     }
     if (!list.childElementCount) list.append(el('p', templates.length ? 'No matching templates.' : 'No templates yet.', 'empty'));
   };
+  searchableList(search, list, draw);
+}
+function searchableList(search: HTMLInputElement, list: HTMLElement, draw: () => void): void {
   search.addEventListener('input', draw);
   search.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') { e.preventDefault(); const items = list.querySelectorAll<HTMLButtonElement>('button'); if (e.key === 'Enter') items[0]?.click(); else items[e.key === 'ArrowUp' ? items.length - 1 : 0]?.focus(); }

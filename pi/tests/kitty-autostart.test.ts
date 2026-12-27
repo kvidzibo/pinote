@@ -11,10 +11,10 @@ import { kittySession } from './kitty-session.ts';
 function launchFixture(t: TestContext) {
   const session = kittySession(t);
   const { cli, temp } = session;
-  const request = (text: string) => {
+  const request = (text: string, startCommand?: string) => {
     const task = cli('add', '--json', '--', text);
     const started = cli('agent', 'start', String(task.id), '--expected-updated-at', task.updated_at);
-    return { task_id: task.id, updated_at: started.updated_at, prompt: 'is task clear?' };
+    return { task_id: task.id, updated_at: started.updated_at, ...(startCommand ? { startCommand } : { prompt: 'is task clear?' }) };
   };
   const configure = (value: object) => writeFileSync(join(temp, 'agent', 'pi-note.json'), JSON.stringify(value));
   return { ...session, request, configure };
@@ -124,6 +124,33 @@ test('Promptless autostart starts one turn after the card with only the task in 
 function contextTexts(client: { entries: { customType: string; content: string }[] }): string[] {
   return client.entries.filter(entry => entry.customType === 'pinote-context').map(entry => JSON.parse(entry.content).task.text);
 }
+
+test('the personal Start command overrides task commands and autostart once, without consuming task text', async t => {
+  const { open, request, configure } = launchFixture(t);
+  const text = 'Keep this task intact\n/audit private arguments';
+  configure({ commandOnStart: true, autostart: 'always', autostartWithoutPrompt: true });
+  const launched = await open(request(text, 'review'));
+  assert.deepEqual(launched.userMessages, [['/review', { expandPromptTemplates: true, deliverAs: 'followUp' }]]);
+  assert.deepEqual(launched.editor.writes, []);
+  assert.deepEqual(contextTexts(launched), [text]);
+  const resumed = await open(undefined, launched.entries);
+  assert.deepEqual(resumed.userMessages, []);
+  configure({ commandOnStart: false, autostart: 'never' });
+  assert.deepEqual((await open(request('Next', 'audit'))).sent, ['/audit after pinote-startup-task']);
+});
+
+test('missing or malformed Start commands never fall through to the task command', async t => {
+  const { open, request, configure } = launchFixture(t);
+  configure({ commandOnStart: true, autostart: 'always' });
+  for (const name of ['missing', 'shadowed', 'project-only']) {
+    const unavailable = await open(request('Task\n/audit', name));
+    assert.deepEqual(unavailable.sent, []);
+    assert.ok(unavailable.notices.some(message => message.includes(`/${name}`)));
+  }
+  const invalid = await open(request('Another\n/audit', 'review arg'));
+  assert.deepEqual(invalid.sent, []);
+  assert.equal(invalid.cards().length, 0);
+});
 
 test('Kitty Start invokes only the last line and omits it from agent context, not the saved task', async (t) => {
   const { open, request, configure, cli } = launchFixture(t);

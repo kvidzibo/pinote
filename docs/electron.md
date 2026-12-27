@@ -207,7 +207,7 @@ last tabs. Settings reopens on the tab used last.
   sit at the right edge. Each field with **Show in composer** enabled has its own
   row. **Show** hides or shows just that item; **Settings** always
   stays. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, the filter and each field picker. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
+  **Template**, **Start command**, the filter and each field picker. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
   drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
   hidden tag or field picker keeps its value for new tasks, and without **Move
   window** the window moves only through the window manager. The reset button
@@ -217,6 +217,10 @@ last tabs. Settings reopens on the tab used last.
   one fills the composer and puts the cursor at the end of its first line. An
   empty draft (or only `#`) is replaced at once; other text asks before
   replacing. Nothing is added until you press **Enter**.
+- **Start command** (terminal icon) searches the same personal Pi prompts as
+  typing `/`. The selection applies to every [Start in Kitty](#start-in-kitty),
+  including existing tasks. It stays on this device across restarts, even if
+  you hide the picker. Right-click or choose **None** to clear it.
 - **Choice pickers**, beside Template, appear for each choice field with
   **Show in composer** on under **Settings → Fields**. A picker shows its
   current option after the field's icon (only the icon in narrow windows); a new task gets the picked
@@ -790,7 +794,15 @@ Requirements:
   X11 display at `unix:@mykitty-<pid>` (`listen_on unix:@mykitty`). If none is
   reachable, it opens a new window without restoring saved tabs.
 
-The launch passes the task ID, revision and an optional start prompt. Pi does not
+With a **Start command** selected in the toolbar, Pi runs that personal
+template once instead of reading a command from the task, autostarting or
+drafting a prompt. This works even with **Invoke command on start** off.
+The task text stays intact. If the template is missing or shadowed, Pi warns
+and sends nothing. Only Start in Kitty with a Kitty tab and task handoff uses
+the selection, not Resume or other actions. Requires pi-note 0.113.0+;
+older versions just select the task.
+
+Otherwise the launch passes the task ID, revision and an optional start prompt. Pi does not
 select the task if the revision no longer matches. Launching never completes the
 task. By default, if the task text ends with `?` (ignoring trailing whitespace),
 Pi sends the **Autostart prompt** as your first message. With **Autostart without prompt** enabled, Pi starts that turn with the task context alone. When the autostart condition does not match, Pi puts

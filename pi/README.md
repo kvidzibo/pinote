@@ -273,6 +273,13 @@ disable autostart. A handoff that omits `prompt` only selects the task.
 
 ### Start with a Pi command
 
+Electron’s **Start command** picker (desktop 0.118.0+, pi-note 0.113.0+)
+overrides the last-line command, autostart and draft on each fresh **Start
+in Kitty**. It runs the selected personal prompt template without arguments
+and keeps the full task text. If the template is unavailable or shadowed,
+Pi warns instead of running a different command. Right-click the picker or
+choose **None** to return to the behavior below.
+
 In **Settings → Kitty → Autostart**, enable **Invoke command on start**
 (`"commandOnStart": true` in `pi-note.json`). It is off by default.
 `commandPrefix` defaults to `/`.

@@ -1,7 +1,7 @@
 import { opendir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, matchesGlob, relative, resolve } from 'node:path';
-import { getAgentDir } from '../../pi/config-path.js';
+import { getAgentDir, validPromptName } from '../../pi/config-path.js';
 
 async function promptSettings(agent: string): Promise<string[]> {
   try {
@@ -42,7 +42,7 @@ export async function piPromptNames(): Promise<string[]> {
     const file = basename(path);
     if (!file.endsWith('.md') || excluded.has(path)) return;
     const name = file.slice(0, -3);
-    if (!/^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]{0,127}$/u.test(name)) return;
+    if (!validPromptName(name)) return;
     // Pi applies ! patterns to the filename, agent-relative path and absolute path.
     const rel = relative(agent, path);
     if (!included.has(path) && patterns.some(p => matchesGlob(file, p) || matchesGlob(rel, p) || matchesGlob(path, p))) return;
