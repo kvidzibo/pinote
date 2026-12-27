@@ -239,8 +239,8 @@ must be executable (`chmod u+x`).
   When a Pi agent run starts or finishes, its selected task's next check is
   brought forward (pi-note 0.119.0+), at least 10 seconds after the last one.
   The desktop must be running; failed checks keep their retry delay.
-  For managed tasks and reports waiting for merges, both PR watchers
-  recheck closed PRs in case they reopen. Only `merged` for every linked
+  For managed tasks, reports waiting for merges and **Wake agent when all PRs
+  merge**, both PR watchers recheck closed PRs in case they reopen. Only `merged` for every linked
   PR releases the report for human review. Merging never completes the task.
 - A batch runs at most four `gh` calls at once, within 25 seconds. Unavailable
   entries retry without repeating alerts. If the deadline cuts later checks

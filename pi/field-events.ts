@@ -876,18 +876,20 @@ export class FieldAutomation {
     const saved = this.transaction(() => {
       if (!unchanged()) return false;
       if (event.value === null) { this.clear(job.watcherId, event.taskId, event.field); this.prunePRNotices(job.watcherId, event.taskId); return true; }
-      const items = managerLaunch ? prResults(watcher, event.field, event.value, result) : undefined;
+      const items = prResults(watcher, event.field, event.value, result);
       if (managerLaunch && items?.length) {
         if (latest.worker_launch_id !== managerLaunch || this.notes.managedDispatches().get(task.id) !== managerLaunch) return false;
         const local = LocalStore.open(this.notes.database);
         if (!local) throw new Error('Manager inbox unavailable');
         try { local.recordPRs(task.id, managerLaunch, items); } finally { local.close(); }
         // Keep provider metadata out of the worker context and subsequent
-        // script inputs. A closed PR can reopen even before report submission.
+        // script inputs.
         delete result.observation;
         for (const item of items) delete item.observation;
-        if (!result.recheckAfterSeconds && items.some(item => item.state === 'closed')) result.recheckAfterSeconds = recheckSeconds(watcher);
       }
+      // A closed PR can reopen and merge, even before report submission.
+      if ((managerLaunch || builtinPR(watcher) && watcher.params.wakeOnMerge === true) && !result.recheckAfterSeconds
+        && items?.some(item => item.state === 'closed')) result.recheckAfterSeconds = recheckSeconds(watcher);
       const managed = this.recordPRNotices(watcher, job, latest, result);
       const notification = result.notification;
       if (managed || !notification) this.db.prepare('DELETE FROM fw_notices WHERE watcher_id=? AND task_id=? AND field=?').run(job.watcherId, event.taskId, event.field);

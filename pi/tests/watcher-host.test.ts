@@ -229,7 +229,8 @@ test('an opted-in watcher wakes a standalone worker once, when every linked PR i
   const settle = async () => { for (let i = 0; i < 3; i++) await automation.tick(); };
   const recheck = async () => {
     const db = new DatabaseSync(automation.path);
-    try { db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)"); } finally { db.close(); }
+    // Only checks still scheduled: a finished field is never checked again.
+    try { db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0) WHERE json_extract(job,'$.due') IS NOT NULL"); } finally { db.close(); }
     await settle();
   };
   await settle();
