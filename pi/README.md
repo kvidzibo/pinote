@@ -189,7 +189,9 @@ With pi-note 0.101.0+, desktop 0.108.0+ and CLI 0.65.0+, enable the
 [current bundled PR watchers](FIELD_EVENTS.md#github-pr) for the providers
 you use. On managed tasks the owner receives PR changes directly, even
 while a report awaits merges. No worker turn or selected task is required.
-See [handling PR events](../docs/usage.md#local-pi-responses).
+For missing verification on a saved report, use `pinote message --clarify`
+(CLI 0.74.0+), not a passing PR event. See
+[clarification and PR remediation](../docs/usage.md#local-pi-responses).
 Manual input in the worker tab ends the link;
 ordinary sessions have no new tools or worker instructions.
 

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,7 +15,8 @@ import { LocalStore } from '../extension/local-store.ts';
 import type { PinoteSession } from '../extension/session.ts';
 
 function setup(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'pinote-local-')), database = join(root, 'notes.db');
+  const root = mkdtempSync(join(tmpdir(), 'pinote-local-')), database = join(root, 'pinote', 'notes.db');
+  mkdirSync(join(root, 'pinote'));
   const original = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = root;
   t.after(() => {
@@ -80,7 +81,7 @@ function setup(t: TestContext) {
     const settle = (aborted = false) => emit('agent_settled', { aborted });
     return { ...client, session, key, assistant, settle, read: () => store.response(task, manager)! };
   }
-  return { database, store, manager, tick, open, worker };
+  return { root, database, store, manager, tick, open, worker };
 }
 
 function reviews(t: TestContext) {
@@ -410,6 +411,76 @@ test('an unrelated nested turn settling at the answered revision does not consum
   assert.deepEqual(w.sent, [['Human answer', { deliverAs: 'followUp' }]]);
 });
 
+test('the Manager can clarify a saved report once on the idle launch, even with green CI', async t => {
+  const { root, database, notes, store, manager, dispatch, tick } = reviews(t);
+  notes.executions(1);
+  const w = await dispatch(), id = String(w.id), launch = w.key.launch_id;
+  const PRs = [384, 385].map(n => 'https://github.com/org/project/pull/' + n);
+  notes.update_agent(w.id, { PRs }, [], { expected_updated_at: w.rev() });
+  const { token } = store.startManager();
+  assert.ok(store.connectManager(token, manager));
+  const env: NodeJS.ProcessEnv = { ...process.env, XDG_DATA_HOME: root, XDG_STATE_HOME: root, PI_SESSION_ID: manager, PINOTE_MANAGER_LEASE: token };
+  const cli = (...args: string[]) => {
+    const result = spawnSync(join(import.meta.dirname, '../../backend/bin/pinote'), args, { env, encoding: 'utf8' });
+    assert.ok(result.stdout, result.stderr);
+    const value = JSON.parse(result.stdout);
+    assert.equal(result.status, value.error ? 1 : 0, result.stderr);
+    return value;
+  };
+  const save = (summary: string) => cli('agent', 'complete', id, '--message', summary + '\nPreview: run tests', '--expected-updated-at', w.rev());
+  const stale = w.rev();
+  assert.equal(save('Delivered').waiting_for_prs, true);
+  const saved = w.rev(), head = 'a'.repeat(40);
+  store.recordPRs(Number(id), launch, [{ url: PRs[0], state: 'passing', observation: { head, passed: 1 } }]);
+  const [green] = store.prNotices(database, manager);
+  const question = 'Confirm independent review of the exact head ' + head;
+  const event = store.inspect(launch, manager)!.last_event_id as string;
+  const message = (reply = event, rev = saved) => ['message', id, question, '--reply-to', reply, '--expected-updated-at', rev];
+  assert.match(cli(...message(), '--clarify').error, /pinote response/, 'unread');
+  const response = cli('response', id, '--json');
+  assert.equal(response.status, 'idle');
+  assert.equal(response.events.at(-1).event_id, event);
+  assert.match(cli(...message(), '--pr-event', green.event_id).error, /--pr-event.*--clarify/);
+  assert.match(cli(...message()).error, /--clarify/);
+  assert.match(cli(...message('stale'), '--clarify').error, /latest worker event/);
+  assert.match(cli(...message(event, stale), '--clarify').error, /changed elsewhere/);
+  env.PINOTE_MANAGER_LEASE = 'stale';
+  assert.match(cli(...message(), '--clarify').error, /manager is no longer active/);
+  delete env.PINOTE_MANAGER_LEASE;
+  env.PI_SESSION_ID = randomUUID();
+  assert.match(cli(...message(), '--clarify').error, /your current idle worker/);
+  env.PI_SESSION_ID = manager;
+  env.PINOTE_MANAGER_LEASE = token;
+  assert.equal(notes.get(w.id).waiting_for_prs, true);
+  assert.equal(store.queued(w.key), undefined);
+  assert.deepEqual(cli(...message(), '--clarify'), { launch_id: launch, reply_to: event, status: 'queued' });
+  assert.match(cli(...message(), '--clarify').error, /changed elsewhere/, 'duplicate');
+  assert.match(cli(...message(event, w.rev()), '--clarify').error, /requires a saved report/);
+  assert.equal(notes.get(w.id).waiting_for_prs, undefined);
+  assert.equal(notes.managerCounts().occupied, 1);
+  const publish = (merged = PRs, rev = w.rev()) => store.publishReview(launch, () =>
+    notes.agentAction(w.id, 'publish_review', rev, undefined, { merged, launchId: launch, inbox: store }));
+  assert.equal(publish(), undefined, 'queued');
+  w.syncTask();
+  await tick(); await tick();
+  assert.deepEqual(w.sent, [[question, { deliverAs: 'followUp' }]]);
+  assert.equal(publish(), undefined, 'running');
+  w.emit('agent_start');
+  w.assistant('Independently reviewed ' + head);
+  await w.settle();
+  assert.equal(cli('response', id, '--json').events.at(-1).text, 'Independently reviewed ' + head);
+  assert.throws(() => publish(PRs, saved), /changed elsewhere/);
+  assert.throws(() => publish(), /not available/, 'reading the response cannot republish the old report');
+  assert.equal(save('Verified').waiting_for_prs, true);
+  assert.throws(() => publish(PRs.slice(0, 1)), /not available/);
+  const review = publish()!;
+  assert.equal(review.agent_status, 'complete');
+  assert.match(review.agent_report!, /^Verified/);
+  assert.equal(review.state, 'in_progress');
+  assert.deepEqual(review.pi_sessions, [w.key.worker_session]);
+  assert.equal(notes.managerCounts().occupied, 0);
+});
+
 test('PR-only turns use the owner journal, not worker responses; stale launches cannot wake or act', async t => {
   const { database, notes, store, manager, tick, dispatch, open } = reviews(t);
   const w = await dispatch(), task = Number(w.id), launch = w.key.launch_id;
@@ -421,6 +492,7 @@ test('PR-only turns use the owner journal, not worker responses; stale launches 
   other.local.listen(database, other.ctx, store.startManager().token);
   assert.match(owner.local.managerRule!, /pinned to the verified head/);
   assert.match(owner.local.managerRule!, /--pr-event/);
+  assert.match(owner.local.managerRule!, /--clarify --reply-to WORKER_EVENT --expected-updated-at REV/);
   const head = 'a'.repeat(40);
   const record = (state: string, data = {}) => store.recordPRs(task, launch, [{ url, state, observation: { head, ...data } }]);
   owner.state.idle = false;
