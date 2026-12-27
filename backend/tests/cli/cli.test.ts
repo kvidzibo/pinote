@@ -1007,6 +1007,36 @@ test('an agent shell cannot start, select, launch or assign tasks', t => {
   Object.assign(f.env, { PI_SESSION_ID: undefined, PINOTE_MANAGER_LEASE: 'lease' });
   assert.equal(JSON.parse(f.ok('agent', 'start', '1', ...revision)).state, 'in_progress');
 });
+test('an agent shell sees the open notes before creating one', t => {
+  const f = fixture(t);
+  f.ok('agent', 'create', '--text=Fix backups\n\nPrivate details', '--tag=Docs');
+  f.ok('agent', 'create', '--text=Later', '--tag=Docs'); f.ok('schedule', '2', '2099-01-01 09:00');
+  f.ok('agent', 'create', '--text=Finished', '--tag=Docs'); f.ok('done', '3');
+  f.ok('add', 'x'.repeat(300));
+  const docs = [{ id: 1, tag: 'Docs', title: 'Fix backups' }, { id: 2, tag: 'Docs', title: 'Later' }];
+  assert.deepEqual(JSON.parse(f.ok('agent', 'open', '--tag=docs')).notes, docs);
+  assert.equal(f.ok('agent', 'open', '--tag=Empty'), 'null\n');
+  f.env.PI_SESSION_ID = 'worker';
+  const count = () => JSON.parse(f.ok('list', '--all', '--json')).length;
+  const blocked = (...args: string[]) => {
+    const result = f.cli(...args), output = JSON.parse(result.stdout);
+    assert.equal(result.status, 1); assert.equal(output.outcome, 'check_open_notes'); assert.match(output.status, /Nothing created.*--checked/);
+    return output.notes;
+  };
+  assert.deepEqual(blocked('agent', 'create', '--text=New', '--tag=docs'), docs);
+  assert.deepEqual(blocked('agent', 'create', '--text=New', '--tag=Docs', '--follow-up-to=1'), docs);
+  const all = [...docs, { id: 4, tag: null, title: 'x'.repeat(200) }];
+  assert.deepEqual(blocked('add', 'New'), all);
+  assert.deepEqual(blocked('New'), all);
+  assert.equal(count(), 4);
+  f.ok('agent', 'create', '--checked', '--text=New', '--tag=Docs');
+  f.ok('add', '--checked', 'New');
+  const first = ['agent', 'create', '--text=First', '--tag=Empty', '--follow-up-to=1', '--request-id', randomUUID()];
+  f.person('agent', 'create', '--text=Old', '--tag=Empty'); f.ok('done', '7');
+  const child = f.ok(...first);
+  assert.equal(f.ok(...first), child, 'A retry returns the committed follow-up instead of listing it');
+  assert.equal(count(), 8);
+});
 test('agent create records provenance without delegating; manual add --json stays ordinary', t => {
   const f = fixture(t), folder = join(f.root, 'Docs');
   f.env.PI_SESSION_ID = 'inherited-id';
@@ -1014,7 +1044,7 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.deepEqual(ordinary, { id: 1, text: 'Parent', state: 'active', tag: null, updated_at: ordinary.updated_at,
     agent_notes: {}, 'pi-sessions': [], markdown: 'Parent' });
   assert.deepEqual(JSON.parse(f.ok('list', '--json')), [{ id: 1, text: 'Parent', state: 'active', tag: null }]);
-  const created = JSON.parse(f.ok('agent', 'create', '--text', 'Follow up', '--tag', 'Docs', '--folder', folder,
+  const created = JSON.parse(f.ok('agent', 'create', '--checked', '--text', 'Follow up', '--tag', 'Docs', '--folder', folder,
     '--pi-session-id', 'session-1', '--related-task-id', '1'));
   assert.ok(statSync(folder).isDirectory());
   assert.deepEqual(created, { id: 2, text: 'Follow up', state: 'active', tag: 'Docs', updated_at: created.updated_at,
@@ -1025,7 +1055,7 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.deepEqual(JSON.parse(f.ok('list', '--json')).find((task: {id:number}) => task.id === 2),
     { id: 2, text: 'Follow up', state: 'active', tag: 'Docs', agent_origin: 'agent' });
   assert.deepEqual(JSON.parse(f.ok('show', '2', '--json')), created);
-  const automatic = JSON.parse(f.ok('agent', 'create', '--tag=Docs', '--text', 'Another follow-up', '--related-task-id', '1'));
+  const automatic = JSON.parse(f.ok('agent', 'create', '--checked', '--tag=Docs', '--text', 'Another follow-up', '--related-task-id', '1'));
   assert.deepEqual([automatic.agent_origin, automatic.creator_session, automatic.related_task_id, automatic.agent_status],
     ['agent', 'inherited-id', 1, null]);
   const selected = f.person('agent', 'create', '--tag=Docs', '--text=Start here', '--related-task-id=1', '--cwd', f.root, '--pi-session-id=inherited-id');
@@ -1272,7 +1302,7 @@ test('argument validation is exact for bigint IDs and bounded event cursors',()=
 });
 test('help/version/invalid input are side effect free',t=>{
   const f=fixture(t);
-  assert.equal(f.ok('--version'),'pinote 0.81.0\n');
+  assert.equal(f.ok('--version'),'pinote 0.82.0\n');
   const help = f.ok('agent', '--help');
   assert.doesNotMatch(help, /,add,|add --text/);
   const removed = f.cli('agent', 'add', '--text=x');
@@ -1471,6 +1501,7 @@ test('bigint output is exact and save precedes notifier failure',t=>{
   assert.equal(f.ok('--no-notify','large'),'Added note 9223372036854775806.\n');
   assert.match(f.ok('list','--json'),/"id":9223372036854775806/);
   assert.match(f.ok('agent','get','9223372036854775806'),/"id":9223372036854775806/);
+  assert.match(f.ok('agent','open'),/"id":9223372036854775806/);
   writeFileSync(join(f.bin,'dunstify'),'#!/bin/sh\nprintf "test: desktop unavailable" >&2\nexit 1\n',{mode:0o700});
   const result=f.cli('saved despite failure'); assert.equal(result.status,0);assert.match(result.stdout,/Added note 9223372036854775807/); assert.match(result.stdout,/Notes saved, but desktop refresh failed/);
   assert.match(f.ok(),/saved despite failure/); assert.equal(f.cli('show').status,1);

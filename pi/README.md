@@ -384,6 +384,12 @@ As of pi-note 0.106.0, proposals and follow-ups require a saved tag.
 Use `tags` or `pinote_list_tags` to choose one. If none exist, save a tag
 in Pinote first.
 
+Since pi-note 0.121.0 with note 0.82.0+, the first `propose` or `follow-up` call
+creates nothing if the tag has open notes. It returns their IDs, tags and titles
+so the agent can check for duplicates. If none covers the work, the agent repeats
+the call with `--checked` right after the command name, or `checked: true` for the
+direct tools.
+
 The available actions follow the selection:
 
 - **No task selected:** **`propose`** proposes a new task (a

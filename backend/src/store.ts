@@ -568,6 +568,17 @@ export class Store {
   notes(options:{all_states?:boolean}={}):Note[] {
     return this.query("WITH latest_reminder_event AS (SELECT note_id,MAX(id) AS event_id FROM events WHERE action IN ('schedule','remind','done','rm') GROUP BY note_id), latest_agent_event AS (SELECT note_id,MAX(id) AS agent_event_id FROM events WHERE action='agent' AND editor=0 GROUP BY note_id) SELECT notes.*, COALESCE(agent_events.agent_event_id,0) AS agent_event_id, events.occurred_at AS reminder_event_at, CASE WHEN events.action='remind' THEN events.previous_remind_at END AS reminder_due_at FROM notes LEFT JOIN latest_agent_event AS agent_events ON agent_events.note_id=notes.id LEFT JOIN latest_reminder_event ON latest_reminder_event.note_id=notes.id LEFT JOIN events ON events.id=latest_reminder_event.event_id"+(options.all_states?'':" WHERE notes.state IN ('active','in_progress')")+' ORDER BY notes.id').map(noteFromRow);
   }
+  /** Whether this request already created its follow-up, so repeating it only returns that note. */
+  has_follow_up_request(id:string):boolean {
+    return !!this.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='follow_up_requests'")
+      && !!this.row('SELECT 1 FROM follow_up_requests WHERE request_id=?',id);
+  }
+  /** Open notes by ID, tag and title, narrowed to the saved tag that a new note would get. */
+  open_notes(tag:string|null):{id:Id;tag:string|null;title:string}[] {
+    if(tag!==null) { const tags=this.tags(); if(!tags.includes(tag)) tag=tags.find(n=>caseFold(n)===caseFold(tag!))??tag; }
+    return this.query("SELECT id,tag,substr(text,1,instr(text||char(10),char(10))-1) AS title FROM notes WHERE state IN ('active','in_progress','scheduled')"+(tag===null?'':' AND tag=?')+' ORDER BY id',...(tag===null?[]:[tag]))
+      .map(({id,tag,title})=>({id,tag,title:[...title as string].slice(0,200).join('')}));
+  }
   get(note_id:Id):Note {
     const row=this.row(`SELECT notes.*,
       (SELECT launch_id FROM agent_dispatches WHERE note_id=notes.id AND pi_session_id IS NOT NULL) AS worker_launch_id,

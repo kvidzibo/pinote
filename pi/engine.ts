@@ -123,7 +123,7 @@ async function prepareNote(signal: AbortSignal, { forCreation = false } = {}) {
     managedFooter = supports(58);
     if (identity !== null) supported.set(identity, managedFooter);
     if (forCreation) {
-      capabilities = { addJson: supports(52), followUp: supports(64), savedTag: supports(73) };
+      capabilities = { addJson: supports(52), followUp: supports(64), savedTag: supports(73), openNotes: supports(82) };
     }
   }
   return {
@@ -141,9 +141,9 @@ async function savedTags(signal: AbortSignal): Promise<string[]> {
 // A lost response or invalid receipt after launch is still an uncertain write.
 async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, signal: AbortSignal) {
   const { state, piSessionId } = caller;
-  const parsed = z.object({ task_id: TaskId, task: TaskInput }).strict().safeParse(input);
+  const parsed = z.object({ task_id: TaskId, task: TaskInput, check: z.boolean().optional() }).strict().safeParse(input);
   if (!parsed.success) return { error: 'No task created. Invalid follow-up details.' };
-  const { task_id, task } = parsed.data;
+  const { task_id, task, check } = parsed.data;
   const dispatched = state.dispatchedId === task_id;
   const stale = { error: 'No task created. The active Pinote task changed; wait for the updated Pinote context message.' };
   if (state.selectedId !== task_id || dispatched && !state.worker) return stale;
@@ -161,6 +161,13 @@ async function createFollowUp(input: unknown, caller: z.infer<typeof Context>, s
   const fingerprint = createHash('sha256').update(JSON.stringify([piSessionId ?? caller.conversationId, task_id, launch, text, task.tag])).digest('hex');
   const local = LocalStore.open(database(), true)!;
   try {
+    // A retry of an uncertain write must recover its note, not list it as a duplicate.
+    if (check && cli.openNotes && !local.pendingFollowUp(fingerprint)) {
+      let open: object | null;
+      try { open = JSON.parse(await cli.run(['agent', 'open', `--tag=${task.tag}`])); }
+      catch { return { error: 'No task created. Could not list the open notes.' }; }
+      if (open) return open;
+    }
     const id = local.followUpRequest(fingerprint);
     let receipt: string;
     try { receipt = await cli.run([...args, '--request-id', id]); }
@@ -914,6 +921,11 @@ return {
     else if (name === 'get_image') {
       const args = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/) }).strict().parse(input);
       result = await storedImage(args.hash, signal);
+    } else if (name === 'open_notes') {
+      // An unusable tag has no notes; the creation that follows reports it.
+      const { success, data: tag } = SavedTag.safeParse((input as { tag?: unknown }).tag);
+      const cli = success ? await prepareNote(signal, { forCreation: true }) : null;
+      result = cli?.openNotes ? JSON.parse(await cli.run(['agent', 'open', `--tag=${tag}`])) : null;
     } else if (name === 'tags') result = await savedTags(signal);
     else if (name === 'update_field') {
       // A list type appends one entry; the others replace the value: the semantics of the type the tool was registered with,

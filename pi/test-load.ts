@@ -122,7 +122,10 @@ test('default package loads through Pi and two sessions share real local notes',
     await assert.rejects(call(first, 'create_follow_up', { title: 'No tag' }, ctx), /No task created.*Invalid/);
     await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: 'Unsaved' }, ctx), /No task created.*saved tag/);
     await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: '\u0000' }, ctx), /No task created.*Invalid/);
-    const created = parsed(await call(first, 'create_follow_up', followUp, ctx));
+    const open = parsed(await call(first, 'create_follow_up', followUp, ctx));
+    assert.match(open.status, /Nothing created.*checked: true/);
+    assert.deepEqual(open.notes.map(({ tag, title }: { tag: string; title: string }) => [tag, title]), [['Later', 'Tagged task']]);
+    const created = parsed(await call(first, 'create_follow_up', { ...followUp, checked: true }, ctx));
     const child = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(created.id)], { encoding: 'utf8' }));
     assert.deepEqual(created, { id: child.id, related_task_id: task.id });
     assert.equal(child.related_task_id, task.id);
@@ -134,7 +137,7 @@ test('default package loads through Pi and two sessions share real local notes',
     // BOM is part of the tag name in Pinote even though JavaScript trim() would drop it.
     const exact = '\uFEFFWork';
     execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Exact tag', '--tag=' + exact, '--pi-session-id=fixture']);
-    const tagged = parsed(await call(first, 'create_follow_up', { ...followUp, tag: exact }, ctx));
+    const tagged = parsed(await call(first, 'create_follow_up', { ...followUp, tag: exact, checked: true }, ctx));
     assert.equal(JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(tagged.id)], { encoding: 'utf8' })).tag, exact);
     assert.deepEqual(parsed(await call(first, 'list_tags', {}, ctx)), ['Later', exact]);
     // The context a run start adds: sent like every other sync, so Pi stores it before the prompt.
@@ -189,7 +192,9 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'bash', 'pinote_propose', 'pinote_list_tags']);
     const propose = (args: unknown) => call(direct, 'propose', args, otherCtx);
     assert.deepEqual(parsed(await call(direct, 'list_tags', {}, otherCtx)), ['Later', exact]);
-    const suggestion = { title: 'Review backups', description: 'Keep **Markdown**', tag: exact };
+    const suggestion = { title: 'Review backups', description: 'Keep **Markdown**', tag: exact, checked: true };
+    assert.match(parsed(await propose({ ...suggestion, checked: false })).status, /Nothing created/);
+    assert.ok(!otherEntries.at(-1).data.state.proposal, 'Nothing is proposed before the check');
     assert.match(parsed(await propose(suggestion)).status, /No task is created or selected until accepted/);
     const pending = otherEntries.at(-1).data.state;
     assert.equal(pending.selectedId, null);
@@ -226,10 +231,12 @@ test('default package loads through Pi and two sessions share real local notes',
       await assert.rejects(runUnselected(['propose', 'x'.repeat(61), '', 'Later']), /title/);
       await assert.rejects(runUnselected(['propose', 'Task', '', 'Fresh']), /saved tag/);
       execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=New tag', '--tag=Fresh', '--pi-session-id=fixture']);
-      assert.match((await runUnselected(['propose', 'Task', '', exact])).status, /No task is created or selected until accepted/);
+      assert.match((await runUnselected(['propose', 'Task', '', exact])).status, /Nothing created.*--checked/);
+      assert.match((await runUnselected(['propose', '--checked', '', exact])).status, /Nothing created/, 'A title can be --checked');
+      assert.match((await runUnselected(['propose', '--checked', 'Task', '', exact])).status, /No task is created or selected until accepted/);
       assert.equal(otherEntries.at(-1).data.state.proposal.tag, exact);
       const description = 'Preserve the full description.\n\n- Keep **Markdown**';
-      await runUnselected(['propose', 'Review task formatting', description, 'Fresh']);
+      await runUnselected(['propose', '--checked', 'Review task formatting', description, 'Fresh']);
       const pending = otherEntries.at(-1).data.state;
       assert.equal(pending.selectedId, null);
       assert.equal(pending.proposal.text, 'Review task formatting\n\n' + description);
@@ -267,7 +274,7 @@ test('default package loads through Pi and two sessions share real local notes',
       await assert.rejects(run(['follow-up', id, 'Task', 'Details']), /Usage/);
       await assert.rejects(run(['follow-up', id, 'x'.repeat(61), '', 'Fresh']), /title must/);
       await assert.rejects(run(['follow-up', id, 'No such tag', '', 'Missing']), /saved tag/);
-      const receipt = await run(['follow-up', id, 'Test shell', 'Line one\nLine two', exact]);
+      const receipt = await run(['follow-up', '--checked', id, 'Test shell', 'Line one\nLine two', exact]);
       assert.equal(receipt.related_task_id, task.id);
       const get = (id: number) => JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['agent', 'get', String(id)], { encoding: 'utf8' }));
       const child = get(receipt.id);
