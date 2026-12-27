@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { application_id } from '../src/model.ts';
-import { discoverPaths } from '../src/runtime.ts';
 
 // Also run the same byte-level regressions against the shipped shebang wrappers
 // after building: PINOTE_TEST_WRAPPERS=1 node --test --experimental-strip-types tests/identity.test.ts
@@ -133,9 +130,6 @@ test('handshake and folder/selection keys never substitute a U+FFFD sibling for 
     f.fresh(join(sibling, 'pinote'));
     const canonical = f.reply(f.run(bridge, { input: request('handshake'), bindings: { XDG_DATA_HOME: good } })).result.database;
     assert.equal(canonical, join(sibling, 'pinote/notes.db'));
-    // Independent of model.ts: SHA-256 of the canonical database path's bytes.
-    assert.equal(application_id(discoverPaths({ ...f.env, XDG_DATA_HOME: good })),
-      'io.github.kvidzibo.pinote.g' + createHash('sha256').update(canonical).digest('hex').slice(0, 32));
     assert.equal(f.reply(f.run(bridge, { input: tag(good) })).ok, true);
     assert.equal(f.reply(f.run(bridge, { input: request('snapshot', { view: 'archive' }) })).result.tags[0].folder, sibling);
   } finally { rmdirSync(raw); }

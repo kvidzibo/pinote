@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 /** Only report a complete pair from a single PR snapshot. */
 export function prDiff({ additions, deletions }) {
     return Number.isSafeInteger(additions) && additions >= 0 && Number.isSafeInteger(deletions) && deletions >= 0
@@ -76,4 +77,23 @@ export async function checkPRBatch(event, requests, check, errorResult) {
         };
     }
     return result;
+}
+/** Runs a PR watcher when its module is the command: one event on stdin, one result on stdout. Importing it runs nothing. */
+export async function runPRWatcher(meta, handleFieldEvent, errorResult, failure) {
+    // import.meta.main needs Node 22.18/24.2; Node runs the entry point from its real path.
+    if (!(meta.main ?? (() => { try { return meta.filename === realpathSync(process.argv[1]); } catch { return false; } })())) return;
+    let event;
+    try {
+        let input = '';
+        // Decoded as one stream: a multibyte character can span two reads.
+        process.stdin.setEncoding('utf8');
+        for await (const chunk of process.stdin) {
+            input += chunk;
+            if (Buffer.byteLength(input) > 1024 * 1024) throw new Error('Input too large');
+        }
+        process.stdout.write(`${JSON.stringify(await handleFieldEvent(event = JSON.parse(input)))}\n`);
+    } catch {
+        process.stderr.write(`${failure}\n`);
+        process.stdout.write(`${JSON.stringify(withInterval(event, errorResult()))}\n`);
+    }
 }

@@ -3,10 +3,9 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { realpathSync } from 'node:fs';
 import { getAgentDir } from '../config-path.js';
 import { instanceURL, parseInstances } from '../forgejo-instances.js';
-import { checkPRBatch, prDiff, withInterval } from '../pr-batch.js';
+import { checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 import { watcherPullRequests } from '../pull-requests.js';
 
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -289,21 +288,4 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
   return confirmed ? passing(`has no checks ${head}`) : pending(`awaiting checks ${head}`);
 }
 
-// import.meta.main needs Node 22.18/24.2; Node runs the entry point from its real path.
-const main = import.meta.main ?? (() => { try { return import.meta.filename === realpathSync(process.argv[1]); } catch { return false; } })();
-if (main) {
-  let event;
-  try {
-    let input = '';
-    // Decoded as one stream: a multibyte character can span two reads.
-    process.stdin.setEncoding('utf8');
-    for await (const chunk of process.stdin) {
-      input += chunk;
-      if (Buffer.byteLength(input) > 1024 * 1024) throw new Error('Input too large');
-    }
-    process.stdout.write(`${JSON.stringify(await handleFieldEvent(event = JSON.parse(input)))}\n`);
-  } catch {
-    process.stderr.write('Forgejo PR field handler failed\n');
-    process.stdout.write(`${JSON.stringify(withInterval(event, errorResult()))}\n`);
-  }
-}
+await runPRWatcher(import.meta, handleFieldEvent, errorResult, 'Forgejo PR field handler failed');

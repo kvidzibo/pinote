@@ -4,12 +4,12 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, freshToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
-import { agentLabels, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
+import { agentLabels, el, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -20,7 +20,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const ordinary = $('ordinary'), pinned = $('pinned'), checklist = $('checklist');
 const composerEditor = new MarkdownEditor($('draft-host'), '', 'Add a task…', true, () => {
   if (closing || !stateLoaded) return;
-  state.draft = composerEditor.value; draftVersion++; resizeComposer(); saveSoon();
+  state.draft = composerEditor.value; draftVersion++; fitWindow(); saveSoon();
 }, () => { void track(addTask(enterStarts())); }, slashOnLastLine, file => storeImage(file));
 const composer = composerEditor.dom; composer.id = 'draft';
 // Images are pruned when deleted from the composer once it loses focus; undo works until then.
@@ -121,12 +121,6 @@ const icons = {
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
 function track<T>(promise: Promise<T>): Promise<T> {
   pending.add(promise);
   void promise.then(() => pending.delete(promise), () => pending.delete(promise));
@@ -349,9 +343,6 @@ function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
     notice.append(button('preview', status ? 'Show task (clear filters)' : 'Show task (select all tags)', () => { scrollToId = id; clearFilters(); if (!readonly || !state.warning) notice.hidden = true; }));
   }
 }
-function resizeComposer(): void {
-  fitWindow();
-}
 function slashOnLastLine(): boolean { return state.slashOnLastLine === true; }
 function newComposerDraft(): string { return state.composerStartAsMarkdown ? '# ' : ''; }
 /** Settings → Editor → Autosave, on unless turned off: Settings tabs and task editors save as you edit. */
@@ -359,7 +350,7 @@ const autosave = () => state.autosave !== false;
 function setComposerDraft(text: string): void {
   state.draft = text; composerEditor.setText(text);
   composerEditor.view.dispatch({ selection: { anchor: text.length } });
-  draftVersion++; resizeComposer(); saveSoon();
+  draftVersion++; fitWindow(); saveSoon();
 }
 /** Adds the draft as a task; `start` then runs Start in Kitty on it. */
 async function addTask(start: boolean): Promise<void> {
@@ -3734,18 +3725,7 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
     bar.append(labelled(button('all', 'Select all tags', () => { selectAll(); draw(); }), 'All'),
       labelled(button('clear', 'Clear selection (in-progress only)', () => { state.filters = []; saveSoon(); renderTasks(); renderToolbar(); draw(); }), 'None'), el('p', 'Tags only filter tasks not started'));
   }
-  search.addEventListener('input', draw);
-  search.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') { e.preventDefault(); const items = list.querySelectorAll<HTMLButtonElement>('button'); if (e.key === 'Enter') items[0]?.click(); else items[e.key === 'ArrowUp' ? items.length - 1 : 0]?.focus(); }
-  });
-  list.addEventListener('keydown', e => {
-    const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button'));
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus(); }
-    else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); search.focus(); search.value += e.key; draw(); }
-    else if (e.key === 'Backspace') { e.preventDefault(); search.focus(); search.value = search.value.slice(0, -1); draw(); }
-  });
-  draw(); search.focus();
+  searchableList(search, list, draw);
 }
 function newTag(prefill = '', after?: (name: string) => unknown, attachTask?: Task, create?: (name: string, folder: string | null, folderIfNew?: string) => Promise<boolean>): void {
   const modal = layer('New tag'); const name = field('Name', prefill); modal.panel.append(name.wrapper);
@@ -3909,17 +3889,7 @@ function manageTags(modal: Pane, selected?: string): void {
     for (const b of baseButtons) b.disabled = readonly || saving || !stateLoaded;
     const input = editor.querySelector('input'); if (input) input.readOnly = readonly || saving;
   };
-  search.addEventListener('input', draw);
-  search.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); list.querySelector<HTMLButtonElement>('button')?.focus(); }
-  });
-  list.addEventListener('keydown', e => {
-    const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('button'));
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault(); buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
-    }
-  });
+  managedList(search, list, draw);
   modal.update = draw; draw(); search.focus(); fitWindow();
 }
 const lf = (text: string) => text.replace(/\r\n?/g, '\n');
@@ -4050,14 +4020,28 @@ function searchableList(search: HTMLInputElement, list: HTMLElement, draw: () =>
   search.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') { e.preventDefault(); const items = list.querySelectorAll<HTMLButtonElement>('button'); if (e.key === 'Enter') items[0]?.click(); else items[e.key === 'ArrowUp' ? items.length - 1 : 0]?.focus(); }
   });
+  listArrows(list);
   list.addEventListener('keydown', e => {
-    const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button'));
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus(); }
-    else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); search.focus(); search.value += e.key; draw(); }
+    if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); search.focus(); search.value += e.key; draw(); }
     else if (e.key === 'Backspace') { e.preventDefault(); search.focus(); search.value = search.value.slice(0, -1); draw(); }
   });
   draw(); search.focus();
+}
+/** A manager's list: Enter in its search only focuses the first row, and typing in the list does nothing. */
+function managedList(search: HTMLInputElement, list: HTMLElement, draw: () => void): void {
+  search.addEventListener('input', draw);
+  search.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); list.querySelector<HTMLButtonElement>('button')?.focus(); }
+  });
+  listArrows(list);
+}
+function listArrows(list: HTMLElement): void {
+  list.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button'));
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+  });
 }
 // Templates are Electron working state: a save persists the whole list, and a failed save restores it.
 function manageTemplates(modal: Pane, select?: string, create = false): void {
@@ -4183,17 +4167,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     }
     update();
   };
-  search.addEventListener('input', draw);
-  search.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); list.querySelector<HTMLButtonElement>('button')?.focus(); }
-  });
-  list.addEventListener('keydown', e => {
-    const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('button'));
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault(); buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
-    }
-  });
+  managedList(search, list, draw);
   modal.saveWith(save, false, button('undo', 'Discard unsaved template changes', () => { if (!saving) open(editing); }));
   open(create ? null : templates().find(t => t.name === select) ?? templates()[0]);
   modal.close = () => text.destroy();
@@ -4995,7 +4969,7 @@ async function init(): Promise<void> {
     composer.title = 'Read-only draft recovery: copy your text; existing state will not be overwritten.'; composer.setAttribute('aria-description', composer.title);
     recoveryWarning(state.warning);
   }
-  resizeComposer(); renderToolbar();
+  fitWindow(); renderToolbar();
   // A reloaded window may find the link on.
   void api.phoneLink().then(showPhoneStatus, () => undefined);
   // The first refresh can finish after the user has moved focus, for example into Settings: keep it there.

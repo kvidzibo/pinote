@@ -90,7 +90,7 @@ export class PinoteSession {
     if (!this.saved) throw new PinoteFailure();
     return {
       [UI_CONTEXT]: { conversationId: this.conversationId, piSessionId: this.piSessionId, contextId: this.saved.contextId, state: this.saved.state, fieldReceipts: this.saved.fieldReceipts ?? [] },
-      [UI_FEATURES]: { actionRevisions: true, fieldEvents: true, fieldReceiptGroups: true, fieldWatchers: true, watcherDiagnostics: true, footerStyles: true, footerDoubleActions: true, footerSecondaryActions: true, footerNativeActions: this.fullscreen },
+      [UI_FEATURES]: { actionRevisions: true, fieldEvents: true, fieldReceiptGroups: true, fieldWatchers: true, watcherDiagnostics: true, footerStyles: true, footerDoubleActions: true, footerNativeActions: this.fullscreen },
     };
   }
   private serial<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {

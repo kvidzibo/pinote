@@ -3,10 +3,10 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { appendFileSync, lstatSync, realpathSync, renameSync } from 'node:fs';
+import { appendFileSync, lstatSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { watcherPullRequests } from '../pull-requests.js';
-import { checkPRBatch, prDiff, withInterval } from '../pr-batch.js';
+import { checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 
 const run = promisify(execFile);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -183,21 +183,4 @@ async function checkPullRequest({ url, number, item }, signal, event) {
   return result(pending, pending ? 'checks pending' : 'checks passing');
 }
 
-// import.meta.main needs Node 22.18/24.2; Node runs the entry point from its real path.
-const main = import.meta.main ?? (() => { try { return import.meta.filename === realpathSync(process.argv[1]); } catch { return false; } })();
-if (main) {
-  let event;
-  try {
-    let input = '';
-    // Decoded as one stream: a multibyte character can span two reads.
-    process.stdin.setEncoding('utf8');
-    for await (const chunk of process.stdin) {
-      input += chunk;
-      if (Buffer.byteLength(input) > 1024 * 1024) throw new Error('Input too large');
-    }
-    process.stdout.write(`${JSON.stringify(await handleFieldEvent(event = JSON.parse(input)))}\n`);
-  } catch {
-    process.stderr.write('PR field handler failed\n');
-    process.stdout.write(`${JSON.stringify(withInterval(event, errorResult()))}\n`);
-  }
-}
+await runPRWatcher(import.meta, handleFieldEvent, errorResult, 'PR field handler failed');

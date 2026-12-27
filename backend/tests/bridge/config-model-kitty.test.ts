@@ -9,8 +9,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GuiConfig, ConfigError } from '../../src/config.ts';
-import { ReminderModel, application_id } from '../../src/model.ts';
-import { Store } from '../../src/store.ts';
+import { ReminderModel } from '../../src/model.ts';
+import { Store, type Note } from '../../src/store.ts';
 import { LocalStore } from '../../../pi/extension/local-store.ts';
 import { discoverPaths, withDisplayLock, BusyError, type Paths } from '../../src/runtime.ts';
 import { start_in_kitty, custom_command, address, remote } from '../../src/kitty.ts';
@@ -28,6 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => { Object.defineProperty(process, 'platform', platform); restoreEnv(env); rmSync(root, { force: true, recursive: true }); });
 const store = <T>(f: (s: Store) => T): T => { const s = new Store(paths.database); try { return f(s); } finally { s.close(); } };
+const add = (text: string, options: { tag?: string | null } = {}) => store(s => s.add(text, options));
 const configFile = () => { const dir = join(root, 'config/pinote'); mkdirSync(dir, { recursive: true }); return join(dir, 'config.toml'); };
 test('config defaults, ignored relative XDG and precise integer/boolean types', () => {
   assert.deepEqual(GuiConfig.load(), new GuiConfig()); assert.equal(existsSync(process.env.XDG_CONFIG_HOME!), false);
@@ -43,57 +44,76 @@ test('config defaults, ignored relative XDG and precise integer/boolean types', 
   rmSync(file); mkdirSync(file); assert.throws(() => GuiConfig.load(), ConfigError);
   process.env.XDG_CONFIG_HOME = 'relative'; const fallback = join(process.env.HOME!, '.config/pinote'); mkdirSync(fallback, { recursive: true }); writeFileSync(join(fallback, 'config.toml'), '[gui]\nmax_visible_notes=2'); assert.equal(GuiConfig.load().max_visible_notes, 2n);
 });
-test('model transitions compare displayed states and preserve stale history', async () => {
-  const id = await model.add('task');
-  assert.equal((await model.transition(id, 'done')).changed, false);
-  assert.equal((await model.transition(id, 'start')).changed, true);
-  assert.equal((await model.transition(id, 'done', { expected_state: 'active' })).changed, false);
-  assert.equal((await model.transition(id, 'reset')).changed, true);
-  assert.equal((await model.transition(id, 'done', { expected_state: 'in_progress' })).changed, false);
-  assert.equal((await model.transition(id, 'done', { expected_state: 'active' })).changed, true);
+test('transitions compare displayed states and preserve stale history', async () => {
+  const id = add('task');
+  const move = async (action: string, state: string) => {
+    const result = await respond({ protocol: 1, operation: 'transition', params: { id: Number(id), revision: store(s => s.get(id)).updated_at, state, action } }, paths);
+    return result.ok ? result.result.changed : result.error.code;
+  };
+  assert.equal(await move('done', 'in_progress'), 'conflict');
+  assert.equal(await move('start', 'active'), true);
+  assert.equal(await move('done', 'active'), 'conflict');
+  assert.equal(await move('reset', 'in_progress'), true);
+  assert.equal(await move('done', 'in_progress'), 'conflict');
+  assert.equal(await move('done', 'active'), true);
   assert.deepEqual(store(s => s.history(id).map(e => e.action)), ['add', 'start', 'reset', 'done']);
-  assert.equal((await model.transition(id, 'rm')).changed, false);
+  for (const state of ['active', 'in_progress']) assert.equal(await move('rm', state), 'conflict');
   assert.deepEqual(model.completed_ids(new Set([id, 999n])), new Set([id])); assert.deepEqual(model.completed_ids(new Set()), new Set());
-  assert.throws(() => model.transition(id, 'restore'), /only supports/);
-  assert.throws(() => model.transition(id, 'done', { expected_state: 'done' }), /not available/);
+  assert.equal(await move('unknown', 'active'), 'invalid');
+  assert.equal(await move('done', 'done'), 'invalid');
 });
-test('model archive stale restore, rollback and no postcommit read', async () => {
-  const id = await model.add('task'); await model.transition(id, 'rm'); const note = (await model.snapshot('archive')).notes[0];
-  assert.equal(await model.restore(note), true); assert.equal(await model.restore(note), false);
-  assert.throws(() => model.restore(store(s => s.get(id))), /Only completed or removed/);
-  await model.transition(id, 'rm'); const archived = (await model.snapshot('archive')).notes[0];
+test('archive stale restore, rollback and no postcommit read', async () => {
+  const id = add('task'), remove = () => store(s => s.transition(id, 'rm'));
+  const send = (operation: string, params: object) => respond({ protocol: 1, operation, params }, paths);
+  const restore = (note: Note) => send('transition', { id: Number(note.id), revision: note.updated_at, state: note.state, action: 'restore' });
+  remove(); const note = (await model.snapshot('archive')).notes[0];
+  assert.equal((await restore(note)).result.changed, true); assert.equal((await restore(note)).error.code, 'conflict');
+  assert.equal((await restore(store(s => s.get(id)))).error.code, 'invalid');
+  remove(); const archived = (await model.snapshot('archive')).notes[0];
   store(s => s.connection.exec("CREATE TRIGGER fail_restore BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'failed restore'); END"));
-  await assert.rejects(() => model.restore(archived), /failed restore/); assert.deepEqual((await model.snapshot('archive')).notes, [archived]);
+  assert.throws(() => store(s => s.transition(id, 'restore', { expected_updated_at: archived.updated_at })), /failed restore/);
+  assert.equal((await restore(archived)).error.code, 'internal'); assert.deepEqual((await model.snapshot('archive')).notes, [archived]);
   store(s => s.connection.exec('DROP TRIGGER fail_restore'));
   const original = Store.prototype.notes; Store.prototype.notes = () => { throw new Error('read failed'); };
-  try { assert.equal(await model.restore(archived), true); assert.ok(await model.add('saved')); } finally { Store.prototype.notes = original; }
+  try { assert.equal((await restore(archived)).result.changed, true); assert.equal((await send('add', { text: 'saved', tag: null })).ok, true); } finally { Store.prototype.notes = original; }
 });
-test('model tags sorted by latest use; folder, tag, edit and schedule routes', async () => {
-  await model.create_tag('Unused'); const a = await model.add('older', { tag: 'Z' }); await sleep(2); await model.add('newer', { tag: 'A' });
-  assert.deepEqual((await model.snapshot('active')).tags.map(t => t.name), ['Unused', 'Z', 'A']);
-  assert.equal(await model.set_tag_folder('Z', root), true);
+test('tags sorted by latest use, then by code point; folder, tag, edit and schedule changes', async () => {
+  // In UTF-16 order the astral emoji would precede the fullwidth letter.
+  for (const name of ['🌱', 'ｚ', 'Unused']) store(s => s.create_tag(name));
+  const a = add('older', { tag: 'Z' }); await sleep(2); add('newer', { tag: 'A' });
+  assert.deepEqual((await model.snapshot('active')).tags.map(t => t.name), ['Unused', 'ｚ', '🌱', 'Z', 'A']);
+  assert.equal(store(s => s.set_tag_folder('Z', root)), true);
   assert.deepEqual((await model.snapshot('active')).tags.find(t => t.name === 'Z'), { name: 'Z', folder: root, available: true });
-  assert.equal(await model.rename_tag('Z', 'Project'), true); assert.equal(await model.delete_tag('A'), true);
-  let note = store(s => s.get(a)); assert.equal(await model.edit(note, 'edited'), true); note = store(s => s.get(a));
-  assert.equal(await model.set_tag(note, 'Tag'), true); note = store(s => s.get(a));
-  assert.equal(await model.create_tag('new', { folder: root, note }), 'new'); note = store(s => s.get(a));
-  assert.equal(await model.schedule(note, '2099-01-01T00:00:00.123456+00:00'), true);
+  assert.equal(store(s => s.rename_tag('Z', 'Project')), true); assert.equal(store(s => s.delete_tag('A')), true);
+  const revision = () => ({ expected_updated_at: store(s => s.get(a)).updated_at });
+  assert.equal(store(s => s.edit(a, 'edited', revision())), true);
+  assert.equal(store(s => s.set_tag(a, 'Tag', revision())), true);
+  const send = (operation: string, params: object) => respond({ protocol: 1, operation, params: { id: Number(a), revision: revision().expected_updated_at, ...params } }, paths);
+  assert.equal((await send('create_tag', { name: 'new', folder: root })).result.tag, 'new');
+  assert.equal(store(s => s.get(a)).tag, 'new');
+  assert.equal(store(s => s.schedule(a, '2099-01-01T00:00:00.123456+00:00', revision())), true);
   const scheduled = await model.snapshot('scheduled');
-  assert.equal(scheduled.notes.length, 1); assert.equal(await model.release(scheduled.notes[0]), true);
-  assert.throws(() => model.release(store(s => s.get(a))), /Only scheduled/);
+  assert.equal(scheduled.notes.length, 1);
+  const release = { state: 'scheduled', action: 'restore' };
+  assert.equal((await send('transition', release)).result.changed, true);
+  assert.equal((await send('transition', release)).error.code, 'conflict');
 });
 test('due activation uses nonblocking lock; reads do not require the lock', async () => {
-  const id = await model.add('reminder'); store(s => s.schedule(id, '2099-01-01T00:00:00.000000+00:00'));
+  const id = add('reminder'); store(s => s.schedule(id, '2099-01-01T00:00:00.000000+00:00'));
   store(s => s.connection.exec("UPDATE notes SET remind_at='2000-01-01T00:00:00.000000+00:00'"));
-  await withDisplayLock(paths, false, async () => { await assert.rejects(() => model.snapshot('active'), BusyError); await assert.rejects(() => model.add('blocked'), BusyError); });
+  await withDisplayLock(paths, false, async () => {
+    await assert.rejects(() => model.snapshot('active'), BusyError);
+    assert.equal((await respond({ protocol: 1, operation: 'add', params: { text: 'blocked', tag: null } }, paths)).error.code, 'busy');
+  });
   assert.equal((await model.snapshot('active')).notes[0].id, id); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
   await model.snapshot('active'); assert.equal(store(s => s.history(id).filter(e => e.action === 'remind').length), 1);
   await withDisplayLock(paths, false, async () => { assert.equal((await model.snapshot('active')).notes[0].id, id); });
 });
-test('application id uses canonical database without exposing paths', () => {
+test('the handshake reports the canonical database', async () => {
   mkdirSync(paths.data, { recursive: true }); const alias = join(root, 'alias'); symlinkSync(paths.data, alias);
-  const identity = application_id(paths); assert.equal(application_id({ ...paths, database: join(alias, 'notes.db') }), identity);
-  assert.notEqual(application_id({ ...paths, database: join(root, 'other.db') }), identity); assert.equal(identity.includes(root), false);
+  const database = async (path: string) => (await respond({ protocol: 1, operation: 'handshake', params: {} }, { ...paths, database: path })).result.database;
+  assert.equal(await database(join(alias, 'notes.db')), await database(paths.database));
+  assert.notEqual(await database(join(root, 'other.db')), await database(paths.database));
 });
 function fakeTools() {
   const bin = join(root, 'bin'); mkdirSync(bin); const log = join(root, 'kitty.log');
@@ -201,7 +221,7 @@ test('a worker dispatched by the connected queue manager opens in the first Kitt
 
 test('Kitty existing address, exact launch envelope and literal argv, no shell', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  const id = await model.add('task'), note = store(s => s.get(id));
+  const id = add('task'), note = store(s => s.get(id));
   const title = 'current; $(touch bad)', prompt = 'say "hello"\n🌱';
   mkdirSync(join(root, 'project/sub'), { recursive: true }); symlinkSync('project/sub', join(root, 'link'));
   await start_in_kitty(`${root}/link/..`, note, title, prompt, ['pi'], true);
@@ -216,7 +236,7 @@ test('Kitty existing address, exact launch envelope and literal argv, no shell',
   await assert.rejects(() => remote(join(tools.bin, 'missing'), 'unix:@x', 'ls'), /remote control failed/);
 });
 test('launch arguments override task defaults independently without changing fields or prompts', async () => {
-  const id = await model.add('Launch');
+  const id = add('Launch');
   const note = store(s => s.update_agent(id, { Model: 'one/opus:high' }, [], { expected_updated_at: s.get(id).updated_at }));
   const command = ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'];
   const expand = (options: object) => respond({ protocol: 1, operation: 'action_command', params: {
@@ -253,7 +273,7 @@ test('launch arguments override task defaults independently without changing fie
 });
 test('custom action commands expand to literal arguments, drop empty ones with their flag and run in the tab or come back', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  const id = await model.add('# Fix; $(touch bad)\nbody', { tag: 'work' });
+  const id = add('# Fix; $(touch bad)\nbody', { tag: 'work' });
   const note = store(s => s.update_agent(id, { PR: 'a b', Labels: ['x', 'y'] }, [], { expected_updated_at: s.get(id).updated_at }));
   const command = ['run', '--pr', '{field:PR}', '--labels={field:Labels}', '--branch', '{field:Branch}', '-v', '--', '{tag}/{id}', '{title}', '--x={field:Branch}', '{unknown}'];
   const params = { id: Number(id), revision: note.updated_at, directory: root, command, handoff: false };
@@ -296,7 +316,7 @@ test('custom action commands expand to literal arguments, drop empty ones with t
 });
 test('duplicate_open copies only a task a running Pi in Kitty holds, with only the kept fields', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@test-12'; process.env.TEST_KITTY_PREFIX = 'unix:@test-'; // Not this host's Kitty.
-  const id = await model.add('# Task\nbody', { tag: 'work' });
+  const id = add('# Task\nbody', { tag: 'work' });
   const note = store(s => s.update_agent(id, { PRs: ['https://example.test/1'], Worktrees: ['/tmp/w'], Next: 'Review', Model: 'sonnet' }, [], { expected_updated_at: s.get(id).updated_at }));
   const send = (params = {}) => respond({ protocol: 1, operation: 'duplicate_open', params: { id: Number(id), revision: note.updated_at, keepFields: ['Model', 'Absent'], ...params } }, paths);
   // Stands in for Pi: its environment names the database. A Mac has no /proc, where the ID alone decides.
@@ -332,7 +352,7 @@ test('duplicate_open copies only a task a running Pi in Kitty holds, with only t
   } finally { pi.kill(); foreign.kill(); delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; delete process.env.TEST_KITTY_PREFIX; }
 });
 test('a field named with a | is still read, and values brought into the prompt keep to its rules', async () => {
-  const id = await model.add('Task');
+  const id = add('Task');
   const note = store(s => s.update_agent(id, { 'QA|owner': 'me', Note: 'a\u202eb' + 'x'.repeat(3000) }, [], { expected_updated_at: s.get(id).updated_at }));
   const params = { id: Number(id), revision: note.updated_at, directory: root, handoff: true, prompt: '{field:Note}{field:Note}', command: ['run', '{field:QA|owner}', '{field:QA|nobody}'] };
   const { result } = await respond({ protocol: 1, operation: 'action_command', params }, paths);
@@ -341,7 +361,7 @@ test('a field named with a | is still read, and values brought into the prompt k
 });
 test('disabled action fields behave like absent values without changing the task', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  const id = await model.add('Task');
+  const id = add('Task');
   const fields = { Secret: ['kept', 'private'], 'QA|owner': 'hidden', Visible: 'public' };
   const note = store(s => s.update_agent(id, fields, [], { expected_updated_at: s.get(id).updated_at }));
   const params = { id: Number(id), revision: note.updated_at, directory: root, handoff: true,
@@ -363,7 +383,7 @@ test('disabled action fields behave like absent values without changing the task
 // macOS file systems reject non-UTF-8 names.
 test('Kitty rejects a non-UTF-8 canonical folder without launching in its U+FFFD sibling', { skip: process.platform === 'darwin' }, async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
-  const id = await model.add('task'), note = store(s => s.get(id));
+  const id = add('task'), note = store(s => s.get(id));
   const target = Buffer.concat([Buffer.from(`${root}/project-`), Buffer.from([0xff])]);
   const sibling = join(root, 'project-\ufffd'), alias = join(root, 'link');
   mkdirSync(target);
@@ -440,7 +460,7 @@ test('new Kitty windows start minimized and marked only for manager dispatches',
   assert.deepEqual(calls.filter(args => args[3] === 'set-tab-title').map(args => args.at(-1)), titles);
 });
 test('Kitty new-window argv and unavailable tool/directory validation', async () => {
-  const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id));
+  const tools = fakeTools(), id = add('task'), note = store(s => s.get(id));
   assert.equal(await address(join(tools.bin, 'kitty')), null);
   await start_in_kitty(root, note, 'title', 'prompt', ['pi'], true); await sleep(300);
   const calls = tools.calls(), launch = calls.find((a: string[]) => a[0] === '--session=none');
@@ -452,7 +472,7 @@ test('Kitty new-window argv and unavailable tool/directory validation', async ()
   process.env.PATH = '/x'.repeat(10000); await assert.rejects(() => start_in_kitty(root, note, 'title', 'prompt', ['pi'], true), (error: Error) => error.message.length < 1200 && error.message.endsWith('…'));
 });
 test('Kitty on macOS finds pi in ~/.pi/agent/bin, passes PATH and reuses only private $TMPDIR sockets', async () => {
-  const tools = fakeTools(), id = await model.add('task'), note = store(s => s.get(id)), agent = join(process.env.HOME!, '.pi/agent/bin');
+  const tools = fakeTools(), id = add('task'), note = store(s => s.get(id)), agent = join(process.env.HOME!, '.pi/agent/bin');
   mkdirSync(agent, { recursive: true }); mkdirSync(join(root, 'tmp'), { mode: 0o700 }); renameSync(join(tools.bin, 'pi'), join(agent, 'pi'));
   const temp = realpathSync(join(root, 'tmp')); // The host's temporary directory may be a symlink, as on macOS.
   symlinkSync(temp, join(root, 'tmp-link')); // Sockets use the resolved, checked directory.
@@ -477,7 +497,7 @@ test('bridge Kitty headings, stale revisions and unknown partial launch outcomes
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
   const tabName = () => tools.calls().at(-2).find((x: string) => x.startsWith('--tab-title=')).slice('--tab-title='.length);
   for (const [text, tag, expected] of [['# kitty tab name\n- keep source', 'pinote', '[pinote] kitty tab name'], ['   ######\t' + 'x'.repeat(40), null, 'x'.repeat(30)], ['#hashtag', 'Tag', '[Tag] #hashtag'], ['####### literal', null, '####### literal'], ['C# issue #42', null, 'C# issue #42']] as const) {
-    const id = await model.add(text, { tag }), note = store(s => s.get(id));
+    const id = add(text, { tag }), note = store(s => s.get(id));
     const params = { id: Number(id), revision: note.updated_at, directory: root, command: ['pi'], handoff: true };
     const result = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(result.ok, true);
     assert.equal(tabName(), expected); assert.deepEqual(store(s => s.get(id)), note);
@@ -485,7 +505,7 @@ test('bridge Kitty headings, stale revisions and unknown partial launch outcomes
     process.env.TEST_KITTY_FAIL = 'launch'; const failed = await respond({ protocol: 1, operation: 'kitty', params }, paths); assert.equal(failed.error.code, 'unknown'); assert.match(failed.error.message, /uncertain \(Kitty remote control failed at unix:@explicit: Error: simulated failure\)\. Check the tab/); delete process.env.TEST_KITTY_FAIL;
   }
   // A configured tab name: {title} is uncut, {title:N} keeps N characters, other braces stay literal.
-  const long = await model.add('# ' + 'y'.repeat(40) + '\nbody', { tag: 'os' }), longNote = store(s => s.get(long));
+  const long = add('# ' + 'y'.repeat(40) + '\nbody', { tag: 'os' }), longNote = store(s => s.get(long));
   for (const [tabTitle, expected] of [['{tag}{title}', '[os] ' + 'y'.repeat(40)], ['#{id} {title:5} {other}', `#${long} yyyyy {other}`], ['  {tag}  ', '[os]'], ['{title}'.repeat(32), 'y'.repeat(1024)]]) {
     const params = { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, tabTitle };
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params }, paths)).ok, true); assert.equal(tabName(), expected);
@@ -502,7 +522,7 @@ test('bridge Kitty headings, stale revisions and unknown partial launch outcomes
   for (const tabTitle of ['', '   ', 'a\tb', '‮{title}', 'x'.repeat(257), 42])
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(long), revision: longNote.updated_at, directory: root, command: ['pi'], handoff: true, tabTitle } }, paths)).error.code, 'invalid');
   assert.equal(tools.calls().length, launches);
-  const id = await model.add('task'), note = store(s => s.get(id)); process.env.TEST_KITTY_FAIL = 'yes';
+  const id = add('task'), note = store(s => s.get(id)); process.env.TEST_KITTY_FAIL = 'yes';
   // Nothing launches when the Kitty at the explicit address rejects the command.
   assert.deepEqual((await respond({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root, command: ['pi'], handoff: true } }, paths)).error, { code: 'invalid', message: 'Kitty remote control failed at unix:@explicit: Error: simulated failure' });
   assert.equal(tools.calls().length, launches + 1); delete process.env.TEST_KITTY_FAIL; process.env.TEST_KITTY_PREFIX = 'unix:@mykitty-';
@@ -513,7 +533,7 @@ test('bridge Kitty headings, stale revisions and unknown partial launch outcomes
 });
 test('interruption preserves signal status and prevents later Kitty launch steps', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit'; process.env.TEST_KITTY_DELAY_LS = 'yes';
-  const id = await model.add('task'), note = store(s => s.get(id));
+  const id = add('task'), note = store(s => s.get(id));
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', resolve('src/bridge-entry.ts')], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
   let output = ''; child.stdout.on('data', data => { output += data; }); child.stderr.resume();
   child.stdin.end(JSON.stringify({ protocol: 1, operation: 'kitty', params: { id: Number(id), revision: note.updated_at, directory: root, command: ['pi'], handoff: true } }));
