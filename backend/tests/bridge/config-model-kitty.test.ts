@@ -237,7 +237,19 @@ test('launch arguments override task defaults independently without changing fie
   assert.deepEqual((await expand({ command: defaults })).result.command, ['pi', '--model', 'one/opus:high', '--thinking=low']);
   assert.deepEqual((await expand({ command: defaults, disabledFields: ['Model'] })).result.command, ['pi', '--model', 'sonnet', '--thinking=low']);
   assert.deepEqual((await expand({ command: defaults, launchModel, launchThinking })).result.command, ['pi', '--model', launchModel, '--thinking=off']);
-  for (const bad of [{ launchModel: 'missing-provider' }, { launchThinking: 'none' }]) assert.equal((await expand(bad)).ok, false);
+  // Only direct Pi starts opt into automatic arguments. Preserve ordinary action templates.
+  const pi = async (command: string[], options: object) => (await expand({ command, piLaunch: true, ...options })).result.command;
+  const legacy = ['pi', '--model', '{field:Model}', '{field:Child}'];
+  assert.deepEqual(await pi(legacy, {}), ['pi', '--model', 'one/opus:high']);
+  assert.deepEqual(await pi(legacy, { launchThinking }), ['pi', '--model', 'one/opus:high', '--thinking', 'off']);
+  assert.deepEqual(await pi(legacy, { launchModel }), ['pi', '--model', launchModel]);
+  assert.deepEqual(await pi(['pi'], { launchModel, launchThinking }), ['pi', '--model', launchModel, '--thinking', 'off']);
+  assert.deepEqual(await pi(['pi', '--offline', '--provider', 'old', '{field:Child}'], { launchModel }),
+    ['pi', '--offline', '--model', launchModel]);
+  assert.deepEqual(await pi(['pi', '--model=old', '--offline', '--model', 'again', '{field:Child}', '--models', 'a,b', '--', '--thinking', 'text'], { launchModel, launchThinking }),
+    ['pi', '--model', launchModel, '--offline', '--models', 'a,b', '--thinking', 'off', '--', '--thinking', 'text']);
+  assert.deepEqual(await pi(['pi', '--thinking=high', '--pi-child'], { launchThinking }), ['pi', '--thinking', 'off', '--pi-child']);
+  for (const bad of [{ piLaunch: 'yes' }, { launchModel: 'missing-provider' }, { launchThinking: 'none' }]) assert.equal((await expand(bad)).ok, false);
 });
 test('custom action commands expand to literal arguments, drop empty ones with their flag and run in the tab or come back', async () => {
   const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';

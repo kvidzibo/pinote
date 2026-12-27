@@ -24,7 +24,7 @@ export type Mutation = { changed: boolean; id?: number; tag?: string; revision?:
 // Saved actions include the original tag and configured folder; directory may be a native pick.
 type ActionParams = Target & LaunchOptions & {
   tag?: string | null; folder?: string | null; directory: string;
-  disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean;
+  disabledFields?: string[]; prompt?: string; command: string[]; handoff: boolean; piLaunch?: boolean;
 };
 export type ManagerAction = 'status' | 'start' | 'stop' | 'focus';
 export type ManagerStatus = { state: 'stopped' | 'starting' | 'running' | 'disconnected'; occupied: number; max_parallel: number; waiting: number };
@@ -81,38 +81,6 @@ export type TaskActionId = BuiltinTaskActionId | CustomActionId;
 /** Start in Kitty as shipped: Pi with the launch overrides, falling back to the task's Model. A saved action with this identifier, which no other action can have, takes its place
  * wherever `kitty` is placed. */
 export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'], mode: 'kitty', start: true, handoff: true };
-// Apply selected options to literal arguments only, before the backend expands any task data.
-// Keep the first occurrence, collapse duplicates and add missing flags before positional-only arguments.
-function mergeArguments(command: string[], overrides: Map<string, string | null>): string[] {
-  const result = [command[0]], seen = new Set<string>();
-  let i = 1;
-  for (; i < command.length && command[i] !== '--'; i++) {
-    const part = command[i], flag = part.split('=', 1)[0], value = overrides.get(flag);
-    if (value === undefined) { result.push(part); continue; }
-    if (part === flag && i + 1 < command.length && !command[i + 1].startsWith('-')) i++;
-    if (value !== null && !seen.has(flag)) result.push(flag, value);
-    seen.add(flag);
-  }
-  for (const [flag, value] of overrides) if (value !== null && !seen.has(flag)) result.push(flag, value);
-  result.push(...command.slice(i));
-  if (result.length > CUSTOM_ACTION_LIMITS.arguments) throw new Error(`Launch options would exceed the limit of ${CUSTOM_ACTION_LIMITS.arguments} arguments.`);
-  return result;
-}
-/** Resolve the toolbar choices for a single launch, without changing the saved action. */
-export function resolveLaunch(action: CustomAction, settings: LaunchOptions & { kittyStartCommand?: string }) {
-  const start = action.id === KITTY_ACTION.id;
-  const startCommand = start && action.mode === 'kitty' && action.handoff ? settings.kittyStartCommand : undefined;
-  const overrides = new Map<string, string | null>();
-  if (start && /(?:^|\/)pi$/.test(action.command[0])) {
-    if (settings.launchModel) {
-      // The picker already supplies a provider-qualified ID.
-      overrides.set('--provider', null);
-      overrides.set('--model', settings.launchModel);
-    }
-    if (settings.launchThinking) overrides.set('--thinking', settings.launchThinking);
-  }
-  return { command: overrides.size ? mergeArguments(action.command, overrides) : action.command, startCommand };
-}
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;

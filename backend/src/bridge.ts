@@ -87,7 +87,7 @@ export function validate(request: any): [string, Record<string, any>] {
   }
   if (op === 'kitty') allowed = [...allowed, ...['tabTitle', 'live', 'startCommand'].filter(key => Object.hasOwn(p, key))];
   if (op === 'kitty' || op === 'action_command') {
-    allowed = [...allowed, ...['prompt', 'disabledFields', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
+    allowed = [...allowed, ...['prompt', 'disabledFields', 'piLaunch', 'launchModel', 'launchThinking'].filter(key => Object.hasOwn(p, key))];
     if (Object.hasOwn(p, 'tag')) allowed = [...allowed, 'tag', 'folder'];
   }
   if (op === 'create_tag' && Object.hasOwn(p, 'folderIfNew')) allowed = [...allowed, 'folderIfNew'];
@@ -99,6 +99,7 @@ export function validate(request: any): [string, Record<string, any>] {
     else if (key === 'ids') { if (!Array.isArray(v) || v.length > 1000 || !v.every(safe_id)) invalid(); }
     else if (key === 'keep') { if (!Array.isArray(v) || v.length > 10000 || !v.every(validImageHash)) invalid(); }
     else if (key === 'command') { if (!Array.isArray(v) || !v.length || v.length > 64 || !v[0] || !v.every(part => wellFormed(part) && part.length <= 4096 && !part.includes('\0'))) invalid(); }
+    else if (key === 'piLaunch') { if (v !== true) invalid(); }
     else if (key === 'launchModel') { if (!validLaunchModel(v)) invalid(); }
     else if (key === 'launchThinking') { if (!validLaunchThinking(v)) invalid(); }
     else if (key === 'disabledFields') { if (!Array.isArray(v) || v.length > 65 || !v.every(name => typeof name === 'string' && name.length > 0 && name.length <= 128 && Array.from(name).length <= 64 && !/[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(name))) invalid(); }

@@ -491,7 +491,7 @@ try {
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty launch for '+text);
     const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.ok(!launch.some(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')));
-    const args = checked ? ['--model','example/claude-opus-5-6','--pi-child','--thinking','low'] : [];
+    const args = checked ? ['--pi-child','--model','example/claude-opus-5-6','--thinking','low'] : [];
     assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),[join(bin,'pi'),...args].map(arg=>':'+arg));
     assert.deepEqual((await saved()).customActions,before);
     assert.equal((await confirmations()).length,confirmed);
