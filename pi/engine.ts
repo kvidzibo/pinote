@@ -545,6 +545,8 @@ function view(data: Snapshot, scoped = false, secondary = false, features: { foo
 /** Truncation notices appear only when the corresponding text was cut from its end. */
 export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>;
   textTruncated?: string; requestChangesFeedback?: string; requestChangesFeedbackTruncated?: string };
+export type TaskMetadata = Pick<AgentTask, 'id' | 'tag' | 'state' | 'fields'>;
+export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'textTruncated' | 'requestChangesFeedback' | 'requestChangesFeedbackTruncated'>;
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
 /** Only task and checks go in the message. Command image references also enable pinote_get_image. */
 export type AgentContext = { task: AgentTask | null; checks?: AgentChecks; commandHasImage?: boolean };
@@ -556,7 +558,7 @@ const contextLength = (value: object) => encodeContext({ service: 'pinote', ...v
 const fitsContext = (value: object) => contextLength(value) <= contextLimit;
 /** The hidden Pinote context message exactly as delivered: JSON with markup and bidi characters escaped.
  * The 64000-character budget applies to this string; a larger one throws. */
-export function agentMessage(context: { task: AgentTask | null; checks?: AgentChecks } | { error: string }): string {
+export function agentMessage(context: { task: AgentTask | TaskMetadata | TaskRequest | null; checks?: AgentChecks } | { error: string }): string {
   const content = encodeContext({ service: 'pinote', ...context });
   if (content.length > contextLimit) throw new Error('Pinote agent context exceeds 64000 characters');
   return content;

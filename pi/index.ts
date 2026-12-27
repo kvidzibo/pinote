@@ -15,7 +15,7 @@ import { taskCompleted } from './extension/completion.ts';
 import { localSessions } from './extension/local.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext, selectable } from './engine.ts';
+import { agentMessage, database, hasImage, hiddenFields, redactDisabledContext, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -24,6 +24,28 @@ const transfers: Map<string, SavedState> = ((globalThis as any)[key] ??= new Map
 
 const AUTOSTART = 'pinote-autostart';
 type CliGuide = 'none' | 'unselected' | 'all';
+
+function instructions({ id, text, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated }: AgentTask): TaskRequest {
+  return { id, text, textTruncated, requestChangesFeedback, requestChangesFeedbackTruncated };
+}
+
+// Look through metadata updates, never past a switch, deselection or failed read.
+// Use branch history to recognize a compacted request, but only the live messages
+// when deciding what the model can still see.
+function lastRequest(entries: readonly { type?: string; role?: string; customType?: string; content?: unknown }[], pending?: string) {
+  let id: number | undefined;
+  for (let index = pending ? entries.length : entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry && ((entry.type !== 'custom_message' && entry.role !== 'custom') || entry.customType !== CONTEXT)) continue;
+    const content = entry ? entry.content : pending;
+    if (typeof content !== 'string') return;
+    let task: AgentTask | undefined;
+    try { task = JSON.parse(content)?.task; } catch { return; }
+    if (!task || (id !== undefined && id !== task.id)) return;
+    if (typeof task.text === 'string') return { index, request: instructions(task) };
+    id = task.id;
+  }
+}
 
 function promptSettings() {
   let policy: TaskOfferPolicy = 'never', latestOnly = false;
@@ -103,7 +125,13 @@ export default function pinote(pi: ExtensionAPI): void {
       // agentMessage measures the delivered string; an oversized task throws like a failed read.
       const content = task ? agentMessage({ task, checks }) : seen === undefined ? undefined : agentMessage({ task: null });
       imageTask = task && (commandHasImage || hasImage(task.text)) ? task.id : undefined;
-      return content === seen ? undefined : content;
+      if (content === seen) return;
+      if (!task) return content;
+      const previous = lastRequest(ctx.sessionManager.getBranch(), deferred?.content);
+      if (!previous || JSON.stringify(previous.request) !== JSON.stringify(instructions(task))) return content;
+      const { id, tag, state, fields } = task;
+      const update = agentMessage({ task: { id, tag, state, fields }, checks });
+      return update === seen ? undefined : update;
     } finally { applyTools(); } // Once, after the read: removing a tool only to add it back drops the tools Pi is still restoring.
   };
   /** Every context message goes this way. During run preparation Pi appends it before the starting prompt. */
@@ -377,12 +405,17 @@ export default function pinote(pi: ExtensionAPI): void {
     let hidden: Set<string> | undefined;
     try { hidden = hiddenFields(); } catch { /* Redact all fields until settings are readable. */ }
     let changed = false;
+    // Keep the current request at its original position, before any user follow-ups.
+    const original = latestContextOnly ? lastRequest(messages) : undefined;
     const filtered = messages.flatMap((message, index) => {
       // The launch marker starts Pi but is not part of the model's input.
       if (message.role === 'custom' && message.customType === AUTOSTART) { changed = true; return []; }
-      if (!isSnapshot(message)) return [message];
-      if (latestContextOnly && index !== last) { changed = true; return []; }
-      if (hidden?.size === 0 || message.role !== 'custom' || typeof message.content !== 'string') return [message];
+      if (message.role !== 'custom' || !isSnapshot(message)) return [message];
+      if (latestContextOnly && index !== last) {
+        changed = true;
+        return index === original?.index ? [{ ...message, content: agentMessage({ task: original.request }) }] : [];
+      }
+      if (hidden?.size === 0 || typeof message.content !== 'string') return [message];
       const content = redactDisabledContext(message.content, hidden);
       if (content === message.content) return [message];
       changed = true;

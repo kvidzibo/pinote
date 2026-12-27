@@ -345,8 +345,7 @@ test('replacement workers get only the claimed Request changes feedback in their
     return response.result.revision;
   };
   const contents = (entries: any[]): string[] => entries.filter(entry => entry.customType === 'pinote-context').map(entry => entry.content);
-  const prepareRun = async ({ entries, handlers, ctx }: Awaited<ReturnType<typeof open>>) => {
-    ctx.sessionManager.buildSessionProjection = () => ({ messages: entries.filter(entry => entry.type === 'custom_message').map(entry => ({ ...entry, role: 'custom' })) });
+  const prepareRun = async ({ handlers, ctx }: Awaited<ReturnType<typeof open>>) => {
     await handlers.get('before_agent_start')!({ systemPromptOptions: {} }, ctx);
   };
   const launch = async (feedback: string) => {
