@@ -75,6 +75,8 @@ export function editorText(text: string): string {
 export function strikeText(text: string, style: { strikethrough?: boolean; strikeFrom?: number }, strike: (text: string) => string): string {
   if (!style.strikethrough) return text;
   const from = style.strikeFrom ?? 0;
+  const cut = text.indexOf('\x1b'); // Clipping appends terminal codes; never split them.
+  if (cut >= 0 && cut <= from) return text;
   return text.slice(0, from) + text.slice(from).replace(/\S(?:.*\S)?/, (part) => strike(part));
 }
 export function footerText(view: NativeView, clip: (text: string, width: number) => string = (text) => text, styleText: (text: string, style: NonNullable<NonNullable<NativeView['footer']>[number]['style']>) => string = (text) => text): string {

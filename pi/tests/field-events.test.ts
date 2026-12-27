@@ -320,6 +320,10 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     for (const row of [mergedWide, mergedFooter.render(visibleWidth(mergedWide) - 1)[0]]) {
       assert.deepEqual(row.match(/\x1b\[9m.*?\x1b\[29m/g), ['\x1b[9m#42\x1b[29m'], 'Labels stay plain and resizing keeps the number struck');
     }
+    for (let width = 1; width < visibleWidth(mergedWide); width++) {
+      const clipped = mergedFooter.render(width)[0];
+      assert.ok(visibleWidth(clipped) <= width && !stripVTControlCharacters(clipped).includes('[0m'), 'Clipping never splits terminal codes');
+    }
     mergedFooter.dispose();
     await update({ PR: pr, PRs: urls.map((url) => `[Review](${url})`).join('\n') });
     await setMode(batchResult);
