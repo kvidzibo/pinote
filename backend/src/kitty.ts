@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { NoteError, type Note } from './store.ts';
 import { findExecutable, jsonStringify, checkCancelled, realpathUtf8, checkedEnv, nulFields, expandHome } from './runtime.ts';
+import type { LaunchOptions } from './launch.ts';
 import { strip } from './compat.ts';
 const exec = promisify(execFile);
 const macos = () => process.platform === 'darwin';
@@ -123,12 +124,15 @@ const first_line = (note: Note) => note.text.split(/[\n\r\v\f\x1c-\x1e\x85\u2028
 // {id}, {tag}, {title}, {text}, {folder}, {state} and {field:Name} take the task's values; a list field joins its items
 // with commas. Text after the first `|` replaces an empty value: {field:Model|sonnet}. A field the task has under the
 // whole name, `|` included, is read as before that syntax existed. `each` hears every value.
-function fill(template: string, note: Note, folder: string, each?: (value: string) => void): string {
-  return template.replace(/\{(?:(id|tag|title|text|folder|state)(?:\|([^{}]*))?|field:([^{}]+))\}/g, (_match, name?: string, fallback?: string, whole?: string) => {
-    let field = whole;
+function fill(template: string, note: Note, folder: string, each?: (value: string) => void, launch?: LaunchOptions): string {
+  return template.replace(/\{(?:(id|tag|title|text|folder|state|launch:model|launch:thinking)(?:\|([^{}]*))?|field:([^{}]+))\}/g, (match, name?: string, fallback?: string, whole?: string) => {
+    // Launch preferences apply only to arguments, never prompts. Read the fallback from the same masked task.
+    if (name?.startsWith('launch:') && !launch) return match;
+    let field = name === 'launch:model' ? 'Model' : whole;
     if (whole !== undefined && !Object.hasOwn(note.agent_notes, whole) && whole.indexOf('|') > 0) { field = whole.slice(0, whole.indexOf('|')); fallback = whole.slice(field.length + 1); }
     const found = field !== undefined && Object.hasOwn(note.agent_notes, field) ? note.agent_notes[field] : '';
-    const text = (name === 'id' ? String(note.id) : name === 'tag' ? note.tag ?? '' : name === 'title' ? strip(first_line(note)) : name === 'text' ? note.text
+    const text = (name === 'launch:thinking' ? launch?.launchThinking : name === 'launch:model' && launch?.launchModel ? launch.launchModel
+      : name === 'id' ? String(note.id) : name === 'tag' ? note.tag ?? '' : name === 'title' ? strip(first_line(note)) : name === 'text' ? note.text
       : name === 'folder' ? folder : name === 'state' ? note.state : Array.isArray(found) ? found.join(',') : found) || (fallback ?? '');
     each?.(text);
     return text;
@@ -137,11 +141,11 @@ function fill(template: string, note: Note, folder: string, each?: (value: strin
 // A custom action's command: placeholders expand inside an argument, and the result stays one argument whatever it
 // contains. An argument holding an empty value is dropped, together with a flag just before it: an argument other than
 // `--` that starts with `-` and has no placeholder.
-export function expand_command(command: string[], note: Note, folder: string): string[] {
+export function expand_command(command: string[], note: Note, folder: string, launch: LaunchOptions = {}): string[] {
   const out: string[] = []; let flag = false;
   command.forEach((part, index) => {
     let used = false, empty = false;
-    const value = fill(part, note, folder, text => { used = true; if (!text) empty = true; });
+    const value = fill(part, note, folder, text => { used = true; if (!text) empty = true; }, launch);
     if (empty && !index) throw new NoteError('The command has no program for this task: its first argument is empty.');
     if (value.includes('\0')) throw new NoteError('A command argument cannot hold a NUL character.');
     if (empty) { if (flag) out.pop(); flag = false; return; }

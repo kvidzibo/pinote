@@ -207,7 +207,7 @@ last tabs. Settings reopens on the tab used last.
   sit at the right edge. Each field with **Show in composer** enabled has its own
   row. **Show** hides or shows just that item; **Settings** always
   stays. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, **Start command**, the filter and each field picker. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
+  **Template**, all three launch pickers, the filter and each field picker. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
   drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
   hidden tag or field picker keeps its value for new tasks, and without **Move
   window** the window moves only through the window manager. The reset button
@@ -221,6 +221,13 @@ last tabs. Settings reopens on the tab used last.
   typing `/`. The selection applies to every [Start in Kitty](#start-in-kitty),
   including existing tasks. It stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it.
+- **Launch model** (CPU) and **Launch thinking** (brain) work the same way:
+  each persists independently and overrides [Start in Kitty](#start-in-kitty)
+  without changing task fields. Right-click or choose **None** to clear either.
+  The model list comes from `pi --list-models` in your home folder when
+  you open the picker. Project-only providers may not appear.
+  **None** for thinking keeps the model's level; **off** explicitly requests
+  no thinking. Pi limits the selected level to what the model supports.
 - **Choice pickers**, beside Template, appear for each choice field with
   **Show in composer** on under **Settings → Fields**. A picker shows its
   current option after the field's icon (only the icon in narrow windows); a new task gets the picked
@@ -235,12 +242,13 @@ last tabs. Settings reopens on the tab used last.
   existing tasks. If a picker is missing, check **Show** on its row under
   **Settings → Editor → Toolbar**. Update to desktop 0.71.0+ and pi-note 0.72.0+ before adding
   one: older versions cannot read field settings containing this type.
-- <a id="model"></a>**Model** is a preset choice field with a picker from the
-  start: **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
+- <a id="model"></a>**Model** is a preset task field. Its picker is hidden on
+  new installations and after a toolbar reset. Show it in **Settings → Editor
+  → Toolbar** to give new tasks a model. The preset choices are **Fab mid**, **Opus high**, **Astra mid** and **Sol high**. Each
   option's value is what `pi --model` takes, `provider/model:thinking`
   (`claude-bridge/fable:medium`); change the options under **Settings →
-  Fields** to match your providers. [Start in Kitty](#start-in-kitty) passes
-  the task's value to Pi. The field is hidden from agents, and its icon is
+  Fields** to match your providers. [Start in Kitty](#start-in-kitty) uses
+  this value unless you select a launch model. The field is hidden from agents, and its icon is
   **sparkles**. A **Model** field
   you defined before takes the preset's place as it is: turn on **Hide from
   agents**, an icon and, for a choice, **Show in composer** yourself.
@@ -617,7 +625,7 @@ you set.
   “… copy”, ticked for the same rows; it is saved and confirmed like any
   other. **Ctrl+S** in the editor saves the action.
 - **Start in Kitty…** is a shipped action of the same kind, edited with the
-  pencil beside it: the command `pi --model {field:Model}` in a Kitty tab, with
+  pencil beside it: the command `pi --model {launch:model} --thinking {launch:thinking}` in a Kitty tab, with
   the task started first and handed over. Change its arguments to pass other
   task values to Pi, or a fallback such as `{field:Model|sonnet}`. It keeps its place in every row and
   menu and cannot be deleted. Once edited it counts as one of the 32, and
@@ -688,9 +696,12 @@ whatever the value holds:
 | `{folder}` | The folder the command runs in |
 | `{state}` | `active` or `in_progress`; after **Start the task first**, `in_progress` |
 | `{field:Name}` | The task's value for the field `Name`, of any type; a list joins its entries with commas; a choice gives its saved value |
+| `{launch:model}` | Command only: the launch model, otherwise the task's `{field:Model}` |
+| `{launch:thinking}` | Command only: the selected thinking level, otherwise empty |
 
 - Text after `|` stands in for an empty value: `{field:Model|sonnet}`,
-  `{tag|none}`. A field whose own name holds `|` is read only for a task that
+  `{tag|none}`. In commands, `{launch:model|sonnet}` uses `sonnet` only
+  when neither a launch model nor a task model is set. A field whose own name holds `|` is read only for a task that
   has a value under it.
 - In a start prompt, an empty value without such text leaves nothing; control
   characters a value brings are removed, and the result is cut to 4000
@@ -754,7 +765,7 @@ externally only on explicit activation.
 **Resume in Kitty…** appears next to **Start in Kitty…** when the task has
 recorded Pi sessions. One session opens directly. With several, pick a session
 by ID, most recently linked first. The action runs `pi --session <id>` without
-changing task progress, sending a start prompt or applying the custom Start command.
+changing task progress, sending a start prompt or applying any launch pickers.
 
 Use the original project folder. Pinote uses the tag's saved folder or asks you
 to choose one. If Pi finds the session in a different project, it may offer to
@@ -763,9 +774,18 @@ fork instead. Decline to avoid creating a separate conversation.
 ### Start in Kitty
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
-Pinote and runs `pi --model {field:Model}`: Pi starts with the task's
-[Model](#model), or with its own default when the task has none. This describes
-it as shipped. It uses the tag's default
+Pinote and runs `pi --model {launch:model} --thinking {launch:thinking}`.
+The launch model replaces the task's whole [Model](#model) value, including
+any thinking suffix. Without either model, Pi chooses its default. A launch
+thinking level overrides even a saved suffix: for example, a task with
+`one/opus:high` and **Launch thinking → low** runs
+`pi --model one/opus:high --thinking low`. Empty flags are omitted.
+
+Saved custom actions, including an edited Start in Kitty, keep their commands.
+To use these pickers, replace `{field:Model}` with `{launch:model}` and add
+`--thinking` and `{launch:thinking}` on separate lines, or reset the action.
+
+Start in Kitty uses the tag's default
 folder, or opens a directory chooser. Electron marks the task in progress
 before launching; on failure, progress is retained and the error names the
 cause. A `pi` that exits with a non-zero status keeps its tab open until you
@@ -778,7 +798,7 @@ To pass an optional flag such as `--pi-child` to a Pi setup that supports it:
    and enter `--pi-child` as its **Checked value**. Set **Label** to `Pi child`,
    turn on **Show in composer** and leave **Hide from agents** on.
 2. In **Settings → Actions**, edit **Start in Kitty**. Append `{field:Child}`
-   on its own line after `{field:Model}`, then save and confirm the command.
+   on its own line after `{launch:thinking}`, then save and confirm the command.
    The argument is omitted for tasks without a value. As with any command
    placeholder, only use task values you trust: another client can store
    a different value.

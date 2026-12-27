@@ -4,6 +4,7 @@ import { validPromptName } from '../../pi/config-path.js';
 import { fieldTypes } from '../../pi/field-values.ts';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
 import type { MenuRequest, Operation, Operations, PreviewData, PreviewRequest, UIState, WindowStartup } from './protocol.ts';
+import { validLaunchModel, validLaunchThinking } from '../../backend/src/launch.ts';
 import { MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
 
 export { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES } from '../../backend/src/electron-state.ts';
@@ -40,7 +41,10 @@ const agentFields = (v: unknown, removable = false) => record(v) && Object.keys(
 const command = (v: unknown) => Array.isArray(v) && v.length > 0 && v.length <= CUSTOM_ACTION_LIMITS.arguments && [...v].every(part => str(part, CUSTOM_ACTION_LIMITS.command) && part !== '');
 const disabledFields = (v: unknown) => v === undefined || Array.isArray(v) && v.length <= 65 &&
   [...v].every(name => typeof name === 'string' && /^[^\x00-\x1f\x7f-\x9f\p{Cs}]{1,64}$/u.test(name));
-const actionProject = { tag: (v: unknown) => v === undefined || nullable(v), folder: (v: unknown) => v === undefined || nullable(v) };
+const actionOptions = {
+  launchModel: (v: unknown) => v === undefined || validLaunchModel(v),
+  launchThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
+  tag: (v: unknown) => v === undefined || nullable(v), folder: (v: unknown) => v === undefined || nullable(v) };
 export function validManagerParams(value: unknown): value is Operations['manager']['params'] {
   return exact(value, ['action']) && ['status', 'start', 'stop', 'focus'].some(action => action === value.action);
 }
@@ -58,11 +62,11 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
   rename_tag: { name: str, newName: str }, delete_tag: { name: str, archive: v => v === undefined || typeof v === 'boolean' }, tag_folder: { name: str, folder: nullable },
   completions: { ids: v => Array.isArray(v) && v.length <= 1000 && v.every(id) },
-  kitty: { id, revision: str, ...actionProject, directory: str, disabledFields, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
+  kitty: { id, revision: str, ...actionOptions, directory: str, disabledFields, live: v => v === undefined || typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v), tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
     startCommand: v => v === undefined || validPromptName(v),
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     command: v => command(v), handoff: v => typeof v === 'boolean' },
-  action_command: { id, revision: str, ...actionProject, directory: str, disabledFields, command: v => command(v), handoff: v => typeof v === 'boolean',
+  action_command: { id, revision: str, ...actionOptions, directory: str, disabledFields, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
   image_prune: { keep: v => Array.isArray(v) && v.length <= 10000 && v.every(imageHash) }, stats: {},
@@ -157,7 +161,7 @@ function validToolbar(value: unknown): boolean {
     uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields]);
 }
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','kittyStartCommand','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','kittyStartCommand','launchModel','launchThinking','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   const creationFields = value.creationFields;
@@ -169,6 +173,8 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'slashOnLastLine') && typeof value.slashOnLastLine !== 'boolean') return false;
   if (Object.hasOwn(value, 'autosave') && typeof value.autosave !== 'boolean') return false;
   if (Object.hasOwn(value, 'kittyTabTitle') && (typeof value.kittyTabTitle !== 'string' || !validKittyTabTitle(value.kittyTabTitle))) return false;
+  if (Object.hasOwn(value, 'launchModel') && !validLaunchModel(value.launchModel)) return false;
+  if (Object.hasOwn(value, 'launchThinking') && !validLaunchThinking(value.launchThinking)) return false;
   if (Object.hasOwn(value, 'kittyStartCommand') && !validPromptName(value.kittyStartCommand)) return false;
   if (Object.hasOwn(value, 'kittyStartPrompt') && (typeof value.kittyStartPrompt !== 'string' || !validKittyStartPrompt(value.kittyStartPrompt))) return false;
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;

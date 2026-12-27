@@ -8,6 +8,7 @@ import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:pa
 import { pathToFileURL } from 'node:url';
 import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
+import { piModels } from './pi-models.ts';
 import { piPromptNames } from './pi-prompts.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { desktopBackups } from './backups.ts';
@@ -464,11 +465,16 @@ async function boot() {
   };
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
-  const actionFieldMask = async (command: string[], prompt?: string) => {
-    // Ordinary launches don't need the fields settings and should still work when those settings are invalid.
-    if (!prompt?.includes('{field:') && !command.some(part => part.includes('{field:'))) return {};
+  const actionOptions = async (command: string[], prompt?: string) => {
+    const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
+    const options = {
+      ...(model && state.launchModel && { launchModel: state.launchModel }),
+      ...(state.launchThinking && command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part)) && { launchThinking: state.launchThinking }),
+    };
+    // Don't require readable fields settings unless the expansion can use task fields.
+    if ((!model || options.launchModel) && !prompt?.includes('{field:') && !command.some(part => part.includes('{field:'))) return options;
     const { disabledFields } = (await watcherHost()).fieldSettings() as { disabledFields: string[] };
-    return disabledFields.length ? { disabledFields } : {};
+    return disabledFields.length ? { ...options, disabledFields } : options;
   };
   // Remember the saved path even when it is unavailable and a native pick is needed.
   const tagFolder = async (id: number) => {
@@ -612,6 +618,7 @@ async function boot() {
     },
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
+    'pi-models': () => piModels(),
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),
     // Pi validates the footer and rejects a file changed since it was read. Settings saves still run while the renderer
@@ -735,9 +742,9 @@ async function boot() {
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
       const startCommand = id === KITTY_ACTION.id && action.mode === 'kitty' && action.handoff ? state.kittyStartCommand : undefined;
       const prompt = startCommand ? undefined : action.prompt ?? state.kittyStartPrompt, tabTitle = state.kittyTabTitle;
-      const mask = await actionFieldMask(action.command, action.handoff ? prompt : undefined);
+      const options = await actionOptions(action.command, action.handoff ? prompt : undefined);
       if (closing) throw new Error('Invalid action');
-      const run = { ...target as { id: number; revision: string }, tag, folder, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }), ...mask };
+      const run = { ...target as { id: number; revision: string }, tag, folder, directory, command: action.command, handoff: action.handoff, ...(prompt === undefined ? {} : { prompt }), ...options };
       if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }), ...(startCommand && { startCommand }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
@@ -754,7 +761,7 @@ async function boot() {
       const { directory } = await tagFolder(id), params = { ...target as object, directory: directory ?? homedir(), command, handoff: false };
       if (!directory && (command as string[]).some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
       if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');
-      const expanded = await backend.call('action_command', { ...params, ...await actionFieldMask(command as string[]) });
+      const expanded = await backend.call('action_command', { ...params, ...await actionOptions(command as string[]) });
       if (!expanded.ok) throw new Error(expanded.error.message);
       return { command: (expanded.result as Operations['action_command']['result']).command, directory };
     },
