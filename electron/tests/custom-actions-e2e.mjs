@@ -327,8 +327,8 @@ try {
   };
   const beforeToggle = tasks().length;
   await writeFile(kittyLog,'');
-  const editorColours = () => page.locator('#draft-host .cm-editor').evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.outlineColor]; });
-  const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)'];
+  const editorColours = () => page.locator('#draft-host .cm-editor').evaluate(node=>{ const style = getComputedStyle(node); return [style.backgroundColor,style.outlineColor,getComputedStyle(node.querySelector('.cm-content')).outlineColor]; });
+  const green = ['rgb(29, 48, 41)','rgb(166, 227, 161)','rgb(166, 227, 161)'], normal = ['rgb(28, 33, 42)','rgb(137, 180, 250)','rgb(137, 180, 250)'];
   assert.equal(await addStart.getAttribute('aria-pressed'),'false');
   await draft.focus(); assert.deepEqual(await editorColours(),normal);
   await addStart.click({button:'right'});
