@@ -387,6 +387,8 @@ try {
   await icons.getByRole('button',{name:'pi child',exact:true}).click();
   await until(()=>kitty.locator('img[src$="/pi-child.svg"]').evaluate(img=>img.naturalWidth>0),'Pi child icon loaded');
   await kitty.getByRole('textbox',{name:/^Command/}).fill('pi\n--model\n{field:Model}\n{field:Child}');
+  // The launch arguments work independently of passing the task to Pi.
+  await kitty.getByRole('checkbox',{name:/^Pass PINOTE_LAUNCH_TASK/}).uncheck();
   await kitty.getByRole('button',{name:'Save custom action',exact:true}).click();
   await kitty.waitFor({state:'detached'});
   await page.getByRole('tab',{name:'Fields',exact:true}).click();
@@ -495,7 +497,7 @@ try {
       await app.evaluate(()=>{globalThis.__cancelSave=false;});
       assert.deepEqual((await saved()).customActions,before);
       assert.equal(note('agent','get',id).state,'active');
-      assert.equal(await readFile(kittyLog,'utf8'),'');
+      assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
     } else {
       await launchModel.click({button:'right'});
       await thinking.click({button:'right'});
@@ -509,6 +511,7 @@ try {
     }
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty launch for '+text);
     const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+    assert.ok(!launch.some(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')));
     assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),[`:${join(bin,'pi')}`,...(checked ? [':--model',':example/claude-opus-5-6',':--thinking',':low',':--pi-child'] : [])]);
   }
   // Changing the definition never rewrites a saved task or silently enables the new value.

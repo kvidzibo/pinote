@@ -2949,7 +2949,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
 // Ask before starting the task. Test run in the editor always runs the saved command as previewed.
 function checkKittyPickers(task: Task, action: CustomAction): boolean {
   const actions = state.customActions;
-  if (!actions || action === KITTY_ACTION || action.mode !== 'kitty' || !action.handoff) return false;
+  if (!actions || action === KITTY_ACTION) return false;
   const { model, thinking } = launchPlaceholders(action.command);
   const missing = [];
   if (state.launchModel && !model) missing.push('model');
@@ -3002,6 +3002,8 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
   await launch(task, action.start, action.name, async launchTask => {
     const params = target(launchTask);
     if (action.mode === 'kitty') { await submit(true, () => api.runAction(action.id, params) as Promise<Result<Mutation>>); return; }
+    // Like submit() for Kitty, flush picker changes before the main process expands the command.
+    await persist();
     if (readonly || closing) return;
     runningActions.add(key);
     void api.runAction(action.id, params).then(result => {
