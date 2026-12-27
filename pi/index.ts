@@ -469,6 +469,7 @@ export default function pinote(pi: ExtensionAPI): void {
   pi.on('agent_start', (_event, ctx) => {
     turnStarted = true; watcherDispatchPending = false;
     if (opened) trackTask(ctx, opened, true);
+    session?.recheckPRs();
   });
   pi.on('session_compact', (_event, ctx) => sync(ctx));
   // Request only: leave branch history and Pi's mid-conversation system/tool patches intact.
@@ -501,6 +502,7 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   // Store changes made during the run before the next prompt.
   pi.on('agent_settled', async (event, ctx) => {
+    session?.recheckPRs(); // Not on agent_end: retries and queued follow-ups can still continue the run.
     await sync(ctx);
     if (!event.aborted && session?.hasPendingFieldNotifications) {
       try { await session.refresh(); } catch { /* No reconnect or stale worker action. */ }

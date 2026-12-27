@@ -178,6 +178,12 @@ export class PinoteSession {
       catch (error) { if (current()) this.failed(error, false); throw new PinoteFailure(); }
     });
   }
+  /** Best effort: the regular interval still applies when the request cannot be saved. */
+  recheckPRs(): void {
+    const id = this.view?.state.selectedId;
+    if (typeof id !== 'number') return;
+    try { this.peer?.recheckPRs?.(id); } catch { /* Checked at the next interval. */ }
+  }
   private changed(): void {
     this.dirty = true;
     if (this.refreshTimer || this.refreshing) return;

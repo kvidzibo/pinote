@@ -18,16 +18,18 @@ export interface Peer {
   context(meta: Record<string, unknown>, signal: AbortSignal): Promise<AgentContext>;
   tool(name: string, args: Record<string, unknown>, meta: Record<string, unknown>, signal: AbortSignal): Promise<{ result: unknown; state?: unknown }>;
   action(params: Record<string, unknown>, signal: AbortSignal): Promise<{ view: unknown; draft?: string; preview?: string }>;
+  /** Ask the desktop's scheduler to check this task's PRs soon; absent without watcher results. */
+  recheckPRs?(taskId: number): void;
   close(): Promise<void>;
 }
 export type PeerFactory = (changed: () => void) => Promise<Peer>;
-/** Reads watcher results that the desktop's scheduler saves; this process never runs watchers. */
+/** Reads watcher results that the desktop's scheduler saves; this process never runs watchers, only asks for earlier PR checks. */
 export const connectPeer: PeerFactory = async (changed) => {
   let automation: FieldAutomation | undefined;
   try { automation = await FieldAutomation.open(); } catch { /* Tasks stay usable without watcher results. */ }
   const engine = createPinoteEngine({ fieldAutomation: automation, onChanged: changed,
     watcherLogPath: automation && join(dirname(automation.path), 'watchers.log') });
-  return { ...engine, async close() { engine.close(); await automation?.close(); } };
+  return { ...engine, recheckPRs: automation && ((taskId) => automation.recheckPRs(taskId)), async close() { engine.close(); await automation?.close(); } };
 };
 /** Stable errors only: CLI output and task data never reach notices. */
 export function failure(error: unknown, mutation: boolean): PinoteFailure {

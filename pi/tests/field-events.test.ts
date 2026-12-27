@@ -586,6 +586,36 @@ console.log(JSON.stringify({state:'multiple',items,recheckAfterSeconds:10}));
   }
 });
 
+test('a Pi session brings only its own healthy PR checks forward', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-recheck-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];
+  const previous = names.map((name) => process.env[name]);
+  t.after(() => names.forEach((name, i) => { if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i]; }));
+  for (const name of names) process.env[name] = dir;
+  const path = join(dir, 'state.db'), pr = 'https://github.com/example/repo/pull/1';
+  const watchers = () => discoverFieldWatchers({}).map((watcher) => ({ ...watcher, enabled: ['GitHub PR', 'Run command'].includes(watcher.name) }));
+  const github = watchers().find((watcher) => watcher.name === 'GitHub PR')!.id, other = watchers().find((watcher) => watcher.name === 'Run command')!.id;
+  const automation = await FieldAutomation.open({ path, watchers });
+  const db = new DatabaseSync(path);
+  t.after(async () => { db.close(); await automation.close(); });
+  const now = Date.now(), later = now + 60_000, checked = (ago: number) => new Date(now - ago).toISOString();
+  const add = (watcherId: string, taskId: number, field: string, job: object) => db.prepare('INSERT INTO fw_jobs VALUES (?,?,?,?)').run(watcherId, taskId, field,
+    JSON.stringify({ watcherId, event: { id: 1, taskId, field, event: 'added', value: pr, previousValue: null }, attempts: 0, due: later, checkedAt: checked(30_000), ...job }));
+  const due = (watcherId: string, taskId: number, field = 'PRs') =>
+    (db.prepare("SELECT json_extract(job,'$.due') AS due FROM fw_jobs WHERE watcher_id=? AND task_id=? AND field=?").get(watcherId, taskId, field) as { due: number | null }).due;
+  add(github, 1, 'PRs', {}); add(github, 1, 'PR', { checkedAt: checked(2000) }); add(other, 1, 'PRs', {}); add(github, 2, 'PRs', {});
+  add(github, 3, 'PRs', { failures: 1, stale: true }); add(github, 4, 'PRs', { due: null }); add(github, 5, 'PRs', { due: now - 1000 });
+  for (const id of [1, 3, 4, 5]) automation.recheckPRs(id);
+  assert.ok(due(github, 1)! >= now && due(github, 1)! <= Date.now(), 'due at once');
+  assert.equal(due(github, 1, 'PR'), now + 8000, 'two observations stay at least 10 seconds apart');
+  assert.equal(due(other, 1), later, 'other watchers keep their schedule');
+  assert.equal(due(github, 2), later, 'other tasks keep their schedule');
+  assert.equal(due(github, 3), later, 'failed checks keep their retry delay');
+  assert.equal(due(github, 4), null, 'final results stay final');
+  assert.equal(due(github, 5), now - 1000, 'a due or running check is not replaced');
+});
+
 test('PR display selects a usable observation and returns only display data', () => {
   const url = 'https://github.com/example/repo/pull/1', other = `${url}2`, unchecked = `${url}3`;
   const diff = { additions: 6, deletions: 0 };
