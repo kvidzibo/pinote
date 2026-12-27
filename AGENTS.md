@@ -8,6 +8,7 @@
 # Tests
 - XDG paths do not isolate `pi-note.json`: tests that load it point `PI_CODING_AGENT_DIR` at a temporary directory and restore it, or personal handlers load.
 - Before Electron E2E work or screenshots, read [Electron frontend](docs/development.md#electron-frontend).
+- When testing several packages, build `backend` first, then run their `npm test` in parallel with separate logs. Check every exit status.
 
 # CI
 - For new jobs, top-level paths or job inputs, follow [CI](docs/development.md#ci). Update the `changes` job and path table together.
