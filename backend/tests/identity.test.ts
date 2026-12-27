@@ -12,7 +12,6 @@ const bridge = resolve(wrappers ? 'bin/pinote-electron-backend' : 'src/bridge-en
 const cli = resolve(wrappers ? 'bin/pinote' : 'src/cli-entry.ts');
 const request = (operation: string, params: object = {}) => JSON.stringify({ protocol: 1, operation, params });
 const malformed = (path: string) => Buffer.concat([Buffer.from(path), Buffer.from([0xff])]);
-const hex = (value: string | Buffer) => Buffer.from(value).toString('hex');
 // macOS file systems reject non-UTF-8 names, and there is no /proc to read raw bytes from.
 const skip = process.platform === 'darwin' && 'needs non-UTF-8 file names and /proc';
 function fixture(t: TestContext) {

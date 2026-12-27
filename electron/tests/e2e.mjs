@@ -163,6 +163,29 @@ const selectNativeMenu = async (opener, id) => {
 };
 
 // Polls an asynchronous page check: page.waitForFunction tests its predicate synchronously, so a promise always passes.
+// The search and its list are used from the keyboard. In a manager, Enter only focuses and typing in the list does nothing.
+const searchListKeys = async (page, search, list, manager) => {
+  const buttons = list.getByRole('button').or(list.getByRole('checkbox')), focused = async (node, message) => assert.ok(await node.evaluate(n=>n===document.activeElement),message);
+  await search.fill(''); await search.press('ArrowDown'); await focused(buttons.first(),'Down enters the list');
+  await page.keyboard.press('ArrowUp'); await focused(buttons.last(),'Up wraps to the last row');
+  await page.keyboard.press('ArrowDown'); await focused(buttons.first(),'Down wraps to the first row');
+  await search.press('ArrowUp'); await focused(manager ? search : buttons.last(),'Up from the search');
+  await search.press('ArrowDown'); await page.keyboard.press('q');
+  if (manager) {
+    await page.keyboard.press('Backspace'); await focused(buttons.first(),'Typing stays in the list'); assert.equal(await search.inputValue(),'');
+    const pressed = () => buttons.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-pressed'))), before = await pressed();
+    await search.press('Enter'); await focused(buttons.first(),'Enter only focuses'); assert.deepEqual(await pressed(),before);
+  } else {
+    await focused(search,'Typing returns to the search'); assert.equal(await search.inputValue(),'q');
+    await search.fill(''); await search.press('ArrowDown'); await page.evaluate(()=>{ document.querySelector('input[aria-label="Search tags"]').value='qw'; });
+    await page.keyboard.press('Backspace'); await focused(search,'Backspace returns to the search'); assert.equal(await search.inputValue(),'q');
+  }
+  if (manager) {
+    await search.fill('no-such-row'); await buttons.first().waitFor({state:'detached'});
+    for (const key of ['ArrowDown','Enter']) { await search.press(key); await focused(search,`${key} with an empty list`); }
+  }
+  await search.fill(''); await buttons.first().waitFor();
+};
 const untilInPage = async (page, check, arg, text) => {
   for(let i=0;i<200;i++) { if(await page.evaluate(check,arg)) return; await page.waitForTimeout(10); }
   assert.fail(text);
@@ -1613,6 +1636,7 @@ try {
     await text.press('Control+s'); await settingsSaved(page,'Templates');
     assert.deepEqual(await saved(),[bug],'Ctrl+S uses the task title as the template name');
     await pane.getByRole('heading',{name:bug.name,exact:true}).waitFor();
+    await searchListKeys(page,pane.getByRole('searchbox',{name:'Find template',exact:true}),list,true);
     assert.equal(await page.locator('#settings-tab-templates').getAttribute('aria-label'),'Templates');
     // Invalid input is reported and not saved; unsaved edits ask before another template replaces them.
     await pane.getByRole('button',{name:'New template',exact:true}).click();
@@ -2492,6 +2516,7 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   await page.getByRole('button',{name:'New-task tag: No tag',exact:true}).click();
+  await searchListKeys(page,page.getByRole('searchbox',{name:'Search tags',exact:true}),page.getByRole('dialog',{name:'New-task tag',exact:true}).locator('.tag-list'),false);
   await page.getByRole('searchbox',{name:'Search tags',exact:true}).fill('Side project');
   await page.getByRole('button',{name:'Create tag “Side project”…',exact:true}).click();
   await page.getByRole('button',{name:'Create tag',exact:true}).click();
@@ -2600,6 +2625,7 @@ try {
     assert.equal(await list.getByRole('button').count(),0);
     assert.equal(await name.inputValue(),'pinote-app','Search must not discard the selected editor');
     await search.fill('');
+    await searchListKeys(page,search,list,true);
     await manage.getByRole('button',{name:'Delete saved tag…',exact:true}).click();
     const confirm = page.getByRole('dialog',{name:'Delete tag?',exact:true});
     await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -2637,6 +2663,26 @@ try {
     finally { await app.evaluate(({dialog})=>{dialog.showOpenDialog=globalThis.__baseFolderDialog;}); }
     // The path shows as soon as it is chosen, before it is saved.
     await untilInPage(page,async base=>(await window.pinote.loadState()).tagBaseFolder===base,base,'The base folder must reach the saved state');
+    // A failed write restores every setting that applies only once saved, unless a newer save replaced it.
+    {
+      const settings=({tagBaseFolder,composerAtTop,exportFolder,toolbar,bulkActions,taskActions})=>({tagBaseFolder,composerAtTop,exportFolder,toolbar,bulkActions,taskActions});
+      const load=()=>page.evaluate(()=>window.pinote.loadState());
+      const save=(...states)=>page.evaluate(states=>Promise.all(states.map(state=>window.pinote.saveState(state).then(()=>'saved',()=>'failed'))),states);
+      const failNextWrite=()=>app.evaluate(()=>{
+        const fs=process.getBuiltinModule('node:fs/promises'), rename=fs.rename;
+        fs.rename=async(from,to)=>{ if(!String(to).endsWith('state.json')) return rename(from,to); fs.rename=rename; throw new Error('Injected write failure'); };
+      });
+      const before=await load();
+      const changed={...before,composerAtTop:!before.composerAtTop,exportFolder:root,toolbar:{...before.toolbar,order:[...before.toolbar.order].reverse()},
+        bulkActions:{order:['phone','edit','later','done','archive'],hidden:['phone']},
+        taskActions:{order:['kitty','copy','start','done','archive','edit','schedule','tag'],hidden:[],primary:'start'}};
+      assert.equal(before.tagBaseFolder,base); assert.equal(before.taskActions,undefined); delete changed.tagBaseFolder; // One restored, one removed.
+      await failNextWrite(); assert.deepEqual(await save(changed),['failed']);
+      assert.deepEqual(settings(await load()),settings(before),'A failed write restores all six settings');
+      await failNextWrite(); assert.deepEqual(await save(before,changed),['failed','saved']);
+      assert.deepEqual(settings(await load()),settings(changed),'A failed write keeps a newer save');
+      assert.deepEqual(await save(before),['saved']);
+    }
     const tagName=create.getByRole('textbox',{name:'Name',exact:true}), tagFolder=create.locator('.folder-path');
     await manage.getByRole('button',{name:'Create saved tag',exact:true}).click();
     await tagName.fill('web/app');
