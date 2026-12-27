@@ -31,6 +31,7 @@ globalThis.fetch = async (url, options) => {
   const scenario = { ...defaults, ...defaults.routes?.[repo] };
   if (scenario.fail) throw new Error('SECRET credential');
   if (scenario.httpStatus) return new Response('SECRET credential', {status:scenario.httpStatus});
+  if (scenario.empty) return new Response(null, {status:204});
   if (scenario.oversize) return new Response('x'.repeat(1024 * 1024 + 1));
   if (scenario.raw !== undefined) return new Response(scenario.raw);
   if (/\\/repos\\/owner\\/[^/]+$/.test(url)) return scenario.repositoryStatus ? new Response('{}', {status:scenario.repositoryStatus})
@@ -216,7 +217,7 @@ test('Forgejo executable trusts configured instances only and checks complete cu
   }
   for (const [cause, scenario, ...rest] of [['authentication', { httpStatus: 401 }], ['not found', { httpStatus: 404 }], ['rate limit', { httpStatus: 429 }],
     ['server error', { httpStatus: 502 }], ['timeout', { httpStatus: 504 }], ['server error', { pages: [], repositoryStatus: 500 }],
-    ['invalid response', { raw: 'SECRET not JSON' }], ['invalid response', { oversize: true }], ['invalid response', { pulls: [{}] }],
+    ['invalid response', { empty: true }], ['invalid response', { raw: 'SECRET not JSON' }], ['invalid response', { oversize: true }], ['invalid response', { pulls: [{}] }],
     ['other', { fail: true }], ['authentication', {}, trusted, ''], ['configuration', {}, null]] as [string, object, unknown?, string?][]) {
     assert.equal(run(scenario, { reportCause: true }, ...rest).output.cause, cause);
     if (cause !== 'configuration') assert.equal(run(scenario, { reportCause: true, field: 'PRs' }, ...rest).output.items?.[0].cause, cause);

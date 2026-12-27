@@ -232,7 +232,7 @@ async function checkPR({ instance, owner, repo, number }, previous, manager, bat
     let size = 0;
     const decoder = new TextDecoder();
     try {
-      for await (const chunk of response.body) {
+      for await (const chunk of response.body ?? []) {
         size += chunk.byteLength;
         if (size > 1024 * 1024) throw new CheckError('invalid response', 'Response too large');
         body += decoder.decode(chunk, { stream: true });
