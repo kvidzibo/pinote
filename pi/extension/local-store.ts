@@ -209,18 +209,19 @@ export class LocalStore {
   close() { this.db.close(); }
 
   // Record the one task this process has open in a Pi session; null when it has none.
+  // Whatever else the process had open, in this or an earlier session, is closed.
   // Several processes can have the same session open. `used` is the last turn or selection, not the close.
   static openTask(database: string, session: string, file: string, task: number | null) {
     const store = LocalStore.open(database, task !== null);
     if (!store) return;
     try {
       store.write(() => {
-        store.db.prepare('UPDATE task_sessions SET open=0 WHERE session=? AND pid=? AND task_id IS NOT ?').run(session, process.pid, task);
+        store.db.prepare('UPDATE task_sessions SET open=0 WHERE pid=? AND NOT (session=? AND task_id IS ?)').run(process.pid, session, task);
         if (task === null) return;
         store.db.prepare('DELETE FROM task_sessions WHERE task_id=? AND session=? AND (open=0 OR pid=?)').run(task, session, process.pid);
         store.db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,?,1,?)')
           .run(task, session, file, process.pid, processIdentity(process.pid) ?? null, Date.now());
-      });
+      }, true);
     } finally { store.close(); }
   }
 

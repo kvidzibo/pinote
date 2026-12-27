@@ -253,6 +253,28 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   writeFileSync(carried.ctx.sessionManager.getSessionFile(), '');
   await quit(carried); await quit(before);
   assert.equal(lost()?.[other.id], carried.ctx.sessionManager.getSessionId());
+  // A held lock neither blocks Pi nor leaves the previous session marked open.
+  const held = await open(undefined, structuredClone(resumed.entries), 'startup', '', 'tui', session);
+  const lock = new DatabaseSync(database + '.local.db');
+  t.after(() => lock.close());
+  lock.exec('BEGIN IMMEDIATE');
+  const started = performance.now();
+  await held.handlers.get('agent_start')!({}, held.ctx);
+  await quit(held, 'new');
+  assert.ok(performance.now() - started < 1000);
+  lock.exec('ROLLBACK');
+  assert.equal(lost()?.[other.id], undefined, 'the close was not written');
+  held.ctx.sessionManager.getSessionId = () => 'next'; held.entries.length = 0;
+  await held.handlers.get('session_start')!({ reason: 'new' }, held.ctx);
+  assert.equal(held.selection().selectedId, null);
+  assert.ok(lost()?.[other.id]);
+  lock.exec('BEGIN IMMEDIATE');
+  await held.choose('Other');
+  assert.equal(held.selection().selectedId, other.id);
+  assert.ok(lost()?.[other.id]);
+  lock.exec('ROLLBACK');
+  for (let i = 0; i < 40 && lost()?.[other.id]; i++) await new Promise(done => setTimeout(done, 50));
+  assert.equal(lost()?.[other.id], undefined, 'the selection is written once the lock clears');
   // A worker's exit is final for its Manager, but its session still holds the task.
   const inbox = LocalStore.open(database)!, id = notes.add('Delegated', { assign: true }), launch_id = crypto.randomUUID();
   t.after(() => inbox.close());

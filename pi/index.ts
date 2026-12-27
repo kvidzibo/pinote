@@ -180,12 +180,19 @@ export default function pinote(pi: ExtensionAPI): void {
     if (snapshot) deliver(ctx, snapshot);
   }).catch(() => {});
   /** Tell the desktop list which task this session has open, so it can show one whose session is gone. */
-  let opened: number | null | undefined;
+  let opened: number | null | undefined, trackRetry: ReturnType<typeof setTimeout> | undefined;
   const trackTask = (ctx: ExtensionContext, id: number | null, used = false) => {
     // Only a saved interactive session can be resumed.
     const piSession = ctx.sessionManager.getSessionId(), saved = ctx.sessionManager.getSessionFile();
     if (id === opened && !used || ctx.mode !== 'tui' || !piSession || !saved) return;
-    try { LocalStore.openTask(database(), piSession, saved, id); opened = id; } catch { /* Retried on the next change; never blocks the task. */ }
+    opened = id;
+    clearTimeout(trackRetry);
+    // The write never waits for the Manager's lock: that would freeze typing. Retry for ten seconds instead.
+    const save = (retries: number) => {
+      try { LocalStore.openTask(database(), piSession, saved, id); }
+      catch { if (retries) trackRetry = setTimeout(() => save(retries - 1), 250).unref(); else opened = undefined; }
+    };
+    save(40);
   };
   /** Swap the active tool set and refresh context when the selected task changes. Unreadable state changes nothing. */
   const selectionChanged = async (ctx: ExtensionContext) => {
@@ -447,6 +454,8 @@ export default function pinote(pi: ExtensionAPI): void {
   });
   pi.on('session_shutdown', async (event, ctx) => {
     if (event.reason !== 'reload' && opened) trackTask(ctx, null);
+    // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
+    clearTimeout(trackRetry); opened = undefined;
     live.stop(); local.stop(event.reason === 'quit' ? 'exited' : 'interrupted', event.reason === 'reload'); phone = undefined;
     const saved = session?.snapshot();
     if (file && saved?.retainOnNew) {
