@@ -69,8 +69,6 @@ Regular mode shows status only. In fullscreen the footer is clickable:
   cleanup. It does not stop Pi or prevent further file edits. **Cancel** and
   Esc leave the task alone. When **Ready for review** (green), double-click
   the title to accept and mark Done without another prompt.
-- **Suggestion title:** single-click previews; double-click accepts, starts and
-  selects it immediately.
 
 Compact titles hide leading Markdown heading markers; saved text is unchanged.
 

@@ -60,10 +60,6 @@ function context(meta: Record<string, unknown> | undefined) {
   if (caller.state.worker?.session !== caller.piSessionId) delete caller.state.worker;
   return caller;
 }
-function boundedState(state: State): State {
-  if (JSON.stringify(state).length > 8192) throw new Error('Selection exceeds the host state budget');
-  return state;
-}
 // Absolute executables that already reported a supported version, by file
 // identity: a replaced CLI is checked again, and a failed check is not remembered.
 // A name resolved through PATH is checked on every call.
@@ -437,7 +433,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
   const pr = features.fieldEvents ? prStatus(data) : undefined;
   // An alert on a field kept from agents is shown, not handed to the agent.
   const internal = hiddenFields(data.config.config);
-  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state: boundedState(state), ...(task && awaitingWork(task) && { reviewing: true }), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers && !internal.has(notice.field) ? { triggerWorker: true } : {}) })) } : {}) };
+  const result = { version: 1, title, body: body.slice(0, 20_000), revision, state, ...(task && awaitingWork(task) && { reviewing: true }), retainOnNew: true, controls: editable, footer, ...(pr ? { prStatus: pr } : {}), ...(features.watcherDiagnostics && watcherLogPath ? { watcherDiagnostics: { logPath: watcherLogPath, failures: data.watcherFailures } } : {}), ...(features.fieldEvents ? { fieldNotifications: data.fieldNotifications.map((notice) => ({ ...notice, ...(features.fieldWatchers && !internal.has(notice.field) ? { triggerWorker: true } : {}) })) } : {}) };
   // JSON escaping and expanded footer formats can exceed the host budget even
   // with bounded row counts. Preserve navigation/filter controls ahead of rows.
   let shortened = false;

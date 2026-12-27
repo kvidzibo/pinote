@@ -26,7 +26,7 @@ const View = z.object({
   footer: z.array(z.object({ text, openApp: z.literal(true).optional(), url: z.string().max(2048).optional(), action: z.string().optional(), doubleAction: z.string().optional(), style: z.object({ italic: z.boolean().optional(), color: z.enum(['accent', 'muted', 'text']).optional() }).strict().optional(), width: z.number().int().min(3).max(1000).optional() }).strict()).max(128).optional(),
 }).strict();
 
-const agentTools = (fields: any[] = []) => {
+const agentTools = (fields: any[]) => {
   const tools = new Map<string, any>();
   registerTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as any, () => assert.fail('No tool call expected'), fields);
   return tools;
