@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, kittyPickerUpgrade, launchPlaceholders, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
@@ -508,6 +508,16 @@ test('templates are an optional list of unique single-line names with bounded te
     [{ ...bug, text: '' }], [{ ...bug, text: ' \n' }], [{ ...bug, text: 'x'.repeat(32769) }], [bug, { ...bug, name: 'BUG REPORT' }], [{ ...bug, name: 'STRASSE' }, { ...bug, name: 'STRAẞE' }],
     Array.from({ length: 101 }, (_, i) => ({ name: `T${i}`, text: '#' }))]) assert.ok(!validState({ ...initialState(), templates }), JSON.stringify(templates).slice(0, 80));
   assert.ok(validState({ ...initialState(), settingsTab: 'templates' }));
+});
+test('Start in Kitty upgrades old Pi arguments without replacing explicit choices or other commands', () => {
+  const legacy = { ...KITTY_ACTION, command: ['pi', '--model', '{field:Model|sonnet}', '{field:Child}'], prompt: 'Review' };
+  const command = ['pi', '--model', '{launch:model|sonnet}', '--thinking', '{launch:thinking}', '{field:Child}'];
+  assert.deepEqual(kittyPickerUpgrade(legacy), { ...legacy, command });
+  assert.deepEqual(launchPlaceholders(command), { model:true, thinking:true });
+  assert.deepEqual(launchPlaceholders(['--effort={launch:thinking|low}']), { model:false, thinking:true });
+  assert.deepEqual(kittyPickerUpgrade({ ...KITTY_ACTION, command: ['pi'] }), KITTY_ACTION);
+  for (const args of [['other'], ['pi', '--model', 'fixed'], [...legacy.command, '--thinking=high'], command, ['pi', ...Array(63).fill('x')]])
+    assert.equal(kittyPickerUpgrade({ ...KITTY_ACTION, command: args }), undefined);
 });
 test('custom actions are validated, placed like built-in actions and dropped from placements once deleted', () => {
   const action = { id: 'a1', name: 'Run tests', icon: 'flask-conical', command: ['npm', 'test', '--', '{field:Ticket}'], mode: 'background' as const, start: false, handoff: false };

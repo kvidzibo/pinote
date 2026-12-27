@@ -783,8 +783,11 @@ thinking level overrides even a saved suffix: for example, a task with
 `one/opus:high` and **Launch thinking → low** runs
 `pi --model one/opus:high --thinking low`. Empty flags are omitted.
 
-Saved custom actions, including an edited Start in Kitty, keep their commands.
-To use these pickers, replace `{field:Model}` with `{launch:model}` and add
+If a saved Start in Kitty command would ignore a selection, Pinote warns
+before starting the task. For older Pi commands, **Update and start…** lets
+you review and save the new arguments while keeping extras such as
+`{field:Child}`. **Start as saved** runs the unchanged command once.
+To update manually, replace `{field:Model}` with `{launch:model}` and add
 `--thinking` and `{launch:thinking}` on separate lines, or reset the action.
 
 Start in Kitty uses the tag's default

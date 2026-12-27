@@ -21,7 +21,7 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, launchPlaceholders, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, ReviewPR, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -466,10 +466,10 @@ async function boot() {
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Use the saved settings, not a renderer's field list. Keep expansion in the backend, with the checked task revision.
   const actionOptions = async (command: string[], prompt?: string) => {
-    const model = command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part));
+    const { model, thinking } = launchPlaceholders(command);
     const options = {
       ...(model && state.launchModel && { launchModel: state.launchModel }),
-      ...(state.launchThinking && command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part)) && { launchThinking: state.launchThinking }),
+      ...(thinking && state.launchThinking && { launchThinking: state.launchThinking }),
     };
     // Don't require readable fields settings unless the expansion can use task fields.
     if ((!model || options.launchModel) && !prompt?.includes('{field:') && !command.some(part => part.includes('{field:'))) return options;

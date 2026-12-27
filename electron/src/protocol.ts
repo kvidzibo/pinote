@@ -81,6 +81,22 @@ export type TaskActionId = BuiltinTaskActionId | CustomActionId;
 /** Start in Kitty as shipped: Pi with the launch overrides, falling back to the task's Model. A saved action with this identifier, which no other action can have, takes its place
  * wherever `kitty` is placed. */
 export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'], mode: 'kitty', start: true, handoff: true };
+export const launchPlaceholders = (command: readonly string[]) => ({
+  model: command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part)),
+  thinking: command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part)),
+});
+/** Propose the current Pi arguments for an older Start command, never replace explicit model or thinking choices. */
+export function kittyPickerUpgrade(action: CustomAction): CustomAction | undefined {
+  const [program, ...args] = action.command;
+  if (program !== 'pi') return;
+  const legacy = args[0] === '--model' && /^\{field:Model(?:\|[^{}]*)?\}$/.test(args[1]);
+  const extra = legacy ? args.slice(2) : args;
+  if (extra.some(part => /^--(?:model|models|provider|thinking)(?:=|$)/.test(part) || part.includes('{launch:'))) return;
+  const command = [...KITTY_ACTION.command, ...extra];
+  if (legacy) command[2] = args[1].replace('{field:Model', '{launch:model');
+  const updated = { ...action, command };
+  return customActionProblem([updated]) ? undefined : updated;
+}
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
 export const CUSTOM_ACTION_LIMITS = { count: 32, name: 64, arguments: 64, command: 2000, tags: 32 } as const;
