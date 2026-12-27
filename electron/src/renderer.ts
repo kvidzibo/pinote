@@ -3971,7 +3971,7 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     const value = state[key], cleared = state.clearedLaunch?.[key];
     node.disabled = readonly;
     node.classList.toggle('chosen', !!value);
-    caption.textContent = !value ? '' : key === 'launchModel' ? value.slice(value.indexOf('/') + 1) : display(value);
+    caption.textContent = !value ? '' : key === 'launchModel' ? value.slice(value.indexOf('/') + 1).replace('claude-', '') : display(value);
     node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     node.setAttribute('aria-label', node.title);
   }

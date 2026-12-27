@@ -692,6 +692,8 @@ try {
     if (checked) {
       await launchModel.click();
       await models.getByRole('button',{name:'example/claude-opus-5-6',exact:true}).click();
+      assert.equal(await launchModel.textContent(),'opus-5-6');
+      assert.match(await launchModel.getAttribute('title'),/^Launch model: example\/claude-opus-5-6 /);
       await thinking.click();
       await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'low',exact:true}).click();
     } else {
