@@ -515,7 +515,7 @@ templateControl.className = 'template-control'; templateControl.setAttribute('ar
 templateControl.append(el('span', 'Template'), el('span', '▾', 'tag-chevron'));
 const launchPickers = {
   startCommand: launchPicker('kittyStartCommand', 'Start command', 'square-terminal', 'personal prompts',
-    'Applies to every Start in Kitty instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
+    'Applies to every Start in Kitty. By default it runs instead of a task command or autostart. Choose None to restore normal behavior.', () => api.piPromptNames()),
   launchModel: launchPicker('launchModel', 'Launch model', 'cpu', 'Pi models',
     'Overrides the task model for Start in Kitty. None uses the task’s Model field or Pi’s default.', () => api.piModels()),
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
@@ -1064,7 +1064,7 @@ function configureKitty(modal: Pane): void {
     settingRow('Autostart', autostart, endings, endingsHint),
     settingRow('Autostart without prompt', autostartWithoutPrompt, 'Start with the task context alone instead of sending the autostart prompt.'),
     settingRow('Autostart prompt', autoPrompt, 'Sent as your first message on autostart when the switch is off. No placeholders. Leave empty to draft instead.'),
-    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command starting the last line runs instead of normal autostart. Version 0.96.0+ ignores previews appended by the CLI. Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
+    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command starting the last line runs. Version 0.96.0+ ignores previews appended by the CLI. When it runs, Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
     settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.'),
     settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. Requires pi-note 0.114.0+.')),
   settingSection('Pi sessions',

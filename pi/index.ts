@@ -315,7 +315,7 @@ export default function pinote(pi: ExtensionAPI): void {
         if (!control) throw new Error('Launch task changed');
         // Only interactive handoffs supply a prompt (possibly empty) or a Start command. Match the exact
         // revision shown at Start, before selecting the task changes its timestamp.
-        let settings: Autostart & { startPriority: StartSource[] } | undefined, command: string | undefined;
+        let settings: Autostart & { startPriority: StartSource[] } | undefined, command: string | undefined, matched = false;
         const before = (a: StartSource, b: StartSource) => settings!.startPriority.indexOf(a) < settings!.startPriority.indexOf(b);
         if ((prompt !== undefined || startCommand) && ctx.mode === 'tui') {
           try {
@@ -328,7 +328,8 @@ export default function pinote(pi: ExtensionAPI): void {
             const text = launchDescription(task.text);
             command = launchCommand(pi, text, settings.commandPrefix);
             // Selecting hides only a command that will run.
-            if (before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, text)) command = undefined;
+            matched = before('autostart', 'last-line-command') && canAutostart(settings) && autostarts(settings, text);
+            if (matched) command = undefined;
           }
         }
         // Bind before agent work: a timed-out inbox must leave the task
@@ -348,8 +349,8 @@ export default function pinote(pi: ExtensionAPI): void {
             else {
               if (settings && !(startCommand && before('start-command', 'autostart')) && canAutostart(settings)) {
                 // Read last: a failed read drops the view, and only the draft and the card depend on it.
-                const task = settings.autostart === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
-                if (autostarts(settings, typeof task?.text === 'string' ? launchDescription(task.text) : undefined))
+                const task = matched || settings.autostart === 'always' ? null : await session.tool('get_task', { task_id: launch.task_id }).catch(() => null) as { text?: unknown } | null;
+                if (matched || autostarts(settings, typeof task?.text === 'string' ? launchDescription(task.text) : undefined))
                   autostart = settings.autostartWithoutPrompt ? 'context' : { text: settings.autostartPrompt };
               }
               if (autostart === undefined && startCommand) autostart = { text: `/${startCommand}`, command: 'personal' };
