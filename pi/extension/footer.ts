@@ -1,7 +1,7 @@
 // Clickable fullscreen footer row.
 import type { ExtensionAPI, Theme } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth, type Component, type TuiMouseEvent, type TuiMouseEventResult } from '@earendil-works/pi-tui';
-import { clean, footerText, type NativeView } from './protocol.ts';
+import { clean, footerText, strikeText, type NativeView } from './protocol.ts';
 
 type Item = NonNullable<NativeView['footer']>[number];
 const PINNED_NOTE = 0x100145, NETWORK = 0x10013b; // Stable code points in fonts/icons.json.
@@ -62,9 +62,9 @@ export class NativeFooter implements Component {
         const text = footerText({ ...view, footer: [display] },
           (value, budget) => truncateToWidth(value, Math.max(0, Math.min(budget, width - x))),
           (value, style) => {
-            const colored = style.color ? this.theme.fg(style.color, value) : value;
-            const italic = style.italic ? this.theme.italic(colored) : colored;
-            return style.strikethrough ? this.theme.strikethrough(italic) : italic;
+            const struck = strikeText(value, style, (part) => this.theme.strikethrough(part));
+            const colored = style.color ? this.theme.fg(style.color, struck) : struck;
+            return style.italic ? this.theme.italic(colored) : colored;
           });
         const end = x + visibleWidth(text);
         if (end > x && (item.openApp || item.managed || item.action || item.doubleAction || item.secondaryAction)) {

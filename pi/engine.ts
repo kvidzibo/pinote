@@ -291,7 +291,7 @@ export function prStatus(data: Pick<Snapshot, 'task' | 'fieldStatuses'>): (typeo
   }));
   return PR_STATUS_ORDER.find((state) => states.has(state));
 }
-type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean } & NonNullable<FieldResult['display']>; width?: number };
+type FooterItem = { text: string; managed?: string; compact?: string; openApp?: true; url?: string; action?: string; secondaryAction?: string; doubleAction?: string; style?: { italic?: boolean; strikeFrom?: number } & NonNullable<FieldResult['display']>; width?: number };
 const footerLine = (text: string) => stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 /** Ordinary field text, including any non-PR lines alongside a PR group. */
 function fieldContent(field: FooterField, raw: string | undefined, label: string) {
@@ -319,13 +319,17 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
     for (const pr of prs) {
       if (room <= 0 || items.length >= slots) return expanded ? undefined : { items, room };
       const display = prDisplay(data.fieldStatuses, pr.url);
-      const color = display.color, diff = expanded ? display.diff : undefined;
-      if (!diff && !plainFormat && field.format) continue;
+      // Merged PRs need no attention: dim and strike them, without counts.
+      const merged = display.state === 'merged';
+      const color = merged ? 'muted' : display.color, diff = expanded && !merged ? display.diff : undefined;
+      // A counts-only format still needs a link once merged.
+      const template = plainFormat || (merged && field.format ? '#<number>' : '');
+      if (!diff && !template && field.format) continue;
       const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
       const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
       const prefix = items.length ? ' ' : ` · ${label}`;
       // Split the template, never a substituted label. Keep the original link for terminal resizes.
-      const parts = diff ? field.format.split('<diff>') : [plainFormat];
+      const parts = diff ? field.format.split('<diff>') : [template];
       const compact = diff && features.footerNativeActions ? (plainFormat ? prefix + format(plainFormat) : '') : undefined;
       const append = (plain: string, count?: 'success' | 'error', narrow = '') => {
         if (!plain) return true;
@@ -333,7 +337,7 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
         const text = truncateToWidth(plain.slice(0, 20_000), room);
         items.push({ text, width: Math.max(3, room), ...(field.link ? { url: pr.url } : {}),
           ...(compact !== undefined ? { compact: narrow } : {}),
-          ...(features.fieldEvents ? { style: { color: count ?? color, strikethrough: false, ...(count ? { italic: true } : {}) } } : {}) });
+          ...(features.fieldEvents ? { style: { color: count ?? color, ...(merged ? { strikethrough: true, strikeFrom: prefix.length } : {}), ...(count ? { italic: true } : {}) } } : {}) });
         room -= visibleWidth(text);
         return text === plain;
       };

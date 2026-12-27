@@ -190,8 +190,8 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     forceDue(); await automation.tick();
     const merged = await view();
     assert.deepEqual(merged.watcherDiagnostics?.failures, []);
-    assert.ok(merged.footer!.some((item) => item.text.includes('#42') && item.style?.color === 'accent' && item.style.strikethrough === false),
-      'Previously cached merged PRs use the theme accent without strikethrough');
+    assert.ok(merged.footer!.some((item) => item.text.includes('#42') && item.style?.color === 'muted' && item.style.strikethrough),
+      'Merged PRs are dimmed and struck');
     assert.ok(merged.footer!.some((item) => item.url === pr), 'link stays clickable');
     assert.deepEqual(merged.fieldNotifications, []);
     assert.doesNotMatch(await agentContext(), /"checks"/, 'Routine results stay in the UI; recovery clears the failure');
@@ -288,26 +288,47 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       })));
       const links = multiple.footer!.filter((item) => item.url);
       assert.deepEqual(links.map((item) => item.url), urls, 'Legacy duplicate is displayed once');
-      assert.deepEqual(links.map((item) => item.style?.color), ['success', 'error', 'warning', 'accent', 'muted', 'muted']);
+      assert.deepEqual(links.map((item) => item.style?.color), ['success', 'error', 'warning', 'muted', 'muted', 'muted']);
       assert.equal(multiple.prStatus, 'failing', 'The tab status shows the most urgent PR');
-      assert.ok(links.every((item, index) => item.text.includes(`#${42 + index}`) && !item.style?.strikethrough));
+      assert.ok(links.every((item, index) => item.text.includes(`#${42 + index}`)));
+      assert.deepEqual(links.map((item) => item.style?.strikethrough), [undefined, undefined, undefined, true, undefined, undefined], 'Only the merged PR is struck');
       assert.ok(multiple.footer!.some((item) => item.text.includes('Next: Review all')), 'PRs consume only one field slot');
     }
     const formatDiff = (width: number) => writeFile(configPath, JSON.stringify({ footer: { maxFields: 2, fields: [{ ...diffField, width }, 'Next'] } }));
     await formatDiff(60);
     const diffView = await view();
     const prText = (v: typeof diffView) => v.footer!.filter(item => item.url).map(item => item.text).join('');
-    assert.equal(prText(diffView), ' · #42 #43 +10 −0 #44 #45 +30 −0 #46 #47');
-    assert.deepEqual(diffView.footer!.filter(item => item.style?.italic).map(item => item.url), [urls[1], urls[1], urls[3], urls[3]]);
+    assert.equal(prText(diffView), ' · #42 #43 +10 −0 #44 #45 #46 #47');
+    assert.deepEqual(diffView.footer!.filter(item => item.style?.italic).map(item => item.url), [urls[1], urls[1]]);
     assert.ok(diffView.footer!.some(item => item.text.includes('Next: Review all')), 'Diff segments consume no extra field slots');
-    const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text } as any;
+    const theme = { fg: (_color: string, text: string) => text, italic: (text: string) => text, strikethrough: (text: string) => `\x1b[9m${text}\x1b[29m` } as any;
     const footer = new NativeFooter(() => [{ uri: 'pinote://ui', view: diffView }], theme, async () => false, () => {});
     const wide = footer.render(160)[0];
     assert.match(stripVTControlCharacters(wide), /#43 \+10 −0/);
-    const narrow = stripVTControlCharacters(footer.render(visibleWidth(wide) - 10)[0]);
+    assert.deepEqual(wide.match(/\x1b\[9m.*?\x1b\[29m/g), ['\x1b[9m#45\x1b[29m'], 'Only the merged number is struck');
+    const narrow = stripVTControlCharacters(footer.render(visibleWidth(wide) - 5)[0]);
     assert.match(narrow, /#42 #43 #44 #45 #46 #47 · Next: Review all$/, 'Resizing favours links over counts without a new watcher check');
     assert.equal(footer.render(160)[0], wide);
     footer.dispose();
+    await writeFile(configPath, JSON.stringify({ footer: { fields: [{ ...diffField, label: 'PRs', format: '<diff> #<number>', width: 100 }] } }));
+    await setMode({ state: 'multiple', items: [{ url: urls[0], state: 'merged', diff: { additions: 1, deletions: 2 } }] });
+    await update({ PRs: urls[0] }, ['PR']);
+    for (let index = 0; index < 3; index++) await automation.tick();
+    const mergedView = await view();
+    const mergedFooter = new NativeFooter(() => [{ uri: 'pinote://ui', view: mergedView }], theme, async () => false, () => {});
+    const mergedWide = mergedFooter.render(160)[0];
+    assert.doesNotMatch(stripVTControlCharacters(mergedWide), /\+1|−2/, 'Merged PRs hide their counts');
+    assert.deepEqual(mergedWide.match(/\x1b\[9m.*?\x1b\[29m/g), ['\x1b[9m#42\x1b[29m'], 'Labels stay plain');
+    for (let width = 1; width < visibleWidth(mergedWide); width++) {
+      const clipped = mergedFooter.render(width)[0];
+      assert.ok(visibleWidth(clipped) <= width && !stripVTControlCharacters(clipped).includes('[0m'), 'Clipping never splits terminal codes');
+    }
+    mergedFooter.dispose();
+    await writeFile(configPath, JSON.stringify({ footer: { fields: [{ ...diffField, format: '<diff>', width: 100 }] } }));
+    assert.deepEqual((await view()).footer!.filter((item) => item.url).map((item) => item.text), [' · #42'], 'A counts-only format keeps the merged link');
+    await update({ PR: pr, PRs: urls.map((url) => `[Review](${url})`).join('\n') });
+    await setMode(batchResult);
+    for (let index = 0; index < 3; index++) await automation.tick();
     await formatDiff(28);
     assert.equal(prText(await view()), ' · #42 #43 #44 #45 #46 #47', 'Drop counts before clipping PR links');
     await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'PR', label: '', format: '<value>', width: 1000 }] } }));
