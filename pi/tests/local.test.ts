@@ -702,7 +702,7 @@ function queueCosts(t: TestContext) {
     role: 'assistant', usage: { totalTokens: 12, cost: { total } },
   } });
   const settle = () => owner.emit('agent_settled', { aborted: false });
-  return { ...owner, tick, assign, costs, assistant, settle, worker };
+  return { ...owner, tick, assign, costs, assistant, settle, store, token, worker, db, database, notes };
 }
 
 test('queue Manager prices only delivered wakes, once per settlement, including free turns', async t => {
@@ -731,6 +731,25 @@ test('queue Manager prices only delivered wakes, once per settlement, including 
   assert.deepEqual(costs(), [[first, event, 0.375], [first, events[0], 0]]);
 });
 
+test('contended Manager settlement stays partial and retries only the original turn price', async t => {
+  const { branch, tick, assign, costs, assistant, settle, store, db, database, notes } = queueCosts(t);
+  const task = assign();
+  store.recordManagerCost(task, 'prior', 0.25);
+  const total = () => LocalStore.desktopCosts(notes.connection, database, false)?.taskCosts?.[task].total;
+  await tick();
+  const [event] = branch.at(-1).details;
+  assert.deepEqual(costs(), [[task, 'prior', 0.25], [task, event, null]]);
+  assistant(0.5);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    await settle();
+    assert.deepEqual(total(), { usd: 0.25, partial: true });
+  } finally { db.exec('ROLLBACK'); }
+  assistant(42);
+  await tick();
+  assert.deepEqual(total(), { usd: 0.75, partial: false });
+});
+
 test('a shared Manager wake records unknown cost for each task without splitting usage', async t => {
   const { branch, tick, assign, costs, assistant, settle } = queueCosts(t);
   const tasks = [assign(), assign()];
@@ -742,14 +761,20 @@ test('a shared Manager wake records unknown cost for each task without splitting
   assert.deepEqual(costs(), tasks.map((task, i) => [task, details[i], null]));
 });
 
-for (const change of ['missing usage', 'user input', 'session switch']) {
+for (const change of ['missing usage', 'wrong receipt', 'user input', 'other message', 'branch switch', 'session switch', 'lost lease', 'journal error']) {
   test(`Manager wake remains unpriced on ${change}`, async t => {
-    const { branch, tick, assign, costs, assistant, settle, state } = queueCosts(t);
+    const { branch, tick, assign, costs, assistant, settle, state, store, token, ctx } = queueCosts(t);
+    branch.push({ type: 'custom', id: 'original' });
     const task = assign();
     await tick();
     const [event] = branch.at(-1).details;
+    if (change === 'branch switch') branch[0].id = 'other';
+    if (change === 'other message') branch.push({ type: 'custom_message', customType: 'other' });
+    if (change === 'wrong receipt') branch.at(-1).details = [randomUUID()];
     if (change === 'user input') branch.push({ type: 'message', message: { role: 'user' } });
     if (change === 'session switch') state.sessionId = randomUUID();
+    if (change === 'lost lease') store.stopManager(token);
+    if (change === 'journal error') ctx.sessionManager.getBranch = () => { throw new Error('unavailable'); };
     if (change !== 'missing usage') assistant(1);
     await settle();
     assert.deepEqual(costs(), [[task, event, null]]);
@@ -790,6 +815,24 @@ test('Manager costs replace each settlement with the worker session total, inclu
   replacement.assistant('New run');
   await replacement.settle();
   assert.equal(store.workerCost(replacement.key.launch_id, manager), null);
+});
+
+test('losing a running follow-up clears the earlier total even after the worker closes', async t => {
+  const { worker, store, manager, tick } = setup(t);
+  const w = worker(1, { queueManager: true });
+  w.branch.push({ type: 'message', message: { role: 'assistant', usage: { cost: { total: 0.25 } } } });
+  w.assistant('First result');
+  await w.settle();
+  const response = () => store.response(1, manager, true)!;
+  assert.equal(response().estimated_worker_cost_usd, 0.25);
+  assert.ok(store.queue(1, manager, 'working', 'Check again'));
+  await tick();
+  w.emit('agent_start');
+  assert.equal(response().status, 'running');
+  w.local.stop('exited');
+  const closed = response();
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.estimated_worker_cost_usd, null);
 });
 
 test('missing or invalid worker usage is not a zero or partial estimate', async t => {
@@ -1557,6 +1600,37 @@ for (const quit of [true, false]) test(`deferred settlement survives ${quit ? 'q
   assert.equal(notes.get(w.id).agent_status, 'working');
 });
 
+test('activity survives simultaneous inbox and report gate contention', async t => {
+  const { database, dispatch, tick, store, manager } = reviews(t);
+  const w = await dispatch();
+  const inbox = new DatabaseSync(database + '.local.db');
+  const gate = new DatabaseSync(database + '.local.db.activity.lock');
+  t.after(() => { gate.close(); inbox.close(); });
+  w.emit('input', { source: 'interactive', text: 'manual' });
+  await w.emit('agent_start');
+  await w.settle();
+  assert.equal(w.read().events.at(-1)?.outcome, 'settled');
+
+  inbox.exec('BEGIN IMMEDIATE');
+  gate.exec('BEGIN EXCLUSIVE');
+  let started = false;
+  const start = w.emit('agent_start').then(() => { started = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started, false, 'work cannot start in the middle of the report COMMIT');
+  assert.ok(store.pendingActivity(w.key.launch_id), 'prior settlement revoked immediately');
+  gate.exec('ROLLBACK');
+  await tick();
+  await start;
+  gate.exec('BEGIN EXCLUSIVE');
+  await w.settle();
+  assert.equal(store.deferred(w.key), 'settled');
+  gate.exec('ROLLBACK');
+  inbox.exec('ROLLBACK');
+  await tick(); await tick();
+  assert.deepEqual(store.notifications(manager).map(e => e.outcome), ['settled']);
+  assert.equal(store.pendingActivity(w.key.launch_id), false);
+});
+
 test('takeover during inbox contention fences delivery and carries settlement across reload and reconnect', async t => {
   const { database, store, manager, dispatch, open } = reviews(t);
   const w = await dispatch();
@@ -1689,6 +1763,22 @@ test('a reused PID cannot restore a detached worker or conceal its exit from a r
   assert.equal(notes.managerCounts().occupied, 0);
 });
 
+test('retiring an already exited pre-upgrade worker clears its legacy PID', async t => {
+  const { database, dispatch, store, manager } = reviews(t);
+  const w = await dispatch();
+  store.finish(w.key, 'interrupted');
+  store.finish(w.key, 'exited');
+  const legacy = new DatabaseSync(database + '.local.db');
+  t.after(() => legacy.close());
+  legacy.prepare('UPDATE executions SET pid=? WHERE launch_id=?').run(process.pid, w.key.launch_id);
+  assert.equal(w.read().events.at(-1)?.outcome, 'exited');
+  w.complete();
+  store.reap(manager);
+  assert.equal(store.inspect(w.key.launch_id, manager)?.worker_state, 'closed');
+  assert.equal(legacy.prepare('SELECT pid FROM executions WHERE launch_id=?').get(w.key.launch_id)?.pid, null);
+  assert.deepEqual(store.notifications(manager), []);
+});
+
 test('a dead worker is reaped once without depending on Pi shutdown or task history', t => {
   const { database, manager, store } = setup(t);
   const launch = randomUUID();
@@ -1795,4 +1885,39 @@ test('worker review progress, verdicts and retries survive reload without replay
   const empty = review(tab, 'empty-range');
   empty.start(); empty.end({}, true);
   assert.deepEqual(usage(), { ...priced, review: 'clean', rounds: 5 });
+});
+
+test('contended telemetry retries without affecting the worker and never collects private turns', async t => {
+  const { database, worker, tick } = setup(t);
+  const w = worker(1);
+  const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: 1n }]).get(1n);
+  const record = LocalStore.prototype.recordUsage;
+  let locked = true;
+  t.mock.method(LocalStore.prototype, 'recordUsage', function(this: LocalStore, ...args: Parameters<typeof record>) {
+    if (locked) throw Object.assign(new Error('busy'), { errcode: 5 });
+    return record.apply(this, args);
+  });
+  const child = (taskId: number) => w.emit('tool_execution_end', {
+    type: 'tool_execution_end', toolName: 'pi_child', result: { details: { taskId, tier: 'light' } },
+  });
+  child(1);
+  assert.equal(w.read().status, 'running');
+  assert.equal(usage()?.light, 0);
+  w.branch.push({ type: 'message', id: 'answer', message: { role: 'assistant' } });
+  w.assistant('Worker response');
+  await w.settle();
+  assert.equal(w.read().status, 'idle');
+  locked = false;
+  await tick();
+  assert.deepEqual(usage(), { light: 1, standard: 0, cost: null, partial: true, review: 'none', rounds: 0 });
+  w.emit('input', { source: 'interactive', text: 'Private' });
+  w.emit('agent_start');
+  w.branch.push({ type: 'message', id: 'private-prompt', message: { role: 'user' } });
+  child(2);
+  w.emit('tool_execution_start', { type: 'tool_execution_start', toolName: 'review', toolCallId: 'private-review' });
+  w.branch.push({ type: 'custom', customType: 'pi-child-stats', id: 'private-stats', data: { tasks: [{ taskId: 1, cost: 10 }, { taskId: 2, cost: 10 }] } });
+  await w.settle();
+  await tick();
+  assert.deepEqual(usage(), { light: 1, standard: 0, cost: null, partial: true, review: 'none', rounds: 0 });
+  assert.deepEqual(w.read().events.map(e => e.outcome), ['response', 'interrupted', 'settled']);
 });

@@ -764,6 +764,8 @@ try {
       lineHeight: parseFloat(getComputedStyle(node).lineHeight),
     }));
     assert.ok(wrapping.fits && wrapping.height > wrapping.lineHeight, 'Full long session ID must wrap without horizontal clipping');
+    assert.deepEqual(outgoing, []);
+    assert.deepEqual(pageErrors, []);
     const screenshot = join(root, 'handoff-preview.png');
     await preview.screenshot({ path: screenshot });
     console.log(`Handoff preview screenshot: ${screenshot}`);
@@ -1867,7 +1869,7 @@ try {
   // One integrated Markdown source regression: real textbox keys, undo, paste,
   // storage, compact title, reload and explicit draft copy.
   if (part !== '3') {
-    const checkBulletIndent = async (textbox, name) => {
+    const checkBulletIndent = async textbox => {
       const source = '# Indentation\n- Parent\n- Child';
       await textbox.fill(source); await textbox.press('Control+End');
       await textbox.press('Tab'); await textbox.press('Tab');
@@ -2010,7 +2012,7 @@ try {
       await composer.fill(source); await composer.press('Control+End'); await page.keyboard.type('/');
       assert.equal(await sourceValue(composer),source+'/');
     }
-    await checkBulletIndent(composer,'add');
+    await checkBulletIndent(composer);
     const composerSource = await sourceValue(composer);
     await composer.press('Control+End'); await composer.press('Shift+Enter');
     await page.keyboard.type('/g'); await menu.waitFor();
@@ -2036,7 +2038,7 @@ try {
     await selectTaskAction(page, added.id, 'Edit text…');
     await editor.fill('# Title\n### '); await editor.press('Control+End'); await page.keyboard.type('/go');
     assert.equal(await sourceValue(editor),'# Title\n/go');
-    await checkBulletIndent(editor,'edit');
+    await checkBulletIndent(editor);
     await editor.press('Control+Enter');
     await page.getByRole('dialog').waitFor({state:'detached'});
     assert.equal(call('snapshot',{view:'active'}).notes.find(note=>note.id===added.id).text,composerSource,'Saving preserves two-space nesting');

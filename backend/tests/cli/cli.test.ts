@@ -1377,6 +1377,22 @@ test('--folder overrides the base only when agent create or tag inserts a tag', 
   try { assert.deepEqual(store.tag_folders(), { Work: realpathSync(custom), Next: realpathSync(f.bin) }); }
   finally { store.close(); }
 });
+test('CLI tags use only a valid base next to the resolved database', t => {
+  const f = fixture(t), desktop = join(f.root, 'profile/electron');
+  mkdirSync(desktop, { recursive: true });
+  mkdirSync(join(f.root, 'data/pinote'), { recursive: true });
+  const database = join(f.root, 'profile/notes.db');
+  new Store(database).close();
+  symlinkSync(database, f.database);
+  const state = join(desktop, 'state.json');
+  for (const [tag, content] of [['Malformed', '{'], ['Relative', '{"tagBaseFolder":"."}'], ['Valid', JSON.stringify({ tagBaseFolder: f.root })]]) {
+    writeFileSync(state, content);
+    f.ok('agent', 'create', '--text=test', '--tag', tag);
+  }
+  const store = new Store(f.database);
+  try { assert.deepEqual(store.tag_folders(), { Malformed: null, Relative: null, Valid: join(f.root, 'Valid') }); }
+  finally { store.close(); }
+});
 test('failed or stale CLI tag creation leaves the task and tags unchanged', t => {
   const f = fixture(t), desktop = join(f.root, 'data/pinote/electron');
   const task = JSON.parse(f.ok('--no-notify', 'add', '--json', 'original'));
@@ -1522,6 +1538,26 @@ test('agent previews survive pruning and source removal; retries preserve the ta
   } finally { store.close(); }
   assert.deepEqual(agent('image', hash), { mime: 'image/png', data: previewPng.toString('base64') });
   assert.deepEqual(agent('get', '1'), source);
+});
+test('only visible Markdown images count as duplicates and unfinished fences stay outside the preview', t => {
+  const f = fixture(t), file = join(f.root, 'design.png');
+  writeFileSync(file, previewPng);
+  const hash = createHash('sha256').update(previewPng).digest('hex');
+  const example = `![image](pinote:sha256-${hash})`;
+  const text = 'Implement\n\nExample: `' + example + '`\n\n~~~~md\n' + example;
+  const task = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', text, '--preview', file));
+  assert.equal(task.text, `${text}\n~~~~\n\n![Preview](pinote:sha256-${hash} "pinote:preview:fence")`);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(task.id), '--preview', file,
+    '--expected-updated-at', task.updated_at)), task);
+  const titled = `Existing\n\n![selected](pinote:sha256-${hash} "Option 1")`;
+  const existing = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', titled));
+  assert.deepEqual(JSON.parse(f.ok('agent', 'attach', String(existing.id), '--preview', file,
+    '--expected-updated-at', existing.updated_at)), existing);
+  const encoded = JSON.parse(f.ok('agent', 'create', '--tag=Project', '--text', example.replace(':', '&#58;')));
+  const result = f.cli('agent', 'attach', String(encoded.id), '--preview', file, '--expected-updated-at', encoded.updated_at);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /encoded URL/);
+  assert.deepEqual(JSON.parse(f.ok('agent', 'get', String(encoded.id))), encoded);
 });
 test('invalid previews and text overflow leave no partial writes', t => {
   const f = fixture(t), file = join(f.root, 'image.png');

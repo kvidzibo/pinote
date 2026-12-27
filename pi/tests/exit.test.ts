@@ -187,6 +187,8 @@ test('/new gates replacement on exact task approval without exiting Pi', async (
   assert.equal(actions, 0); assert.equal(draft, 'keep my draft');
   const complete = 'Complete task and start new session';
   assert.deepEqual(await decide(complete, () => { session.view!.revision = 'changed'; }), { cancel: true });
+  assert.deepEqual(await decide(complete, () => { leaf = 'other'; }), { cancel: true });
+  assert.deepEqual(await decide(complete, () => { idle = false; }), { cancel: true }); idle = true;
   assert.deepEqual(await decide(complete, () => { draft = 'changed'; }), { cancel: true });
   const interrupted = startNew(); await tick(); await emit('agent_start');
   assert.deepEqual(await interrupted, { cancel: true });

@@ -6,9 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
 import { footerCatalog, footerDisplayFields, hiddenFields, parseFooterConfig } from '../footer-config.ts';
-import { fieldItems, fieldText, fieldType } from '../field-values.ts';
+import { fieldItems, fieldType } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
-import { menuView } from '../extension/navigation.ts';
 import { fieldSettings, saveFieldSettings } from '../watcher-host.ts';
 
 async function profile(t: { after(fn: () => unknown): void }) {

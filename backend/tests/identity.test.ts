@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -44,6 +44,25 @@ function fixture(t: TestContext) {
   };
   return { root, env, run, fresh, reply };
 }
+
+test('standalone import rejects raw argv rather than opening a real U+FFFD sibling', { skip }, t => {
+  const f = fixture(t);
+  const prefix = join(f.root, 'notes-'), raw = malformed(prefix), sibling = prefix + '\ufffd';
+  writeFileSync(raw, '- [ ] raw bytes\n');
+  try {
+    writeFileSync(sibling, '- [ ] valid replacement character\n');
+    const command = ['--no-notify', 'import'];
+    for (const rejected of [f.run(cli, { args: [...command, raw] }), f.run(bridge, { args: [raw] })]) {
+      assert.equal(rejected.status, 2);
+      assert.match(rejected.stderr, /UTF-8/);
+      assert.equal(rejected.stdout, '');
+    }
+    f.fresh();
+    const accepted = f.run(cli, { args: [...command, sibling] });
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+    assert.match(f.run(cli, { args: ['list'] }).stdout, /valid replacement character/);
+  } finally { unlinkSync(raw); }
+});
 
 test('active inherited path values are checked without exposing or rejecting unrelated env', { skip }, t => {
   const f = fixture(t);

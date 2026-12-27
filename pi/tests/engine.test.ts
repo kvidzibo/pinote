@@ -149,7 +149,6 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       { name: 'Review', label: 'PR', format: '<number>', link: true, width: 3 },
       { name: '--Flag', label: '界界', format: '<value>', link: false, width: 8 },
     ] } }));
-    const regularFields = (await read()).footer;
     native = true; scoped = true;
     assert.equal((await read()).footer?.[1].doubleAction, undefined, 'Double-click completion requires host support');
     double = true;
