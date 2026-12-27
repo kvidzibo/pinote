@@ -322,12 +322,14 @@ function prFooter(data: Snapshot, prs: ReturnType<typeof parsePullRequests>, fie
       // Merged PRs need no attention: dim and strike them, without counts.
       const merged = display.state === 'merged';
       const color = merged ? 'muted' : display.color, diff = expanded && !merged ? display.diff : undefined;
-      if (!diff && !plainFormat && field.format) continue;
+      // A counts-only format still needs a link once merged.
+      const template = plainFormat || (merged && field.format ? '#<number>' : '');
+      if (!diff && !template && field.format) continue;
       const substitutions: Record<string, string> = { value: pr.label ?? pr.url, url: pr.url, number: pr.number };
       const format = (part: string) => footerLine(part.replace(/<(value|url|number)>/g, (_match, key: string) => substitutions[key]));
       const prefix = items.length ? ' ' : ` · ${label}`;
       // Split the template, never a substituted label. Keep the original link for terminal resizes.
-      const parts = diff ? field.format.split('<diff>') : [plainFormat];
+      const parts = diff ? field.format.split('<diff>') : [template];
       const compact = diff && features.footerNativeActions ? (plainFormat ? prefix + format(plainFormat) : '') : undefined;
       const append = (plain: string, count?: 'success' | 'error', narrow = '') => {
         if (!plain) return true;

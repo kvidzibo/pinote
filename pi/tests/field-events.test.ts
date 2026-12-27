@@ -324,6 +324,8 @@ else {delete result.wait; console.log(JSON.stringify(result));}
       assert.ok(visibleWidth(clipped) <= width && !stripVTControlCharacters(clipped).includes('[0m'), 'Clipping never splits terminal codes');
     }
     mergedFooter.dispose();
+    await writeFile(configPath, JSON.stringify({ footer: { fields: [{ ...diffField, format: '<diff>', width: 100 }] } }));
+    assert.deepEqual((await view()).footer!.filter((item) => item.url).map((item) => item.text), [' · #42'], 'A counts-only format keeps the merged link');
     await update({ PR: pr, PRs: urls.map((url) => `[Review](${url})`).join('\n') });
     await setMode(batchResult);
     for (let index = 0; index < 3; index++) await automation.tick();
