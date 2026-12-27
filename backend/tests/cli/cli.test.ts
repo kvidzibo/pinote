@@ -1031,8 +1031,11 @@ test('an agent shell sees the open notes before creating one', t => {
   assert.equal(count(), 4);
   f.ok('agent', 'create', '--checked', '--text=New', '--tag=Docs');
   f.ok('add', '--checked', 'New');
-  f.ok('agent', 'create', '--text=First', '--tag=Empty');
-  assert.equal(count(), 7);
+  const first = ['agent', 'create', '--text=First', '--tag=Empty', '--follow-up-to=1', '--request-id', randomUUID()];
+  f.person('agent', 'create', '--text=Old', '--tag=Empty'); f.ok('done', '7');
+  const child = f.ok(...first);
+  assert.equal(f.ok(...first), child, 'A retry returns the committed follow-up instead of listing it');
+  assert.equal(count(), 8);
 });
 test('agent create records provenance without delegating; manual add --json stays ordinary', t => {
   const f = fixture(t), folder = join(f.root, 'Docs');
@@ -1498,6 +1501,7 @@ test('bigint output is exact and save precedes notifier failure',t=>{
   assert.equal(f.ok('--no-notify','large'),'Added note 9223372036854775806.\n');
   assert.match(f.ok('list','--json'),/"id":9223372036854775806/);
   assert.match(f.ok('agent','get','9223372036854775806'),/"id":9223372036854775806/);
+  assert.match(f.ok('agent','open'),/"id":9223372036854775806/);
   writeFileSync(join(f.bin,'dunstify'),'#!/bin/sh\nprintf "test: desktop unavailable" >&2\nexit 1\n',{mode:0o700});
   const result=f.cli('saved despite failure'); assert.equal(result.status,0);assert.match(result.stdout,/Added note 9223372036854775807/); assert.match(result.stdout,/Notes saved, but desktop refresh failed/);
   assert.match(f.ok(),/saved despite failure/); assert.equal(f.cli('show').status,1);

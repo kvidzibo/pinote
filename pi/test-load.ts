@@ -232,6 +232,7 @@ test('default package loads through Pi and two sessions share real local notes',
       await assert.rejects(runUnselected(['propose', 'Task', '', 'Fresh']), /saved tag/);
       execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=New tag', '--tag=Fresh', '--pi-session-id=fixture']);
       assert.match((await runUnselected(['propose', 'Task', '', exact])).status, /Nothing created.*--checked/);
+      assert.match((await runUnselected(['propose', '--checked', '', exact])).status, /Nothing created/, 'A title can be --checked');
       assert.match((await runUnselected(['propose', '--checked', 'Task', '', exact])).status, /No task is created or selected until accepted/);
       assert.equal(otherEntries.at(-1).data.state.proposal.tag, exact);
       const description = 'Preserve the full description.\n\n- Keep **Markdown**';

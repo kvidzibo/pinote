@@ -465,7 +465,8 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
     try {
       if (needsLock) store.activate_due();
       else if (!['events', 'field-events', 'task-events'].includes(args.command) && store.has_due()) await withDisplayLock(paths, true, () => { store.activate_due(); });
-      if ((args.command === 'add' || args.agent_action === 'create') && !args.checked && checkedEnv('PI_SESSION_ID')) {
+      if ((args.command === 'add' || args.agent_action === 'create') && !args.checked && checkedEnv('PI_SESSION_ID') &&
+          !(args.request_id && store.has_follow_up_request(args.request_id))) {
         const open = openNotes(store, args.tag === undefined ? null : explicitTag(args.tag));
         if (open) { print(jsonStringify({ outcome: 'check_open_notes', ...open })); return 1; }
       }

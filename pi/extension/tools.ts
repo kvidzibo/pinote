@@ -68,13 +68,13 @@ const taskParameters = Type.Object({
 async function submitTask(current: PinoteSession, task_id: number | null, { checked, ...task }: Static<typeof taskParameters>, signal?: AbortSignal) {
   if (task_id === null && current.view?.state.selectedId != null) throw new Error('A task is already selected.');
   proposalText(task.title, task.description);
-  if (!checked) {
+  if (task_id === null && !checked) {
     const open = await current.tool('open_notes', { tag: task.tag }, signal);
     if (open) return open;
   }
   const value = task_id === null
     ? await current.tool('propose', task, signal)
-    : await current.tool('create_follow_up', { task_id, task }, signal);
+    : await current.tool('create_follow_up', { task_id, task, check: !checked }, signal);
   if (value && typeof value === 'object' && 'error' in value && typeof value.error === 'string') throw new Error(value.error);
   return value;
 }
@@ -85,7 +85,8 @@ function updateField(current: PinoteSession, task_id: number, field: string, typ
 }
 
 export async function runCommand(current: PinoteSession, ctx: ExtensionContext, fields: CommandField[], args: string[], signal: AbortSignal) {
-  const checked = args[1] === '--checked' && ['propose', 'follow-up'].includes(args[0]);
+  // Only as an extra argument: a title can also be --checked.
+  const checked = args[1] === '--checked' && args.length === ({ propose: 5, 'follow-up': 6 } as Record<string, number>)[args[0]];
   if (checked) args = [args[0], ...args.slice(2)];
   if (args[0] === 'tags' && args.length === 1) return current.tool('tags', {}, signal);
   if (args[0] === 'propose') {
