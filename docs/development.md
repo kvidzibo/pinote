@@ -438,8 +438,10 @@ No API key, client secret, backend or Firebase configuration goes in the APK.
   live in private preferences, separate from the task transfer format.
   `ReminderReceiver` restores pending AlarmManager alarms at boot, on update
   and when the user enables exact alarm access. An inexact alarm stays armed
-  in case access is revoked. The first delivery disarms both alarms.
-  Dismissing the notification schedules another alarm one hour later.
+  in case access is revoked. Delivery posts the notification before marking
+  it fired and disarming both alarms. After an interruption, restore or the
+  second alarm adopts a visible notice for that task and due time rather
+  than posting it again. Dismissing it schedules another alarm one hour later.
 - Optional backups use Google Play services for authorization and HTTPS to
   Drive's app data folder. The persisted daily job requires network state
   and boot permission. **Keep running in background** uses boot permission

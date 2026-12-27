@@ -10,7 +10,7 @@ class PinoteApp : Application() {
     lateinit var model: Model
     internal val backups by lazy { Backups(this) }
 
-    lateinit var reminders: Reminders
+    internal lateinit var reminders: Reminders
 
     override fun onCreate() {
         super.onCreate()

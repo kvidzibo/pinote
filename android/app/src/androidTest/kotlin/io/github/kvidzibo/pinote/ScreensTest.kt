@@ -151,7 +151,7 @@ class ScreensTest : AppTest() {
         fun reminder() = notices.activeNotifications.find { it.tag == id.toString() }?.notification
         screen.waitUntil("reminder posted", 20_000) { reminder() != null }
         reminder()!!.contentIntent.send()
-        screen.runOnIdle { app.reminders.cancel(id) }
+        screen.waitUntil("opened reminder cleared", 5_000) { reminder() == null }
     }
 
     private fun awaitAutosave(query: String) {
@@ -549,6 +549,13 @@ class ScreensTest : AppTest() {
         val notices = app.getSystemService(NotificationManager::class.java)
         fun reminder() = notices.activeNotifications.find { it.tag == id.toString() }?.notification
         screen.waitUntil("reminder posted", 20_000) { reminder() != null }
+        // Simulate a process stop after notify but before its preference write.
+        val original = reminder()!!.contentIntent
+        app.getSharedPreferences(dir.name + "-reminders", android.content.Context.MODE_PRIVATE).edit()
+            .putLong(id.toString(), due.toInstant().toEpochMilli()).commit()
+        launch()
+        assertEquals(null, app.reminders.scheduled(id))
+        assertEquals(original, reminder()!!.contentIntent)
         val dismissed = System.currentTimeMillis()
         reminder()!!.deleteIntent.send()
         screen.waitUntil("dismissed", 5_000) { app.reminders.scheduled(id) != null && reminder() == null }

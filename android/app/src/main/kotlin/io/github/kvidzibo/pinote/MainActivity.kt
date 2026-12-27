@@ -23,7 +23,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
-        (application as PinoteApp).reminders.restore()
+        val reminders = (application as PinoteApp).reminders
+        if (savedInstanceState == null) reminders.opened(intent)
+        reminders.restore()
         val model = model
         // Every launch starts a new task; a rotation keeps the one being written, and so does a return to the app
         // after Android closed it in the background.
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
     /** The launcher brings the app back: that is a launch too. Returning from another app is not, and keeps the task. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        (application as PinoteApp).reminders.opened(intent)
         launch(intent)
     }
 
