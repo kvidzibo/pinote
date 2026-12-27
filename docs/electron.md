@@ -241,8 +241,11 @@ last tabs. Settings reopens on the tab used last.
   you defined before takes the preset's place as it is: turn on **Hide from
   agents**, an icon and, for a choice, **Show in composer** yourself.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
-  **Ctrl+S**) and deletes templates: a name (up to 64 characters, unique) and text (up to 32768
-  characters). The menu's **New template…** and **Manage templates…** open it,
+  **Ctrl+S**) and deletes templates. Write a template like a task: the first line
+  is the title and, without the Markdown heading marker, the template name
+  (unique, up to 64 characters). **Enter** starts a list after the title and
+  continues it after each item. The whole template can be up to 32768 characters.
+  The menu's **New template…** and **Manage templates…** open it,
   and right-clicking a template opens it there. Templates are saved with
   Electron's working state; deleting one leaves tasks created from it.
 - With Autosave the editor **saves after a 650 ms typing pause** and shows

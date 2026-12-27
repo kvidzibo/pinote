@@ -3890,15 +3890,15 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   const layout = el('div', undefined, 'tag-layout'), sidebar = el('div', undefined, 'tag-sidebar');
   const searchBar = el('div', undefined, 'tag-search'), search = el('input');
   search.type = 'search'; search.placeholder = 'Find template…'; search.setAttribute('aria-label', 'Find template');
-  const add = button('add', 'New template', () => void leave(() => { open(null); name.input.focus(); }));
+  const add = button('add', 'New template', () => void leave(() => open(null)));
   searchBar.append(search, add);
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Templates');
   sidebar.append(searchBar, count, list);
   const editor = el('div', undefined, 'tag-editor'), form = el('div', undefined, 'template-form');
   const empty = el('p', 'Select a template to edit it, or add one with +.', 'empty');
-  const heading = el('h3'), name = { input: el('input') }, text = el('textarea');
-  name.input.spellcheck = false; text.rows = 6; text.spellcheck = false;
+  const heading = el('h3'), host = el('div'), starter = '# ';
+  let text: MarkdownEditor;
   const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
   explanation.append(el('p', 'Delete template', 'tag-editor-label'), el('p', 'Tasks created from it stay.', 'tag-hint'));
   const save = button('save', 'Save template', () => store());
@@ -3919,15 +3919,15 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     });
   }), 'Delete…');
   danger.append(explanation, remove);
-  form.append(heading, settingRow('Template name', name.input), settingRow('Template text', text, 'Prefills the new-task input. The first line should start with “#”.'), danger);
+  form.append(heading, host, el('p', 'The first line is the template name and task title. Press Enter to start a list.', 'tag-hint'), danger);
   editor.append(empty, form); layout.append(sidebar, editor); modal.panel.append(layout);
   // `editing` is the saved template in the editor, null for a new one, undefined for none.
   let editing: Template | null | undefined, saving = false, error = '', lastDraw = '', storing: Promise<void> | undefined;
   const templates = () => state.templates ?? [];
   // The list joins the shared state only once written.
   const commit = async (next: Template[]) => { await persist(false, next); if (state.templates !== next) throw new Error('Writes are disabled.'); };
-  // Names are saved trimmed.
-  const dirty = () => editing !== undefined && (name.input.value.trim() !== (editing?.name ?? '') || text.value !== lf(editing?.text ?? ''));
+  // Older templates can have a separate name. Keep it until the text is edited and saved.
+  const dirty = () => editing !== undefined && text.value !== lf(editing?.text ?? starter);
   // Unsaved edits are kept until discarded explicitly; the Settings page asks the same on leaving.
   // With Autosave they are saved first, and only what cannot be saved is discarded.
   const leave = async (next: () => void) => {
@@ -3935,7 +3935,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     let tried: string | undefined;
     while (autosave()) {
       await storing;
-      const now = JSON.stringify([name.input.value, text.value]);
+      const now = text.value;
       if (!dirty() || now === tried) break;
       tried = now; await store();
     }
@@ -3943,7 +3943,16 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     confirmAction('Discard changes?', `Unsaved changes to “${editing?.name ?? 'New template'}” will be lost.`, async () => next());
   };
   const open = (template: Template | null | undefined) => {
-    editing = template; name.input.value = template?.name ?? ''; text.value = template?.text ?? ''; error = ''; draw();
+    editing = template; error = '';
+    // Each template has its own undo history.
+    text?.destroy();
+    text = new MarkdownEditor(host, lf(template?.text ?? starter), 'Template text', false,
+      () => { error = ''; update(); modal.edited(); }, () => save.click(), slashOnLastLine);
+    draw();
+    if (template === null) {
+      text.view.dispatch({ selection: { anchor: starter.length } });
+      text.view.focus();
+    }
     const row = list.querySelector<HTMLElement>('.chosen'); if (!row) return;
     const box = row.getBoundingClientRect(), viewport = list.getBoundingClientRect();
     if (box.top < viewport.top) list.scrollTop -= viewport.top - box.top;
@@ -3951,15 +3960,16 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   };
   const store = async () => {
     if (saving || readonly || stopped() || !stateLoaded || editing === undefined) return storing;
-    const entry: Template = { name: name.input.value.trim(), text: text.value }, next = [...templates()];
+    if (editing && !dirty()) return;
+    const title = text.view.state.doc.line(1).text;
+    const name = /^ {0,3}#{1,6}$/.test(title) ? '' : compactTitle(title).trim();
+    const entry: Template = { name, text: text.value }, next = [...templates()];
     const index = editing ? next.indexOf(editing) : -1;
     if (index >= 0) next[index] = entry; else next.push(entry);
     error = templateProblem(next) ?? '';
     if (error) { if (autosave()) error = `Not saved: ${error}`; update(); return; }
     saving = true; update();
-    // A Save shows the name as saved (trimmed) unless it was changed meanwhile; an autosave never rewrites what is being typed.
-    const typed = name.input.value, quiet = autosave();
-    const work = commit(next).then(() => { editing = entry; if (!quiet && name.input.value === typed) name.input.value = entry.name; },
+    const work = commit(next).then(() => { editing = entry; },
       reason => { error = `Template not saved: ${message(reason)}`; }).finally(() => { saving = false; storing = undefined; draw(); });
     storing = work; return work;
   };
@@ -3969,7 +3979,8 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     heading.textContent = editing ? editing.name : 'New template';
     modal.note(error, true);
     empty.hidden = editing !== undefined; form.hidden = !empty.hidden; danger.hidden = !editing;
-    name.input.readOnly = text.readOnly = readonly || saving && !autosave();
+    const locked = readonly || saving && !autosave();
+    if (text.view.state.readOnly !== locked) text.readOnly = locked;
     save.disabled = add.disabled = remove.disabled = readonly || saving || !stateLoaded;
     for (const b of list.querySelectorAll('button')) b.disabled = saving;
   };
@@ -3997,10 +4008,6 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
     }
     update();
   };
-  for (const input of [name.input, text]) input.addEventListener('input', () => { error = ''; update(); modal.edited(); });
-  form.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); save.click(); }
-  });
   search.addEventListener('input', draw);
   search.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); list.querySelector<HTMLButtonElement>('button')?.focus(); }
@@ -4014,7 +4021,8 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   });
   modal.saveWith(save, false, button('undo', 'Discard unsaved template changes', () => { if (!saving) open(editing); }));
   open(create ? null : templates().find(t => t.name === select) ?? templates()[0]);
-  modal.update = draw; (create ? name.input : search).focus(); fitWindow();
+  modal.close = () => text.destroy();
+  modal.update = draw; if (!create) search.focus(); fitWindow();
 }
 const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list'], ['choice', 'Choice'], ['checkbox', 'Checkbox']];
 /** Why Pi would reject this footer, or nothing. Pi validates again when saving. */

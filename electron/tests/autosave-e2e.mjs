@@ -76,7 +76,7 @@ try {
   const fields = page.locator('#settings-pane-fields'), label = fields.getByRole('textbox',{name:'Label',exact:true});
   const kitty = page.locator('#settings-pane-kitty'), prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true});
   const perTab = kitty.getByRole('checkbox',{name:'One task per tab',exact:true});
-  const templates = page.locator('#settings-pane-templates'), templateName = templates.getByRole('textbox',{name:'Template name',exact:true});
+  const templates = page.locator('#settings-pane-templates');
   const templateText = templates.getByRole('textbox',{name:'Template text',exact:true});
   const editorPane = page.locator('#settings-pane-editor'), autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true});
   const stored = async name => (await load()).templates?.find(t => t.name === name);
@@ -166,7 +166,7 @@ try {
   await openTab('templates');
   for (const [name, text] of [['Alpha','# Alpha'],['Beta','# Beta'],['Gamma','# Gamma']]) {
     await templates.getByRole('button',{name:'New template',exact:true}).click();
-    await templateName.fill(name); await templateText.fill(text);
+    await templateText.fill(text);
     await until(async () => (await stored(name))?.text === text, `${name} autosaves`);
   }
   const chooseTemplate = name => templates.getByRole('group',{name:'Templates',exact:true}).getByRole('button',{name,exact:true}).click();
@@ -175,34 +175,32 @@ try {
   await templates.getByRole('button',{name:'Delete template…',exact:true}).click();
   const confirmDelete = page.getByRole('dialog',{name:'Delete template?',exact:true});
   await confirmDelete.waitFor();
-  await until(async () => (await stored('Alpha'))?.text === '# Alpha edited', 'The edit autosaves while Delete asks');
+  await until(async () => (await stored('Alpha edited'))?.text === '# Alpha edited', 'The rename autosaves while Delete asks');
   await confirmDelete.getByRole('button',{name:'Confirm',exact:true}).click(); await confirmDelete.waitFor({state:'detached'});
-  await until(async () => !await stored('Alpha'), 'Confirmed deletion deletes the template being edited');
+  await until(async () => !await stored('Alpha edited'), 'Confirmed deletion deletes the template being edited');
   // Switching template saves what is typed during that save, without asking.
   await chooseTemplate('Beta'); await hold('save-state');
-  await templates.evaluate(pane => {
-    const text = pane.querySelector('textarea'); text.value = '# Beta one'; text.dispatchEvent(new Event('input',{bubbles:true}));
-    pane.querySelector('[data-template="Gamma"]').click();
-  });
+  await templateText.press('Control+End'); await templateText.press('Enter'); await page.keyboard.type('one');
+  await chooseTemplate('Gamma');
   await held();
   await templateText.press('End'); await templateText.pressSequentially(' two');
   await release();
   await templates.getByRole('heading',{name:'Gamma',exact:true}).waitFor();
   await page.waitForTimeout(300);
   assert.equal(await discard.count(), 0, 'A valid edit is saved, not discarded');
-  await until(async () => (await stored('Beta'))?.text === '# Beta one two', 'The newer edit is saved before switching');
+  await until(async () => (await stored('Beta'))?.text === '# Beta\n- one two', 'The newer edit is saved before switching');
   // Autosave turned off during a template autosave: the completion keeps the name typed meanwhile.
   await hold('save-state');
-  await templateName.fill('Gamma2'); await held();
+  await templateText.fill('# Gamma2'); await held();
   await openTab('editor'); await autosaveBox.uncheck(); await page.keyboard.press('Control+s');
-  await openTab('templates'); await templateName.fill('Gamma23');
+  await openTab('templates'); await templateText.fill('# Gamma23');
   await release();
   await until(async () => (await load()).autosave === false, 'Autosave is off');
-  await until(async () => (await stored('Gamma2'))?.text === '# Gamma', 'The submitted name is saved');
+  await until(async () => (await stored('Gamma2'))?.text === '# Gamma2', 'The submitted title is saved');
   await page.waitForTimeout(300);
-  assert.equal(await templateName.inputValue(), 'Gamma23', 'Newer typing is kept');
+  assert.equal(await templateText.textContent(), '# Gamma23', 'Newer typing is kept');
   assert.equal(await tabLabel('templates'), 'Templates, unsaved changes', 'and still marked unsaved');
-  await templateName.fill('Gamma2');
+  await templateText.fill('# Gamma2');
 
   // Autosave off: Ctrl+S saves the selected tab with the focus on the tab strip.
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
@@ -213,7 +211,7 @@ try {
   await settingsSaved(page,'Kitty');
   assert.equal((await load()).kittyStartPrompt, 'Saved from the tab strip');
   // Autosave off: queue a shared Kitty change behind Fields, then quit with a different, unsubmitted edit.
-  await openTab('templates'); await templateName.fill('Not submitted');
+  await openTab('templates'); await templateText.fill('# Not submitted');
   await openTab('fields'); await hold('save-field-settings');
   await label.fill('Manual label'); await page.keyboard.press('Control+s'); await held();
   await openTab('kitty'); await perTab.check();
@@ -226,8 +224,8 @@ try {
   assert.equal(await tabLabel('fields'),'Fields'); assert.equal(await tabLabel('kitty'),'Kitty');
   assert.equal(await page.getByText(stale).count(),0);
   assert.equal(await stored('Not submitted'),undefined);
-  await openTab('templates'); assert.equal(await templateName.inputValue(),'Not submitted');
-  await templateName.fill('Gamma2');
+  await openTab('templates'); assert.equal(await templateText.textContent(),'# Not submitted');
+  await templateText.fill('# Gamma2');
   // Only Fields' own write advances Kitty's revision, not an external edit before the read-back finishes.
   await openTab('fields'); await label.fill('Before external edit'); await hold('field-settings');
   await fields.getByRole('button',{name:'Save field settings',exact:true}).click(); await held();
@@ -433,11 +431,11 @@ try {
   await openTab('kitty'); await until(async () => !await perTab.isDisabled(), 'Kitty settings load');
   // An unnamed template survives Cancel. Leave it invalid while making other, valid changes.
   await openTab('templates'); await templates.getByRole('button',{name:'New template',exact:true}).click();
-  await templateText.fill('# Unsaved on quit');
+  await templateText.press('Enter'); await page.keyboard.type('Unsaved on quit');
   await quit(); await confirmQuit('Templates');
-  assert.equal(await templateText.inputValue(),'# Unsaved on quit');
+  assert.deepEqual(await templateText.locator('.cm-line').allTextContents(),['# ','- Unsaved on quit']);
   assert.equal(await templates.getByText(/needs a name/).isVisible(),true);
-  await templateText.fill('# Still editable');
+  await templateText.press('Control+End'); await page.keyboard.type(' still editable');
   // Both edits at once, then quit before their pause ends.
   await page.evaluate(() => {
     const label = document.getElementById([...document.querySelectorAll('#settings-pane-fields label')].find(node => node.textContent === 'Label').htmlFor);
