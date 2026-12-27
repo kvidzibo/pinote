@@ -783,12 +783,15 @@ thinking level overrides even a saved suffix: for example, a task with
 `one/opus:high` and **Launch thinking → low** runs
 `pi --model one/opus:high --thinking low`. Empty flags are omitted.
 
-If a saved Start in Kitty command would ignore a selection, Pinote warns
-before starting the task. For older Pi commands, **Update and start…** lets
-you review and save the new arguments while keeping extras such as
-`{field:Child}`. **Start as saved** runs the unchanged command once.
-To update manually, replace `{field:Model}` with `{launch:model}` and add
-`--thinking` and `{launch:thinking}` on separate lines, or reset the action.
+If you edited Start in Kitty and it runs `pi` directly, the pickers still
+work. Pinote replaces each selected option or adds it if missing, before
+any `--` separator. A selected model includes its provider, so it replaces
+both `--provider` and `--model`. Unselected options and extra arguments
+such as `{field:Child}` keep their usual behavior. The editor preview shows
+the effective arguments. Neither the saved command nor the task is changed.
+
+For wrappers and other custom actions, use `{launch:model}` and
+`{launch:thinking}` explicitly where the command expects those values.
 
 Start in Kitty uses the tag's default
 folder, or opens a directory chooser. Electron marks the task in progress

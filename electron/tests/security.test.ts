@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, kittyPickerUpgrade, launchPlaceholders, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
+import { actionForTag, applyTaskActions, commandFields, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, resolveLaunch, defaultTaskActions, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, TASK_ACTION_IDS, TASK_ACTION_STATES, taskActionIds, validKittyCommandPrefix, validKittyEndings } from '../src/protocol.ts';
 import type { LegacyPerStateTaskActionSettings, LegacyTaskActionPreferences, LegacyTaskActionSettings, TaskActionPreferences } from '../src/protocol.ts';
 import { MAX_STATE_FILE_BYTES, MAX_STATE_PAYLOAD_BYTES, mutating, safeLink, validCustomActions, validEnvelope, validMenuRequest, validParams, validPreviewData, validPreviewRequest, validState, validWindowStartup } from '../src/security.ts';
 
@@ -509,15 +509,31 @@ test('templates are an optional list of unique single-line names with bounded te
     Array.from({ length: 101 }, (_, i) => ({ name: `T${i}`, text: '#' }))]) assert.ok(!validState({ ...initialState(), templates }), JSON.stringify(templates).slice(0, 80));
   assert.ok(validState({ ...initialState(), settingsTab: 'templates' }));
 });
-test('Start in Kitty upgrades old Pi arguments without replacing explicit choices or other commands', () => {
-  const legacy = { ...KITTY_ACTION, command: ['pi', '--model', '{field:Model|sonnet}', '{field:Child}'], prompt: 'Review' };
-  const command = ['pi', '--model', '{launch:model|sonnet}', '--thinking', '{launch:thinking}', '{field:Child}'];
-  assert.deepEqual(kittyPickerUpgrade(legacy), { ...legacy, command });
-  assert.deepEqual(launchPlaceholders(command), { model:true, thinking:true });
-  assert.deepEqual(launchPlaceholders(['--effort={launch:thinking|low}']), { model:false, thinking:true });
-  assert.deepEqual(kittyPickerUpgrade({ ...KITTY_ACTION, command: ['pi'] }), KITTY_ACTION);
-  for (const args of [['other'], ['pi', '--model', 'fixed'], [...legacy.command, '--thinking=high'], command, ['pi', ...Array(63).fill('x')]])
-    assert.equal(kittyPickerUpgrade({ ...KITTY_ACTION, command: args }), undefined);
+test('Start in Kitty resolves toolbar choices independently without rewriting the action', () => {
+  const action = { ...KITTY_ACTION, command: ['pi', '--model', '{field:Model|sonnet}', '{field:Child}'] };
+  const saved = structuredClone(action);
+  const launchModel = 'example/org/astra', launchThinking = 'off', kittyStartCommand = 'review';
+  assert.deepEqual(resolveLaunch(action, {}).command, saved.command);
+  assert.deepEqual(resolveLaunch(action, { launchThinking }).command, [...saved.command, '--thinking', 'off']);
+  assert.deepEqual(resolveLaunch(action, { launchModel, kittyStartCommand }),
+    { command: ['pi', '--model', launchModel, '{field:Child}'], startCommand: 'review' });
+  const settings = { launchModel, launchThinking, kittyStartCommand } as const;
+  assert.deepEqual(resolveLaunch({ ...action, handoff: false }, settings),
+    { command: ['pi', '--model', launchModel, '{field:Child}', '--thinking', 'off'], startCommand: undefined });
+  assert.deepEqual(action, saved);
+  assert.deepEqual(resolveLaunch({ ...action, id: 'other' }, settings), { command: saved.command, startCommand: undefined });
+  assert.deepEqual(resolveLaunch({ ...action, command: ['env', 'pi'] }, settings).command, ['env', 'pi']);
+});
+test('Pi arguments merge before --, replacing duplicates and a conflicting provider only for selected options', () => {
+  const launchModel = 'example/other', launchThinking = 'low';
+  const command = ['/bin/pi', '--provider', 'old', '--model=old', '--models', 'a,b', '--model', 'again', '--', '--thinking', 'text'];
+  assert.deepEqual(resolveLaunch({ ...KITTY_ACTION, command }, { launchModel, launchThinking }).command,
+    ['/bin/pi', '--model', launchModel, '--models', 'a,b', '--thinking', 'low', '--', '--thinking', 'text']);
+  assert.deepEqual(resolveLaunch({ ...KITTY_ACTION, command: ['pi', '--thinking=high', '--pi-child'] }, { launchThinking }).command,
+    ['pi', '--thinking', 'low', '--pi-child']);
+  assert.deepEqual(resolveLaunch({ ...KITTY_ACTION, command: ['pi'] }, { launchModel, launchThinking }).command,
+    ['pi', '--model', launchModel, '--thinking', 'low']);
+  assert.throws(() => resolveLaunch({ ...KITTY_ACTION, command: ['pi', ...Array(63).fill('x')] }, { launchModel }), /64 arguments/);
 });
 test('custom actions are validated, placed like built-in actions and dropped from placements once deleted', () => {
   const action = { id: 'a1', name: 'Run tests', icon: 'flask-conical', command: ['npm', 'test', '--', '{field:Ticket}'], mode: 'background' as const, start: false, handoff: false };

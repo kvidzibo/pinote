@@ -5,7 +5,7 @@ import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, View, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, kittyPickerUpgrade, launchPlaceholders, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, freshToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, freshToolbar, initialState, normalizeTaskActions, normalizeToolbar, retainToolbarFields, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
@@ -2774,7 +2774,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
     previewHeading.textContent = task ? `Preview with task #${task.id}` : 'Preview';
     if (!task) { show('', tags.length ? 'No open task has one of these tags.' : 'No open task to preview with.'); return; }
     if (!lines.length) { show('', 'No command yet.'); return; }
-    previewTimer = setTimeout(() => void api.previewAction(lines, target(task)).then(
+    previewTimer = setTimeout(() => void api.previewAction(lines, target(task), existing?.id === KITTY_ACTION.id).then(
       result => { if (run === previews) { previewed = asked; offerTest(); } show(result.command ? shownCommand(result.command) : '', `${result.command ? '' : '{folder} is known once it runs: '}in ${result.directory ?? 'a folder asked for when it runs'} · ${mode === 'kitty' ? 'Kitty tab' : 'background'}${start.input.checked && task.state !== 'in_progress' ? ' · for the task as it is, not started' : ''}`); },
       error => show('', ipcMessage(error))), wait);
   };
@@ -2939,39 +2939,8 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
-    default: {
-      const custom = customAction(action);
-      if (!custom || action === 'kitty' && checkKittyPickers(task, custom)) return;
-      await runCustomAction(task, custom);
-    }
+    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom); }
   }
-}
-// Ask before starting the task. Test run in the editor always runs the saved command as previewed.
-function checkKittyPickers(task: Task, action: CustomAction): boolean {
-  const actions = state.customActions;
-  if (!actions || action === KITTY_ACTION) return false;
-  const { model, thinking } = launchPlaceholders(action.command);
-  const missing = [];
-  if (state.launchModel && !model) missing.push('model');
-  if (state.launchThinking && !thinking) missing.push('thinking level');
-  if (!missing.length) return false;
-
-  const updated = kittyPickerUpgrade(action);
-  const modal = layer('Start in Kitty launch settings', '', task.id);
-  modal.panel.append(el('p', `The saved command ignores the selected ${missing.join(' and ')}. ` + (updated
-    ? 'Update it to use both launch pickers? With no selection, Pi uses the task model or its own default.'
-    : 'To use the pickers, edit Start in Kitty in Settings → Actions and include {launch:model} and {launch:thinking}.')));
-  const bar = controls(modal.panel);
-  bar.append(textButton('Cancel', modal.close), textButton('Start as saved', () => { modal.close(); return runCustomAction(task, action); }));
-  if (updated) bar.append(textButton('Update and start…', async () => {
-    const list = actions.map(other => other.id === action.id ? updated : other);
-    try {
-      if (!await api.saveCustomActions(list)) return;
-      state.customActions = list;
-    } finally { modal.close(); }
-    await runCustomAction(task, updated);
-  }));
-  return true;
 }
 async function resumeSession(task: Task): Promise<void> {
   if (actionBlocked(task, 'resume') || !task.pi_sessions.length) return;

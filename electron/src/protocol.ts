@@ -81,21 +81,37 @@ export type TaskActionId = BuiltinTaskActionId | CustomActionId;
 /** Start in Kitty as shipped: Pi with the launch overrides, falling back to the task's Model. A saved action with this identifier, which no other action can have, takes its place
  * wherever `kitty` is placed. */
 export const KITTY_ACTION: CustomAction = { id: 'start-in-kitty', name: 'Start in Kitty…', icon: 'kitty', command: ['pi', '--model', '{launch:model}', '--thinking', '{launch:thinking}'], mode: 'kitty', start: true, handoff: true };
-export const launchPlaceholders = (command: readonly string[]) => ({
-  model: command.some(part => /\{launch:model(?:\|[^{}]*)?\}/.test(part)),
-  thinking: command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part)),
-});
-/** Propose the current Pi arguments for an older Start command, never replace explicit model or thinking choices. */
-export function kittyPickerUpgrade(action: CustomAction): CustomAction | undefined {
-  const [program, ...args] = action.command;
-  if (program !== 'pi') return;
-  const legacy = args[0] === '--model' && /^\{field:Model(?:\|[^{}]*)?\}$/.test(args[1]);
-  const extra = legacy ? args.slice(2) : args;
-  if (extra.some(part => /^--(?:model|models|provider|thinking)(?:=|$)/.test(part) || part.includes('{launch:'))) return;
-  const command = [...KITTY_ACTION.command, ...extra];
-  if (legacy) command[2] = args[1].replace('{field:Model', '{launch:model');
-  const updated = { ...action, command };
-  return customActionProblem([updated]) ? undefined : updated;
+// Apply selected options to literal arguments only, before the backend expands any task data.
+// Keep the first occurrence, collapse duplicates and add missing flags before positional-only arguments.
+function mergeArguments(command: string[], overrides: Map<string, string | null>): string[] {
+  const result = [command[0]], seen = new Set<string>();
+  let i = 1;
+  for (; i < command.length && command[i] !== '--'; i++) {
+    const part = command[i], flag = part.split('=', 1)[0], value = overrides.get(flag);
+    if (value === undefined) { result.push(part); continue; }
+    if (part === flag && i + 1 < command.length && !command[i + 1].startsWith('-')) i++;
+    if (value !== null && !seen.has(flag)) result.push(flag, value);
+    seen.add(flag);
+  }
+  for (const [flag, value] of overrides) if (value !== null && !seen.has(flag)) result.push(flag, value);
+  result.push(...command.slice(i));
+  if (result.length > CUSTOM_ACTION_LIMITS.arguments) throw new Error(`Launch options would exceed the limit of ${CUSTOM_ACTION_LIMITS.arguments} arguments.`);
+  return result;
+}
+/** Resolve the toolbar choices for a single launch, without changing the saved action. */
+export function resolveLaunch(action: CustomAction, settings: LaunchOptions & { kittyStartCommand?: string }) {
+  const start = action.id === KITTY_ACTION.id;
+  const startCommand = start && action.mode === 'kitty' && action.handoff ? settings.kittyStartCommand : undefined;
+  const overrides = new Map<string, string | null>();
+  if (start && /(?:^|\/)pi$/.test(action.command[0])) {
+    if (settings.launchModel) {
+      // The picker already supplies a provider-qualified ID.
+      overrides.set('--provider', null);
+      overrides.set('--model', settings.launchModel);
+    }
+    if (settings.launchThinking) overrides.set('--thinking', settings.launchThinking);
+  }
+  return { command: overrides.size ? mergeArguments(action.command, overrides) : action.command, startCommand };
 }
 export const customActionId = (action: Pick<CustomAction, 'id'>): TaskActionId => action.id === KITTY_ACTION.id ? 'kitty' : `custom:${action.id}`;
 /** `command` bounds all arguments together, so the confirmation shows every one in full. */
@@ -493,7 +509,7 @@ export type PinoteApi = BackendApi & {
   runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
    * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
-  previewAction(command: string[], target: Target): Promise<{ command: string[] | null; directory: string | null }>;
+  previewAction(command: string[], target: Target, startInKitty?: boolean): Promise<{ command: string[] | null; directory: string | null }>;
   /** Asks where to save the note as Markdown and writes it; resolves to the written file, or null when cancelled. */
   exportNote(note: ExportNote): Promise<string | null>;
   openLink(url: string): Promise<void>;

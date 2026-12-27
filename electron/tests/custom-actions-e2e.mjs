@@ -67,7 +67,7 @@ try {
   // The native dialogs are supplied directly.
   await app.evaluate(({dialog},file)=>{
     globalThis.__confirmations=[];
-    dialog.showMessageBox=async(_window,options)=>{globalThis.__confirmations.push(options.detail); return {response:globalThis.__cancelSave ? 0 : 1,checkboxChecked:false};};
+    dialog.showMessageBox=async(_window,options)=>{globalThis.__confirmations.push(options.detail); return {response:1,checkboxChecked:false};};
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
   },iconFile);
   const confirmations = () => app.evaluate(()=>globalThis.__confirmations);
@@ -476,43 +476,30 @@ try {
     assert.equal(await child.isChecked(),!checked);
     await shot(checked ? 'composer-child-off' : 'composer-child-on');
     await writeFile(kittyLog,'');
-    // A saved pre-picker Start command must not silently drop the toolbar choices.
-    const upgrade = page.getByRole('dialog',{name:'Start in Kitty launch settings'});
+    // A saved pre-picker Start command gets the overrides for this launch only.
+    const before = (await saved()).customActions, confirmed = (await confirmations()).length;
     if (checked) {
       await launchModel.click();
       await models.getByRole('button',{name:'example/claude-opus-5-6',exact:true}).click();
       await thinking.click();
       await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'low',exact:true}).click();
-      const before = (await saved()).customActions;
-      await selectTaskAction(page,task.id,'Start in Kitty…');
-      await upgrade.getByRole('button',{name:'Start as saved'}).click();
-      await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Original command still runs on request');
-      const original = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-      assert.deepEqual(original.slice(-3),[`:${join(bin,'pi')}`,':--model',':one/opus:high']);
-      await writeFile(kittyLog,'');
-      await selectTaskAction(page,Number(id),'Start in Kitty…');
-      await app.evaluate(()=>{globalThis.__cancelSave=true;});
-      await upgrade.getByRole('button',{name:'Update and start…'}).click();
-      await upgrade.waitFor({state:'detached'});
-      await app.evaluate(()=>{globalThis.__cancelSave=false;});
-      assert.deepEqual((await saved()).customActions,before);
-      assert.equal(note('agent','get',id).state,'active');
-      assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
     } else {
       await launchModel.click({button:'right'});
       await thinking.click({button:'right'});
     }
     await selectTaskAction(page,Number(id),'Start in Kitty…');
-    if (checked) {
-      await upgrade.getByRole('button',{name:'Update and start…'}).click();
-      await upgrade.waitFor({state:'detached'});
-      assert.match((await confirmations()).at(-1),/\{launch:model\}.*\{launch:thinking\}.*\{field:Child\}/);
-      assert.deepEqual((await saved()).customActions[0].command,['pi','--model','{launch:model}','--thinking','{launch:thinking}','{field:Child}']);
-    }
     await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty launch for '+text);
     const launch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
     assert.ok(!launch.some(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')));
-    assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),[`:${join(bin,'pi')}`,...(checked ? [':--model',':example/claude-opus-5-6',':--thinking',':low',':--pi-child'] : [])]);
+    const args = checked ? ['--model','example/claude-opus-5-6','--pi-child','--thinking','low'] : [];
+    assert.deepEqual(launch.slice(launch.indexOf('sh',launch.indexOf('/bin/sh')+3)+1),[join(bin,'pi'),...args].map(arg=>':'+arg));
+    assert.deepEqual((await saved()).customActions,before);
+    assert.equal((await confirmations()).length,confirmed);
+    const item = note('agent','get',id);
+    assert.equal(item.agent_notes.Model,undefined);
+    const preview = await page.evaluate(({command,target})=>window.pinote.previewAction(command,target,true),
+      {command:before[0].command,target:{id:item.id,revision:item.updated_at}});
+    assert.deepEqual(preview.command,['pi',...args]);
   }
   // Changing the definition never rewrites a saved task or silently enables the new value.
   await page.getByRole('button',{name:'Settings',exact:true}).click();
