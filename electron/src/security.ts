@@ -1,4 +1,4 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { fieldTypes } from '../../pi/field-values.ts';
@@ -161,8 +161,13 @@ function validToolbar(value: unknown): boolean {
   return uniqueList(value.order, allowed) && value.order.includes('settings') &&
     uniqueList(value.hidden, allowed.filter(id => !TOOLBAR_REQUIRED.includes(id))) && uniqueList(value.compact, [...TOOLBAR_LABELLED, ...fields]);
 }
+function validLaunchSelection(value: Record<string, unknown>) {
+  return (!Object.hasOwn(value, 'launchModel') || validLaunchModel(value.launchModel)) &&
+    (!Object.hasOwn(value, 'launchThinking') || validLaunchThinking(value.launchThinking)) &&
+    (!Object.hasOwn(value, 'kittyStartCommand') || validPromptName(value.kittyStartCommand));
+}
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','kittyStartCommand','launchModel','launchThinking','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','kittyStartCommand','launchModel','launchThinking','launchHistory','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   const creationFields = value.creationFields;
@@ -174,9 +179,11 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'slashOnLastLine') && typeof value.slashOnLastLine !== 'boolean') return false;
   if (Object.hasOwn(value, 'autosave') && typeof value.autosave !== 'boolean') return false;
   if (Object.hasOwn(value, 'kittyTabTitle') && (typeof value.kittyTabTitle !== 'string' || !validKittyTabTitle(value.kittyTabTitle))) return false;
-  if (Object.hasOwn(value, 'launchModel') && !validLaunchModel(value.launchModel)) return false;
-  if (Object.hasOwn(value, 'launchThinking') && !validLaunchThinking(value.launchThinking)) return false;
-  if (Object.hasOwn(value, 'kittyStartCommand') && !validPromptName(value.kittyStartCommand)) return false;
+  if (!validLaunchSelection(value)) return false;
+  const history = value.launchHistory;
+  if (Object.hasOwn(value, 'launchHistory') && (!Array.isArray(history) || history.length > LAUNCH_HISTORY_LIMIT ||
+    ![...history].every(item => record(item) && (item.kittyStartCommand || item.launchModel) && validLaunchSelection(item) &&
+      Object.keys(item).every(k => ['kittyStartCommand','launchModel','launchThinking'].includes(k))))) return false;
   if (Object.hasOwn(value, 'kittyStartPrompt') && (typeof value.kittyStartPrompt !== 'string' || !validKittyStartPrompt(value.kittyStartPrompt))) return false;
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;
   if (Object.hasOwn(value, 'exportFolder') && (typeof value.exportFolder !== 'string' || !validTagBaseFolder(value.exportFolder))) return false;

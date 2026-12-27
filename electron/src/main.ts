@@ -21,7 +21,7 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, ReviewPR, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -84,6 +84,18 @@ async function atomic(path: string, content: unknown) {
   try { await writeFile(temp, JSON.stringify(content), { mode: 0o600 }); await rename(temp, path); }
   catch (error) { await rm(temp, { force: true }).catch(() => {}); throw error; }
 }
+// Keep the newest use of each command and each model. They can point to different launches.
+function rememberLaunch({ startCommand, launchModel, launchThinking }: Operations['kitty']['params']) {
+  if (!startCommand && !launchModel) return;
+  const latest = { ...(startCommand && { kittyStartCommand: startCommand }), ...(launchModel && { launchModel }), ...(launchThinking && { launchThinking }) };
+  const commands = new Set<string>(), models = new Set<string>();
+  state.launchHistory = [latest, ...(state.launchHistory ?? [])].filter(item => {
+    const keep = item.kittyStartCommand && !commands.has(item.kittyStartCommand) || item.launchModel && !models.has(item.launchModel);
+    if (item.kittyStartCommand) commands.add(item.kittyStartCommand);
+    if (item.launchModel) models.add(item.launchModel);
+    return keep;
+  }).slice(0, LAUNCH_HISTORY_LIMIT);
+}
 // A proposed list joins the saved state only once written, so a write queued meanwhile
 // never carries a rejected list: every write reads the lists when it runs.
 function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
@@ -93,7 +105,12 @@ function persist(proposal?: Pick<typeof state, 'templates' | 'later'>) {
     const { templates, later } = proposal ?? state;
     if (later === undefined) delete snapshot.later; else snapshot.later = structuredClone(later);
     if (templates === undefined) delete snapshot.templates; else snapshot.templates = structuredClone(templates);
-    if (!validState(snapshot) || Buffer.byteLength(JSON.stringify(snapshot)) > MAX_STATE_FILE_BYTES) throw new Error('Draft state exceeds its storage limit');
+    const fits = () => validState(snapshot) && Buffer.byteLength(JSON.stringify(snapshot)) <= MAX_STATE_FILE_BYTES;
+    if (!fits()) {
+      // Keep history in memory only while drafts and settings need the space.
+      delete snapshot.launchHistory;
+      if (!fits()) throw new Error('Draft state exceeds its storage limit');
+    }
     return atomic(join(dataDir, 'state.json'), snapshot);
   }).then(() => {
     durableState = snapshot;
@@ -516,6 +533,7 @@ async function boot() {
           throw new Error('Live tasks unavailable.');
         }
         const response = await backend.call(op,params);
+        if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
         if (journaled) {
           uncertain = !response.ok && response.error.code === 'unknown';
@@ -625,6 +643,7 @@ async function boot() {
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
     'pi-models': () => piModels(),
+    'launch-history': () => state.launchHistory ?? [],
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),
     // Pi validates the footer and rejects a file changed since it was read. Settings saves still run while the renderer
@@ -638,15 +657,17 @@ async function boot() {
     // A new base folder must come from the folder picker: the backend creates tag folders inside it.
     'save-state': async (_event, value: unknown) => {
       if (state.tagBaseFolder !== undefined) approvedFolders.add(state.tagBaseFolder);
-      // Custom actions change only through save-custom-actions: the saved list replaces whatever the page sent.
+      // Only the main process updates custom actions and launch history. Exclude the page's
+      // stale history before checking the size of the proposed drafts and settings.
       if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const { customActions: _sent, ...rest } = value as Record<string, unknown>;
+        const { customActions: _sent, launchHistory: _history, ...rest } = value as Record<string, unknown>;
         value = state.customActions === undefined ? rest : { ...rest, customActions: state.customActions };
       }
       if (readonly || !validState(value) || value.tagBaseFolder !== undefined && !approvedFolders.has(value.tagBaseFolder)) throw new Error('Cannot save invalid or unreadable state');
       const next = structuredClone(value), previousBase = state.tagBaseFolder, previousTop = state.composerAtTop, previousExport = state.exportFolder, previousToolbar = state.toolbar, previousActions = state.taskActions, previousBulk = state.bulkActions, { templates, later } = next;
       if (state.later === undefined) delete next.later; else next.later = state.later;
       if (state.templates === undefined) delete next.templates; else next.templates = state.templates;
+      if (state.launchHistory) next.launchHistory = state.launchHistory;
       next.warning = state.warning; state = next;
       // A base folder, the editor position, the toolbar and the export folder take effect only once saved; the renderer keeps its previous ones on failure.
       try { await persist({ templates, later }); } catch (error) {

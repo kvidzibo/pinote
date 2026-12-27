@@ -238,6 +238,7 @@ try {
   // A persistent launch preference, not a field of the already-created task or an option for other actions.
   await mkdir(join(env.PI_CODING_AGENT_DIR,'prompts'));
   await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','review.md'),'Review this task.');
+  await writeFile(join(env.PI_CODING_AGENT_DIR,'prompts','test.md'),'Test this task.');
   const startCommand = page.getByRole('button',{name:/^Start command:/});
   const launchModel = page.getByRole('button',{name:/^Launch model:/});
   const thinking = page.getByRole('button',{name:/^Launch thinking:/});
@@ -292,6 +293,55 @@ try {
   assert.equal(shippedRequest.prompt,undefined,'Older Pi extensions must not fall through to task autostart');
   assert.equal(shippedRequest.startCommand,'review');
   assert.equal(current().text,'Run me');
+
+  // The model and command can have different last-used thinking levels.
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
+  assert.equal(await thinking.textContent(),'low','An unused command leaves the overrides alone');
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'off',exact:true}).click();
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await saved()).launchHistory?.[0]?.launchThinking==='off','Second use of Astra saved');
+  await launchModel.click();
+  await models.getByRole('button',{name:'other/mini',exact:true}).click();
+  await thinking.click({button:'right'});
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>(await saved()).launchHistory?.[0]?.launchModel==='other/mini','New /test overrides saved');
+
+  // A stale task revision reaches the Kitty operation but fails before a tab can open.
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/review',exact:true}).click();
+  await thinking.click();
+  await page.getByRole('dialog',{name:'Launch thinking'}).getByRole('button',{name:'high',exact:true}).click();
+  await until(async()=>(await saved()).launchThinking==='high','Overrides for a rejected launch saved');
+  const rejected = await page.evaluate(async id=>{
+    await window.pinote.actionFolder(id);
+    return window.pinote.runAction('start-in-kitty',{id,revision:'old'});
+  },task.id);
+  assert.equal(rejected.error.code,'conflict');
+  // The rankings and levels below must still come from the successful launches.
+  await page.reload(); await page.locator('#draft[aria-readonly="false"]').waitFor();
+  await launchModel.click();
+  const astra = models.getByRole('button',{name:'example/org/astra',exact:true});
+  await astra.waitFor();
+  assert.deepEqual(await models.getByRole('group').getByRole('button').allTextContents(),
+    ['None','other/mini','example/org/astra','example/claude-opus-5-6']);
+  await astra.click();
+  assert.equal(await thinking.textContent(),'off','Astra remembers its latest use across commands');
+  await startCommand.click();
+  const review = commandPicker.getByRole('button',{name:'/review',exact:true});
+  await review.waitFor();
+  assert.deepEqual(await commandPicker.getByRole('group').getByRole('button').allTextContents(),['None','/test','/review']);
+  await review.click();
+  assert.equal(await thinking.textContent(),'low','The command wins over the model’s newer level');
+  await startCommand.click();
+  await commandPicker.getByRole('button',{name:'/test',exact:true}).click();
+  assert.equal(await launchModel.textContent(),'mini');
+  assert.equal(await thinking.textContent(),'','A remembered None clears a previous override');
+  await startCommand.click();
+  await review.click();
+  assert.equal(await launchModel.textContent(),'org/astra');
+  assert.equal(await thinking.textContent(),'low');
   await writeFile(kittyLog,'');
   assert.equal(current().agent_notes.Model,'one/opus:high');
   await launchModel.click({button:'right'});
@@ -590,6 +640,22 @@ try {
     return window.pinote.runAction({session},{id,revision:updated_at});
   },{...single,session:two});
   assert.equal(invalid.error.code,'invalid','A renderer cannot choose an unrelated session');
+
+  // Even a renderer that loaded history can fill the entire 1 MiB draft budget.
+  {
+    const original = await page.evaluate(()=>window.pinote.loadState());
+    assert.ok(original.launchHistory.length);
+    const {launchHistory,...full} = structuredClone(original);
+    for (let id=1;id<=16;id++) full.edits[id] = {text:'x'.repeat(65536),revision:'rev'};
+    const excess = Buffer.byteLength(JSON.stringify(full)) - 1024 * 1024;
+    full.edits[16].text = full.edits[16].text.slice(0,65536-excess);
+    await page.evaluate(state=>window.pinote.saveState(state),{...full,launchHistory});
+    const stored = await saved();
+    assert.equal(stored.launchHistory,undefined);
+    assert.deepEqual(stored.edits,full.edits);
+    await page.evaluate(state=>window.pinote.saveState(state),original);
+    assert.deepEqual((await saved()).launchHistory,launchHistory,'History persists again once there is room');
+  }
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Custom actions e2e passed; screenshots in ${root}` : 'Custom actions e2e passed'); passed = true;
 } catch (error) {
