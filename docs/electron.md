@@ -609,9 +609,8 @@ you set.
   “… copy”, ticked for the same rows; it is saved and confirmed like any
   other. **Ctrl+S** in the editor saves the action.
 - **Start in Kitty…** is a shipped action of the same kind, edited with the
-  pencil beside it: the command `pi --model {launch:model} --thinking {launch:thinking}` in a Kitty tab, with
-  the task started first and handed over. Change its arguments to pass other
-  task values to Pi, or a fallback such as `{field:Model|sonnet}`. It keeps its place in every row and
+  pencil beside it: the command `pi` in a Kitty tab, with the task
+  started first and handed over. Change its arguments to pass other task values to Pi, or a fallback such as `{field:Model|sonnet}`. It keeps its place in every row and
   menu and cannot be deleted. Once edited it counts as one of the 32, and
   **Reset Start in Kitty to default…** in its editor restores it, as does
   saving it with the shipped values.
@@ -757,10 +756,10 @@ fork instead. Decline to avoid creating a separate conversation.
 ### Start in Kitty
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
-Pinote and runs `pi --model {launch:model} --thinking {launch:thinking}`.
-Without a launch model or thinking level, that flag is omitted and Pi uses its
-default. To take the model from a task field instead, edit the command to use
-`{field:Name}`.
+Pinote and runs `pi`, adding `--model` and `--thinking` for a selected launch
+model and thinking level. Without a selection, Pi uses its default. To take
+the model from a task field instead, edit the command to add
+`--model {field:Name}`.
 
 If you edited Start in Kitty and it runs `pi` directly, the pickers still
 work. Pinote replaces each selected option or adds it if missing, before
