@@ -22,7 +22,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
-import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, ImageView, MenuAction, MenuRequest, Operations, ReviewPR, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
+import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pinote-app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -695,7 +695,7 @@ async function boot() {
       try { return await managerWork; } finally { managerWork = undefined; }
     },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'phone_transfer' || op === 'manager'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'manager'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -753,6 +753,19 @@ async function boot() {
       }
       if (!directory) return false;
       actionFolders.set(id, { ...project, directory, settled: Date.now() }); return true;
+    },
+    'duplicate-open': async (_event, target: unknown) => {
+      if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
+      const { id } = target as { id: number }, settled = actionFolders.get(id);
+      if (!settled || !state.kittyDuplicateOpen) throw new Error('Invalid action');
+      // Keep what only the user sets. Fields agents maintain, PRs and Worktrees belong to the work on the original.
+      let footer: FooterSettings;
+      // Reported as a refusal: nothing was written yet.
+      try { ({ footer } = (await watcherHost()).fieldSettings() as { footer: FooterSettings }); }
+      catch { return { protocol:1,ok:false,error:{code:'invalid',message:'Cannot read the field settings to copy this open task.'} }; }
+      const copied = await callBackend('duplicate_open', { ...target as object, keepFields: footer.fields.filter(field => (field.internal || !field.enabled) && !['PRs', 'Worktrees'].includes(field.name)).map(field => field.name) }) as Result<Operations['duplicate_open']['result']>;
+      if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
+      return copied;
     },
     'run-action': async (_event, id: unknown, target: unknown) => {
       if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');

@@ -57,7 +57,7 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     action: v => typeof v === 'string' && ['assign','unassign','requeue','reply','changes','force_done','accept','undo_accept'].includes(v),
     message: v => v === undefined || agentText(v) },
   edit: { id, revision: str, text: taskText, autosave: v => v === undefined || typeof v === 'boolean' },
-  duplicate: { id, revision: str }, checkpoint: { id, revision: str },
+  duplicate: { id, revision: str }, duplicate_open: { id, revision: str, keepFields: v => v !== undefined && disabledFields(v) }, checkpoint: { id, revision: str },
   transition: { id, revision: str, state: v => ['active','in_progress','done','removed','scheduled'].includes(String(v)), action: v => ['start','reset','done','rm','restore'].includes(String(v)) },
   tag: { id, revision: str, tag: nullable }, agent: { id, revision: str, autosave: v => v === undefined || typeof v === 'boolean', fields: v => agentFields(v, true) }, schedule: { id, revision: str, when: str },
   create_tag: { name: str, folder: nullable, folderIfNew: v => v === undefined || nullable(v), id: v => v === undefined || id(v), revision: v => v === undefined || str(v) },
@@ -167,7 +167,7 @@ function validLaunchSelection(value: Record<string, unknown>) {
     (!Object.hasOwn(value, 'kittyStartCommand') || validPromptName(value.kittyStartCommand));
 }
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','kittyStartCommand','launchModel','launchThinking','launchHistory','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyStartCommand','launchModel','launchThinking','launchHistory','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   const creationFields = value.creationFields;
@@ -185,6 +185,7 @@ export function validState(value: unknown): value is UIState {
     ![...history].every(item => record(item) && (item.kittyStartCommand || item.launchModel) && validLaunchSelection(item) &&
       Object.keys(item).every(k => ['kittyStartCommand','launchModel','launchThinking'].includes(k))))) return false;
   if (Object.hasOwn(value, 'kittyStartPrompt') && (typeof value.kittyStartPrompt !== 'string' || !validKittyStartPrompt(value.kittyStartPrompt))) return false;
+  if (Object.hasOwn(value, 'kittyDuplicateOpen') && typeof value.kittyDuplicateOpen !== 'boolean') return false;
   if (Object.hasOwn(value, 'tagBaseFolder') && (typeof value.tagBaseFolder !== 'string' || !validTagBaseFolder(value.tagBaseFolder))) return false;
   if (Object.hasOwn(value, 'exportFolder') && (typeof value.exportFolder !== 'string' || !validTagBaseFolder(value.exportFolder))) return false;
   if (Object.hasOwn(value, 'settingsTab') && !(SETTINGS_TABS as readonly unknown[]).includes(value.settingsTab)) return false;
@@ -289,5 +290,6 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
   if (operation === 'add' || operation === 'duplicate') return result.changed && id(result.id);
+  if (operation === 'duplicate_open') return id(result.id) && (!result.changed || typeof result.revision === 'string');
   return operation !== 'create_tag' || (typeof result.tag === 'string' && result.tag.length > 0);
 }

@@ -97,7 +97,7 @@ test('application id uses canonical database without exposing paths', () => {
 });
 function fakeTools() {
   const bin = join(root, 'bin'); mkdirSync(bin); const log = join(root, 'kitty.log');
-  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
+  writeFileSync(join(bin, 'kitty'), `#!${process.execPath}\nconst fs = require('node:fs');const args=process.argv.slice(2);fs.appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');const fail=process.env.TEST_KITTY_FAIL;if(args[0]==='@'&&!args[2].startsWith(process.env.TEST_KITTY_PREFIX||'')){process.stderr.write('Error: Failed to connect to '+args[2]+' with error: connection refused\\n');process.exit(1);}if(fail==='yes'||fail&&args.includes(fail)){process.stderr.write('Error: simulated failure\\n');process.exit(1);}if(args.includes('launch')||args.includes('kitten'))process.stdout.write('42\\n');if(args[0]!=='@')setTimeout(()=>{},200);if(args.includes('ls'))process.stdout.write(process.env.TEST_KITTY_LS||'[]');if(args.includes('ls')&&process.env.TEST_KITTY_DELAY_LS)setTimeout(()=>{},500);\n`, { mode: 0o700 });
   for (const name of ['pi', 'run']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
   process.env.PATH = bin + ':' + env.PATH; process.env.TEST_KITTY_LOG = log;
   return { bin, log, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
@@ -293,6 +293,43 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   for (const bad of [{ command: [] }, { command: [''] }, { command: ['a\0'] }, { command: Array(65).fill('a') }, { handoff: 'yes' }])
     assert.equal((await respond({ protocol: 1, operation: 'kitty', params: { ...params, ...bad } }, paths)).error.code, 'invalid');
   assert.equal(tools.calls().length, before);
+});
+test('duplicate_open copies only a task a running Pi in Kitty holds, with only the kept fields', async () => {
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@test-12'; process.env.TEST_KITTY_PREFIX = 'unix:@test-'; // Not this host's Kitty.
+  const id = await model.add('# Task\nbody', { tag: 'work' });
+  const note = store(s => s.update_agent(id, { PRs: ['https://example.test/1'], Worktrees: ['/tmp/w'], Next: 'Review', Model: 'sonnet' }, [], { expected_updated_at: s.get(id).updated_at }));
+  const send = (params = {}) => respond({ protocol: 1, operation: 'duplicate_open', params: { id: Number(id), revision: note.updated_at, keepFields: ['Model', 'Absent'], ...params } }, paths);
+  // Stands in for Pi: its environment names the database. A Mac has no /proc, where the ID alone decides.
+  const proc = existsSync('/proc/self/environ'); if (!proc) setPlatform('darwin');
+  const holder = (data: string) => spawn('sleep', ['60'], { env: { ...process.env, XDG_DATA_HOME: data } });
+  const pi = holder(process.env.XDG_DATA_HOME!), foreign = holder(join(root, 'other')); await Promise.all([pi, foreign].map(child => once(child, 'spawn')));
+  const listed = (task: string, programs: string[], { pid } = pi) => { process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ windows: [{}, { user_vars: { pinote_task: task }, foreground_processes: programs.map(name => ({ pid, cmdline: [name, '-c'] })) }] }] }]); };
+  const unchanged = { protocol: 1, ok: true, result: { changed: false, id } };
+  try {
+    assert.deepEqual(await send(), unchanged);
+    listed(`${id}0`, ['pi']); assert.deepEqual(await send(), unchanged);
+    listed(String(id), ['/bin/sh']); assert.deepEqual(await send(), unchanged, 'A crashed Pi leaves its marker behind');
+    if (proc) { listed(String(id), ['/bin/sh', 'pi'], foreign); assert.deepEqual(await send(), unchanged, 'The same ID in another database'); }
+    listed(String(id), ['/bin/sh', 'pi']);
+    assert.equal((await send({ revision: 'old' })).error.code, 'conflict');
+    assert.equal((await send({ keepFields: 'Model' })).error.code, 'invalid');
+    assert.equal(store(s => s.notes({ all_states: true }).length), 1);
+    const { result } = await send();
+    const copy = store(s => s.get(BigInt(result.id)));
+    assert.deepEqual([copy.text, copy.tag, copy.state, copy.agent_notes, copy.pi_sessions], [note.text, 'work', 'active', { Model: 'sonnet' }, []]);
+    assert.deepEqual([result.changed, result.revision], [true, copy.updated_at]);
+    assert.deepEqual(store(s => s.get(id)), note);
+    process.env.TEST_KITTY_FAIL = 'ls'; assert.match((await send()).error.message, /remote control failed/); delete process.env.TEST_KITTY_FAIL;
+    // Every reachable Kitty is asked, not only the one a launch would use.
+    setPlatform('darwin'); delete process.env.KITTY_LISTEN_ON; process.env.TMPDIR = root; process.env.TEST_KITTY_PREFIX = `unix:${root}/`;
+    const servers = [1, 2].map(pid => createServer().listen(join(root, `mykitty-${pid}`)));
+    try {
+      await Promise.all(servers.map(server => server.listening || once(server, 'listening')));
+      listed(`${id}0`, ['pi']); assert.deepEqual(await send(), unchanged);
+      assert.deepEqual(tools.calls().slice(-2).map((args: string[]) => args[2]), [1, 2].map(pid => `unix:${root}/mykitty-${pid}`));
+    } finally { for (const server of servers) server.close(); }
+    assert.equal(tools.calls().some((args: string[]) => args.includes('launch')), false);
+  } finally { pi.kill(); foreign.kill(); delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; delete process.env.TEST_KITTY_PREFIX; }
 });
 test('a field named with a | is still read, and values brought into the prompt keep to its rules', async () => {
   const id = await model.add('Task');

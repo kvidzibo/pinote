@@ -36,6 +36,8 @@ export type Operations = {
   pr_review: { params: Target & { database: string; merged: string[] }; result: Mutation & { changed: true; id: number; revision: string } };
   agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
+  // Copies a task a running Pi in Kitty has selected, with only the named fields. Only the main process sends it.
+  duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
   transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
@@ -313,7 +315,7 @@ export type UIState = LaunchSelection & {
   creationTag?: string | null;
   /** The value last picked beside the new-task input for each choice or checkbox shown there. */
   creationFields?: Record<string, string>;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;
@@ -348,7 +350,7 @@ export function freshToolbar(): ToolbarSettings {
   return toolbar;
 }
 export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '', toolbar: freshToolbar() });
-export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'phone_transfer' | 'manager' | 'pr_review'>;
+export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
@@ -480,6 +482,9 @@ export type PinoteApi = BackendApi & {
   /** Settles where a custom action will run for a task: its tag's folder, or one asked for in a native dialog when the
    * tag has none. False when that was cancelled. */
   actionFolder(task: number): Promise<boolean>;
+  /** Before Start in Kitty: copies the task if Pi already has it open (Settings → Kitty) and settles the copy's folder.
+   * An unchanged result has the task's own ID. */
+  duplicateOpen(target: Target): Promise<Result<Operations['duplicate_open']['result']>>;
   /** Runs a saved action or resumes a recorded Pi session in the folder `actionFolder` settled.
    * A Kitty launch answers like `kitty`; a background run resolves when the command ends. */
   runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;

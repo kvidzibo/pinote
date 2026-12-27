@@ -1069,7 +1069,7 @@ function configureKitty(modal: Pane): void {
   const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
   name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
   // Pi: shared with Pi settings in pi-note.json.
-  const toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
+  const duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
   const autostartWithoutPrompt = settingSwitch(), commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
@@ -1093,7 +1093,7 @@ function configureKitty(modal: Pane): void {
   const usesEndings = () => autostart.value.endsWith('ends-with');
   const readEndings = () => endings.value.split('\n').map(line => line.trim()).filter(Boolean);
   for (const input of [name, prompt, autoPrompt, endings, commandPrefix]) input.addEventListener('input', () => { update(); modal.edited(); });
-  for (const input of [toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
+  for (const input of [duplicate, toggle, autostart, autostartWithoutPrompt, commandOnStart, ...completion.inputs, ...updates.inputs]) input.addEventListener('change', () => {
     // Don't leave invalid endings out of sight.
     if (settings && !usesEndings() && !validKittyEndings(readEndings())) endings.value = settings.autostartSuffix.join('\n');
     update(); modal.edited(true);
@@ -1114,7 +1114,8 @@ function configureKitty(modal: Pane): void {
   modal.panel.append(settingSection('Start in Kitty',
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
-      'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.')), ...shared);
+      'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
+    settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields maintained by agents.')), ...shared);
   let settings: KittySettings | undefined, saving = false, failure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
@@ -1132,21 +1133,22 @@ function configureKitty(modal: Pane): void {
     for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     endings.hidden = endingsHint.hidden = !usesEndings();
-    name.disabled = prompt.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = duplicate.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
     modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || changed());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || duplicate.checked !== (state.kittyDuplicateOpen === true) || changed());
   };
   const changed = () => {
     const next = draft();
     return !!settings && !!next && (Object.keys(next) as (keyof KittyShared)[]).some(key => JSON.stringify(next[key]) !== JSON.stringify(settings![key]));
   };
   // What is saved: also what Discard returns to.
-  const fill = () => {
-    name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT;
+  // The shared settings load later and leave edits to the Electron-only ones alone.
+  const fill = (local = true) => {
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; duplicate.checked = state.kittyDuplicateOpen === true; }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1156,19 +1158,19 @@ function configureKitty(modal: Pane): void {
     }
     update(); drawPriority();
   };
-  const load = () => api.kittySettings().then(loaded => { settings = loaded; failure = ''; fill(); }, error => { failure = `Could not load Kitty settings: ${ipcMessage(error)}`; update(); });
+  const load = () => api.kittySettings().then(loaded => { settings = loaded; failure = ''; fill(false); }, error => { failure = `Could not load Kitty settings: ${ipcMessage(error)}`; update(); });
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
   const save = button('save', 'Save Kitty settings', async () => {
     if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.value) || !validKittyStartPrompt(prompt.value) || sharedProblem()) return;
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
-    const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value;
+    const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
-      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt) {
-        const previous = [state.kittyTabTitle, state.kittyStartPrompt] as const;
-        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt;
-        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt] = previous; throw error; }
+      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen) {
+        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen] as const;
+        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate;
+        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen] = previous; throw error; }
       }
       // Only changed values rewrite the file shared with Pi.
       const sent = draft();
@@ -2991,7 +2993,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
-    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom); }
+    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
 async function resumeSession(task: Task): Promise<void> {
@@ -3017,7 +3019,7 @@ async function exportNote(task: Task, text = task.text, tag = task.tag): Promise
 }
 /** Runs a saved custom action for the task, or Start in Kitty as shipped. A background command is not waited for: its button is busy until it ends,
  * and a failure is reported then. Closing Pinote stops it. */
-async function runCustomAction(task: Task, action: CustomAction): Promise<void> {
+async function runCustomAction(task: Task, action: CustomAction, duplicate = false): Promise<void> {
   const key = `${customActionId(action)}:${task.id}`;
   if (runningActions.has(key)) return;
   await launch(task, action.start, action.name, async launchTask => {
@@ -3031,35 +3033,50 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
       if ('summary' in result) report(`${action.name} failed on task ${task.id}: ${result.summary}${result.output ? `\n${result.output}` : ''}`);
       else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);
     }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
-  });
+  }, duplicate);
 }
-/** Settles the task folder, asking for one when the tag has none, starts the task first when `start`, then runs `run`.
+/** Settles the task folder, asking for one when the tag has none, continues with a copy of a task open in
+ * Pi when `duplicate`, starts the task first when `start`, then runs `run`.
  * The main process resolves the folder and keeps it. */
-async function launch(task: Task, start: boolean, what: string, run: (task: Task) => Promise<void>): Promise<void> {
+async function launch(task: Task, start: boolean, what: string, run: (task: Task) => Promise<void>, duplicate = false): Promise<void> {
   if (readonly || busyTasks.has(task.id)) return;
+  const busy = [task.id];
   busyTasks.add(task.id); renderTasks();
   try {
     // The main process settles the folder: the tag's, or one picked in its native dialog.
     try { if (!await api.actionFolder(task.id)) return; } catch (error) { throw new Error(ipcMessage(error)); }
     let launchTask = task;
-    if (start && !isProgress(task)) {
-      const started = await call('transition', { ...target(task), action: 'start', state: task.state });
-      if (!started || readonly) return;
-      // Read explicitly: refresh() may skip while another poll is running.
+    // Read explicitly: refresh() may skip while another poll is running.
+    const reread = async (id: number, revision?: string) => {
       const next = await call('snapshot', { view: 'active' });
       if (!next) return;
-      active = next; marked.delete(task.id);
+      active = next; marked.delete(id);
       renderTasks(); renderToolbar();
-      // Only Start's own revision can inherit the folder settled before it.
-      const current = next.notes.find(t => t.id === task.id && t.updated_at === started.revision);
-      if (!current) {
-        report(`Task changed before ${what} could start. Check its current state before retrying.`); return;
+      // Only the revision written here can inherit the folder settled before it.
+      const current = next.notes.find(t => t.id === id && t.updated_at === revision);
+      if (!current) report(`Task changed before ${what} could start. Check its current state before retrying.`);
+      return current;
+    };
+    if (duplicate) {
+      const copied = await submit(true, () => api.duplicateOpen(target(task)));
+      if (!copied || readonly) return;
+      if (copied.changed) {
+        busy.push(copied.id); busyTasks.add(copied.id);
+        const copy = await reread(copied.id, copied.revision);
+        if (!copy) return;
+        launchTask = copy;
       }
+    }
+    if (start && !isProgress(launchTask)) {
+      const started = await call('transition', { ...target(launchTask), action: 'start', state: launchTask.state });
+      if (!started || readonly) return;
+      const current = await reread(launchTask.id, started.revision);
+      if (!current) return;
       launchTask = current;
     }
     // Progress is already saved and visible, even if launching fails.
     await run(launchTask);
-  } finally { busyTasks.delete(task.id); renderTasks(); await refresh(); }
+  } finally { for (const id of busy) busyTasks.delete(id); renderTasks(); await refresh(); }
 }
 
 let previewToken = 0;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
@@ -19,13 +19,13 @@ const bin = join(root,'bin'), project = join(root,'project'), kittyLog = join(ro
 const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pinote-electron-backend'), PINOTE_NOTE_COMMAND: resolve('../backend/bin/note'),
   HOME: join(root,'home'), XDG_DATA_HOME: join(root,'data'), XDG_STATE_HOME: join(root,'state'), XDG_CONFIG_HOME: join(root,'config'), XDG_CACHE_HOME: join(root,'cache'),
   XDG_RUNTIME_DIR: join(root,'runtime'), PI_CODING_AGENT_DIR: join(root,'pi-agent'), NO_AT_BRIDGE:'1', GIO_USE_VFS:'local', GSETTINGS_BACKEND:'memory',
-  PATH: `${bin}:${process.env.PATH}`, KITTY_LISTEN_ON:'unix:@pinote-e2e', TEST_KITTY_LOG: kittyLog };
+  PATH: `${bin}:${process.env.PATH}`, KITTY_LISTEN_ON:'unix:@pinote-e2e', TEST_KITTY_LOG: kittyLog, TEST_KITTY_LS: join(root,'kitty-ls.json') };
 for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK','PI_SESSION_ID']) delete env[name];
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name], {recursive:true,mode:0o700});
 await mkdir(bin); await mkdir(project);
 // Kitty only records what it was asked to do.
-await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');\n`);
-await chmod(join(bin,'kitty'),0o700);
+await writeFile(join(bin,'kitty'), `#!${process.execPath}\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write(require('node:fs').readFileSync(process.env.TEST_KITTY_LS));\n`);
+await chmod(join(bin,'kitty'),0o700); await writeFile(env.TEST_KITTY_LS,'[]');
 // Programs named without a folder are found on Pinote's PATH before the tab is asked for.
 await writeFile(join(bin,'show'),'#!/bin/sh\n',{mode:0o700});
 await writeFile(join(bin,'pi'),`#!/bin/sh
@@ -56,7 +56,7 @@ const elsewhereProject = join(root,'elsewhere'); await mkdir(elsewhereProject);
 call('create_tag',{name:'misc',folder:elsewhereProject});
 const other = note('agent','create','--text=Elsewhere','--tag=misc');
 
-let app, passed = false; const errors = [];
+let app, holder, passed = false; const errors = [];
 try {
   app = await _electron.launch({ executablePath:createRequire(import.meta.url)('electron'), args:['--class=pinote-electron',resolve('dist/main.cjs')], env, chromiumSandbox:true, timeout:20000 });
   const page = await app.firstWindow();
@@ -403,6 +403,50 @@ try {
   assert.equal(JSON.parse(restored.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1; hidden: none');
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
+  // Opt-in: a task Pi has open in Kitty stays as it is, and a copy without the agent's fields starts instead.
+  const duplicates = kittyPane.getByRole('checkbox',{name:'Duplicate open tasks',exact:true});
+  const setDuplicates = async on => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
+    await until(async()=>!await duplicates.isDisabled(),'Kitty settings load');
+    assert.equal(await duplicates.isChecked(),!on);
+    await duplicates.setChecked(on); await page.keyboard.press('Control+s');
+    await until(async()=>(await saved()).kittyDuplicateOpen===(on||undefined),'The duplicate setting is saved');
+    if (on) { await duplicates.scrollIntoViewIfNeeded(); await shot('kitty-duplicate-open'); }
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  };
+  const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
+  // Its environment names the database, as Pi's does.
+  holder = spawn('sleep',['600'],{env,stdio:'ignore'});
+  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{pid:holder.pid,cmdline:['pi']}]}]}]}]);
+  {
+    const launched = async () => {
+      await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Start in Kitty…');
+      await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty opens a tab');
+      const args = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+      await until(async()=>await page.locator(`[data-id="${task.id}"] button:disabled`).count()===0,'The launch settles');
+      return { cwd: args.find(arg=>arg.startsWith('--cwd=')), request: JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)), args };
+    };
+    const known = activeIds();
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
+    assert.equal((await launched()).request.task_id,task.id,'Off by default');
+    await setDuplicates(true);
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(other.id)}));
+    assert.equal((await launched()).request.task_id,task.id,'A task open nowhere starts itself');
+    assert.deepEqual(activeIds(),known);
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
+    const before = current(), { cwd, request, args } = await launched();
+    assert.equal(activeIds().length,known.length+1);
+    const copy = note('agent','get',String(activeIds().find(id=>!known.includes(id))));
+    assert.deepEqual([request.task_id,request.updated_at,cwd],[copy.id,copy.updated_at,`--cwd=${project}`]);
+    assert.deepEqual([copy.text,copy.tag,copy.state,copy.agent_notes],['Run me','work','in_progress',{Model:'one/opus:high'}]);
+    assert.deepEqual(args.slice(-3),[`:${join(bin,'pi')}`,':--model',':one/opus:high']);
+    assert.deepEqual(current(),before,'The open task is unchanged');
+    await setDuplicates(false);
+    await writeFile(env.TEST_KITTY_LS,'[]');
+    call('transition',{id:copy.id,revision:copy.updated_at,state:copy.state,action:'rm'});
+    await page.locator(`[data-id="${copy.id}"]`).waitFor({state:'detached'});
+  }
+
   // A saved action is tried from its editor, and duplicated as a new one that is confirmed like any other.
   await editAction();
   await writeFile(kittyLog,'');
@@ -463,8 +507,15 @@ try {
   const started = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(started.slice(started.indexOf('sh',started.indexOf('/bin/sh')+3)+1),[join(bin,'show'),'%s',project,'--model','T-1','in_progress'].map(part=>`:${part}`));
   assert.equal(JSON.parse(started.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1 is in_progress, unset');
+  await setDuplicates(true); await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  // A test run is for the previewed task, never a copy.
+  const beforeTest = activeIds(); await writeFile(kittyLog,'');
+  await kitty.getByRole('button',{name:`Test run: run the saved action for task #${task.id} now, without starting the task`,exact:true}).click();
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The test run asked Kitty for a tab');
+  assert.deepEqual(activeIds(),beforeTest);
+  await writeFile(env.TEST_KITTY_LS,'[]');
   await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();
   await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'Start in Kitty is reset');
@@ -710,6 +761,7 @@ try {
   console.error(`Custom actions e2e failed; artifacts in ${root}`);
   throw error;
 } finally {
+  holder?.kill();
   const closed = await closeApp(app);
   if (passed) await until(async()=>{ try { process.kill(Number(await readFile(join(project,'pid'),'utf8')),0); return false; } catch { return true; } },'The process a background command left behind ends with Pinote');
   // A failure keeps its artifacts for inspection and CI upload.
