@@ -165,11 +165,12 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.deepEqual(failureView.footer!.filter(item => item.url === pr).map(item => item.text), [' · #42'], 'Stale stats leave no trailing space');
     await writeFile(configPath, originalConfig);
     assert.equal(failureView.watcherDiagnostics?.logPath, join(dir, 'app.log'));
-    assert.deepEqual(failureView.watcherDiagnostics?.failures[0].fields, ['PR']);
+    assert.deepEqual(failureView.watcherDiagnostics?.failures, [], 'A single failed check is only logged');
     assert.doesNotMatch(await agentContext(), /"checks"|Invalid watcher|app\.log/);
     assert.deepEqual(automation.notices(task, 'session-a'), []);
     await setMode({ state: 'error' }); forceDue(); await automation.tick();
     assert.equal(automation.statuses(task)[0].stale, true);
+    assert.deepEqual((await view()).watcherDiagnostics?.failures[0].fields, ['PR']);
 
     await setMode({ state: 'merged', display: { strikethrough: true, color: 'muted' }, recheckAfterSeconds: null });
     forceDue(); await automation.tick();
@@ -321,7 +322,8 @@ else {delete result.wait; console.log(JSON.stringify(result));}
     assert.deepEqual(labeled.map((item) => item.url), urls);
     assert.ok(labeled.every((item) => item.text.includes('Review') && !item.text.includes('https://')), 'Legacy <value> formats preserve Markdown labels');
     await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { maxFields: 2, fields: ['PR', 'Next'] } }));
-    assert.ok((await view()).watcherDiagnostics?.failures.some((failure) => failure.fields.includes('PRs')), 'Partial errors remain visible in terminal-only diagnostics');
+    forceDue('PRs'); await automation.tick();
+    assert.ok((await view()).watcherDiagnostics?.failures.some((failure) => failure.fields.includes('PRs')), 'Repeated partial errors remain visible in terminal-only diagnostics');
     const observations = JSON.parse(await agentContext()).checks.fields;
     assert.deepEqual(observations.find((status: any) => status.field === 'PRs').result.items, [batchResult.items[1]],
       'Only the actionable item enters context, not routine or unavailable observations');

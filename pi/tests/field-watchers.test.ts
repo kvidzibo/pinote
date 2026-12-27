@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { discoverFieldWatchers, parseFieldWatchers, validateWatcherExecutable } from '../field-watchers.ts';
-import { FieldAutomation } from '../field-events.ts';
+import { FieldAutomation, type WatcherFailureLog } from '../field-events.ts';
 
 test('watcher health is grouped, deduplicated and recovered only through terminal UI', () => {
   for (const fullscreen of [false, true]) {
@@ -38,6 +38,69 @@ test('watcher health is grouped, deduplicated and recovered only through termina
     assert.deepEqual(notices.at(-1), { message: 'Pinote watcher failures cleared.', level: 'info' });
     assert.equal(notices.length, 3);
     ui.detach();
+  }
+});
+
+test('one failed check is only logged; two in a row notify once, then clear once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'watcher-notices-'));
+  const dataHome = process.env.XDG_DATA_HOME; process.env.XDG_DATA_HOME = dir;
+  let automation: FieldAutomation | undefined;
+  try {
+    const url = 'https://github.com/owner/repo/pull/1', note = join(dir, 'note.mjs'), mode = join(dir, 'mode.json');
+    const script = join(dir, 'github-pr.mjs'), path = join(dir, 'state.db');
+    const task = { id: 1, state: 'active', updated_at: 'v1', agent_notes: { PRs: url } };
+    writeFileSync(note, `#!${process.execPath}\nconst args=process.argv.slice(2); console.log(JSON.stringify(args.includes('field-events') ? {cursor:1,events:Number(args[args.indexOf('--after')+1])===0 ? [{id:1,taskId:1,field:'PRs',event:'added',value:${JSON.stringify(url)},previousValue:null}] : []} : ${JSON.stringify(task)}));`, { mode: 0o700 });
+    writeFileSync(script, `#!${process.execPath}\nprocess.stdout.write(require('node:fs').readFileSync(${JSON.stringify(mode)}));`.replace("require('node:fs')", "(await import('node:fs'))"), { mode: 0o700 });
+    const logged: WatcherFailureLog[] = [], notices: string[] = [];
+    const open = () => FieldAutomation.open({ path, noteCommand: note, log: (failure) => { if (failure) logged.push(failure); },
+      watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: script, enabled: true }] }) });
+    automation = await open();
+    const base: NativeView = { version: 1, title: 'Pinote', revision: 'v1', state: {}, controls: [], footer: [] };
+    const session: any = { view: base };
+    const ui = new PinoteUI({} as any, session);
+    ui.attach({ mode: 'tui', ui: { theme: {}, setWidget() {}, setStatus() {}, notify: (message: string) => notices.push(message.split('\n')[0]) } } as any);
+    const check = async (result: object) => {
+      writeFileSync(mode, JSON.stringify(result));
+      const db = new DatabaseSync(path);
+      try { db.exec("UPDATE fw_jobs SET job=json_set(job,'$.due',0)"); } finally { db.close(); }
+      await automation!.tick();
+      session.view = { ...base, watcherDiagnostics: { logPath: '/log', failures: automation!.failures() } };
+      session.onChange();
+    };
+    const item = (state: string, cause?: string) => ({ state: 'multiple', items: [{ url, state, ...(cause && { cause }) }], recheckAfterSeconds: 60 });
+    const failing = 'Pinote watchers failing: GitHub PR [PRs].', cleared = 'Pinote watcher failures cleared.';
+    writeFileSync(mode, JSON.stringify(item('passing')));
+    await automation.tick(); await automation.tick();
+    // Failed items, failed invocations and their combination count alike.
+    for (const [first, second] of [[item('error', 'timeout'), item('error', 'network')], [{ state: 'error', cause: 'not found' }, { invalid: true }],
+      [item('error', 'other'), { state: 'error' }], [{ state: 'error' }, item('error')]]) {
+      logged.length = notices.length = 0;
+      await check(first); await check(item('passing'));
+      assert.deepEqual(notices, []);
+      assert.equal(logged.length, 1, 'A single failure is still logged');
+      await check(first);
+      await automation.close(); automation = await open();
+      await check(second); await check(second);
+      assert.deepEqual(notices, [failing]);
+      await check(item('passing')); await check(item('passing'));
+      assert.deepEqual(notices, [failing, cleared]);
+      assert.equal(logged.length, 4);
+    }
+    logged.length = 0;
+    await check(item('error', 'rate limit'));
+    assert.deepEqual(logged[0].causes, ['rate limit']);
+    assert.ok(Math.abs(Date.parse(logged[0].retryAt!) - Date.now() - 60_000) < 5000, 'Retry timing is unchanged');
+    assert.doesNotMatch(JSON.stringify(automation.statuses(task)), /rate limit/, 'Causes are only logged');
+    await check({ state: 'error', cause: 'authentication' });
+    assert.deepEqual(logged[1].causes, ['authentication']);
+    await check(item('error', 'SECRET output'));
+    assert.equal(logged[2].reason, 'Invalid watcher JSON or result schema');
+    assert.doesNotMatch(JSON.stringify(logged), /SECRET|github\.com/);
+    ui.detach();
+  } finally {
+    await automation?.close();
+    if (dataHome === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = dataHome;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -120,13 +183,13 @@ test('independent durable watchers, ignored results, immediate disable/removal a
       }
     } finally { seed.close(); }
     const failed = new DatabaseSync(path);
-    try { failed.exec("UPDATE fw_jobs SET job=json_set(job, '$.stale', json('true'))"); } finally { failed.close(); }
+    try { failed.exec("UPDATE fw_jobs SET job=json_set(job, '$.stale', json('true'), '$.attempts', 2)"); } finally { failed.close(); }
     const failures = automation.failures();
     assert.equal(failures.length, 2);
     assert.deepEqual(failures.map((f) => f.name), ['first', 'second']);
     assert.ok(failures.every((f) => f.fields.length === 8 && f.moreFields === 25));
     const recovered = new DatabaseSync(path);
-    try { recovered.exec("UPDATE fw_jobs SET job=json_set(job, '$.stale', json('false'))"); } finally { recovered.close(); }
+    try { recovered.exec("UPDATE fw_jobs SET job=json_set(job, '$.stale', json('false'), '$.attempts', 0)"); } finally { recovered.close(); }
     assert.deepEqual(automation.failures(), []);
     const received: string[] = [];
     const session = new PinoteSession(() => {}, async () => ({

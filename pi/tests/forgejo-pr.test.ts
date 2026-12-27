@@ -214,6 +214,13 @@ test('Forgejo executable trusts configured instances only and checks complete cu
     assert.deepEqual(output, { state: 'error', summary: 'Unable to check Forgejo PR status', recheckAfterSeconds: 120 });
     assert.equal(stderr, 'Forgejo PR field handler failed\n');
   }
+  for (const [cause, scenario, ...rest] of [['authentication', { httpStatus: 401 }], ['not found', { httpStatus: 404 }], ['rate limit', { httpStatus: 429 }],
+    ['server error', { httpStatus: 502 }], ['timeout', { httpStatus: 504 }], ['server error', { pages: [], repositoryStatus: 500 }],
+    ['invalid response', { raw: 'SECRET not JSON' }], ['invalid response', { oversize: true }], ['invalid response', { pulls: [{}] }],
+    ['other', { fail: true }], ['authentication', {}, trusted, ''], ['configuration', {}, null]] as [string, object, unknown?, string?][]) {
+    assert.equal(run(scenario, { reportCause: true }, ...rest).output.cause, cause);
+    if (cause !== 'configuration') assert.equal(run(scenario, { reportCause: true, field: 'PRs' }, ...rest).output.items?.[0].cause, cause);
+  }
   assert.equal(run({ fail: true }, { params: { interval: 3600 } }).output.recheckAfterSeconds, 3600, 'Errors retry at a longer interval');
   for (const origin of ['http://forgejo.example', 'http://localhost:3000', 'http://localhost.localdomain:3000',
     'http://127.0.0.2:3000', 'http://192.168.1.1:3000', 'http://[::2]:3000', 'http://127.0.0.1.evil:3000']) {
@@ -551,6 +558,12 @@ test('Forgejo loopback HTTP uses native fetch, configured API scope and token wi
 
   requests.length = 0;
   mode = 'redirect';
-  await assert.rejects(() => handleFieldEvent(event));
+  await assert.rejects(() => handleFieldEvent(event), { category: 'invalid response' });
   assert.deepEqual(requests.map((r) => r.path), [pullPath], 'Native fetch must not follow the redirect even on the local server');
+  const closed = createServer();
+  await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+  const { port } = closed.address() as { port: number };
+  await new Promise((resolve) => closed.close(resolve));
+  writeFileSync(join(dir, 'pi-note.json'), JSON.stringify({ forgejoInstances: [{ url: `http://127.0.0.1:${port}` }] }));
+  await assert.rejects(() => handleFieldEvent({ ...event, value: `http://127.0.0.1:${port}/owner/repo/pulls/1` }), { category: 'network' });
 });

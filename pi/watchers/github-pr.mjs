@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { appendFileSync, lstatSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { watcherPullRequests } from '../pull-requests.js';
-import { checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
+import { CheckError, checkPRBatch, prDiff, runPRWatcher, withInterval } from '../pr-batch.js';
 
 const run = promisify(execFile);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -20,24 +20,24 @@ function validateResponse(pr) {
   if (!object(pr) || !['OPEN', 'CLOSED', 'MERGED'].includes(pr.state)
     || !['MERGEABLE', 'CONFLICTING', 'UNKNOWN'].includes(pr.mergeable)
     || !fullSha(pr.headRefOid)
-    || !Array.isArray(pr.statusCheckRollup)) throw new Error('Invalid response');
+    || !Array.isArray(pr.statusCheckRollup)) throw new CheckError('invalid response', 'Invalid response');
   return pr.statusCheckRollup.map((check) => {
-    if (!object(check)) throw new Error('Invalid check');
+    if (!object(check)) throw new CheckError('invalid response', 'Invalid check');
     if (check.__typename === 'CheckRun') {
       if (typeof check.name !== 'string' || !check.name
         || !['COMPLETED', 'IN_PROGRESS', 'QUEUED', 'REQUESTED', 'WAITING', 'PENDING'].includes(check.status)
         || !(check.conclusion === null || ['', 'SUCCESS', 'NEUTRAL', 'SKIPPED', 'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE'].includes(check.conclusion))
         || (check.status === 'COMPLETED' && !check.conclusion)
-        || (check.status !== 'COMPLETED' && check.conclusion)) throw new Error('Invalid check run');
+        || (check.status !== 'COMPLETED' && check.conclusion)) throw new CheckError('invalid response', 'Invalid check run');
       const failed = check.status === 'COMPLETED' && !['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(check.conclusion);
       return { failed, pending: check.status !== 'COMPLETED', fingerprint: ['CheckRun', check.name, check.status, check.conclusion] };
     }
     if (check.__typename === 'StatusContext') {
       if (typeof check.context !== 'string' || !check.context
-        || !['EXPECTED', 'ERROR', 'FAILURE', 'PENDING', 'SUCCESS'].includes(check.state)) throw new Error('Invalid status context');
+        || !['EXPECTED', 'ERROR', 'FAILURE', 'PENDING', 'SUCCESS'].includes(check.state)) throw new CheckError('invalid response', 'Invalid status context');
       return { failed: ['ERROR', 'FAILURE'].includes(check.state), pending: ['EXPECTED', 'PENDING'].includes(check.state), fingerprint: ['StatusContext', check.context, check.state] };
     }
-    throw new Error('Unknown check type');
+    throw new CheckError('invalid response', 'Unknown check type');
   });
 }
 
@@ -121,6 +121,23 @@ function logRequest({ taskId, field, event }, item) {
   } catch { /* Diagnostics must never interrupt a PR check. */ }
 }
 
+/** gh reports API failures only as text. It is matched here and never leaves this process. */
+function ghFailure(error) {
+  if (error.name === 'AbortError' || error.name === 'TimeoutError') return error;
+  const stderr = String(error.stderr ?? '');
+  const category = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'invalid response'
+    : error.killed ? 'timeout'
+    : typeof error.code === 'string' ? 'configuration' // gh could not be started.
+    : /rate limit|HTTP 429/i.test(stderr) ? 'rate limit'
+    : /Could not resolve to a|HTTP 404/.test(stderr) ? 'not found'
+    : error.code === 4 || /HTTP 40[13]|gh auth login|Resource not accessible|SAML/.test(stderr) ? 'authentication'
+    : /timeout|timed out|deadline exceeded|HTTP (?:408|504)/i.test(stderr) ? 'timeout'
+    : /HTTP 5\d\d|Something went wrong while executing your query/.test(stderr) ? 'server error'
+    : /error connecting to|dial tcp|no such host|connection re(?:fused|set)|network is unreachable|\bEOF\b|tls:|x509:/.test(stderr) ? 'network'
+    : 'other';
+  return new CheckError(category, 'gh failed');
+}
+
 async function github(args, signal, timeout, onSpawn) {
   signal.throwIfAborted();
   const execution = run('gh', args, { timeout, signal, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8' });
@@ -130,6 +147,8 @@ async function github(args, signal, timeout, onSpawn) {
   signal.addEventListener('abort', abort, { once: true });
   try {
     return (await execution).stdout;
+  } catch (error) {
+    throw ghFailure(error);
   } finally {
     signal.removeEventListener('abort', abort);
   }

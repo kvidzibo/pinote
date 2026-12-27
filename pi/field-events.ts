@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { hiddenFields, parseFooterConfig, readConfigDocument } from './footer-config.ts';
 import { discoverFieldWatchers, TASK_EVENTS, type FieldWatcher } from './field-watchers.ts';
 import { watcherPullRequests, reviewLinks } from './pull-requests.js';
-import { recheckSeconds } from './pr-batch.js';
+import { FAILURE_CAUSES, recheckSeconds } from './pr-batch.js';
 import { notesVersion, RECHECK_MS } from './notes-version.ts';
 import { LocalStore } from './extension/local-store.ts';
 import { getStateDir } from './config-path.js';
@@ -35,6 +35,8 @@ const observation = z.object({
 }).strict();
 const SingleFieldResult = z.object({
   observation: observation.optional(),
+  // Bundled PR watchers only: logged, then removed before the result is saved.
+  cause: z.enum(FAILURE_CAUSES).optional(),
   state: z.string().min(1).max(64).optional(), summary: z.string().max(1000).optional(),
   diff: z.object({ additions: integer, deletions: integer }).strict().optional(),
   display: z.object({ strikethrough: z.boolean().optional(), color: z.enum(['accent', 'muted', 'text', 'warning', 'error', 'success']).optional() }).strict().optional(),
@@ -46,9 +48,9 @@ export const FieldResult = SingleFieldResult.extend({ items: resultItems.max(64)
 const PRFieldResult = FieldResult.extend({ items: resultItems.max(256).optional() });
 export type FieldResult = z.infer<typeof FieldResult>;
 type FieldEvent = z.infer<typeof Event>;
-type Job = { watcherId: string; managerLaunch?: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; checkedAt?: string; stale?: boolean };
+type Job = { watcherId: string; managerLaunch?: string; githubHost?: string; fullPRs?: boolean; event: FieldEvent; result?: FieldResult; due: number | null; attempts: number; /** Consecutive failed checks, including failed items. */ failures?: number; checkedAt?: string; stale?: boolean };
 /** `field` is `task:<event>` for a task event and `app:startup` (without a task) for the startup event; neither is retried. */
-export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; lastSuccess: string | null; retryAt: string | null };
+export type WatcherFailureLog = { watcher: string; watcherId: string; taskId: number | null; field: string; reason: string; causes?: string[]; lastSuccess: string | null; retryAt: string | null };
 class FieldHandlerFailure extends Error {}
 export type FieldStatus = { watcherId: string; field: string; value: string; result: FieldResult; checkedAt?: string; stale: boolean };
 export type FieldNotice = { id: string; taskId: number; field: string; message: string; receiptIds?: string[] };
@@ -80,6 +82,17 @@ export function prDisplay(fieldStatuses: readonly FieldStatus[], url: string) {
 }
 
 type Row = { job: string };
+// Jobs saved by older versions count only failed invocations.
+const failedChecks = (job: Job) => job.failures ?? job.attempts;
+/** Removes the failure causes from a result, so that they are only logged. */
+function takeCauses(result: FieldResult): { causes?: string[] } {
+  const causes = new Set<string>();
+  for (const item of [result, ...result.items ?? []]) {
+    if (item.state === 'error' && item.cause) causes.add(item.cause);
+    delete item.cause;
+  }
+  return causes.size ? { causes: [...causes].sort() } : {};
+}
 type PRNoticeRow = { url: string; notification_key: string; id: string; message: string };
 // By name, not install location: the desktop's bundled copy and a package checkout are the same watcher.
 const builtinPR = (watcher: FieldWatcher) => ['GitHub PR', 'Forgejo PR'].includes(watcher.name);
@@ -444,13 +457,13 @@ export class FieldAutomation {
       if (links.every(url => states.get(url) === 'merged')) await this.publishReview({ database: this.notes.database, id: row.id, revision: row.updated_at, merged: links });
     }
   }
-  /** Scheduler-wide health, separate from task results and worker alerts. */
+  /** Scheduler-wide health, separate from task results and worker alerts. A single failed check is only logged. */
   failures() {
     this.reconcile();
     return this.enabled.flatMap((watcher) => {
       const fields = [...new Set((this.db.prepare('SELECT job FROM fw_jobs WHERE watcher_id=?').all(watcher.id) as Row[])
         .map(({ job }) => JSON.parse(job) as Job).filter((job) => !unboundGitHub(watcher, job)
-          && (job.stale || job.result?.items?.some((item) => item.state === 'error')) && job.event.value !== null).map((job) => job.event.field))].sort();
+          && failedChecks(job) >= 2 && job.event.value !== null).map((job) => job.event.field))].sort();
       return fields.length ? [{ watcherId: watcher.id, name: watcher.name.slice(0, 256), fields: fields.slice(0, 8), moreFields: Math.max(0, fields.length - 8) }] : [];
     });
   }
@@ -797,29 +810,31 @@ export class FieldAutomation {
     if (managerLaunch && task.worker_launch_id !== managerLaunch) return;
     job.managerLaunch = managerLaunch;
     const run = await this.invoke(watcher, {
-      ...(managerLaunch ? { managerPR: true } : {}),
+      ...(managerLaunch ? { managerPR: true } : {}), ...(builtinPR(watcher) ? { reportCause: true } : {}),
       version: 1, eventId: `${event.id}:${event.field}`, taskId: event.taskId, field: event.field,
       event: job.checkedAt ? 'check' : event.event, value: event.value, previousValue: event.previousValue,
       ...(job.result ? { previousResult: job.result } : {}),
     }, signal);
     // Reconciled first: a cancellation by disabling also clears the watcher's saved state now.
     if (!this.current(signal) || !run) return;
+    const causes = 'result' in run ? takeCauses(run.result) : {};
     if ('error' in run || run.result.state === 'error') {
       const retryAfterSeconds = 'result' in run ? run.result.recheckAfterSeconds ?? 0 : 0;
-      job.attempts++; job.stale = true;
+      job.failures = failedChecks(job) + 1; job.attempts++; job.stale = true;
       job.result ??= { state: 'error', summary: 'Field handler unavailable', display: { color: 'muted' } };
       job.due = Date.now() + Math.max(retryAfterSeconds, Math.min(3600, 30 * 2 ** Math.min(job.attempts - 1, 7))) * 1000;
       if (!this.transaction(() => unchanged() && (this.save(job), true))) return;
       this.changed();
       this.log({ watcher: watcher.name, watcherId: watcher.id, taskId: event.taskId, field: event.field,
         reason: 'result' in run ? 'Watcher reported unavailable data; check dependencies, authentication and connectivity' : this.failure(run),
-        lastSuccess: job.checkedAt ?? null, retryAt: new Date(job.due).toISOString() });
+        ...causes, lastSuccess: job.checkedAt ?? null, retryAt: new Date(job.due).toISOString() });
       return;
     }
     const result = run.result;
     const latest = await this.note(['agent', 'get', String(event.taskId)]) as Task;
     if (!this.current(signal)) return;
     if (latest?.updated_at !== task?.updated_at) return; // Includes remove/re-add (ABA); next tick drains new events.
+    const itemsFailed = result.items?.some((item) => item.state === 'error');
     const saved = this.transaction(() => {
       if (!unchanged()) return false;
       if (event.value === null) { this.clear(job.watcherId, event.taskId, event.field); this.prunePRNotices(job.watcherId, event.taskId); return true; }
@@ -844,13 +859,13 @@ export class FieldAutomation {
       }
       this.save({ watcherId: job.watcherId, event, result, due: result.recheckAfterSeconds ? Date.now() + result.recheckAfterSeconds * 1000 : null,
         managerLaunch, githubHost: job.githubHost, fullPRs: builtinPR(watcher) || undefined,
-        attempts: 0, checkedAt: new Date().toISOString(), stale: false });
+        attempts: 0, failures: itemsFailed ? failedChecks(job) + 1 : 0, checkedAt: new Date().toISOString(), stale: false });
       return true;
     });
     if (!saved) return;
-    if (result.items?.some((item) => item.state === 'error')) {
+    if (itemsFailed) {
       this.log({ watcher: watcher.name, watcherId: watcher.id, taskId: event.taskId, field: event.field,
-        reason: 'Watcher reported unavailable data for some items', lastSuccess: job.checkedAt ?? null,
+        reason: 'Watcher reported unavailable data for some items', ...causes, lastSuccess: job.checkedAt ?? null,
         retryAt: new Date(Date.now() + (result.recheckAfterSeconds ?? 60) * 1000).toISOString() });
     }
     this.changed();
