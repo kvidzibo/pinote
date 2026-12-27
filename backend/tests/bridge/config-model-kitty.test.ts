@@ -295,27 +295,43 @@ test('custom action commands expand to literal arguments, drop empty ones with t
   assert.equal(tools.calls().length, before);
 });
 test('duplicate_open copies only a task a running Pi in Kitty holds, with only the kept fields', async () => {
-  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@explicit';
+  const tools = fakeTools(); process.env.KITTY_LISTEN_ON = 'unix:@test-12'; process.env.TEST_KITTY_PREFIX = 'unix:@test-'; // Not this host's Kitty.
   const id = await model.add('# Task\nbody', { tag: 'work' });
   const note = store(s => s.update_agent(id, { PRs: ['https://example.test/1'], Worktrees: ['/tmp/w'], Next: 'Review', Model: 'sonnet' }, [], { expected_updated_at: s.get(id).updated_at }));
   const send = (params = {}) => respond({ protocol: 1, operation: 'duplicate_open', params: { id: Number(id), revision: note.updated_at, keepFields: ['Model', 'Absent'], ...params } }, paths);
-  const listed = (task: string, ...programs: string[]) => { process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ windows: [{}, { user_vars: { pinote_task: task }, foreground_processes: programs.map(name => ({ cmdline: [name, '-c'] })) }] }] }]); };
+  const listed = (task: string, ...programs: string[]) => { process.env.TEST_KITTY_LS = JSON.stringify([{ tabs: [{ id: 7, windows: [{}, { user_vars: { pinote_task: task }, foreground_processes: programs.map(name => ({ cmdline: [name, '-c'] })) }] }] }]); };
   const unchanged = { protocol: 1, ok: true, result: { changed: false, id } };
   try {
     assert.deepEqual(await send(), unchanged);
     listed(`${id}0`, 'pi'); assert.deepEqual(await send(), unchanged);
     listed(String(id), '/bin/sh'); assert.deepEqual(await send(), unchanged, 'A crashed Pi leaves its marker behind');
     listed(String(id), '/bin/sh', 'pi');
+    // The tab's record tells apart the same ID in another database.
+    process.env.XDG_RUNTIME_DIR = root;
+    const records = join(root, 'pinote', 'kitty-tabs'), other = join(root, 'other.db'); mkdirSync(records, { recursive: true }); writeFileSync(other, '');
+    writeFileSync(join(records, '12-7'), `${id}\n${other}`); assert.deepEqual(await send(), unchanged);
+    writeFileSync(join(records, '12-7'), `${id}\n${paths.database}`);
     assert.equal((await send({ revision: 'old' })).error.code, 'conflict');
     assert.equal((await send({ keepFields: 'Model' })).error.code, 'invalid');
     assert.equal(store(s => s.notes({ all_states: true }).length), 1);
-    const { result } = await send(); assert.equal(result.changed, true);
+    const { result } = await send();
     const copy = store(s => s.get(BigInt(result.id)));
     assert.deepEqual([copy.text, copy.tag, copy.state, copy.agent_notes, copy.pi_sessions], [note.text, 'work', 'active', { Model: 'sonnet' }, []]);
+    assert.deepEqual([result.changed, result.revision], [true, copy.updated_at]);
     assert.deepEqual(store(s => s.get(id)), note);
-    process.env.TEST_KITTY_FAIL = 'ls'; assert.match((await send()).error.message, /remote control failed/);
+    process.env.TEST_KITTY_FAIL = 'ls'; assert.match((await send()).error.message, /remote control failed/); delete process.env.TEST_KITTY_FAIL;
+    // Every reachable Kitty is asked, not only the one a launch would use.
+    setPlatform('darwin'); delete process.env.KITTY_LISTEN_ON; process.env.TMPDIR = root; process.env.TEST_KITTY_PREFIX = `unix:${root}/`;
+    const servers = [1, 2].map(pid => createServer().listen(join(root, `mykitty-${pid}`)));
+    try {
+      await Promise.all(servers.map(server => server.listening || new Promise(done => server.once('listening', done))));
+      writeFileSync(join(records, '1-7'), `${id}\n${other}`);
+      assert.equal((await send()).result.changed, true);
+      writeFileSync(join(records, '2-7'), `${id}\n${other}`);
+      assert.deepEqual(await send(), unchanged);
+    } finally { for (const server of servers) server.close(); }
     assert.equal(tools.calls().some((args: string[]) => args.includes('launch')), false);
-  } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; }
+  } finally { delete process.env.TEST_KITTY_LS; delete process.env.TEST_KITTY_FAIL; delete process.env.TEST_KITTY_PREFIX; }
 });
 test('a field named with a | is still read, and values brought into the prompt keep to its rules', async () => {
   const id = await model.add('Task');

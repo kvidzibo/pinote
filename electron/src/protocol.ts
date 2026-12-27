@@ -37,7 +37,7 @@ export type Operations = {
   agent_action: { params: Target & { action: 'assign' | 'unassign' | 'requeue' | 'reply' | 'changes' | 'force_done' | 'accept' | 'undo_accept'; message?: string }; result: Mutation & { changed: true; id: number; revision: string } };
   duplicate: { params: Target; result: Mutation & { id: number } };
   // Copies a task a running Pi in Kitty has selected, with only the named fields. Only the main process sends it.
-  duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number } };
+  duplicate_open: { params: Target & { keepFields: string[] }; result: Mutation & { id: number; revision?: string } };
   edit: { params: Target & { text: string; autosave?: boolean }; result: Mutation };
   checkpoint: { params: Target; result: Mutation };
   transition: { params: Target & { action: 'start' | 'reset' | 'done' | 'rm' | 'restore'; state: string }; result: Mutation };
@@ -419,8 +419,6 @@ export type FieldDefinition = { name: string; label: string; type: FieldType; di
   internal?: boolean;
   /** A shipped icon shown beside the field name. */
   icon?: string };
-/** Fields the composer offers for a new task. */
-export const composerField = (field: FieldDefinition) => !field.disabled && !!field.composer && (field.type === 'choice' || field.type === 'checkbox');
 /** `fieldIcons` shows a field's icon instead of its label in Pi's footer. */
 export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields: number; fieldIcons?: boolean; bar: string[] | null; fields: FieldDefinition[]; fieldsDefined: boolean };
 /** Fields settings shared with Pi in pi-note.json. */

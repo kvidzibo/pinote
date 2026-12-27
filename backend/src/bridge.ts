@@ -297,9 +297,13 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
         } catch { return { ...saved, managerWake: 'failed' }; }
         finally { local?.close(); }
       }
-      if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision) };
+      if (op === 'duplicate') return { changed: true, id: store.duplicate(id!, p.revision).id };
       // Start in Kitty on a task already open in Pi continues with a copy; otherwise nothing changes.
-      if (op === 'duplicate_open') return await open_in_kitty(id!) ? { changed: true, id: store.duplicate(id!, p.revision, p.keepFields) } : { changed: false, ...target };
+      if (op === 'duplicate_open') {
+        if (!await open_in_kitty(id!, paths.database)) return { changed: false, ...target };
+        const copy = store.duplicate(id!, p.revision, p.keepFields);
+        return { changed: true, id: copy.id, revision: copy.updated_at };
+      }
       if (op === 'phone_transfer') return store.phone_transfer(p as PhoneTransfer);
       if (op === 'image_add') { const { changed, hash, mime, width, height } = store.add_image(decodeImage(p.data)); return { changed, hash, mime, width, height }; }
       if (op === 'image_prune') { const removed = store.prune_images(p.keep); return { changed: removed.length > 0, removed }; }

@@ -290,6 +290,6 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   // The editor needs the event to keep its own field edit from showing as unread.
   if (operation === 'agent') return id(result.id) && typeof result.revision === 'string' && typeof result.agentEvent === 'number';
   if (operation === 'add' || operation === 'duplicate') return result.changed && id(result.id);
-  if (operation === 'duplicate_open') return id(result.id);
+  if (operation === 'duplicate_open') return id(result.id) && (!result.changed || typeof result.revision === 'string');
   return operation !== 'create_tag' || (typeof result.tag === 'string' && result.tag.length > 0);
 }

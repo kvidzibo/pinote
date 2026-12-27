@@ -75,7 +75,8 @@ test('privileged boundary rejects malformed commands, unsafe links and corrupt d
   assert.ok(mutating('duplicate_open') && validParams('duplicate_open', { id: 1, revision: 'rev', keepFields: ['Model'] }));
   assert.ok(!validParams('duplicate_open', { id: 1, revision: 'rev' }) && !validParams('duplicate_open', { id: 1, revision: 'rev', keepFields: 'Model' }));
   assert.ok(validEnvelope('duplicate_open', { protocol: 1, ok: true, result: { changed: false, id: 1 } }));
-  assert.ok(!validEnvelope('duplicate_open', { protocol: 1, ok: true, result: { changed: true } }));
+  assert.ok(validEnvelope('duplicate_open', { protocol: 1, ok: true, result: { changed: true, id: 2, revision: 'rev' } }));
+  assert.ok(!validEnvelope('duplicate_open', { protocol: 1, ok: true, result: { changed: true, id: 2 } }));
   assert.ok(validParams('edit', { id: 1, revision: 'rev', text: '🌱'.repeat(32768) }) && !validParams('add', { text: 'x'.repeat(65537), tag: null }));
   assert.ok(!validParams('edit', { id: 1, revision: 'rev', text: 'x', executable: '/bin/sh' }));
   assert.ok(!validParams('edit', { id: true, revision: 'rev', text: 'x' }));

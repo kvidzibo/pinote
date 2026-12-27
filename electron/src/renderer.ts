@@ -13,7 +13,7 @@ import { agentLabels, fillPreview, updateReviewPRs, withFieldIcon } from './prev
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderPresets } from './reminder-times';
 import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldOption, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
-import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, composerField, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
+import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { checkboxValue, fieldItems, fieldOptions, fieldText, formatPlaceholders, optionLabel } from '../../pi/field-values.ts';
 const api = window.pinote;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -530,7 +530,7 @@ const launchPickers = {
 let creationFields: Record<string, string> = {};
 let toolbarFields: LayoutFieldId[] = [];
 const toolbarLayout = (value?: UIState['toolbar']) => normalizeToolbar(value, toolbarFields);
-const composerChoices = (definitions = fieldDefinitions) => definitions.filter(composerField);
+const composerChoices = (definitions = fieldDefinitions) => definitions.filter(field => !field.disabled && field.composer && (field.type === 'choice' || field.type === 'checkbox'));
 /** The remembered pick, while the field still offers it. */
 const creationValue = (field: FieldDefinition): string | undefined => {
   const value = Object.hasOwn(creationFields, field.name) ? creationFields[field.name] : undefined;
@@ -1098,7 +1098,7 @@ function configureKitty(modal: Pane): void {
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
-    settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and composer fields, without PRs, worktrees or other fields.')), ...shared);
+    settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields maintained by agents.')), ...shared);
   let settings: KittySettings | undefined, saving = false, failure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
@@ -2975,7 +2975,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     case 'edit': edit(task); break;
     case 'tag': tagsMenu('task', task); break;
     case 'schedule': schedule(task); break;
-    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom); }
+    default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty' && custom.handoff); }
   }
 }
 async function resumeSession(task: Task): Promise<void> {
@@ -3001,7 +3001,7 @@ async function exportNote(task: Task, text = task.text, tag = task.tag): Promise
 }
 /** Runs a saved custom action for the task, or Start in Kitty as shipped. A background command is not waited for: its button is busy until it ends,
  * and a failure is reported then. Closing Pinote stops it. */
-async function runCustomAction(task: Task, action: CustomAction): Promise<void> {
+async function runCustomAction(task: Task, action: CustomAction, duplicate = false): Promise<void> {
   const key = `${customActionId(action)}:${task.id}`;
   if (runningActions.has(key)) return;
   await launch(task, action.start, action.name, async launchTask => {
@@ -3015,7 +3015,7 @@ async function runCustomAction(task: Task, action: CustomAction): Promise<void> 
       if ('summary' in result) report(`${action.name} failed on task ${task.id}: ${result.summary}${result.output ? `\n${result.output}` : ''}`);
       else if (!result.ok) report(`${action.name} did not run on task ${task.id}: ${result.error.message}`);
     }, error => report(`${action.name} did not run on task ${task.id}: ${ipcMessage(error)}`)).finally(() => { runningActions.delete(key); renderTasks(); });
-  }, state.kittyDuplicateOpen && action.id === KITTY_ACTION.id && action.mode === 'kitty' && action.handoff);
+  }, duplicate);
 }
 /** Settles the task folder, asking for one when the tag has none, continues with a copy of a task open in
  * Pi when `duplicate`, starts the task first when `start`, then runs `run`.
@@ -3033,7 +3033,8 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
       if (!next) return;
       active = next; marked.delete(id);
       renderTasks(); renderToolbar();
-      const current = next.notes.find(t => t.id === id && (revision === undefined || t.updated_at === revision));
+      // Only the revision written here can inherit the folder settled before it.
+      const current = next.notes.find(t => t.id === id && t.updated_at === revision);
       if (!current) report(`Task changed before ${what} could start. Check its current state before retrying.`);
       return current;
     };
@@ -3041,7 +3042,7 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
       const copied = await submit(true, () => api.duplicateOpen(target(task)));
       if (!copied || readonly) return;
       if (copied.changed) {
-        const copy = await reread(copied.id);
+        const copy = await reread(copied.id, copied.revision);
         if (!copy) return;
         launchTask = copy;
       }
@@ -3049,7 +3050,6 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
     if (start && !isProgress(launchTask)) {
       const started = await call('transition', { ...target(launchTask), action: 'start', state: launchTask.state });
       if (!started || readonly) return;
-      // Only Start's own revision can inherit the folder settled before it.
       const current = await reread(launchTask.id, started.revision);
       if (!current) return;
       launchTask = current;

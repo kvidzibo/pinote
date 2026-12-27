@@ -357,17 +357,19 @@ try {
   assert.equal((await confirmations()).length,2,'Start in Kitty as shipped needs no confirmation');
 
   // Opt-in: a task Pi has open in Kitty stays as it is, and a copy without the agent's fields starts instead.
+  const duplicates = kittyPane.getByRole('checkbox',{name:'Duplicate open tasks',exact:true});
+  const setDuplicates = async on => {
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
+    await until(async()=>!await duplicates.isDisabled(),'Kitty settings load');
+    assert.equal(await duplicates.isChecked(),!on);
+    await duplicates.setChecked(on); await page.keyboard.press('Control+s');
+    await until(async()=>(await saved()).kittyDuplicateOpen===(on||undefined),'The duplicate setting is saved');
+    if (on) { await duplicates.scrollIntoViewIfNeeded(); await shot('kitty-duplicate-open'); }
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  };
+  const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
+  const heldPane = user_vars => JSON.stringify([{tabs:[{windows:[{user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{cmdline:['pi']}]}]}]}]);
   {
-    const duplicates = kittyPane.getByRole('checkbox',{name:'Duplicate open tasks',exact:true});
-    const setDuplicates = async on => {
-      await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
-      await until(async()=>!await duplicates.isDisabled(),'Kitty settings load');
-      assert.equal(await duplicates.isChecked(),!on);
-      await duplicates.setChecked(on); await page.keyboard.press('Control+s');
-      await until(async()=>(await saved()).kittyDuplicateOpen===(on||undefined),'The duplicate setting is saved');
-      if (on) { await duplicates.scrollIntoViewIfNeeded(); await shot('kitty-duplicate-open'); }
-      await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
-    };
     const launched = async () => {
       await writeFile(kittyLog,''); await selectTaskAction(page,task.id,'Start in Kitty…');
       await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Start in Kitty opens a tab');
@@ -375,18 +377,17 @@ try {
       await until(async()=>await page.locator(`[data-id="${task.id}"] button:disabled`).count()===0,'The launch settles');
       return { cwd: args.find(arg=>arg.startsWith('--cwd=')), request: JSON.parse(args.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)), args };
     };
-    const ids = () => call('snapshot',{view:'active'}).notes.map(note=>note.id), known = ids();
-    const pane = user_vars => JSON.stringify([{tabs:[{windows:[{user_vars,foreground_processes:[{cmdline:['/bin/sh','-c']},{cmdline:['pi']}]}]}]}]);
-    await writeFile(env.TEST_KITTY_LS,pane({pinote_task:String(task.id)}));
+    const known = activeIds();
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
     assert.equal((await launched()).request.task_id,task.id,'Off by default');
     await setDuplicates(true);
-    await writeFile(env.TEST_KITTY_LS,pane({pinote_task:String(other.id)}));
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(other.id)}));
     assert.equal((await launched()).request.task_id,task.id,'A task open nowhere starts itself');
-    assert.deepEqual(ids(),known);
-    await writeFile(env.TEST_KITTY_LS,pane({pinote_task:String(task.id)}));
+    assert.deepEqual(activeIds(),known);
+    await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
     const before = current(), { cwd, request, args } = await launched();
-    assert.equal(ids().length,known.length+1);
-    const copy = note('agent','get',String(ids().find(id=>!known.includes(id))));
+    assert.equal(activeIds().length,known.length+1);
+    const copy = note('agent','get',String(activeIds().find(id=>!known.includes(id))));
     assert.deepEqual([request.task_id,request.updated_at,cwd],[copy.id,copy.updated_at,`--cwd=${project}`]);
     assert.deepEqual([copy.text,copy.tag,copy.state,copy.agent_notes],['Run me','work','in_progress',{Model:'one/opus:high'}]);
     assert.deepEqual(args.slice(-3),[`:${join(bin,'pi')}`,':--model',':one/opus:high']);
@@ -457,8 +458,15 @@ try {
   const started = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
   assert.deepEqual(started.slice(started.indexOf('sh',started.indexOf('/bin/sh')+3)+1),[join(bin,'show'),'%s',project,'--model','T-1','in_progress'].map(part=>`:${part}`));
   assert.equal(JSON.parse(started.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt,'Ticket T-1 is in_progress, unset');
+  await setDuplicates(true); await writeFile(env.TEST_KITTY_LS,heldPane({pinote_task:String(task.id)}));
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Actions',exact:true}).click();
   await pane.getByRole('button',{name:'Edit Start in Kitty…',exact:true}).click();
+  // A test run is for the previewed task, never a copy.
+  const beforeTest = activeIds(); await writeFile(kittyLog,'');
+  await kitty.getByRole('button',{name:`Test run: run the saved action for task #${task.id} now, without starting the task`,exact:true}).click();
+  await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'The test run asked Kitty for a tab');
+  assert.deepEqual(activeIds(),beforeTest);
+  await writeFile(env.TEST_KITTY_LS,'[]');
   await kitty.getByRole('button',{name:'Reset Start in Kitty to default…',exact:true}).click();
   await page.getByRole('dialog',{name:'Reset Start in Kitty',exact:true}).getByRole('button',{name:'Reset',exact:true}).click();
   await until(async()=>!(await saved()).customActions,'Start in Kitty is reset');

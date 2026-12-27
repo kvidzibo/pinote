@@ -151,14 +151,15 @@ export class Store {
     });
   }
   /** `keepFields` limits the copied fields; without it all are copied. */
-  duplicate(id:Id,revision:string,keepFields?:string[]):Id {
+  duplicate(id:Id,revision:string,keepFields?:string[]):Note {
     return this.transaction(()=>{
       const source=this.get(id);
       if(!live(source.state)||source.updated_at!==revision) throw new NoteError('This task changed elsewhere. Reopen its actions before duplicating it.');
       // A copy would inherit cleanup fields such as Worktrees without its sign-off gate.
       if(source.agent_status) throw new NoteError(delegated);
       // The text already references the stored images by hash.
-      return this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(keepFields ? Object.fromEntries(Object.entries(source.agent_notes).filter(([name])=>keepFields.includes(name))) : source.agent_notes));
+      const fields=keepFields ? Object.fromEntries(Object.entries(source.agent_notes).filter(([name])=>keepFields.includes(name))) : source.agent_notes;
+      return this.get(this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(fields)));
     });
   }
   add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview}={}):Note {

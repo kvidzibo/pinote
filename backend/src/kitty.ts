@@ -61,45 +61,61 @@ function macosSockets(): string[] {
   return sockets.sort(([a], [b]) => a - b).map(([, target]) => target);
 }
 export async function address(kitty: string, match?: string): Promise<string | null> {
+  for await (const [target] of reachable(kitty, match)) return target;
+  return null;
+}
+// Kitty instances in the order a launch considers them, with their probe's output. `all` includes other displays.
+async function* reachable(kitty: string, match?: string, all = !!match): AsyncGenerator<[target: string, output: string]> {
   const { explicit } = kittyAddressEnv();
   const probe = (target: string) => match ? remote(kitty, target, 'focus-tab', `--match=${match}`) : remote(kitty, target, 'ls');
   // Pinote may outlive the Kitty it inherited KITTY_LISTEN_ON from; then search like without it.
   // A Kitty that answers but refuses the command is still the chosen one, so that error stands.
-  if (explicit) try { await probe(explicit); return explicit; }
+  if (explicit) try { yield [explicit, await probe(explicit)]; }
   catch (error) {
     if (!(error instanceof NoteError) || (!match && !error.message.includes(': Error: Failed to connect to '))) throw error;
   }
   if (macos()) {
     for (const target of macosSockets()) {
-      try { await probe(target); return target; } catch (error) { if (!(error instanceof NoteError)) throw error; }
+      try { yield [target, await probe(target)]; } catch (error) { if (!(error instanceof NoteError)) throw error; }
     }
-    return null;
+    return;
   }
   const display = x11Display(); // Read only now: a reachable explicit address does not need it.
   // A Wayland-only launch also has an abstract control socket. Without an
-  // X display, only search for the exact manager token, never a launch target.
-  if (!display && !match) return null;
-  const matches = display && [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
+  // X display, only search for the manager token or a selected task, never a launch target.
+  if (!display && !all) return;
+  const matches = display && (match || !all) && [Buffer.from('DISPLAY=' + display), Buffer.from('DISPLAY=' + display + '.0')];
   for (const pid of readdirSync('/proc')) {
     if (!/^\d+$/.test(pid)) continue;
     try {
       if (statSync(`/proc/${pid}`).uid !== process.getuid!() || strip(readFileSync(`/proc/${pid}/comm`, 'utf8')) !== 'kitty') continue;
       const fields = nulFields(readFileSync(`/proc/${pid}/environ`));
       if (matches && !Array.from(fields).some(field => matches.some(value => value.equals(field)))) continue;
-      const target = `unix:@mykitty-${pid}`; await probe(target); return target;
+      const target = `unix:@mykitty-${pid}`; yield [target, await probe(target)];
     } catch (error) { if ((error as Error).name === 'AbortError') throw error; /* Inaccessible or unavailable instance. */ }
   }
-  return null;
 }
 // Whether a running Pi has the task selected: pi-note names it in its pane's user variables. A crashed Pi leaves the
 // variable behind, so Pi must also be in the pane's foreground. Pi sets its process title to `pi`.
-export async function open_in_kitty(id: bigint): Promise<boolean> {
-  const kitty = locate('kitty'), target = kitty && await address(kitty);
-  if (!target) return false;
+export async function open_in_kitty(id: bigint, database: string): Promise<boolean> {
+  const kitty = locate('kitty');
+  if (!kitty) return false;
   type Window = { user_vars?: Record<string, string>; foreground_processes?: { cmdline?: string[] }[] };
-  const listed = JSON.parse(await remote(kitty, target, 'ls')) as { tabs: { windows: Window[] }[] }[];
-  return listed.some(os => os.tabs.some(tab => tab.windows.some(window => window.user_vars?.pinote_task === String(id) &&
-    window.foreground_processes?.some(({ cmdline }) => basename(cmdline?.[0] ?? '') === 'pi'))));
+  for await (const [target, output] of reachable(kitty, undefined, true)) {
+    const listed = JSON.parse(output) as { tabs: { id: number; windows: Window[] }[] }[];
+    if (listed.some(os => os.tabs.some(tab => !elsewhere(target, tab.id, id, database) && tab.windows.some(window => window.user_vars?.pinote_task === String(id) &&
+      window.foreground_processes?.some(({ cmdline }) => basename(cmdline?.[0] ?? '') === 'pi'))))) return true;
+  }
+  return false;
+}
+// Task IDs repeat across databases. pi-note records a tab's task with its database; without a record the ID decides.
+function elsewhere(target: string, tab: number, id: bigint, database: string): boolean {
+  const root = checkedEnv('XDG_RUNTIME_DIR') || (macos() ? checkedEnv('TMPDIR') : undefined), pid = /-(\d+)$/.exec(target)?.[1];
+  if (!root || !pid) return false;
+  try {
+    const [task, saved] = readFileSync(join(root, 'pinote', 'kitty-tabs', `${pid}-${tab}`), 'utf8').split('\n');
+    return task === String(id) && realpathUtf8(saved) !== realpathUtf8(database);
+  } catch { return false; }
 }
 export function validate_directory(directory: string): string {
   try {

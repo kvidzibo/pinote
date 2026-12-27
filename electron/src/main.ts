@@ -21,7 +21,7 @@ import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
-import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, composerField, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -758,9 +758,9 @@ async function boot() {
       if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
       const { id } = target as { id: number }, settled = actionFolders.get(id);
       if (!settled || !state.kittyDuplicateOpen) throw new Error('Invalid action');
-      // Fields chosen in the composer describe the task; the others, such as PRs and Worktrees, report on its work.
+      // Keep what only the user sets. Fields agents maintain, PRs and Worktrees belong to the work on the original.
       const { footer } = (await watcherHost()).fieldSettings() as { footer: FooterSettings };
-      const copied = await callBackend('duplicate_open', { ...target as object, keepFields: footer.fields.filter(composerField).map(field => field.name) }) as Result<Operations['duplicate_open']['result']>;
+      const copied = await callBackend('duplicate_open', { ...target as object, keepFields: footer.fields.filter(field => (field.internal || !field.enabled) && !['PRs', 'PR', 'Worktrees'].includes(field.name)).map(field => field.name) }) as Result<Operations['duplicate_open']['result']>;
       if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
       return copied;
     },
