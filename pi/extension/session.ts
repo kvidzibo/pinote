@@ -215,20 +215,13 @@ export class PinoteSession {
   /** Resolves to the tool's JSON result. */
   tool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     return this.serial(async () => {
-      const current = this.current(), mutation = ['propose', 'create_follow_up', 'update_field'].includes(name);
+      const current = this.current(), mutation = name === 'update_field';
       let attempted = false;
       try {
         const peer = await this.connected(true);
         attempted = true;
-        const { result, state: next } = await peer.tool(name, args, this.meta(), signal ? AbortSignal.any([this.signal, signal]) : this.signal);
+        const { result } = await peer.tool(name, args, this.meta(), signal ? AbortSignal.any([this.signal, signal]) : this.signal);
         if (!current() || this.peer !== peer) throw new PinoteFailure(mutation);
-        if (next) {
-          const state = StateSchema.parse(next);
-          if (JSON.stringify(this.saved!.state) !== JSON.stringify(state)) {
-            this.saved = { ...this.saved!, state };
-            this.persist(structuredClone(this.saved));
-          }
-        }
         // Recover the view separately; never replay an acknowledged write.
         try { await this.readView(peer, this.signal); } catch { if (current()) this.disconnected(); }
         if (!current()) throw new PinoteFailure(mutation);

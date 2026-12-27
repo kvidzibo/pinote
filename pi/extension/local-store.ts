@@ -119,8 +119,6 @@ export class LocalStore {
         reply TEXT, reply_to TEXT);
       CREATE INDEX IF NOT EXISTS owners ON executions(manager_session,status);
       CREATE INDEX IF NOT EXISTS tasks ON executions(task_id);
-      CREATE TABLE IF NOT EXISTS pending_follow_ups (
-        fingerprint TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE);
       CREATE TABLE IF NOT EXISTS manager_costs (
         task_id INTEGER NOT NULL, event_id TEXT NOT NULL, usd REAL, PRIMARY KEY(task_id,event_id));
       CREATE TABLE IF NOT EXISTS worker_costs (
@@ -255,26 +253,6 @@ export class LocalStore {
     finally { if (immediate) this.db.exec(`PRAGMA busy_timeout=${BUSY_MS}`); }
     try { const result = fn(); this.db.exec('COMMIT'); return result; }
     catch (error) { this.db.exec('ROLLBACK'); throw error; }
-  }
-
-  // Share only outstanding requests across reconnects. A late acknowledgement
-  // must never clear a newer approval for the same details.
-  pendingFollowUp(fingerprint: string) {
-    return !!this.db.prepare('SELECT 1 FROM pending_follow_ups WHERE fingerprint=?').get(fingerprint);
-  }
-
-  followUpRequest(fingerprint: string) {
-    return this.write(() => {
-      const pending = this.db.prepare('SELECT request_id FROM pending_follow_ups WHERE fingerprint=?').get(fingerprint);
-      if (pending) return pending.request_id as string;
-      const id = randomUUID();
-      this.db.prepare('INSERT INTO pending_follow_ups VALUES (?,?)').run(fingerprint, id);
-      return id;
-    });
-  }
-
-  acknowledgeFollowUp(id: string) {
-    this.db.prepare('DELETE FROM pending_follow_ups WHERE request_id=?').run(id);
   }
 
   private manager() {

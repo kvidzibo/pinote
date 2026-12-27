@@ -520,7 +520,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - Unassign before using ordinary Start, completion, archival, duplication,
   handoff or Later. You can still use Preview. Origin is independent: a task
   created by an agent shows its creator session and related task number when
-  known. Accepting a Pi suggestion retains the usual start and selection.
+  known. Tasks a Pi agent adds stay unstarted and unselected.
 
 ### Task actions
 

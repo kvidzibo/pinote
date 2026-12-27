@@ -63,9 +63,8 @@ test('default package loads through Pi and two sessions share real local notes',
     writeFileSync(settingsPath, JSON.stringify(settings));
     await event(first, 'session_start', ctx); await event(other, 'session_start', otherCtx);
     assert.deepEqual([...first.commands.keys()], ['pinote']);
-    assert.deepEqual([...first.tools.keys()], ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_set_next']);
-    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_set_next'], 'A selected task offers linked follow-ups and field tools');
-    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'pinote_list_tags'], 'No direct proposal tool without Bash');
+    assert.deepEqual([...first.tools.keys()], ['pinote_set_next']);
+    for (const branch of [entries, otherEntries]) assert.deepEqual(activeTools.get(branch)!(), ['read', 'pinote_set_next'], 'The selection does not change the tools');
     const call = (extension: any, name: string, args: any, context: any) => extension.tools.get(`pinote_${name}`).definition.execute(name, args, undefined, undefined, context);
     const parsed = (result: any) => JSON.parse(result.content[0].text);
     // The selected task reached the model at session start; the unselected session got nothing.
@@ -77,69 +76,8 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.ok(queried, 'Sibling extensions can query the current task');
     assert.equal(parsed(await queried).id, task.id);
     assert.equal((await queried as any)._meta['pinote/database'], join(temp, 'data/pinote/notes.db'));
-    // Render Pi's actual rules, not just the tool registration. Policy and remotes can change between runs.
     const { buildSystemPrompt } = await import(pathToFileURL(join(dirname(piEntry), 'core/system-prompt.js')).href);
-    const guidance = async (taskOfferPolicy?: string, overrides = {}) => {
-      writeFileSync(settingsPath, JSON.stringify({ ...settings, taskOfferPolicy }));
-      const systemPromptOptions = { cwd: temp, selectedTools: activeTools.get(otherEntries)!(), ...overrides };
-      await event(other, 'before_agent_start', otherCtx, { systemPromptOptions });
-      const prompt = buildSystemPrompt(systemPromptOptions);
-      assert.doesNotMatch(prompt, /new multi-step work|Keep working meanwhile|private-token/);
-      return prompt;
-    };
-    const offerRule = /While no Pinote task is selected/, explicitOnly = /Do not offer Pinote tasks.*explicitly/;
-    assert.doesNotMatch(await guidance(), offerRule);
-    assert.doesNotMatch(await guidance('always'), offerRule);
-    assert.doesNotMatch(await guidance('always', { customPrompt: 'Custom.' }), offerRule);
-    assert.doesNotMatch(await guidance('always', { forceSystemPrompt: 'Forced.' }), offerRule);
-    assert.match(await guidance('github-remote'), explicitOnly, 'Outside Git');
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: temp });
-    git('init', '-q');
-    assert.match(await guidance('github-remote'), explicitOnly, 'No remote');
-    git('remote', 'add', 'origin', 'https://example.com/github.com/user/repo');
-    git('remote', 'add', 'upstream', 'https://example.org/user/repo');
-    for (const url of ['https://github.com.example.org/user/repo', '/tmp/github.com/user/repo', 'https://github.com@example.org/user/repo']) {
-      git('remote', 'set-url', 'upstream', url);
-      assert.match(await guidance('github-remote'), explicitOnly, url);
-    }
-    for (const url of ['https://private-token@github.com/user/repo', 'ssh://git@github.com:22/user/repo', 'git@github.com:user/repo']) {
-      git('remote', 'set-url', 'upstream', url);
-      assert.doesNotMatch(await guidance('github-remote'), offerRule, url);
-    }
-    assert.match(await guidance('never', { forceSystemPrompt: 'Forced.' }), explicitOnly);
-    assert.match(await guidance('never', { customPrompt: 'Custom.' }), explicitOnly);
-    assert.match(await guidance('never'), explicitOnly);
-    // A later extension can freeze this prompt before the user deselects the task.
-    const selected = { cwd: temp, selectedTools: activeTools.get(entries)!() };
-    await event(first, 'before_agent_start', ctx, { systemPromptOptions: selected });
-    assert.match(buildSystemPrompt(selected), /While no Pinote task is selected: Do not offer Pinote tasks/);
-    assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), []);
-    execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Tagged task', '--tag=Later', '--pi-session-id=fixture']);
-    assert.deepEqual(parsed(await call(other, 'list_tags', {}, otherCtx)), ['Later'], 'Tags added after session start are available immediately');
-    assert.deepEqual(parsed(await call(first, 'list_tags', {}, ctx)), ['Later'], 'Selected sessions can discover follow-up tags');
-    const followUp = { title: 'Check backups', description: 'Keep **Markdown**', tag: 'Later' };
-    await assert.rejects(call(other, 'create_follow_up', followUp, otherCtx), /No Pinote task is selected/);
-    await assert.rejects(call(first, 'create_follow_up', { title: 'No tag' }, ctx), /No task created.*Invalid/);
-    await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: 'Unsaved' }, ctx), /No task created.*saved tag/);
-    await assert.rejects(call(first, 'create_follow_up', { ...followUp, tag: '\u0000' }, ctx), /No task created.*Invalid/);
-    const open = parsed(await call(first, 'create_follow_up', followUp, ctx));
-    assert.match(open.status, /Nothing created.*checked: true/);
-    assert.deepEqual(open.notes.map(({ tag, title }: { tag: string; title: string }) => [tag, title]), [['Later', 'Tagged task']]);
-    const created = parsed(await call(first, 'create_follow_up', { ...followUp, checked: true }, ctx));
-    const child = JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(created.id)], { encoding: 'utf8' }));
-    assert.deepEqual(created, { id: child.id, related_task_id: task.id });
-    assert.equal(child.related_task_id, task.id);
-    assert.equal(child.creator_session, ctx.sessionManager.getSessionId());
-    assert.equal(child.text, 'Check backups\n\nKeep **Markdown**');
-    assert.deepEqual([child.tag, child.state, child.agent_origin, child.agent_status], ['Later', 'active', 'agent', null]);
     const selection = () => entries.filter(entry => entry.customType === ENTRY_TYPE).at(-1).data.state.selectedId;
-    assert.equal(selection(), task.id, 'Creating a follow-up keeps the parent selected');
-    // BOM is part of the tag name in Pinote even though JavaScript trim() would drop it.
-    const exact = '\uFEFFWork';
-    execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Exact tag', '--tag=' + exact, '--pi-session-id=fixture']);
-    const tagged = parsed(await call(first, 'create_follow_up', { ...followUp, tag: exact, checked: true }, ctx));
-    assert.equal(JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'get', String(tagged.id)], { encoding: 'utf8' })).tag, exact);
-    assert.deepEqual(parsed(await call(first, 'list_tags', {}, ctx)), ['Later', exact]);
     // The context a run start adds: sent like every other sync, so Pi stores it before the prompt.
     const turnContext = async () => {
       const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } }, before = modelMessages.length;
@@ -174,39 +112,17 @@ test('default package loads through Pi and two sessions share real local notes',
     writeFileSync(settingsPath, JSON.stringify(internal));
     assert.doesNotMatch(JSON.stringify(await runner.emitContext(modelMessages)), /Continue elsewhere/, 'Latest-only hides the old value before a fresh snapshot');
     assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
-    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags']);
+    assert.deepEqual(activeTools.get(entries)!(), ['read']);
     writeFileSync(settingsPath, JSON.stringify(settings));
     assert.equal(JSON.parse((await turnContext()).content).task.fields.Next, 'Continue elsewhere');
     writeFileSync(settingsPath, JSON.stringify(internal));
     assert.deepEqual(JSON.parse((await turnContext()).content).task.fields, {});
-    assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_create_follow_up', 'pinote_list_tags'], 'A running Pi stops offering the hidden tool');
+    assert.deepEqual(activeTools.get(entries)!(), ['read'], 'A running Pi stops offering the hidden tool');
     const filtered = await runner.emitContext(modelMessages);
     assert.equal(filtered.length, modelMessages.length, 'Append-only still keeps the previous snapshots');
     assert.ok(filtered.every((message: any) => !message.content.includes('Continue elsewhere')));
     assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere', 'Redaction does not rewrite history');
     await assert.rejects(call(first, 'set_next', { value: 'Should not write' }, ctx));
-    // Direct tools use the session's live saved tags and leave creation to the acceptance UI.
-    writeFileSync(settingsPath, JSON.stringify({ ...settings, agentInterface: 'tools' }));
-    const { extension: direct } = await load(otherEntries, true);
-    await event(direct, 'session_start', otherCtx);
-    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'bash', 'pinote_propose', 'pinote_list_tags']);
-    const propose = (args: unknown) => call(direct, 'propose', args, otherCtx);
-    assert.deepEqual(parsed(await call(direct, 'list_tags', {}, otherCtx)), ['Later', exact]);
-    const suggestion = { title: 'Review backups', description: 'Keep **Markdown**', tag: exact, checked: true };
-    assert.match(parsed(await propose({ ...suggestion, checked: false })).status, /Nothing created/);
-    assert.ok(!otherEntries.at(-1).data.state.proposal, 'Nothing is proposed before the check');
-    assert.match(parsed(await propose(suggestion)).status, /No task is created or selected until accepted/);
-    const pending = otherEntries.at(-1).data.state;
-    assert.equal(pending.selectedId, null);
-    assert.equal(pending.proposal.text, 'Review backups\n\nKeep **Markdown**');
-    assert.equal(pending.proposal.tag, exact);
-    assert.equal(pending.proposal.creatorSession, otherCtx.sessionManager.getSessionId());
-    await assert.rejects(propose({ ...suggestion, title: 'Two\nlines' }), /title/);
-    await assert.rejects(propose({ ...suggestion, description: 'x'.repeat(3997) }), /4000/);
-    await assert.rejects(propose({ ...suggestion, tag: 'Unsaved' }), /saved tag/);
-    assert.deepEqual(otherEntries.at(-1).data.state, pending);
-    await event(direct, 'session_shutdown', otherCtx, { reason: 'quit' });
-    extensions.pop();
     // Load a shell-enabled session against the same profile and a real CLI.
     if (process.platform !== 'win32') {
       const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true }, ...settings.footer.fields];
@@ -217,38 +133,6 @@ test('default package loads through Pi and two sessions share real local notes',
         });
         return JSON.parse(stdout);
       };
-      const { extension: unselected } = await load(otherEntries, true);
-      const proposalCtx = { ...otherCtx, signal: new AbortController().signal };
-      await event(unselected, 'session_start', proposalCtx);
-      const proposalOptions = { cwd: temp, selectedTools: activeTools.get(otherEntries)!() };
-      assert.deepEqual(proposalOptions.selectedTools, ['read', 'bash']);
-      await event(unselected, 'before_agent_start', proposalCtx, { systemPromptOptions: proposalOptions });
-      const proposalPrompt = buildSystemPrompt(proposalOptions);
-      assert.match(proposalPrompt, /propose TITLE DESCRIPTION TAG.*saved tag required/);
-      const sessionId = proposalCtx.sessionManager.getSessionId();
-      const runUnselected = command(proposalPrompt.match(/Pinote: (node .*?) COMMAND/)![1], sessionId);
-      await assert.rejects(runUnselected(['propose', 'Task', '', 'Later', 'extra']), /Usage/);
-      await assert.rejects(runUnselected(['propose', 'x'.repeat(61), '', 'Later']), /title/);
-      await assert.rejects(runUnselected(['propose', 'Task', '', 'Fresh']), /saved tag/);
-      execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=New tag', '--tag=Fresh', '--pi-session-id=fixture']);
-      assert.match((await runUnselected(['propose', 'Task', '', exact])).status, /Nothing created.*--checked/);
-      assert.match((await runUnselected(['propose', '--checked', '', exact])).status, /Nothing created/, 'A title can be --checked');
-      assert.match((await runUnselected(['propose', '--checked', 'Task', '', exact])).status, /No task is created or selected until accepted/);
-      assert.equal(otherEntries.at(-1).data.state.proposal.tag, exact);
-      const description = 'Preserve the full description.\n\n- Keep **Markdown**';
-      await runUnselected(['propose', '--checked', 'Review task formatting', description, 'Fresh']);
-      const pending = otherEntries.at(-1).data.state;
-      assert.equal(pending.selectedId, null);
-      assert.equal(pending.proposal.text, 'Review task formatting\n\n' + description);
-      assert.equal(pending.proposal.tag, 'Fresh');
-      assert.equal(pending.proposal.creatorSession, sessionId);
-      await assert.rejects(runUnselected(['propose', 'Replacement', 'Details']), /Usage/);
-      await assert.rejects(runUnselected(['propose', 'Replacement', '', '']), /saved tag/);
-      await assert.rejects(runUnselected(['propose', 'Replacement', '', 'Unsaved']), /saved tag/);
-      assert.deepEqual(otherEntries.at(-1).data.state, pending, 'Invalid tags cannot replace pending suggestions');
-      await event(unselected, 'session_shutdown', proposalCtx, { reason: 'quit' });
-      extensions.pop();
-
       const { extension: shell, setActive } = await load(entries, true);
       const shellCtx = { ...ctx, signal: new AbortController().signal };
       await event(shell, 'session_start', shellCtx);
@@ -256,31 +140,28 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.deepEqual(options.selectedTools, ['read', 'bash', 'pinote_set_next']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: options });
       const prompt = buildSystemPrompt(options);
-      assert.match(prompt, /follow-up ID TITLE DESCRIPTION TAG.*explicit user approval.*pr ID VALUE.*worktree ID VALUE/);
-      assert.doesNotMatch(prompt, /pinote_(create_follow_up|list_tags|add_prs|add_worktrees)|While no Pinote task is selected/);
-      const cli = prompt.match(/Pinote: (node .*?) COMMAND/)![1];
+      assert.match(prompt, /Only with a selected task.*pr ID URL.*worktree ID PATH/);
+      assert.doesNotMatch(prompt, /pinote_(add_prs|add_worktrees)/);
+      const cli = prompt.match(/run `(node .*?) COMMAND`/)![1];
       setActive(['read', 'pinote_set_next']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: {} });
-      assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next', 'pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_prs', 'pinote_add_worktrees']);
+      assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next', 'pinote_add_prs', 'pinote_add_worktrees']);
       setActive([...activeTools.get(entries)!(), 'bash']);
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: {} });
       assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next', 'bash']);
       const run = command(cli, ctx.sessionManager.getSessionId());
       const id = String(task.id);
-      assert.deepEqual(await run(['tags']), ['Fresh', 'Later', exact]);
-      await assert.rejects(run(['propose', 'Wrong selection', '', 'Fresh']), /already selected/);
-      await assert.rejects(run(['tags'], otherCtx.sessionManager.getSessionId()), /active bash/);
-      await assert.rejects(run(['follow-up', '999', 'Wrong parent']), /active Pinote task changed/);
-      await assert.rejects(run(['follow-up', id, 'Task', 'Details']), /Usage/);
-      await assert.rejects(run(['follow-up', id, 'x'.repeat(61), '', 'Fresh']), /title must/);
-      await assert.rejects(run(['follow-up', id, 'No such tag', '', 'Missing']), /saved tag/);
-      const receipt = await run(['follow-up', '--checked', id, 'Test shell', 'Line one\nLine two', exact]);
-      assert.equal(receipt.related_task_id, task.id);
+      await assert.rejects(run(['pr', id, 'wrong session'], otherCtx.sessionManager.getSessionId()), /active bash/);
+      // The advertised creation runs as is from the agent's shell, with a task selected.
+      const shellEnv = { env: { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() }, encoding: 'utf8' as const };
+      execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Tag fixture', '--tag=Docs', '--pi-session-id=fixture']);
+      const create = prompt.match(/user asks: `(.*? add --tag .*?)`/)![1].replace(' TAG ', ' Docs ').replace(/TEXT$/, "'Check backups'");
+      assert.match(execFileSync('bash', ['-c', `${create} || true`], shellEnv), /check_open_notes/, 'Open notes are compared first');
+      const created = JSON.parse(execFileSync('bash', ['-c', create.replace(' add --tag', ' add --checked --json --tag')], shellEnv));
+      assert.deepEqual([created.text, created.tag, created.state, created.creator_session], ['Check backups', 'Docs', 'active', ctx.sessionManager.getSessionId()]);
+      await assert.rejects(run(['pr', '999', 'Wrong task']), /active Pinote task changed/);
+      await assert.rejects(run(['tags', id, 'x']), /Unknown or unavailable/);
       const get = (id: number) => JSON.parse(execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['agent', 'get', String(id)], { encoding: 'utf8' }));
-      const child = get(receipt.id);
-      assert.equal(child.creator_session, ctx.sessionManager.getSessionId());
-      assert.equal(child.tag, exact);
-      assert.equal(child.text, 'Test shell\n\nLine one\nLine two');
       assert.equal(selection(), task.id);
       const url = 'https://example.org/pull/2';
       await assert.rejects(run(['pr', id, 'a\nb']), /single|one nonblank line/);
@@ -297,11 +178,11 @@ test('default package loads through Pi and two sessions share real local notes',
       writeFileSync(settingsPath, JSON.stringify({ footer: { fields: [{ ...fields[0], internal: true }, ...fields.slice(1)] } }));
       const hiddenOptions = { cwd: temp, selectedTools: activeTools.get(entries)!() };
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: hiddenOptions });
-      assert.doesNotMatch(buildSystemPrompt(hiddenOptions), /pr ID VALUE/);
+      assert.doesNotMatch(buildSystemPrompt(hiddenOptions), /pr ID URL/);
       await assert.rejects(run(['pr', id, 'hidden']));
       assert.deepEqual(get(task.id).agent_notes.PRs, [url]);
       await event(shell, 'session_shutdown', shellCtx, { reason: 'quit' });
-      await assert.rejects(run(['tags']), /unavailable/);
+      await assert.rejects(run(['pr', id, url]), /unavailable/);
       extensions.pop();
     }
     // Growing a field moves the cut point, but only a real edit (even beyond it) is a new request.

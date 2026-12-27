@@ -97,6 +97,7 @@ export function arguments_(input: string[]): Arguments {
   if (['list', 'export'].includes(args.command)) allowed.add('--all');
   if (['add', 'list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
   if (args.command === 'add' || args.agent_action === 'create') allowed.add('--checked');
+  if (args.command === 'add') allowValue('--tag');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
   if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
@@ -252,8 +253,9 @@ function validateCommand(args: Arguments): void {
   if (['add', 'edit'].includes(args.command)) validate_text(args.text!.join(' '));
   if (args.command === 'message') validate_text(args.message!);
   if (args.command === 'schedule' && parse_reminder_time(args.when!) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
+  if (args.command === 'add' || args.agent_action === 'create') args.pi_session_id ??= checkedEnv('PI_SESSION_ID') || undefined;
+  if (args.command === 'add' && args.tag !== undefined) explicitTag(args.tag);
   if (args.command !== 'agent') return;
-  if (args.agent_action === 'create') args.pi_session_id ??= checkedEnv('PI_SESSION_ID') || undefined;
   validatePiSession(args.pi_session_id);
   if (args.cwd !== undefined) {
     if (!isAbsolute(args.cwd)) throw new NoteError('--cwd must be an absolute project directory.');
@@ -473,7 +475,9 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
       switch (args.command) {
         case 'agent': execute_agent(args, store, paths.database); break;
         case 'add': {
-          const note = store.add_note(args.text!.join(' '));
+          // Only an agent's shell has a session: record it as the creator and don't let it invent tags.
+          const session = args.pi_session_id;
+          const note = store.add_note(args.text!.join(' '), { tag: args.tag, requireSavedTag: !!session && args.tag !== undefined, origin: session ? { session } : undefined });
           print(args.json ? jsonStringify(agent_task(note)) : `Added note ${note.id}.`);
           break;
         }
@@ -660,7 +664,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
-    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] text ...  note text; quote shell metacharacters\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
+    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',

@@ -8,8 +8,7 @@ run. The extension reads and writes this machine's notes through the `note` CLI.
 There is no service, token or network listener.
 
 Tasks, tags, progress and handoff fields are shared with the Pinote desktop, the
-CLI and other Pi sessions. Selection and pending suggestions belong to each Pi
-conversation/branch.
+CLI and other Pi sessions. Selection belongs to each Pi conversation/branch.
 
 ## Install
 
@@ -45,7 +44,7 @@ at the top. All search terms must match the title, description, tag or numeric I
 | **Preview** | Scrollable read-only document; above 20,000 characters it says to read through the CLI instead |
 | **Insert task prompt…** | Reviews, then inserts into an empty editor only; never submits |
 
-In the menu, creation, suggestion acceptance and shared settings other than
+In the menu, creation and shared settings other than
 **Agent interface** need a review and a separate Cancel-first confirmation.
 Completion asks explicitly.
 Footer double-clicks act **without confirmation**. Failed or uncertain writes offer
@@ -70,8 +69,6 @@ Regular mode shows status only. In fullscreen the footer is clickable:
   cleanup. It does not stop Pi or prevent further file edits. **Cancel** and
   Esc leave the task alone. When **Ready for review** (green), double-click
   the title to accept and mark Done without another prompt.
-- **Suggestion title:** single-click previews; double-click accepts, starts and
-  selects it immediately.
 
 Compact titles hide leading Markdown heading markers; saved text is unchanged.
 
@@ -112,15 +109,6 @@ only; `/new` does not insert it.
 immediately. Use `/reload` or start a new Pi session to apply it. Other
 settings still require review and confirmation.
 
-**Task offers** (`taskOfferPolicy`) guides the agent when no task is selected.
-With `always` (default), Pinote adds no task-offer instructions to the prompt.
-With `never`, it tells the agent to propose tasks only on explicit request.
-With `github-remote`, that restriction applies unless Git reports an HTTPS or
-SSH remote hosted on `github.com` in Pi’s working directory. Pi checks locally
-at the start of each run without contacting GitHub. In all three modes, you
-can ask for a proposal with [Direct tools or an available session CLI](#agent-tools-and-context).
-You must accept it before the task is created.
-
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and
 **Max fields** caps the bar. Until an order is saved, enabled fields appear in
@@ -132,7 +120,7 @@ This does not change agent instructions.
 These need local Kitty with remote control enabled, `kitty` on `PATH`, and
 `KITTY_LISTEN_ON` / `KITTY_WINDOW_ID`. SSH and other terminals are unchanged.
 
-- **Tab name:** accepting a suggestion, or selecting or creating a task, renames
+- **Tab name:** selecting or creating a task renames
   the current tab to `[tag] task title` (`Task #<id>` without a title). A rename
   failure warns without undoing selection. Completion and deselection leave the
   name unchanged. A manager-launched worker tab keeps its 🤖 prefix even
@@ -345,10 +333,10 @@ no Git commands, but an enabled watcher such as
 ### Agent tools and context
 
 As of pi-note 0.108.0, **Startup** in pi-context can preview Pinote’s
-instructions for the preset’s tools and current selection. This requires
+instructions for the preset’s tools. This requires
 pi-context’s `promptGuidelines` preview support. Previewing does not refresh
-the task or start a CLI. Git-dependent offer rules and dispatch ownership
-not yet known to the session are checked on the real request.
+the task or start a CLI. Dispatch ownership not yet known to the session is
+checked on the real request.
 
 Since 0.109.0, pi-note answers `context:sources-v1` synchronously with labels
 for Pinote’s custom messages, prompt sections and rules, including the live
@@ -363,9 +351,6 @@ or adding command instructions to the prompt. Both modes use the local
 
 | CLI command | Direct tool |
 | --- | --- |
-| `tags` | `pinote_list_tags` |
-| `propose TITLE DESCRIPTION TAG` | `pinote_propose` |
-| `follow-up ID TITLE DESCRIPTION TAG` | `pinote_create_follow_up` |
 | `pr ID URL` | `pinote_add_prs` |
 | `worktree ID ROOT` | `pinote_add_worktrees` |
 
@@ -376,72 +361,44 @@ its ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
 reply is lost, check the task before retrying.
 
+Since pi-note 0.123.0, the instructions and tools stay the same whether or not a
+task is selected, so selecting or clearing one doesn't change the system prompt.
+Commands and tools say they need a selected task and are rejected without one.
+Changing settings, such as hiding a field, can still change them.
+
+In **CLI** mode with Bash, the prompt also gives the regular
+[`add`](../docs/usage.md) command, for use only when you ask for a task.
+It works with or without a selected task and creates an unstarted task with a saved
+tag. If open notes have that tag, the agent compares them first. It needs note 0.83.0+.
+
 In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
-the direct tools listed above **except** `pinote_propose`. If a run starts
-without a selection and you select a task mid-run, Pi offers direct tools
-until the next run can include the task commands in its prompt. The CLI prompt always includes
-`propose` in case you deselect a task mid-run. The command rejects proposals
-while a task is selected.
+`pinote_add_prs` and `pinote_add_worktrees`.
 
-As of pi-note 0.106.0, proposals and follow-ups require a saved tag.
-Use `tags` or `pinote_list_tags` to choose one. If none exist, save a tag
-in Pinote first.
+Tasks entered in **New task** are always ordinary tasks. With note 0.52.0+, use
+pi-note 0.89.0+ for this form.
+Assigning a task to an agent in Electron makes it unavailable for ordinary
+Pi selection and completion, including if it was already selected. It does
+not stop Pi.
 
-Since pi-note 0.121.0 with note 0.82.0+, the first `propose` or `follow-up` call
-creates nothing if the tag has open notes. It returns their IDs, tags and titles
-so the agent can check for duplicates. If none covers the work, the agent repeats
-the call with `--checked` right after the command name, or `checked: true` for the
-direct tools.
-
-The available actions follow the selection:
-
-- **No task selected:** **`propose`** proposes a new task (a
-  single-line `title` of 1–60 characters, optional `description` and a saved
-  `tag`; 4,000 characters combined). Invalid input is rejected, never truncated.
-  Pass an empty description to specify just a title and tag, for example
-  `propose 'Review backups' '' ops`. **`tags`** lists saved tags on demand.
-  Pinote checks the tag against the current saved tags without reloading Pi.
-  Nothing is created or selected until the user accepts it in the UI.
-  Accepting a suggestion requires note 0.73.0+ so the exact saved tag is
-  checked again at insertion. If it changed, propose again with a saved tag.
-  The creator is the Pi session that proposed the task (if known), even
-  when a fork accepts and starts it.
-  Tasks entered manually in **New task** are always ordinary tasks. With
-  note 0.52.0+, use pi-note 0.89.0+ for this form.
-  Assigning a task to an agent in Electron makes it unavailable for ordinary
-  Pi selection and completion, including if it was already selected. It does
-  not stop Pi.
-- **Task selected:** **`follow-up`** creates a user-approved
-  follow-up without switching tasks. It takes the same title, description and
-  required saved tag as a proposal. **`tags`** is available here
-  too. The new task is active and unassigned.
-  Electron shows **Related task: #…** in its preview. The link comes from the
-  selected task shown to the agent, not the working directory or session
-  history. Requires note 0.64.0+; older versions won't create a follow-up.
-  If Pi reports an uncertain write, retry with the same details in the same
-  session for the same parent. Pi keeps the request ID in the private local
-  inbox until the CLI returns a valid receipt or a definite rejection. After
-  success, a separately approved follow-up gets a new ID even if its contents
-  are identical.
-  If the task text or launch command arguments reference a
-  [stored image](../docs/usage.md#attach-the-selected-design), the task message
-  says where to `read` it. Pinote copies the first 20 images to a
-  `pinote-images-…` folder in the system temporary directory, readable only by
-  you. It leaves cleanup to the system and restores missing files on the next
-  context read.
-  Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**
-  use `pr` and `worktree`. Other enabled [fields](#field-types) with instructions
-  keep their tools:
-  `pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
-  replaces text. `<name>` is the field name in lowercase, with other
-  characters replaced by `_`. A field without instructions gets no tool, so
-  field names taken from task data never become tools. Fields without a
-  distinct name of at most 64 characters get no tool; Pi warns once.
-  Writes use the task's current revision; one rejected by a concurrent edit is
-  retried once on a fresh read. Pi rechecks the field’s visibility and type
-  after each read. A write goes only to the task in the latest
-  context message the model has seen: if the selection changed since, it is
-  refused until the model has the new context message.
+If the task text or launch command arguments reference a
+[stored image](../docs/usage.md#attach-the-selected-design), the task message
+says where to `read` it. Pinote copies the first 20 images to a
+`pinote-images-…` folder in the system temporary directory, readable only by
+you. It leaves cleanup to the system and restores missing files on the next
+context read.
+Enabled **PRs** and **Worktrees** unique lists with **Agent instructions**
+use `pr` and `worktree`. Other enabled [fields](#field-types) with instructions
+keep their tools:
+`pinote_add_<name>` appends one entry to a list field, `pinote_set_<name>`
+replaces text. `<name>` is the field name in lowercase, with other
+characters replaced by `_`. A field without instructions gets no tool, so
+field names taken from task data never become tools. Fields without a
+distinct name of at most 64 characters get no tool; Pi warns once.
+Writes use the task's current revision; one rejected by a concurrent edit is
+retried once on a fresh read. Pi rechecks the field’s visibility and type
+after each read. A write goes only to the task in the latest
+context message the model has seen: if the selection changed since, it is
+refused until the model has the new context message.
 
 Field commands, tools and instructions are read at session start; changes
 apply to new, resumed or reloaded sessions. After a type change, writes are
@@ -616,6 +573,12 @@ This is a trusted local extension API, not task instructions or authorization to
 run models or external actions.
 
 ## Migration
+
+pi-note **0.123.0** removes the agent's `tags`, `propose` and `follow-up` commands
+and their direct tools, task suggestions, and the **Task offers** setting.
+When asked, agents create tasks directly with `pinote add`, without a
+suggestion to accept. `taskOfferPolicy` in
+`pi-note.json` is ignored; pending suggestions in saved conversations are dropped.
 
 pi-note **0.62.0** replaces the agent tools with the two sets above and drops the
 agent guidance setting and future-task suggestions. An `agentGuidance` key in

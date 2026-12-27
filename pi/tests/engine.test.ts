@@ -10,14 +10,11 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { database, StaleAction } from '../engine.ts';
 import { Store } from '../../backend/src/store.ts';
-import { failure } from '../extension/client.ts';
 import { LocalStore } from '../extension/local-store.ts';
 import { ViewSchema } from '../extension/protocol.ts';
 import { connectEngine } from './host.ts';
 import { visibleWidth } from '@earendil-works/pi-tui';
-import { Compile } from 'typebox/compile';
 import { registerTools } from '../extension/tools.ts';
-import { proposalText } from '../proposal.ts';
 import { footerCatalog, readFooterDocument } from '../footer-config.ts';
 
 // Assert the view limits independently of the engine implementation.
@@ -29,7 +26,7 @@ const View = z.object({
   footer: z.array(z.object({ text, openApp: z.literal(true).optional(), url: z.string().max(2048).optional(), action: z.string().optional(), doubleAction: z.string().optional(), style: z.object({ italic: z.boolean().optional(), color: z.enum(['accent', 'muted', 'text']).optional() }).strict().optional(), width: z.number().int().min(3).max(1000).optional() }).strict()).max(128).optional(),
 }).strict();
 
-const agentTools = (fields: any[] = []) => {
+const agentTools = (fields: any[]) => {
   const tools = new Map<string, any>();
   registerTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as any, () => assert.fail('No tool call expected'), fields);
   return tools;
@@ -103,7 +100,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     const savedFields = footerCatalog(readFooterDocument().config);
     assert.ok(savedFields.some((f) => f.name === promoted && f.enabled !== false), 'The legacy name is a saved, enabled definition');
     const registered = [...agentTools(savedFields).values()];
-    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_create_follow_up', 'pinote_list_tags', 'pinote_add_worktrees']);
+    assert.deepEqual(registered.map((tool) => tool.name), ['pinote_add_worktrees']);
     assert.ok(!JSON.stringify(registered).includes(promoted), 'No tool name, label, description, snippet or rule carries the task-derived name');
     // PRs and Worktrees are unique lists: saved as arrays; an existing entry is skipped.
     assert.deepEqual(await field('Worktrees', 'unique-list', '/tmp/example-worktree'), ['/tmp/example-worktree']);
@@ -157,7 +154,7 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
     assert.equal(compact.footer?.[1].action, 'preview');
     assert.equal(compact.footer?.[1].text, 'MCP task');
     assert.equal(compact.footer?.[1].doubleAction, 'done', 'Double-click opens the existing completion action');
-    assert.ok(compact.footer?.every((item) => item.action !== 'done' && item.action !== 'proposal:accept'));
+    assert.ok(compact.footer?.every((item) => item.action !== 'done'));
     assert.equal(compact.footer?.length, 5, 'Split links do not consume another field slot');
     assert.equal(compact.footer?.[3].text, ' ↗');
     assert.ok(compact.footer?.[3].url?.endsWith('/42'));
@@ -250,141 +247,35 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       assert.match(limited.preview!, /through the Pinote CLI/);
       assert.ok(!limited.preview!.includes('Search title'));
       view = (await act(limited.view, 'clear')).view;
-      // An existing-task suggestion or a future-task suggestion saved by an earlier version is ignored.
-      state = { ...view.state, proposal: { task_id: created.id, id: '12345678-1234-4234-8234-123456789012' }, later: { text: 'Later work', id: '12345678-1234-4234-8234-123456789013' } };
+      // Suggestions saved by an earlier version are dropped.
+      state = { ...view.state, proposal: { id: '12345678-1234-4234-8234-123456789012', text: 'Suggested task', tag: 'MixedTag' }, later: { text: 'Later work', id: '12345678-1234-4234-8234-123456789013' } };
       view = await read();
-      assert.equal(view.state.proposal, null);
+      assert.equal(Object.hasOwn(view.state, 'proposal'), false);
       assert.equal(Object.hasOwn(view.state, 'later'), false);
-      assert.ok(!view.controls.some((control) => control.id.startsWith('later:')));
+      assert.ok(!view.controls.some((control) => /^(later|proposal):/.test(control.id)));
       assert.deepEqual(JSON.parse(await client.readContext(meta())), { task: null });
-      assert.ok(!view.controls.some((control) => control.id.startsWith('proposal:')));
       state = view.state;
       view = (await act(view, 'search', '')).view;
     });
-    await t.test('structured proposal limits agree across the follow-up schema and engine without truncation or selection', async () => {
-      await cli('agent', 'create', '--text=Tag fixture', '--tag=MCP');
-      const toolSchema = Compile(agentTools().get('pinote_create_follow_up').parameters);
-      const valid = [
-        { title: 'T' }, { title: 'x'.repeat(60), description: '' },
-        { title: '😀'.repeat(60), description: 'd'.repeat(3938) },
-        { title: 'Details', description: 'Context\n\n- Keep Markdown\n\tIndented command' },
-      ];
-      for (const task of valid) {
-        const args = { ...task, tag: 'MCP' };
-        assert.equal(toolSchema.Check(args), true);
-        const result = await client.callTool({ name: 'propose', arguments: args, _meta: meta() });
-        assert.equal(result.isError, undefined);
-        state = result.state!;
-        assert.equal((state.proposal as any).text, proposalText(args.title, args.description));
-      }
-      const pending = state;
-      for (const title of ['', '   ', '\t', 'x'.repeat(61), '😀'.repeat(61), 'line\nline', 'line\n', 'line\r', 'line\u0085', 'line\u2028', 'line\u2029', 'bad\u0000title']) {
-        const args = { title, tag: 'MCP' };
-        assert.equal(toolSchema.Check(args), false, JSON.stringify(args));
-        assert.throws(() => proposalText(title), /title/);
-        assert.equal((await client.callTool({ name: 'propose', arguments: args, _meta: meta() })).isError, true);
-      }
-      for (const task of [{ text: 'Old API' }, { description: 'Missing title' }, { task_id: 1 }, { title: 'T', description: 42 },
-        { title: 'T', description: 'd'.repeat(3998) }, { title: 'x'.repeat(60), description: 'd'.repeat(3939) },
-        { title: 'T', description: 'bad\u0000description' }, { title: 'T', creatorSession: 'forged' }]) {
-        const result = await client.callTool({ name: 'propose', arguments: { ...task, tag: 'MCP' }, _meta: meta() });
-        assert.equal(result.isError, true);
-        assert.equal(result.state, undefined, 'Invalid input cannot replace pending consent');
-      }
-      assert.equal((await client.callTool({ name: 'propose', arguments: { title: 'Missing tag' }, _meta: meta() })).isError, true);
-      const unsaved = await client.callTool({ name: 'propose', arguments: { title: 'New task', tag: 'mcp' }, _meta: meta() });
-      assert.match(unsaved.content[0].text, /saved tag/);
-      assert.equal(unsaved.state, undefined);
-      state = { ...pending, proposal: { ...pending.proposal as object, tag: undefined } };
-      assert.equal((await read()).state.proposal, null, 'An old untagged proposal cannot be accepted');
-      state = pending;
-      assert.deepEqual((await read()).state.proposal, pending.proposal);
-      const current = await client.callTool({ name: 'get_current', arguments: {}, _meta: meta() });
-      assert.equal(JSON.parse((current.content as any[])[0].text), null, 'Proposals never select tasks');
-      view = (await act(await read(), 'proposal:dismiss')).view;
-    });
-    const proposal = await client.callTool({ name: 'propose', arguments: { title: '# Suggested task', description: 'Details', tag: 'MCP' }, _meta: meta() });
-    assert.equal(proposal.isError, undefined);
-    state = proposal.state!;
-    const first = await read();
-    assert.match(first.controls.find((control) => control.id === 'proposal:accept')!.confirm!, /Create, start, and select[\s\S]*Tag: MCP[\s\S]*Suggested task\n\nDetails/);
-    assert.equal((await act(first, 'proposal:preview')).preview, '# Suggested task\n\nDetails');
-    assert.equal(first.footer?.find((item) => item.action === 'proposal:preview')?.text, '[MCP] Suggested task');
-    assert.deepEqual(state, first.state);
-    assert.ok(first.footer?.some((item) => item.action === 'proposal:accept'));
-    assert.ok(first.footer?.every((item) => item.action !== 'proposal:dismiss'), 'Dismissing is only in the app menu');
-    const legacyResult = (await act(first, 'screen:settings')).view;
-    assert.ok(legacyResult.footer?.every((item) => item.style === undefined && item.doubleAction === undefined));
-    styles = true;
-    const styled = await read();
-    assert.deepEqual(styled.footer?.find((item) => item.text.includes('Suggested task'))?.style, { italic: true, color: 'accent' });
-    assert.ok(styled.footer?.every((item) => item.doubleAction === undefined), 'Styles negotiate independently');
-    styles = false; double = true;
-    const doubleOnly = await read();
-    assert.equal(doubleOnly.footer?.find((item) => item.text.includes('Suggested task'))?.doubleAction, undefined);
-    assert.ok(doubleOnly.footer?.every((item) => item.style === undefined), 'Double actions negotiate independently');
-    native = true; styles = true;
-    const nativeSuggestion = await read();
-    assert.equal(nativeSuggestion.footer?.length, 2);
-    assert.equal(nativeSuggestion.footer![1].action, 'proposal:preview', 'Suggestion single click previews without acceptance');
-    assert.equal(nativeSuggestion.footer![1].doubleAction, 'proposal:accept');
-    double = false;
-    assert.equal((await read()).footer![1].doubleAction, undefined, 'Suggestion acceptance requires double-action support');
-    double = true;
-    native = false;
-    styles = true;
-    const clickable = (await act(await read(), 'screen:tasks')).view;
-    const original = meta();
-    original['native-ui/context'].piSessionId = 'original-session';
-    const replaced = await client.callTool({ name: 'propose', arguments: { title: 'Replacement task', description: 'Replacement details\n\n- Keep Markdown', tag: 'MCP' }, _meta: original });
-    const oldState = state;
-    state = replaced.state!;
-    view = await read();
-    assert.notEqual(first.revision, view.revision);
-    await assert.rejects(act(first, 'proposal:accept'), /changed/);
-    native = true; scoped = true;
-    view = await read();
-    view = (await act(view, view.footer![1].doubleAction!)).view;
-    native = false; scoped = false;
-    view = await read();
+    // Footer styles, double actions and native actions negotiate independently.
+    view = (await act(await read(), 'add', 'Footer task')).view;
     assert.equal(view.retainOnNew, true);
-    const acceptedId = view.state.selectedId;
-    assert.equal(typeof acceptedId, 'number');
-    const accepted = JSON.parse(((await client.callTool({ name: 'get_current', arguments: {}, _meta: meta() })).content as any[])[0].text);
-    assert.equal(accepted.tag, 'MCP');
-    assert.equal(accepted.agent_origin, 'agent');
-    assert.equal(accepted.creator_session, 'original-session');
-    assert.equal(accepted.related_task_id, null, 'An accepted standalone proposal has no parent');
-    const followUp = (task_id: number) => client.callTool({ name: 'create_follow_up', arguments: { task_id, task: { title: 'Stale', tag: 'MCP' } }, _meta: meta() });
-    assert.match((await followUp(accepted.id + 1)).content[0].text, /No task created.*active Pinote task changed/);
-    assert.equal(accepted.state, 'in_progress');
-    assert.ok(accepted['pi-sessions'].includes('12345678-1234-4234-8234-123456789012'), 'The accepting session starts the task');
-    assert.equal(accepted.text, 'Replacement task\n\nReplacement details\n\n- Keep Markdown');
-    assert.ok(view.footer?.some((item) => item.action === 'preview'));
-    assert.ok(view.footer?.some((item) => item.action === 'done'));
-    assert.equal(view.footer?.find((item) => item.action === 'preview')?.doubleAction, undefined);
-    assert.ok(view.footer?.every((item) => item.style === undefined), 'Accepted titles return to normal text');
-    await assert.rejects(act(clickable, 'proposal:accept'), /changed/, 'Acceptance cannot be reused to complete');
-    assert.equal((await client.callTool({ name: 'propose', arguments: { title: 'Forbidden', tag: 'MCP' }, _meta: meta() })).isError, true);
-    native = true; scoped = true;
-    view = await read();
-    view = (await act(view, view.footer!.find((item) => item.action === 'preview')!.doubleAction!)).view;
+    const preview = async () => { view = await read(); return view.footer!.find((item) => item.action === 'preview')!; };
+    assert.equal((await preview()).doubleAction, undefined);
+    assert.ok(view.footer!.some((item) => item.action === 'done'));
+    assert.ok(view.footer!.every((item) => item.style === undefined));
+    double = true;
+    assert.equal((await preview()).doubleAction, undefined);
+    native = true;
+    assert.equal((await preview()).doubleAction, 'done');
+    double = false;
+    assert.equal((await preview()).doubleAction, undefined);
+    double = true; styles = true; scoped = true;
+    const { doubleAction } = await preview();
+    view = (await act(view, doubleAction!)).view;
     assert.equal(view.state.selectedId, null, 'Footer double-click completion clears selection');
-    assert.match((await followUp(accepted.id)).content[0].text, /No task created.*active Pinote task changed/);
     assert.equal(view.footer?.[0].openApp, true);
-    native = false; scoped = false;
-    const emptyState = state;
-    state = oldState;
-    await client.close(); client = await connect();
-    assert.equal((await read()).state.proposal, null, 'Replaced proposal cannot be resurrected by branch restore/reconnect');
-    state = replaced.state!;
-    assert.equal((await read()).state.proposal, null, 'Accepted consent cannot be replayed');
-    state = emptyState;
-    const dismissible = await client.callTool({ name: 'propose', arguments: { title: 'Dismiss me', tag: 'MCP' }, _meta: meta() });
-    state = dismissible.state!;
-    view = (await act(await read(), 'proposal:dismiss')).view;
-    assert.equal(view.state.proposal, null);
-    assert.equal(view.state.selectedId, null);
+    native = false;
     // Negotiated controls only invalidate dependencies of the requested action.
     scoped = true;
     view = await read(); state = view.state;
@@ -442,68 +333,13 @@ test('native UI owns tasks/settings, rejects stale writes, and restores host sel
       assert.ok(JSON.parse(legacy).controls.every((control: any) => control.revision === undefined));
       view = await read(); state = view.state;
       view = (await act(view, 'done')).view;
-      const receipt = await client.callTool({ name: 'propose', arguments: { title: 'Cross-process receipt', tag: 'MCP' }, _meta: meta() });
-      state = receipt.state!;
-      view = await read(); state = view.state;
-      const pendingState = { ...state };
-      await observedChange(() => act(view, 'proposal:dismiss'), (next) => next.state.proposal === null, pendingState);
     } finally { await observer.close(); }
     const saved = await readFile(config, 'utf8');
-    await writeFile(config, JSON.stringify({ ...JSON.parse(saved), taskOfferPolicy: null }));
-    await assert.rejects(read(), /taskOfferPolicy/);
-    assert.equal(JSON.parse(await readFile(config, 'utf8')).taskOfferPolicy, null);
+    await writeFile(config, JSON.stringify({ ...JSON.parse(saved), agentInterface: null }));
+    await assert.rejects(read(), /agentInterface/);
+    assert.equal(JSON.parse(await readFile(config, 'utf8')).agentInterface, null);
     assert.ok(![...agentTools([{ name: 'Notes', label: 'Notes', link: true, format: '<value>' }]).keys()].some((name) => /settings|action|select|done/.test(name)), 'UI writes are not model tools');
   } finally { await client.close(); await rm(dir, { recursive: true, force: true }); }
-});
-
-test('suggestion acceptance checks the saved tag at insertion and never replays a dispatched create', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'pinote-proposal-'));
-  const env = process.env;
-  const command = join(dir, 'note.mjs');
-  process.env = { ...env, PINOTE_NOTE_COMMAND: command, PI_CODING_AGENT_DIR: dir, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
-  t.after(async () => { process.env = env; await rm(dir, { recursive: true, force: true }); });
-  await mkdir(join(dir, 'pinote'));
-  const store = new Store(database());
-  t.after(() => store.close());
-  // Interpose only at the last boundary, after the engine has read the saved tags.
-  await writeFile(command, `#!${process.execPath}
-import { spawnSync } from 'node:child_process';
-import { Store } from ${JSON.stringify(new URL('../../backend/src/store.ts', import.meta.url).href)};
-const args = process.argv.slice(2), create = args[2] === 'create';
-if (create && process.env.RACE !== 'lost') {
-  const store = new Store(${JSON.stringify(database())});
-  if (process.env.RACE === 'rename') store.rename_tag('Docs', 'Manuals');
-  else store.delete_tag('Docs');
-  store.close();
-}
-const result = spawnSync(${JSON.stringify(fileURLToPath(new URL('../../backend/bin/note', import.meta.url)))}, args,
-  { stdio: create && process.env.RACE === 'lost' ? 'ignore' : 'inherit' });
-process.exitCode = create && process.env.RACE === 'lost' ? 2 : result.status;
-`, { mode: 0o700 });
-  for (const race of ['rename', 'delete', 'lost']) {
-    process.env.RACE = race;
-    store.create_tag('Docs');
-    const client = connectEngine();
-    t.after(() => client.close());
-    const caller = { conversationId: 'proposal', state: {} };
-    const meta = { 'native-ui/context': caller };
-    const proposed = await client.callTool({ name: 'propose', arguments: { title: 'Review', tag: 'Docs' }, _meta: meta });
-    caller.state = proposed.state!;
-    const { revision } = JSON.parse(await client.readView(meta));
-    const accept = () => client.act({ revision, action: 'proposal:accept', _meta: meta });
-    await assert.rejects(accept(), error => {
-      const result = failure(error, true);
-      assert.equal(result.uncertain, race === 'lost');
-      if (race !== 'lost') assert.match(result.message, /No task created.*tag no longer saved/);
-      return true;
-    });
-    assert.deepEqual(store.tags(), race === 'rename' ? ['Manuals'] : race === 'delete' ? [] : ['Docs']);
-    if (race === 'rename') store.delete_tag('Manuals');
-    store.create_tag('Docs');
-    assert.equal(JSON.parse(await client.readView(meta)).state.proposal, null);
-    await assert.rejects(accept(), StaleAction);
-    assert.equal(store.history().length, race === 'lost' ? 1 : 0);
-  }
 });
 
 test('a parked review and its queued correction retain the footer selection without agent context', async t => {
@@ -563,8 +399,6 @@ test('a parked review and its queued correction retain the footer selection with
   assert.equal(current.content[0].text, 'null');
   const update = await client.callTool({ name: 'update_field', arguments: { task_id: taskId, field: 'Summary', type: 'text', value: 'Blocked' }, _meta: meta(view.state) });
   assert.match(update.content[0].text, /No task is selected/);
-  const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Unrelated task', tag: 'MCP' }, _meta: meta(view.state) });
-  assert.match(proposal.content[0].text, /A task is already selected/);
 
   assert.ok(inbox.queue(taskId, manager, rev(), feedback, { launch: key.launch_id, event, replyRevision: notes.replyRevision(key.launch_id), feedback,
     resume: worker => notes.agentAction(id, 'resume', rev(), undefined, { manager, launchId: key.launch_id, worker, inbox }).updated_at }));
@@ -575,7 +409,7 @@ test('a parked review and its queued correction retain the footer selection with
   assert.deepEqual(view.state.worker, selection.worker);
 });
 
-test('agent context is the selected task only, read-only and fails closed; proposals offer saved tags', async () => {
+test('agent context is the selected task only, read-only and fails closed', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-mcp-context-'));
   const root = fileURLToPath(new URL('../', import.meta.url));
   const env = { PINOTE_NOTE_COMMAND: join(root, '../backend/bin/note'), PI_CODING_AGENT_DIR: pathToFileURL(dir).href, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir };
@@ -596,19 +430,6 @@ test('agent context is the selected task only, read-only and fails closed; propo
     assert.deepEqual(JSON.parse(selectedText), { task: { id: task.id, text: task.text, tag: 'Saved', state: task.state, fields: updated.agent_notes } });
     assert.equal(await read(), selectedText);
     assert.deepEqual(await cli('agent', 'get', String(task.id)), updated, 'Context reads never mutate the task');
-    // Saved tags are checked at execution, not in the follow-up schema.
-    assert.deepEqual(JSON.parse((await client.callTool({ name: 'tags', arguments: {}, _meta: meta() })).content[0].text), ['Saved']);
-    const tagged = Compile(agentTools().get('pinote_create_follow_up').parameters);
-    assert.equal(tagged.Check({ title: 'T', tag: 'Saved' }), true);
-    assert.equal(tagged.Check({ title: 'T', tag: '' }), false);
-    assert.equal(tagged.Check({ title: 'T' }), false);
-    assert.equal(tagged.Check({ title: 'T', tag: 'Saved', task_id: task.id }), false, 'The follow-up parent comes from the active task');
-    state = {};
-    const proposal = await client.callTool({ name: 'propose', arguments: { title: 'Pending new work', tag: 'Saved' }, _meta: meta() });
-    assert.equal(proposal.isError, undefined);
-    assert.match(proposal.content[0].text, /pending the user's decision/);
-    state = proposal.state!;
-    assert.deepEqual(JSON.parse(await read()), { task: null }, 'Pending proposals are not context');
     await cli('agent', 'done', String(task.id), '--expected-updated-at', updated.updated_at);
     state = { selectedId: task.id };
     assert.deepEqual(JSON.parse(await read()), { task: null });

@@ -99,8 +99,8 @@ test('an agent shell sees the open notes before creating one', t => {
 });
 test('agent create records provenance without delegating; manual add --json stays ordinary', t => {
   const f = fixture(t), folder = join(f.root, 'Docs');
-  f.env.PI_SESSION_ID = 'inherited-id';
   const ordinary = JSON.parse(f.ok('--no-notify', 'add', '--json', '--', 'Parent'));
+  f.env.PI_SESSION_ID = 'inherited-id';
   assert.deepEqual(ordinary, { id: 1, text: 'Parent', state: 'active', tag: null, updated_at: ordinary.updated_at,
     agent_notes: {}, 'pi-sessions': [], markdown: 'Parent' });
   assert.deepEqual(JSON.parse(f.ok('list', '--json')), [{ id: 1, text: 'Parent', state: 'active', tag: null }]);
@@ -124,6 +124,17 @@ test('agent create records provenance without delegating; manual add --json stay
   assert.deepEqual(JSON.parse(f.ok('agent', 'selected', '--cwd', f.root)), selected);
   assert.equal(f.cli('agent', 'work', '2', '--expected-updated-at', created.updated_at).status, 1);
   assert.ok(!existsSync(f.capture));
+});
+test('add takes a tag; from an agent shell it records the agent and requires a saved tag', t => {
+  const f = fixture(t);
+  const person = JSON.parse(f.ok('add', '--json', '--tag=Docs', 'Mine'));
+  assert.deepEqual([person.tag, person.agent_origin], ['Docs', undefined]);
+  f.env.PI_SESSION_ID = 'worker';
+  assert.equal(JSON.parse(f.cli('add', '--json', '--tag=Docs', 'Agent task').stdout).outcome, 'check_open_notes');
+  const agent = JSON.parse(f.ok('add', '--checked', '--json', '--tag', 'Docs', 'Agent task'));
+  assert.deepEqual([agent.tag, agent.state, agent.agent_origin, agent.creator_session], ['Docs', 'active', 'agent', 'worker']);
+  assert.equal(JSON.parse(f.cli('add', '--checked', '--json', '--tag=New', 'Other').stdout).outcome, 'tag_changed');
+  assert.deepEqual(JSON.parse(f.ok('agent', 'tags')), ['Docs']);
 });
 test('guarded agent creation requires the exact saved tag; ordinary creation can still register or reuse one', t => {
   const f = fixture(t);

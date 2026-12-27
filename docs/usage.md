@@ -18,6 +18,9 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
+**Upgrading to 0.83.0:** `add` accepts `--tag`. From Pi's shell, it marks the task as
+agent-created, records the session and accepts only saved tags.
+
 **Upgrading to 0.82.0:** From Pi's shell, creating a note first returns the open
 notes. See [Agent handoffs](#agent-handoffs).
 
@@ -46,7 +49,8 @@ authorship. Upgrade pi-note to 0.89.0+ for its manual **New task** form.
 
 ```sh
 pinote "check backups"     # Add, save, then refresh/reopen the desktop reminder
-pinote add --json "later"  # Save a human-written task and return its details without notifying
+pinote add --tag Website "Fix the menu" # Add with a tag
+pinote add --json "later"  # Save a task and return its details without notifying
 pinote                     # List active notes in the terminal
 pinote edit 2 "new text"   # Replace the text of active or in-progress note 2
 pinote done 2              # Complete note 2
