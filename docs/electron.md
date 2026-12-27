@@ -83,8 +83,8 @@ Upgrading from older versions:
 
 ## Controls
 
-Each row shows the task's first line as its title. **+N** counts the words
-below the title. For example, **+281** means 281 words. Click a task's play
+Each row shows the task's first line as its title. **+N** counts the characters
+below the title, excluding leading and trailing whitespace. Click a task's play
 icon to start it, then its checkmark to complete it.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
 scheduled reminders, Archive (with a search, a time range and restore), draft
@@ -550,7 +550,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   - The row preview is the row's order: drag an element, or focus it and
     press **←/→**. It shows every element, wrapping in a narrow window, and
     its buttons run nothing. **Tag** and **Task text** are always in the row
-    but movable. You can also move the agent badge and the **Body word count**
+    but movable. You can also move the agent badge and the **Body character count**
     independently. Fields enabled with **Show in task list** start after the
     title and its indicators. Move each one independently.
   - Uncheck **Agent origin** under the preview to hide the robot for that

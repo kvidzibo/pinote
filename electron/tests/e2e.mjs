@@ -776,7 +776,7 @@ try {
   assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences().sandbox));
   assert.equal(await page.locator('#pinned .task-row').count(),1);
   assert.equal(await page.locator('#ordinary .task-row').count(),2);
-  assert.equal(await page.locator('#pinned .word-count').count(),0,'Title-only tasks have no word count');
+  assert.equal(await page.locator('#pinned .character-count').count(),0,'Title-only tasks have no character count');
   // The idle resource sample runs once, in part 2.
   if (part === undefined || part === '2') {
   const resources = await app.evaluate(({app})=>app.getAppMetrics().reduce((r,p)=>({rssKiB:r.rssKiB+p.memory.workingSetSize,cpuPercent:r.cpuPercent+p.cpu.percentCPUUsage}),{rssKiB:0,cpuPercent:0}));
@@ -1290,8 +1290,8 @@ try {
     assert.deepEqual(await rowOrder(),['task-text','task-tag','start','agent-status','more-lines','preview','actions']);
     assert.ok(await settings.getByRole('button',{name:'Reorder Task text in row',exact:true}).evaluate(n=>n===document.activeElement));
     const badge = settings.getByRole('button',{name:'Reorder Agent status in row'});
-    const count = settings.getByRole('button',{name:'Reorder Body word count in row'});
-    assert.equal(await count.textContent(),'+1');
+    const count = settings.getByRole('button',{name:'Reorder Body character count in row'});
+    assert.equal(await count.textContent(),'+7');
     await badge.dragTo(settings.locator('.layout-preview .task-title'),{targetPosition:{x:2,y:10}});
     await count.press('ArrowLeft');
     await remove('Preview'); await remove('Actions');
@@ -1334,28 +1334,28 @@ try {
     const liveOrder = () => row.locator('.task-content > [data-row-element]').evaluateAll(nodes=>nodes.filter(n=>!n.hidden).map(n=>n.dataset.rowElement));
     const untagged = customRow.filter(id=>id!=='task-tag' && id!=='agent-status');
     assert.deepEqual(await liveOrder(),untagged);
-    const body = [70,70,70,71].map(n=>Array(n).fill('word').join('  ')).join('\n\n');
+    const body = '🚀  launch\n' + 'x'.repeat(1000);
     const suggested = untaggedAgentTask(`Suggested task\n\n${body}`);
     const suggestion = page.locator(`.task-row[data-id="${suggested}"]`);
     const movedBadge = suggestion.locator('[data-row-element="agent-status"]');
     await movedBadge.waitFor();
-    const wordCount = suggestion.locator('.agent-status + .task-title + .word-count');
-    assert.equal(await wordCount.textContent(),'+281');
-    assert.equal(await wordCount.getAttribute('title'),'281 words below the title');
+    const characterCount = suggestion.locator('.agent-status + .task-title + .character-count');
+    assert.equal(await characterCount.textContent(),'+1010');
+    assert.equal(await characterCount.getAttribute('title'),'1010 characters below the title');
     await movedBadge.click();
     await page.getByRole('dialog',{name:'Agent review'}).waitFor();
     assert.equal(await suggestion.isVisible(),false);
     await page.keyboard.press('Escape');
-    await wordCount.waitFor();
+    await characterCount.waitFor();
     // Reserve space for a wide tag and status badge at minimum window width.
     const content = suggestion.locator('.task-content');
     await content.evaluate(n=>n.style.maxWidth='130px');
     await resize(280);
-    await wordCount.waitFor({state:'hidden'});
-    assert.ok(await content.evaluate(n=>n.scrollWidth<=n.clientWidth),'The word count must not push the menu offscreen');
+    await characterCount.waitFor({state:'hidden'});
+    assert.ok(await content.evaluate(n=>n.scrollWidth<=n.clientWidth),'The character count must not push the menu offscreen');
     await content.evaluate(n=>n.style.maxWidth='');
     await resize(1100);
-    await wordCount.waitFor();
+    await characterCount.waitFor();
     const note = call('snapshot',{view:'active'}).notes.find(n=>n.id===suggested);
     call('transition',{id:suggested,revision:note.updated_at,state:note.state,action:'rm'});
     await suggestion.waitFor({state:'detached'});

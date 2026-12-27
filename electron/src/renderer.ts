@@ -1461,10 +1461,10 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
     else if (id === 'more-lines') {
       const titleEnd = task.text.indexOf('\n');
       if (titleEnd < 0) continue;
-      const words = task.text.slice(titleEnd + 1).match(/\S+/g)?.length;
-      if (!words) continue;
-      node = el('span', `+${words}`, 'word-count');
-      node.title = `${words} word${words === 1 ? '' : 's'} below the title`;
+      const characters = Array.from(task.text.slice(titleEnd + 1).trim()).length;
+      if (!characters) continue;
+      node = el('span', `+${characters}`, 'character-count');
+      node.title = `${characters} character${characters === 1 ? '' : 's'} below the title`;
     }
     else if (id === 'task-tag' || isLayoutField(id)) {
       const label = taskRowLabel(task, id, preferences, !!sample);
@@ -1514,8 +1514,8 @@ function fitTaskRows(): void {
     const actions = Array.from(content.querySelectorAll<HTMLElement>('.row-action'));
     const labels = Array.from(content.querySelectorAll<HTMLElement>('.task-field'));
     const overflow = content.querySelector<HTMLElement>('[data-overflow-menu]');
-    const wordCount = content.querySelector<HTMLElement>('.word-count');
-    if (wordCount) wordCount.hidden = false;
+    const characterCount = content.querySelector<HTMLElement>('.character-count');
+    if (characterCount) characterCount.hidden = false;
     for (const item of [...actions, ...labels]) item.hidden = false;
     if (overflow) overflow.hidden = true;
     const row = content.closest<HTMLElement>('.task-row')!;
@@ -1544,7 +1544,7 @@ function fitTaskRows(): void {
       label.hidden = true;
     }
     // A tag and a Reply or Review badge can still crowd out the menu at minimum width.
-    if (wordCount && content.scrollWidth > content.clientWidth) wordCount.hidden = true;
+    if (characterCount && content.scrollWidth > content.clientWidth) characterCount.hidden = true;
     // Inset the separator to the task content, regardless of action order.
     const bounds = row.getBoundingClientRect();
     const fields = Array.from(content.querySelectorAll('.task-title, .badge, .task-field:not([hidden])'), node => node.getBoundingClientRect());
@@ -2480,7 +2480,7 @@ function configureTaskActions(modal: Pane): void {
   modal.panel.append(page);
   const choice = (id: TaskRowElementId): { icon: IconSource; label: string } => id === 'task-text' ? { icon: 'edit', label: 'Task text' }
     : id === 'task-tag' ? { icon: 'tag', label: 'Tag' } : id === 'actions' ? { icon: 'menu', label: 'Actions' }
-    : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body word count' }
+    : id === 'agent-status' ? { icon: bot, label: 'Agent status' } : id === 'more-lines' ? { icon: 'list', label: 'Body character count' }
     : isLayoutField(id) ? { icon: 'list', label: id.slice(6) } : actionChoice(id, selected);
   const name = (id: TaskRowElementId, title = choice(id).label) => {
     const label = el('span', undefined, 'action-name'), image = el('img');
