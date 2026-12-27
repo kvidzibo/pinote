@@ -169,7 +169,7 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
   });
   extension({
     registerTool() {}, registerCommand() {}, registerEntryRenderer() {},
-    events: { on() { return () => {}; } },
+    events: { on() { return () => {}; }, emit() {} },
     appendEntry: (customType: string, data: any) => entries.push({ type: 'custom', customType, data }),
     sendMessage: (message: any, options: any) => messages.push({ message, options }),
     getActiveTools: () => [], setActiveTools() {},
