@@ -34,9 +34,11 @@ function setup(t: TestContext) {
   });
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const tick = async () => { t.mock.timers.tick(1000); await new Promise(resolve => setImmediate(resolve)); };
+  const jobs = { busy: false };
   function open(sessionId: string, branch: any[] = []) {
     const handlers = new Map<string, Function>(), sent: unknown[] = [];
     const local = localSessions({
+      events: { emit: (name: string, query: any) => { if (name === 'delegate:query-busy') query.reply(jobs.busy); } },
       on: (name: string, fn: Function) => handlers.set(name, fn),
       sendUserMessage: (...args: unknown[]) => sent.push(args),
       sendMessage: (message: any, options: unknown) => branch.push({ type: 'custom_message', ...message, options }),
@@ -81,7 +83,7 @@ function setup(t: TestContext) {
     const settle = (aborted = false) => emit('agent_settled', { aborted });
     return { ...client, session, key, assistant, settle, read: () => store.response(task, manager)! };
   }
-  return { root, database, store, manager, tick, open, worker };
+  return { root, database, store, manager, tick, open, worker, jobs };
 }
 
 function reviews(t: TestContext) {
@@ -919,6 +921,57 @@ test('a watcher reserves the idle worker until its follow-up response settles', 
   const result = w.read();
   assert.equal(result.status, 'idle');
   assert.equal(result.events.at(-1)?.text, 'Checked failure');
+});
+
+test('a worker waiting for a background job settles only after its wake-up turn, including across reload', async t => {
+  const { database, dispatch, open, tick, jobs } = reviews(t);
+  const w = await dispatch();
+  const texts = () => w.read().events.map(e => e.text);
+  assert.ok(w.local.beginWatcher(1, true));
+  w.emit('agent_start');
+  let tab: ReturnType<typeof open> = w;
+  const turn = async (text: string, aborted = false) => {
+    tab.emit('message_end', { message: { role: 'assistant', content: [{ type: 'text', text }], stopReason: aborted ? 'aborted' : 'stop' } });
+    await tab.emit('agent_settled', { aborted });
+  };
+  jobs.busy = true;
+  await turn('Waiting for the build');
+  await tick();
+  assert.deepEqual(texts(), ['Result']);
+  assert.equal(w.read().status, 'running');
+
+  tab.local.stop('interrupted', true);
+  tab = open(w.key.worker_session, w.branch);
+  tab.local.restore(database, w.session, tab.ctx);
+  tab.local.check();
+  await tick(); await tick();
+  assert.equal(w.read().status, 'running');
+
+  tab.emit('agent_start'); // The job result woke Pi.
+  jobs.busy = false;
+  await tick();
+  assert.deepEqual(texts(), ['Result']);
+  await turn('Build passed');
+  assert.deepEqual(texts(), ['Build passed']);
+  assert.equal(w.read().status, 'idle');
+});
+
+test('background work that ends without a wake-up releases the held response; Escape never waits for it', async t => {
+  const { worker, tick, jobs } = setup(t);
+  const a = worker(1), b = worker(2);
+  jobs.busy = true;
+  a.assistant('Started it');
+  await a.settle();
+  b.assistant('Stopped', 'aborted');
+  await b.settle(true);
+  assert.equal(b.read().status, 'paused');
+  jobs.busy = false;
+  a.state.idle = false; // The wake-up is starting.
+  await tick();
+  assert.deepEqual(a.read().events, []);
+  a.state.idle = true;
+  await tick();
+  assert.deepEqual(a.read().events.map(e => e.text), ['Started it']);
 });
 
 test('standalone dispatch protects watcher turns without creating a manager reply', async t => {
