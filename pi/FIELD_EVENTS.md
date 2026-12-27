@@ -236,6 +236,9 @@ must be executable (`chmod u+x`).
   Invalid entries ignored by the watcher still block an agent report until corrected.
 - Checks repeat at the **Check interval (seconds)** parameter (`interval`,
   default 60, limited to 10–86,400) until every entry is closed or merged.
+  When a Pi agent run starts or finishes, its selected task's next check is
+  brought forward (pi-note 0.119.0+), at least 10 seconds after the last one.
+  The desktop must be running; failed checks keep their retry delay.
   For managed tasks and reports waiting for merges, both PR watchers
   recheck closed PRs in case they reopen. Only `merged` for every linked
   PR releases the report for human review. Merging never completes the task.

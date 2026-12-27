@@ -103,6 +103,18 @@ test('field alerts are task-scoped and deduplicated across refresh and reload wi
   await h.session.stop();
 });
 
+test('PR rechecks name the selected task and never fail the session', async () => {
+  const rechecked: number[] = [];
+  let state: Record<string, unknown> = { selectedId: 7 }, fail = false;
+  const h = harness({ view: async () => view(state), recheckPRs: (id) => { rechecked.push(id); if (fail) throw new Error('database is locked'); } });
+  h.session.recheckPRs();
+  await h.session.start([], 'recheck');
+  h.session.recheckPRs(); fail = true; h.session.recheckPRs();
+  state = {}; await h.session.refresh(); h.session.recheckPRs();
+  assert.deepEqual(rechecked, [7, 7]);
+  await h.session.stop();
+});
+
 test('grouped field alerts acknowledge every PR atomically and retain partial pending receipts across reload', async () => {
   const ids = ['12345678-1234-4234-8234-123456789012', '12345678-1234-4234-8234-123456789013'];
   const parse = (receiptIds?: string[]) => ViewSchema.safeParse({ ...view(), fieldNotifications: [{ id: ids[0], taskId: 7, field: 'PR', message: 'Checks failed', ...(receiptIds === undefined ? {} : { receiptIds }) }] }).success;
@@ -149,6 +161,7 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
   isolatedAgentDir(t);
   t.mock.method(PinoteSession.prototype, 'tool', async () => []);
   t.mock.method(PinoteSession.prototype, 'context', async () => ({ task: null }));
+  const rechecks = t.mock.method(PinoteSession.prototype, 'recheckPRs');
   const notice = { id: '12345678-1234-4234-8234-123456789012', taskId: 7, field: 'PR', message: 'CI failed', triggerWorker: true as const };
   let current = { ...view({ selectedId: 7 }), fieldNotifications: [notice] };
   t.mock.method(PinoteSession.prototype, 'refresh', async function (this: PinoteSession) {
@@ -204,11 +217,14 @@ test('enabled watcher alerts trigger once, defer busy workers, and revalidate af
     await session.refresh();
     assert.equal(sent.length, 2, 'An idle refresh before agent_start cannot queue a second turn');
     idle = false;
+    const before = rechecks.mock.callCount();
     await handlers.get('agent_start')!({});
+    assert.equal(rechecks.mock.callCount(), before + 1, 'Starting a run rechecks its PRs');
     current.fieldNotifications = []; // The first turn resolves both failures or disables the watcher.
     idle = true;
     await handlers.get('agent_settled')!({ aborted: false }, ctx);
     assert.equal(sent.length, 2, 'Resolved pending alerts never become stale follow-up turns');
+    assert.equal(rechecks.mock.callCount(), before + 2, 'So does finishing it');
     current = { ...view({ selectedId: 8 }), fieldNotifications: [{ ...notice, id: '12345678-1234-4234-8234-123456789015' }] };
     await session.refresh(); assert.equal(sent.length, 2, 'Another task cannot trigger work');
     current = { ...view({ selectedId: 7 }), fieldNotifications: [{ ...notice, triggerWorker: undefined } as any] };
