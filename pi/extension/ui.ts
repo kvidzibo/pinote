@@ -295,7 +295,7 @@ export class PinoteUI {
           const options = control.kind === 'toggle' ? [{ label: 'On', value: true }, { label: 'Off', value: false }] : control.options ?? [];
           const choices = options.map((o, i) => ({ id: `option:${i}`, kind: 'action' as const,
             label: `${line(o.label)}${o.value === control.value ? '  [current]' : ''}`, description: control.description }));
-          const picked = await pinoteMenu(ctx, { ...view, title: `${menu.title} / ${line(control.label)}`, body: 'Choose a value, then review and confirm the shared change.', controls: choices },
+          const picked = await pinoteMenu(ctx, { ...view, title: `${menu.title} / ${line(control.label)}`, body: control.confirm ? 'Choose a value, then review and confirm the shared change.' : 'Choose a value to save immediately.', controls: choices },
             { search: '', selected: `option:${Math.max(0, options.findIndex((o) => o.value === control.value))}` }, signal, () => () => {}, { search: 'none' });
           const option = picked && options[Number(picked.id.split(':')[1])];
           if (option && current()) applied = await this.dispatch(ctx, view, control, option.value);
@@ -303,7 +303,8 @@ export class PinoteUI {
         if (applied) {
           if (control.id.startsWith('select:') || ['add', 'proposal:accept', 'continue'].includes(control.id)) return;
           if (control.id === 'remove-field') screen = 'fields';
-          notice = control.id === 'clear' ? 'Selection cleared; task progress is unchanged.' : control.id === 'done' ? 'Task completed.' :
+          notice = control.id === 'agentInterface' ? 'Saved. Use /reload or start a new session to apply.' :
+            control.id === 'clear' ? 'Selection cleared; task progress is unchanged.' : control.id === 'done' ? 'Task completed.' :
             control.id === 'proposal:dismiss' ? 'Suggestion dismissed; tasks are unchanged.' : control.confirm ? `Saved: ${line(control.label)}.` : '';
         }
       }

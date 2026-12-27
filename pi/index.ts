@@ -5,7 +5,7 @@ import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
 import { CONTEXT, RULES, followUpRule, hasGitHubRemote, latestContext, registerTools } from './extension/tools.ts';
-import { footerCatalog, parseAutostart, parseTaskContextUpdates, parseTaskOfferPolicy, readConfigDocument, readFooterDocument, type TaskOfferPolicy } from './footer-config.ts';
+import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseTaskContextUpdates, parseTaskOfferPolicy, readConfigDocument, type AgentInterface, type TaskOfferPolicy } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
 import { registerExit } from './extension/exit.ts';
@@ -111,13 +111,14 @@ export default function pinote(pi: ExtensionAPI): void {
     const shell = active.includes('bash') && (cliGuide === 'all' || id === null && cliGuide === 'unselected');
     const { toolFields, routine, image: imageTool } = tools;
     const hidden = refreshHiddenFields();
-    const allowed = (name: string) => !hidden.has(toolFields.get(name) ?? '');
+    const offered = (id === null ? tools.unselected : tools.selected)
+      .filter(name => !hidden.has(toolFields.get(name) ?? '') && !(shell && routine.has(name)));
+    if (image) offered.push(imageTool);
+    // Drop stale or externally restored tools even if the selection hasn't changed.
     // Switching bash on/off changes just the commands with direct fallbacks.
-    const swap = (name: string) => !same ? ours.has(name) : applied?.shell !== shell && routine.has(name);
-    const kept = active.filter(name => !swap(name) && allowed(name) && (name !== imageTool || image && applied?.image));
-    const offered = id === null ? tools.unselected : tools.selected;
-    const next = [...kept, ...offered.filter(name => swap(name) && allowed(name) && !(shell && routine.has(name))),
-      ...(image && (!same || !applied?.image) ? [imageTool] : [])];
+    const swap = (name: string) => !same || (name === imageTool ? !applied?.image : applied?.shell !== shell && routine.has(name));
+    const kept = active.filter(name => !ours.has(name) || !swap(name) && offered.includes(name));
+    const next = [...kept, ...offered.filter(swap)];
     applied = { id, image, shell };
     if (JSON.stringify([...active].sort()) !== JSON.stringify([...next].sort())) pi.setActiveTools(next);
   };
@@ -171,11 +172,15 @@ export default function pinote(pi: ExtensionAPI): void {
     if (id === null) applyTools(); // A task's set waits for the read that tells whether it has images.
     await sync(ctx);
   };
-  /** Field tools reflect the configuration at session start. */
+  /** Freeze the interface and field definitions together until /reload or a new session. */
   const register = (ctx: ExtensionContext) => {
-    let fields: ReturnType<typeof footerCatalog> = [];
-    try { fields = footerCatalog(readFooterDocument().config); } catch { /* Invalid settings: no field tools. */ }
-    tools = registerTools(pi, getSession, fields);
+    let fields: ReturnType<typeof footerCatalog> = [], agentInterface: AgentInterface = 'cli';
+    try {
+      const { value } = readConfigDocument();
+      agentInterface = parseAgentInterface(value);
+      fields = footerCatalog(parseFooterConfig(value));
+    } catch { /* Invalid settings: no field tools. */ }
+    tools = registerTools(pi, getSession, fields, agentInterface);
     for (const name of [...tools.unselected, tools.image, ...tools.selected]) ours.add(name);
     if (tools.skipped.length && ctx.hasUI) ctx.ui.notify(clean(`Pinote: no agent tool for field ${tools.skipped.map((name) => JSON.stringify(name)).join(', ')}. Use names that give distinct, short tool names in letters and digits.`).replace(/\n/g, ' '), 'warning');
   };
@@ -355,7 +360,7 @@ export default function pinote(pi: ExtensionAPI): void {
       ctx.ui.notify(error instanceof PinoteFailure ? error.message : 'Pinote unavailable or launch task changed: check the note CLI and task revision. Use /pinote to select manually; launch requests are never retried.', 'warning');
     }
     if (registering) register(ctx);
-    cli = session && tools ? await sessionCli(pi, ctx, session, tools.commands).catch(() => undefined) : undefined;
+    cli = session && tools?.agentInterface === 'cli' ? await sessionCli(pi, ctx, session, tools.commands).catch(() => undefined) : undefined;
     hiddenForSources = undefined;
     cliGuide = cli ? 'all' : 'none';
     // Before the startup card, which resources_discover appends.
@@ -466,7 +471,7 @@ export default function pinote(pi: ExtensionAPI): void {
   // or probe manager ownership here: use visibility from tool/prompt preparation.
   pi.events.on('context:sources-v1', (data) => {
     const { reply } = data as { reply(value: unknown): void };
-    const sections = { pinote_cli: 'CLI instructions', pinote_task_offers: 'Task offers', pinote_manager: 'Manager instructions' };
+    const sections = { ...(tools?.agentInterface === 'tools' ? {} : { pinote_cli: 'CLI instructions' }), pinote_task_offers: 'Task offers', pinote_manager: 'Manager instructions' };
     const rules: Record<string, string> = {};
     for (const rule of [...RULES, followUpRule]) rules[rule] = 'Rules';
     for (const [field, rule] of tools?.fieldRules ?? []) {
@@ -474,7 +479,7 @@ export default function pinote(pi: ExtensionAPI): void {
     }
     rules[proposal] = sections.pinote_task_offers;
     for (const rule of [ownerRule, queueRule]) rules[rule] = sections.pinote_manager;
-    if (cli) {
+    if (cli && sections.pinote_cli) {
       const guide = cliRule(cli, shownSelection == null ? 'unselected' : 'all', hiddenForSources);
       rules[singleLine(guide)] = sections.pinote_cli;
     }

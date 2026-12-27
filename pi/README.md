@@ -45,8 +45,9 @@ at the top. All search terms must match the title, description, tag or numeric I
 | **Preview** | Scrollable read-only document; above 20,000 characters it says to read through the CLI instead |
 | **Insert task prompt…** | Reviews, then inserts into an empty editor only; never submits |
 
-In the menu, creation, suggestion acceptance and shared setting changes need a
-review and a separate Cancel-first confirmation, and completion asks explicitly.
+In the menu, creation, suggestion acceptance and shared settings other than
+**Agent interface** need a review and a separate Cancel-first confirmation.
+Completion asks explicitly.
 Footer double-clicks act **without confirmation**. Failed or uncertain writes offer
 refresh/verification, **never automatic replay**: a failed write may already have
 committed, so read fresh state before retrying.
@@ -101,12 +102,15 @@ when **Field icons** is off.
 
 ### Settings
 
-**Prompts**, **Fields**, **Task offers**, **One task per Kitty tab** and
-**Footer layout** are saved in `pi-note.json` under `PI_CODING_AGENT_DIR` (default
-`~/.pi/agent`) and apply to every Pi session using that directory. Values are
-saved only after review and confirmation. A malformed file fails closed: fix it
-rather than replacing it with defaults. **New session prompt** is stored for
-compatibility only; `/new` does not insert it.
+Pinote stores shared settings in `pi-note.json` under `PI_CODING_AGENT_DIR`
+(default `~/.pi/agent`). A malformed file fails closed: fix it rather than
+replacing it with defaults. **New session prompt** is stored for compatibility
+only; `/new` does not insert it.
+
+**Agent interface** (`agentInterface`, pi-note 0.112.0+) selects **CLI**
+(`"cli"`, default) or **Direct tools** (`"tools"`). Choosing a value saves it
+immediately. Use `/reload` or start a new Pi session to apply it. Other
+settings still require review and confirmation.
 
 **Task offers** (`taskOfferPolicy`) guides the agent when no task is selected.
 With `always` (default), Pinote adds no task-offer instructions to the prompt.
@@ -114,8 +118,8 @@ With `never`, it tells the agent to propose tasks only on explicit request.
 With `github-remote`, that restriction applies unless Git reports an HTTPS or
 SSH remote hosted on `github.com` in Pi’s working directory. Pi checks locally
 at the start of each run without contacting GitHub. In all three modes, you
-can ask for a proposal when the [session CLI](#agent-tools-and-context) is
-available. You must accept it before the task is created.
+can ask for a proposal with [Direct tools or an available session CLI](#agent-tools-and-context).
+You must accept it before the task is created.
 
 **Footer layout** sets widths and which fields appear in the bottom bar. Select a
 field to show it next; select it again to hide it. Empty values stay hidden and
@@ -318,33 +322,37 @@ for Pinote’s custom messages, prompt sections and rules, including the live
 session CLI guideline. This adds no model input, reads no task data and
 requires no pi-context dependency.
 
-The selected task arrives automatically, independently of tools. With Pi's
-built-in Bash on Linux or macOS, pi-note 0.99.0+ supplies one session CLI
-command prefix for routine actions. The agent appends one of these commands:
+The selected task arrives automatically in both modes. In **CLI** mode,
+Pinote uses Pi's built-in Bash on Linux or macOS to run session commands.
+**Direct tools** exposes native tools instead, without starting the session CLI
+or adding command instructions to the prompt. Both modes use the local
+`note` backend. Image and custom-field tools stay native in both modes.
 
-| Command | Direct tool without local Bash |
+| CLI command | Direct tool |
 | --- | --- |
 | `tags` | `pinote_list_tags` |
-| `propose TITLE DESCRIPTION TAG` | None |
+| `propose TITLE DESCRIPTION TAG` | `pinote_propose` |
 | `follow-up ID TITLE DESCRIPTION TAG` | `pinote_create_follow_up` |
 | `pr ID URL` | `pinote_add_prs` |
 | `worktree ID ROOT` | `pinote_add_worktrees` |
 
-The prefix runs the packaged Node client through a private Unix socket in
+The CLI prefix runs the packaged Node client through a private Unix socket in
 a temporary directory. Pi closes it when the session stops. Commands require
 the matching Pi session ID during a run. Writes to a selected task require
 its ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
-reply is lost, check the task before retrying. If the socket cannot be
-created, Pi keeps the direct tools listed above. Proposals require the session
-CLI; there is no direct proposal tool. If a run starts without a selection and
-you select a task mid-run, Pi offers the direct tools until the next run
-can include the task commands in its prompt. The CLI prompt always includes
+reply is lost, check the task before retrying.
+
+In **CLI** mode, if Bash or the socket is unavailable, Pi falls back to
+the direct tools listed above **except** `pinote_propose`. If a run starts
+without a selection and you select a task mid-run, Pi offers direct tools
+until the next run can include the task commands in its prompt. The CLI prompt always includes
 `propose` in case you deselect a task mid-run. The command rejects proposals
 while a task is selected.
 
 As of pi-note 0.106.0, proposals and follow-ups require a saved tag.
-Use `tags` to choose one. If none exist, save a tag in Pinote first.
+Use `tags` or `pinote_list_tags` to choose one. If none exist, save a tag
+in Pinote first.
 
 The available actions follow the selection:
 

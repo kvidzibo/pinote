@@ -33,6 +33,12 @@ export function parseTaskCompletion(root: Record<string, unknown>): TaskCompleti
   if (!taskCompletionActions.includes(value as TaskCompletionAction)) throw new Error(`onTaskComplete in pi-note.json must be one of ${taskCompletionActions.join(", ")}.`);
   return value as TaskCompletionAction;
 }
+export type AgentInterface = "cli" | "tools";
+export function parseAgentInterface(root: Record<string, unknown>): AgentInterface {
+  const value = Object.hasOwn(root, "agentInterface") ? root.agentInterface : "cli";
+  if (value !== "cli" && value !== "tools") throw new Error("agentInterface in pi-note.json must be cli or tools.");
+  return value;
+}
 export const taskOfferPolicies = ["always", "github-remote", "never"] as const;
 export type TaskOfferPolicy = typeof taskOfferPolicies[number];
 export function parseTaskOfferPolicy(root: Record<string, unknown>): TaskOfferPolicy {
@@ -257,6 +263,10 @@ function replaceConfigDocument(expectedRaw: string | null, change: (root: Record
     renameSync(temp, path);
   } finally { rmSync(temp, { force: true }); closeSync(descriptor); rmSync(lock, { force: true }); }
   return raw;
+}
+export function saveAgentInterface(value: unknown, expectedRaw: string | null) {
+  const agentInterface = parseAgentInterface({ agentInterface: value });
+  return replaceConfigDocument(expectedRaw, (root) => ({ ...root, agentInterface }));
 }
 export function saveFooterConfig(config: FooterConfig, expectedRaw: string | null, handoffPrompt?: string, newSessionPrompt?: string, taskOfferPolicy?: string, fieldWatchers?: FieldWatcherConfig[], kittyOneTaskPerTab?: boolean) {
   if (taskOfferPolicy !== undefined) parseTaskOfferPolicy({ taskOfferPolicy });

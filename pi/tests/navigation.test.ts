@@ -11,6 +11,8 @@ import type { NativeView } from '../extension/protocol.ts';
 const view = (): NativeView => ({ version: 1, title: 'Pinote', revision: 'server-view', state: { screen: 'settings', selectedId: 7 }, controls: [
   { id: 'handoffPrompt', kind: 'text', multiline: true, label: 'Handoff prompt', value: '  First line  \n\nLast line  \n', revision: 'prompt-revision', confirm: 'Shared change' },
   { id: 'titleWidth', kind: 'number', label: 'Title width', value: 60, revision: 'width-revision', confirm: 'Shared change' },
+  { id: 'agentInterface', kind: 'select', label: 'Agent interface', value: 'cli', revision: 'interface-revision',
+    options: [{ label: 'CLI', value: 'cli' }, { label: 'Direct tools', value: 'tools' }] },
   { id: 'taskOfferPolicy', kind: 'select', label: 'Suggestions', value: 'off', revision: 'policy-revision', options: [{ label: 'Off', value: 'off' }] },
   { id: 'kittyOneTaskPerTab', kind: 'toggle', label: 'One task per Kitty tab', value: false, revision: 'kitty-revision' },
   { id: 'field:Owner', kind: 'action', label: 'Owner', revision: 'field-revision' },
@@ -33,7 +35,7 @@ test('grouped navigation, plain editors, cancellation, preview and pending searc
   initTheme('dark', false);
   await t.test('local groups retain server control identity and revisions', () => {
     const current = view();
-    assert.deepEqual(menuView(current, 'settings').controls.map((c) => c.id), ['__prompts', '__fields', 'taskOfferPolicy', 'kittyOneTaskPerTab', '__footer']);
+    assert.deepEqual(menuView(current, 'settings').controls.map((c) => c.id), ['__prompts', '__fields', 'agentInterface', 'taskOfferPolicy', 'kittyOneTaskPerTab', '__footer']);
     for (const [screen, id] of [['prompts', 'handoffPrompt'], ['footer', 'titleWidth'], ['fields', 'field:Owner']] as const) {
       const grouped = menuView(current, screen);
       assert.equal(grouped.revision, current.revision);
@@ -143,7 +145,13 @@ test('grouped navigation, plain editors, cancellation, preview and pending searc
     const current: NativeView = { version: 1, title: 'Pinote', revision: 'r', state: { screen: 'tasks', search: '' }, controls: taskControls };
     let step = 0;
     const session: any = { signal: new AbortController().signal, current: () => () => true, view: current,
-      refresh: async () => {}, action: async (_view: NativeView, control: { id: string }) => {
+      refresh: async () => {}, action: async (_view: NativeView, control: NativeView['controls'][number], value: string) => {
+        if (control.id === 'agentInterface') {
+          assert.equal(control.revision, 'interface-revision');
+          assert.equal(value, 'tools');
+          control.value = value;
+          return {};
+        }
         assert.ok(['screen:settings', 'screen:tasks'].includes(control.id), 'Navigation never mutates tasks');
         current.state.screen = control.id.slice(7);
         current.controls = current.state.screen === 'tasks' ? taskControls : [...view().controls, { id: 'screen:tasks', kind: 'action', label: 'Tasks' }];
@@ -160,17 +168,25 @@ test('grouped navigation, plain editors, cancellation, preview and pending searc
         case 1:
           assert.match(rows.join(' '), /Pinote \/ Settings/);
           assert.ok(rows.findIndex((row) => row.includes('Prompts')) < rows.findIndex((row) => row.includes('Fields')));
-          component.handleInput('\x1b'); break;
+          assert.match(rows.join(' '), /Agent interface/);
+          component.handleInput('\x1b[B'); component.handleInput('\x1b[B'); component.handleInput('\r'); break;
         case 2:
+          assert.match(rows.join(' '), /CLI +\[current\]/);
+          component.handleInput('\x1b[B'); component.handleInput('\r'); break;
+        case 3:
+          assert.match(rows.join(' '), /Saved.*\/reload or start a new session/);
+          assert.match(rows.join(' '), /Direct tools/);
+          component.handleInput('\x1b'); break;
+        case 4:
           assert.match(rows.join(' ').replace(/\x1b_pi:\/?fc\x07/g, ''), /Sample/);
           component.handleInput('\t'); break;
-        case 3: component.handleInput('\t'); break; // Tab returns to tasks too.
-        case 4: component.handleInput('\x1b'); break; // Root closes, no old home screen.
+        case 5: component.handleInput('\t'); break; // Tab returns to tasks too.
+        case 6: component.handleInput('\x1b'); break; // Root closes, no old home screen.
         default: assert.fail('Unexpected extra menu');
       }
     }) } };
     await new PinoteUI({} as any, session).open(ctx);
-    assert.equal(step, 5);
+    assert.equal(step, 7);
     assert.equal(parentScreen('tasks'), undefined);
     assert.equal(parentScreen('settings'), 'tasks');
   });

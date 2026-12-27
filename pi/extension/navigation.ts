@@ -22,7 +22,7 @@ export function menuView(view: NativeView, screen: Screen): NativeView {
       title = 'Pinote / Settings'; body = 'Shared settings · affects every Pi session. Task values are unchanged.';
       controls = [group('prompts', 'Prompts', 'Edit shared task prompts.'),
         group('fields', 'Fields', 'Manage global field visibility, display settings and automatic agent instructions.'),
-        ...take('taskOfferPolicy', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, field icons, and which fields appear in the bottom bar.')];
+        ...take('agentInterface', 'taskOfferPolicy', 'kittyOneTaskPerTab'), group('footer', 'Footer layout', 'Set widths, the field cap, field icons, and which fields appear in the bottom bar.')];
       break;
     case 'prompts':
       title = 'Pinote / Settings / Prompts'; body = 'Shared prompts · each change requires review and confirmation.';

@@ -203,6 +203,26 @@ test('default package loads through Pi and two sessions share real local notes',
     assert.ok(filtered.every((message: any) => !message.content.includes('Continue elsewhere')));
     assert.equal(JSON.parse(modelMessages[1].content).task.fields.Next, 'Continue elsewhere', 'Redaction does not rewrite history');
     await assert.rejects(call(first, 'set_next', { value: 'Should not write' }, ctx));
+    // Direct tools use the session's live saved tags and leave creation to the acceptance UI.
+    writeFileSync(settingsPath, JSON.stringify({ ...settings, agentInterface: 'tools' }));
+    const { extension: direct } = await load(otherEntries, true);
+    await event(direct, 'session_start', otherCtx);
+    assert.deepEqual(activeTools.get(otherEntries)!(), ['read', 'bash', 'pinote_propose', 'pinote_list_tags']);
+    const propose = (args: unknown) => call(direct, 'propose', args, otherCtx);
+    assert.deepEqual(parsed(await call(direct, 'list_tags', {}, otherCtx)), ['Later', exact]);
+    const suggestion = { title: 'Review backups', description: 'Keep **Markdown**', tag: exact };
+    assert.match(parsed(await propose(suggestion)).status, /No task is created or selected until accepted/);
+    const pending = otherEntries.at(-1).data.state;
+    assert.equal(pending.selectedId, null);
+    assert.equal(pending.proposal.text, 'Review backups\n\nKeep **Markdown**');
+    assert.equal(pending.proposal.tag, exact);
+    assert.equal(pending.proposal.creatorSession, otherCtx.sessionManager.getSessionId());
+    await assert.rejects(propose({ ...suggestion, title: 'Two\nlines' }), /title/);
+    await assert.rejects(propose({ ...suggestion, description: 'x'.repeat(3997) }), /4000/);
+    await assert.rejects(propose({ ...suggestion, tag: 'Unsaved' }), /saved tag/);
+    assert.deepEqual(otherEntries.at(-1).data.state, pending);
+    await event(direct, 'session_shutdown', otherCtx, { reason: 'quit' });
+    extensions.pop();
     // Load a shell-enabled session against the same profile and a real CLI.
     if (process.platform !== 'win32') {
       const fields = [{ name: 'PRs', enabled: true }, { name: 'Worktrees', enabled: true }, ...settings.footer.fields];
