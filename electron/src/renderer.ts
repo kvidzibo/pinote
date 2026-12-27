@@ -373,8 +373,6 @@ async function addTask(start: boolean): Promise<void> {
   }
   if (start && added && !closing) await runCustomAction(added, customAction('kitty')!);
 }
-// The values picked beside the new-task input, written to the task just added. A failure is reported by the write;
-// the task then exists without them.
 let adding = false;
 let nativeMenuOpen = false;
 let finding = false, findQuery = '';

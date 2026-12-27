@@ -317,7 +317,7 @@ last tabs. Settings reopens on the tab used last.
   `{field:Name}` now get its task values; remove the placeholder if unwanted. The
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews and these settings; with none
-  only the name shows, and the picker keeps its list icon.
+  only the name shows.
   **Pi footer layout** sets the title and field widths, the maximum number of
   fields, the bar order and **Icons instead of labels**, which shows a field's
   icon in place of its label in Pi's footer

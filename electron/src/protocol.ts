@@ -393,7 +393,7 @@ export type FooterSettings = { titleWidth: number; fieldWidth: number; maxFields
 export type FieldSettings = { raw: string | null; footer: FooterSettings };
 /** What Pi's parser accepts for a saved footer. */
 export type FooterInput = Omit<FooterSettings, 'fields' | 'bar' | 'fieldsDefined'> & { bar?: string[]; fields?: Omit<FieldDefinition, 'saved'>[] };
-/** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links, and for a choice its options' labels. */
+/** How a field is shown: its type and icon, for list entries the definition's format and whether URLs are links. */
 export type FieldDisplay = Pick<FieldDefinition, 'name' | 'type' | 'link' | 'format' | 'icon'>;
 export type ReviewPR = { url: string; state?: string; color: 'success' | 'warning' | 'error' | 'muted' | 'accent' | 'text'; diff?: { additions: number; deletions: number } };
 export type PreviewData = { task: Task; workerCost?: number | null; markdown: boolean; unread: boolean; fields?: FieldDisplay[] };
