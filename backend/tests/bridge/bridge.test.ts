@@ -685,3 +685,57 @@ test('snapshots match the reference for schema8 metadata, config and ordering', 
     assert.deepEqual(actual, expected[view]);
   }
 });
+test('a chain is saved, shown, started once in Kitty and removed through the bridge', async () => {
+  const bin = join(root, 'bin'), project = join(root, 'project'), log = join(root, 'kitty.log'), path = process.env.PATH;
+  mkdirSync(bin); mkdirSync(project);
+  writeFileSync(join(bin, 'pi'), '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'kitty'), `#!/bin/sh
+echo "$*" >> '${log}'
+case "$*" in *launch*) echo 42;; *) echo '[]';; esac
+`, { mode: 0o755 });
+  Object.assign(process.env, { PATH: `${bin}:${path}`, KITTY_LISTEN_ON: 'unix:@pinote-chain-test' });
+  const launches = () => existsSync(log) ? readFileSync(log, 'utf8').split(/^(?=@ )/m).filter(entry => entry.includes(' launch ')) : [];
+  await call('create_tag', { name: 'work', folder: project });
+  const ids: number[] = [];
+  for (const [text, tag] of [['First', null], ['Second', 'work'], ['No folder', null], ['Other tag', 'work'], ['Last', 'work']]) ids.push(Number((await call('add', { text, tag })).id));
+  const [first, second, folderless, , last] = ids, start = { later: [], command: ['pi'], handoff: true, launchModel: 'example/model', piLaunch: true };
+  for (const steps of [[], [[first]], [[first], []], [[first], [first]], [[first], ['2']], [first, second]]) assert.throws(() => validate(request('save_chain', { steps })));
+  for (const patch of [{ later: [{ id: second }] }, { directory: project }, { command: [] }, { tags: 'work' }]) assert.throws(() => validate(request('chain_start', { ...start, ...patch })));
+  const { chain } = await call('save_chain', { steps: [[first], [second, folderless], [last]] });
+  assert.deepEqual(await call('chain_start', start), { changed: false });
+  const done = async (id: number, state: string) => call('transition', { ...target(BigInt(id)), state, action: 'done' });
+  await done(first, 'active');
+  assert.deepEqual(await call('chain_start', start), { changed: true, id: BigInt(second) });
+  assert.equal(launches().length, 1);
+  assert.match(launches()[0], new RegExp(`--cwd=${project} .*"task_id":${second},.*:--model :example/model`, 's'));
+  assert.deepEqual(await call('chain_start', start), { changed: true, id: BigInt(folderless), error: 'Its tag has no folder.' });
+  assert.deepEqual(await call('chain_start', start), { changed: false });
+  const steps = JSON.parse(jsonStringify((await call('snapshot', { view: 'archive' })).chains))[0].steps;
+  assert.deepEqual(steps.map((step: any[]) => step.map(task => [task.id, task.title, task.state, task.status])),
+    [[[first, 'First', 'done', 'started']], [[second, 'Second', 'in_progress', 'started'], [folderless, 'No folder', 'active', 'failed']], [[last, 'Last', 'active', 'waiting']]]);
+  await done(second, 'in_progress'); await done(folderless, 'active');
+  // Nothing opened: the task is not started again and says why.
+  process.env.PATH = join(root, 'empty');
+  const failed = await call('chain_start', start);
+  assert.match(failed.error, /cannot find kitty/);
+  const [note] = (await call('snapshot', { view: 'active' })).notes.filter((n: any) => Number(n.id) === last);
+  assert.equal(note.state, 'active');
+  assert.deepEqual(await call('chain_start', start), { changed: false });
+  assert.deepEqual(await call('remove_chain', { chain: Number(chain) }), { changed: true });
+  assert.equal((await respond(request('remove_chain', { chain: Number(chain) }), paths)).ok, false);
+  assert.equal((await call('snapshot', { view: 'active' })).chains, undefined);
+});
+test('an uncertain chained launch stays in progress and is never repeated', async () => {
+  const bin = join(root, 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'pi'), '#!/bin/sh\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'kitty'), '#!/bin/sh\ncase "$*" in *launch*) exit 1;; *) echo "[]";; esac\n', { mode: 0o755 });
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, KITTY_LISTEN_ON: 'unix:@pinote-chain-test' });
+  await call('create_tag', { name: 'work', folder: root });
+  await call('add', { text: 'First', tag: null }); await call('add', { text: 'Second', tag: 'work' });
+  await call('save_chain', { steps: [[1], [2]] });
+  await call('transition', { ...target(1n), state: 'active', action: 'done' });
+  const start = { later: [], command: ['pi'], handoff: true };
+  assert.equal((await respond(request('chain_start', start), paths)).error.code, 'unknown');
+  assert.equal((await call('snapshot', { view: 'active' })).notes[0].state, 'in_progress');
+  assert.deepEqual(await call('chain_start', start), { changed: false });
+});

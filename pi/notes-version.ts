@@ -43,11 +43,13 @@ export function profileDatabase() {
  * read() changes after any other connection commits or the file is replaced;
  * undefined means it cannot tell and the caller must read through the CLI.
  * close() while idle: an open connection can block journal-mode changes. */
-export function notesVersion() {
+export function notesVersion(path?: string) {
   const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const currentDatabase = () => resolveAbsolutePath(profileDatabase(), bytes => utf8.decode(bytes));
-  const database = currentDatabase();
+  const database = path ?? currentDatabase();
   let db: DatabaseSync | undefined, inode: number | undefined, opened = 0;
+  // Schema 17 only added task chains.
+  const supported = () => !!db && [16, 17].includes(Number(db.prepare('PRAGMA user_version').get()!.user_version));
   const close = () => { try { db?.close(); } catch { /* Already closed. */ } db = undefined; };
   return {
     database,
@@ -65,14 +67,14 @@ export function notesVersion() {
       } catch { close(); return undefined; }
     },
     managedDispatches() {
-      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return new Map<number, string>();
+      if (!db || !supported()) return new Map<number, string>();
       return new Map(db.prepare(`SELECT note_id,launch_id FROM agent_dispatches
         WHERE manager_session<>'' AND pi_session_id IS NOT NULL`).all().map(row => [Number(row.note_id), String(row.launch_id)]));
     },
     /** The last event and each open task's committed fields; undefined means the caller must read history.
      * Editor drafts are left out: undoing one emits no event. */
     openFields() {
-      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return;
+      if (!db || !supported()) return;
       // Read first, so that a change committed in between is delivered again rather than missed.
       const cursor = Number(db.prepare('SELECT COALESCE(MAX(id),0) AS id FROM events').get()!.id);
       const tasks = db.prepare(`SELECT e.id,e.note_id,f.value FROM notes n
@@ -84,11 +86,16 @@ export function notesVersion() {
     // Read only the fields needed to check the gate, never the private report.
     // Wait for any editor draft to be checkpointed before freezing it for review.
     pendingReviews() {
-      if (!db || db.prepare('PRAGMA user_version').get()!.user_version !== 16) return [];
+      if (!db || !supported()) return [];
       return db.prepare(`SELECT n.id,n.updated_at,n.agent_notes FROM pending_reviews p
         JOIN notes n ON n.id=p.note_id WHERE n.agent_status='working'
         AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
         { id: number; updated_at: string; agent_notes: string }[];
+    },
+    /** Whether a task chain has a task to start. */
+    chainReady() {
+      return !!db && db.prepare('PRAGMA user_version').get()!.user_version === 17 &&
+        !!db.prepare("SELECT 1 FROM chain_tasks WHERE status='ready' LIMIT 1").get();
     },
     close,
   };

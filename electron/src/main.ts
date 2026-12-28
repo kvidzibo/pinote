@@ -10,6 +10,7 @@ import qrcode from 'qrcode-generator';
 import { LiveTasks } from './live-tasks.ts';
 import { piModels } from './pi-models.ts';
 import { piPromptNames } from './pi-prompts.ts';
+import { notesVersion } from '../../pi/notes-version.ts';
 import { LiveStore } from '../../pi/extension/live-store.ts';
 import { desktopBackups } from './backups.ts';
 import { Backend } from './backend.ts';
@@ -547,8 +548,8 @@ async function boot() {
           await persist().catch(() => { state.warning = 'Task operation finished, but local draft state could not be saved. Check tasks before retrying.'; log('Cannot persist Electron state after task operation.'); });
           // Phone-initiated writes have no renderer awaiting their result. Live starts
           // need the same recovery controls, but not an ordinary transfer report.
-          if (grant || op === 'phone_transfer') {
-            const report = !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
+          if (grant || op === 'phone_transfer' || op === 'chain_start') {
+            const report = op === 'phone_transfer' && !grant && response.ok ? (response.result as Operations['phone_transfer']['result']).report : null;
             if ((report || state.warning) && window && !window.isDestroyed()) window.webContents.send('phone-received', report, state.warning);
           }
         }
@@ -556,6 +557,35 @@ async function boot() {
       });
       tasks = work.then(() => {}, () => {});
       return work;
+  };
+  // Task chains: only the main process starts the next tasks, since a hidden page does not poll. The backend marks each one
+  // started before it opens Kitty. Tasks that became ready while Pinote was closed or in recovery start here later.
+  const chainNotes = notesVersion(database);
+  let chainWork = false, chainRetry = 0;
+  // A read can meet another client's exclusive lock: the next tick tries again.
+  const chainReady = () => { try { return chainNotes.read() !== undefined && chainNotes.chainReady(); } catch { return false; } };
+  const startChained = async () => {
+    if (chainWork || Date.now() < chainRetry) return;
+    chainWork = true; const failed: string[] = [];
+    try {
+      while (!closing && !exiting && !readonly && !state.warning && chainReady()) {
+        const action = state.customActions?.find(saved => saved.id === KITTY_ACTION.id) ?? KITTY_ACTION;
+        const response = await callBackend('chain_start', {
+          later: Object.entries(state.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
+          handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }), ...(action.tags && { tags: action.tags }),
+          ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }),
+        }) as Result<Operations['chain_start']['result']>;
+        if (!response.ok) {
+          // Another client holds the lock only briefly. Anything else needs the user or time.
+          if (response.error.code !== 'busy') { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
+          break;
+        }
+        const { id, error } = response.result;
+        if (error) failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`);
+      }
+    } catch { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
+    finally { chainWork = false; }
+    if (failed.length && window && !window.isDestroyed()) { log('A chained task was not started.'); window.webContents.send('chain-failed', failed.join('\n')); }
   };
   const backups = desktopBackups(identity.database, () => window!, () => closing || readonly || !!state.warning, log);
   const handlers: Record<string, (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown> = {
@@ -695,7 +725,7 @@ async function boot() {
       try { return await managerWork; } finally { managerWork = undefined; }
     },
     // A page runs commands only as saved custom actions, through run-action.
-    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'manager'
+    backend: (_event, op: unknown, params: unknown) => op === 'action_command' || op === 'kitty' || op === 'duplicate_open' || op === 'phone_transfer' || op === 'chain_start' || op === 'manager'
       ? { protocol:1,ok:false,error:{code:'invalid',message:'Invalid operation.'} } : callBackend(op, params),
     // The definitions are trusted like watchers: a new or changed command is confirmed in a native dialog, which a page cannot answer.
     'save-custom-actions': async (_event, value: unknown) => {
@@ -967,6 +997,7 @@ async function boot() {
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(name, (event,...args) => { trusted(event); return handler(event,...args); });
   await window.loadURL(`${origin}/index.html`);
+  setInterval(() => void startChained(), 1000).unref();
   backups.tick();
   setInterval(backups.tick, 15 * 60 * 1000).unref();
 }

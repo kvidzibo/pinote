@@ -4818,6 +4818,7 @@ function showPhoneReport(next: PhoneReport): void {
   phoneReport = { shown, draw }; draw();
 }
 api.onPhoneReceived((received, warning) => { if (warning) recoveryWarning(warning, true); if (received) showPhoneReport(received); void track(refresh()); });
+api.onChainFailed(problem => { report(problem); void track(refresh()); });
 api.onCloseRequested(() => {
   if (closing || closeRequested) return;
   closeRequested = true;
