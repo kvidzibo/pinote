@@ -303,15 +303,15 @@ export class Store {
     const task=this.row('SELECT chain_id,step FROM chain_tasks WHERE note_id=?',id); if(!task) return;
     if(target==='removed') { this.run('DELETE FROM chain_tasks WHERE note_id=?',id); this.pruneChain(task.chain_id); return; }
     // Restoring keeps `started`: neither this task nor the ones after it start again. Those not started yet wait for its next completion.
-    if(target!=='done') this.run(`UPDATE chain_tasks SET status='waiting' WHERE chain_id=?1 AND status='ready'
-      AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=?1 AND step>?2)`,task.chain_id,task.step);
+    if(target!=='done') this.run(`UPDATE chain_tasks SET status='waiting' WHERE chain_id=? AND status='ready'
+      AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=? AND step>?)`,task.chain_id,task.chain_id,task.step);
     if(target==='scheduled') { this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=? AND status='ready'",id); return; }
     if(target==='active') return;
     this.run("UPDATE chain_tasks SET status='started',error=NULL WHERE note_id=?",id);
     if(target!=='done'||this.row("SELECT 1 FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.chain_id=? AND c.step=? AND n.state<>'done'",task.chain_id,task.step)) return;
-    this.run(`UPDATE chain_tasks SET status='ready',error=NULL WHERE chain_id=?1
-      AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=?1 AND step>?2) AND status IN ('waiting','failed')
-      AND note_id IN (SELECT id FROM notes WHERE state='active' AND agent_status IS NULL)`,task.chain_id,task.step);
+    this.run(`UPDATE chain_tasks SET status='ready',error=NULL WHERE chain_id=?
+      AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=? AND step>?) AND status IN ('waiting','failed')
+      AND note_id IN (SELECT id FROM notes WHERE state='active' AND agent_status IS NULL)`,task.chain_id,task.chain_id,task.step);
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
   /** Creates a chain or replaces the steps of an existing one. Saving starts nothing: only a later completion does. */
