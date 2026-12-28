@@ -53,8 +53,8 @@ export class ReminderModel {
       const runs = view === 'active' ? agentRuns(store, notes, this.paths.database) : undefined;
       const costs = view === 'scheduled' ? undefined : LocalStore.desktopCosts(store.connection, this.paths.database, view === 'archive');
       // A finished report waits for the user, not for its session.
-      const lostSessions = view === 'active' ? LocalStore.lostSessions(this.paths.database,
-        notes.filter(n => n.state === 'in_progress' && n.agent_status !== 'complete').map(n => n.id)) : undefined;
+      const lost = view === 'active' ? LocalStore.lostSessions(this.paths.database,
+        notes.filter(n => n.state === 'in_progress' && n.agent_status !== 'complete').map(n => n.id)) : {};
       const work = LocalStore.taskRuns(this.paths.database), taskRuns: typeof work = {}, unsummarized: Record<string, number> = {};
       for (const n of notes) if (!n.agent_status && work[String(n.id)]) taskRuns[String(n.id)] = work[String(n.id)];
       // Recently completed work. Turning summaries on must not send a backlog to the model.
@@ -66,7 +66,7 @@ export class ReminderModel {
       const tags = Object.keys(folders)
         .sort((a, b) => codepointCompare(latest.get(a) ?? '', latest.get(b) ?? '') || codepointCompare(caseFold(a), caseFold(b)) || codepointCompare(a, b))
         .map(name => ({ name, folder: folders[name], available: folder_available(folders[name]) }));
-      return { notes, tags, agentRuns: runs, lostSessions, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...costs };
+      return { notes, tags, agentRuns: runs, ...lost, ...(Object.keys(taskRuns).length ? { taskRuns } : {}), ...(Object.keys(unsummarized).length ? { unsummarized } : {}), ...(chains.length ? { chains } : {}), ...costs };
     } finally { store.close(); }
   }
   completed_ids(ids: Set<Id>): Set<Id> {

@@ -794,19 +794,30 @@ try {
   // The plug marks a started task whose Pi is gone and resumes its last session without asking which.
   const lostTask = note('agent','start',String(multiple.id),'--expected-updated-at',multiple.updated_at);
   const carried = 'c1234567-89ab-4cde-8fab-0123456789ab';
-  const openTask = pid => {
+  const openTask = (pid,moved=false) => {
     const db = new DatabaseSync(join(env.XDG_DATA_HOME,'pinote/notes.db.local.db'));
     db.exec('PRAGMA busy_timeout=2000');
     db.exec('DELETE FROM task_sessions');
     for (const [session,used] of [[carried,2],[one,1]]) db.prepare('INSERT OR REPLACE INTO task_sessions VALUES(?,?,?,?,NULL,1,?)').run(lostTask.id,session,iconFile,pid,used);
+    if (moved) db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,NULL,1,3)').run(single.id,carried,iconFile,process.pid);
     db.close();
   };
   LocalStore.open(join(env.XDG_DATA_HOME,'pinote/notes.db'),true).close();
   openTask(process.pid);
   const plug = page.locator('.lost-session'), lostRow = page.locator(`.task-row.progress[data-id="${lostTask.id}"]`);
   await lostRow.waitFor(); assert.equal(await plug.count(),0);
+  // A running Pi moved the session to another task: a second copy opens only when confirmed.
+  openTask(2147483647,true);
+  await lostRow.getByRole('button',{name:`Pi session still open without task ${lostTask.id} — resume in Kitty…`,exact:true}).waitFor();
+  await writeFile(kittyLog,'');
+  await plug.click();
+  const second = page.getByRole('dialog',{name:'Session still open',exact:true});
+  await second.getByRole('button',{name:'Open second copy',exact:true}).waitFor();
+  await shot('live-session');
+  await page.keyboard.press('Escape'); await second.waitFor({state:'detached'});
+  assert.doesNotMatch(await readFile(kittyLog,'utf8'),/"launch"/);
   openTask(2147483647);
-  await lostRow.locator('.lost-session').waitFor();
+  await lostRow.getByRole('button',{name:`Pi session closed — resume task ${lostTask.id} in Kitty`,exact:true}).waitFor();
   assert.equal(await plug.count(),1);
   assert.equal(await plug.getAttribute('aria-label'),`Pi session closed — resume task ${lostTask.id} in Kitty`);
   await until(()=>plug.locator('img').evaluate(img=>img.naturalWidth>0),'plug icon loaded');
