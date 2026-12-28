@@ -297,6 +297,41 @@ try {
   assert.equal(await selected.getAttribute('src'), `images/${hash}`);
   assert.equal(createHash('sha256').update(Buffer.from(worker.data, 'base64')).digest('hex'), hash);
   await page.screenshot({ path:join(root,'selected-preview.png') });
+  await page.keyboard.press('Escape'); await preview.waitFor({ state:'detached' });
+
+  // An attached Markdown file opens read-only from the task preview.
+  const report = join(root,'audit [1].md'), content = '# Audit\n\nSee [the site](https://example.org/) and [a file](other.md).\n\n| Check | Result |\n|---|---|\n| Links | ok |\n\n<b id="raw">raw</b>\n\n![remote](https://example.org/x.png)\n\n' + Array.from({length:60}, (_, i) => `- Finding ${i + 1}`).join('\n') + '\n';
+  await writeFile(report, content);
+  const add = spawnSync(env.PINOTE_NOTE_COMMAND, ['--no-notify','add','--checked','--json','--file',report,'Read the audit'], { env, encoding:'utf8' });
+  assert.equal(add.status, 0, add.stdout + add.stderr);
+  await unlink(report);
+  const reportTask = JSON.parse(add.stdout), reportHash = createHash('sha256').update(content).digest('hex');
+  await page.locator(`[data-id="${reportTask.id}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  await preview.getByRole('link',{name:'audit [1].md',exact:true}).click();
+  const opened = page.getByRole('dialog',{name:'audit [1].md',exact:true});
+  await opened.getByRole('heading',{name:'Audit',exact:true}).waitFor();
+  await page.waitForTimeout(300); await page.screenshot({ path:join(root,'attached-file.png') });
+  await opened.getByRole('cell',{name:'ok',exact:true}).waitFor();
+  assert.equal(await opened.locator('#raw, .file-content img, textarea, [contenteditable="true"]').count(), 0, 'Only plain rendered Markdown');
+  assert.deepEqual(await opened.locator('a').evaluateAll(links => links.map(a => a.getAttribute('href'))), ['https://example.org/', null]);
+  await page.keyboard.press('End');
+  await until(() => opened.locator('.file-content').evaluate(body => body.scrollTop > 0), 'The keyboard scrolls the file');
+  assert.equal(await page.evaluate(hash => new Promise(done => { const image = new Image(); image.onload = () => done('shown'); image.onerror = () => done('refused'); image.src = `images/${hash}`; }), reportHash), 'refused');
+  assert.equal(await app.evaluate(async ({net}, hash) => (await net.fetch(`pinote-app://ui/images/${hash}`)).status, reportHash), 404, 'The image address does not serve Markdown');
+  await page.keyboard.press('Escape'); await opened.waitFor({ state:'detached' });
+  assert.ok(await preview.isVisible(), 'Escape closes the file, not the preview');
+  // Exported beside the task like a picture.
+  const exportedPath = join(exports,'audit.md');
+  await app.evaluate((_electron, path) => { globalThis.__saveAs = path; }, exportedPath);
+  await page.evaluate(({ id, text, tag, state, created_at, updated_at }) => window.pinote.exportNote({ id, text, tag, state, created_at, updated_at }), call('snapshot',{view:'active'}).notes.find(n => n.id === reportTask.id));
+  assert.ok((await read(exportedPath)).endsWith(`[audit \\[1\\].md](audit.assets/${reportHash.slice(0,16)}.md)`));
+  assert.equal(await read(join(exports,'audit.assets',`${reportHash.slice(0,16)}.md`)), content);
+  await page.keyboard.press('Escape'); await preview.waitFor({ state:'detached' });
+  // A file that is gone reports an error.
+  const lost = call('add', { text:`Lost audit\n\n[gone.md](pinote:sha256-${'1'.repeat(64)})`, tag:null }).id;
+  await page.locator(`[data-id="${lost}"]`).getByRole('button',{name:'Preview full task',exact:true}).click();
+  await preview.getByRole('link',{name:'gone.md',exact:true}).click();
+  await page.locator('#notice').getByText('This attached file was deleted or cannot be loaded.',{exact:true}).waitFor();
   assert.deepEqual(errors, []);
   console.log(`Image validation screenshots: ${root}`);
 } catch (error) { await saveFailure(app, root); console.error(`Failure artifacts: ${root}`); throw error; }

@@ -267,7 +267,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
   if (operation === 'tag_usage') return exact(result, ['tasks','open']) && count(result.tasks) && count(result.open) && (result.open as number) <= (result.tasks as number);
   if (operation === 'template_uses') return Array.isArray(result) && [...result].every(v => v === null || str(v, 128) && !Number.isNaN(Date.parse(v as string)));
   if (!record(result)) return false;
-  if (operation === 'image') return result.found === false ? Object.keys(result).length === 1 : result.found === true && imageMime(result.mime) && base64(result.data);
+  if (operation === 'image') return result.found === false ? Object.keys(result).length === 1 : result.found === true && (imageMime(result.mime) || result.mime === 'text/markdown') && base64(result.data);
   if (operation === 'image_add') return typeof result.changed === 'boolean' && imageHash(result.hash) && imageMime(result.mime) && [result.width, result.height].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n > 0);
   if (operation === 'image_prune') return typeof result.changed === 'boolean' && Array.isArray(result.removed) && result.removed.every(imageHash);
   if (operation === 'phone_transfer' && exact(result, ['report', 'missing'])) return result.report === null && Array.isArray(result.missing) && result.missing.every(imageHash);
@@ -279,11 +279,12 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     count(result.occupied) && count(result.max_parallel) && count(result.waiting);
   if (operation === 'handshake') return result.protocol === 1 && str(result.version,128) && absolute(result.database);
   if (operation === 'stats') {
-    const { database, log, tasks, images } = result;
-    return exact(result, ['database','log','tasks','images','events']) && count(result.events) &&
+    const { database, log, tasks, images, files } = result;
+    return exact(result, ['database','log','tasks','images','files','events']) && count(result.events) &&
       exact(database, ['path','bytes','modified']) && absolute(database.path) && count(database.bytes) && str(database.modified,128) && !Number.isNaN(Date.parse(database.modified as string)) &&
       exact(log, ['path','bytes']) && absolute(log.path) && (log.bytes === null || count(log.bytes)) &&
-      exact(tasks, ['active','in_progress','scheduled','done','removed']) && Object.values(tasks).every(count) && exact(images, ['count','bytes']) && count(images.count) && count(images.bytes);
+      exact(tasks, ['active','in_progress','scheduled','done','removed']) && Object.values(tasks).every(count) &&
+      [images, files].every(stored => exact(stored, ['count','bytes']) && count(stored.count) && count(stored.bytes));
   }
   if (operation === 'action_command' && !(Array.isArray(result.command) && result.command.length > 0 && result.command.length <= CUSTOM_ACTION_LIMITS.arguments && result.command.every(part => str(part, 131072)) && absolute(result.directory) && (result.launch === undefined || str(result.launch, 65536)))) return false;
   if (operation === 'snapshot') {

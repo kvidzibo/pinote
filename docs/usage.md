@@ -54,6 +54,7 @@ authorship. Upgrade pi-note to 0.89.0+ for its manual **New task** form.
 pinote "check backups"     # Add, save, then refresh/reopen the desktop reminder
 pinote add --tag Website "Fix the menu" # Add with a tag
 pinote add --image before.png --image after.png "Fix overlap" # Attach images
+pinote add --file audit.md "Fix the findings" # Attach a Markdown file
 pinote add --after 12 "Announce it" # Link it into the task chain step after note 12
 pinote chain create 12 13,14 15 # 12 first, then 13 and 14 together, then 15
 pinote add --json "later"  # Save a task and return its details without notifying
@@ -96,6 +97,10 @@ pinote export --all        # Active and done notes; removed/scheduled notes rema
   side. Repeat it for up to 20 images. They follow the text in order, labelled by file
   name; an identical image is attached once. If any file is unsupported, too
   large or cut short, no note is saved.
+- `add --file FILE.md` (CLI 0.98.0+) attaches a copy of a Markdown file: UTF-8 text up to
+  1 MiB. Repeat it for up to 10 files. Each is linked by its name after any images, as
+  `[audit.md](pinote:sha256-HASH)`; identical content is attached once. If any file is
+  refused, no note is saved. Later changes to the original file do not change the copy.
 
 ### Agent handoffs
 
@@ -167,7 +172,8 @@ completion; a stale revision fails without changing anything.
   are rejected; use `--remove`. Conflicting set/remove labels are rejected.
   `field-events` and `task-events` report a list as text, one entry per line.
 - **`image`** (CLI 0.30.0+) reads a stored image by the 64-character hash in
-  its `![alt](pinote:sha256-HASH)` reference.
+  its `![alt](pinote:sha256-HASH)` reference, or an attached Markdown file by the
+  hash in its link.
 
 #### Attach the selected design
 

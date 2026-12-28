@@ -488,6 +488,8 @@ test('image operations accept only bounded base64 and SHA-256 hashes', () => {
   assert.ok(validParams('image', { hash }) && !validParams('image', { hash: hash.toUpperCase() }) && !validParams('image', { hash: '../index.html' }));
   assert.ok(validParams('image_prune', { keep: [hash] }) && !validParams('image_prune', { keep: ['x'] }));
   assert.ok(validEnvelope('image', { protocol: 1, ok: true, result: { found: true, mime: 'image/webp', data: 'UklGRg==' } }));
+  assert.ok(validEnvelope('image', { protocol: 1, ok: true, result: { found: true, mime: 'text/markdown', data: 'IyBB' } }));
+  assert.ok(!validEnvelope('image_add', { protocol: 1, ok: true, result: { changed: true, hash, mime: 'text/markdown', width: 0, height: 0 } }));
   assert.ok(validEnvelope('image', { protocol: 1, ok: true, result: { found: false } }));
   assert.ok(!validEnvelope('image', { protocol: 1, ok: true, result: { found: true, mime: 'image/svg+xml', data: 'UklGRg==' } }));
   assert.ok(validEnvelope('image_add', { protocol: 1, ok: true, result: { changed: true, hash, mime: 'image/png', width: 2, height: 2 } }));
@@ -497,11 +499,11 @@ test('image operations accept only bounded base64 and SHA-256 hashes', () => {
 });
 test('stats is a read-only operation with a validated result', () => {
   const result = { database: { path: '/home/u/.local/share/pinote/notes.db', bytes: 4096, modified: '2026-11-27T22:40:00.000Z' }, log: { path: '/home/u/.local/state/pinote/app.log', bytes: null },
-    tasks: { active: 3, in_progress: 1, scheduled: 0, done: 2, removed: 0 }, images: { count: 1, bytes: 120 }, events: 9 };
+    tasks: { active: 3, in_progress: 1, scheduled: 0, done: 2, removed: 0 }, images: { count: 1, bytes: 120 }, files: { count: 0, bytes: 0 }, events: 9 };
   assert.ok(validParams('stats', {}) && !validParams('stats', { path: '/etc/passwd' }) && !mutating('stats'));
   assert.ok(validEnvelope('stats', { protocol: 1, ok: true, result }));
   for (const bad of [{ ...result, database: { ...result.database, path: 'notes.db' } }, { ...result, database: { ...result.database, modified: 'yesterday' } }, { ...result, log: { ...result.log, bytes: -1 } },
-    { ...result, tasks: { ...result.tasks, done: 1.5 } }, { ...result, images: { count: 1 } }, { ...result, events: undefined }, { ...result, extra: 1 }])
+    { ...result, tasks: { ...result.tasks, done: 1.5 } }, { ...result, images: { count: 1 } }, { ...result, files: undefined }, { ...result, events: undefined }, { ...result, extra: 1 }])
     assert.ok(!validEnvelope('stats', { protocol: 1, ok: true, result: bad }));
 });
 test('template uses are a read-only operation with a validated result', () => {

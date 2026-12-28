@@ -386,6 +386,8 @@ In **CLI** mode with Bash, the prompt also gives the regular
 [`add`](../docs/usage.md) command, for use only when you ask for a task.
 It works with or without a selected task and creates an unstarted task with a saved
 tag. If open notes have that tag, the agent compares them first. It needs note 0.83.0+, or 0.85.0+ to attach images with `--image`.
+Since pi-note 0.134.0, the prompt also offers `--file`, which attaches Markdown files and needs note 0.98.0+.
+The agent working on a task gets a private, readable copy of up to 20 images and 10 Markdown files.
 With note 0.89.0+, agents can also link tasks into [chains](../docs/usage.md#task-chains):
 `pinote add --after ID` creates a task in the step after another, and `pinote chain`
 creates, shows, changes or removes a chain. Neither starts a task. Since pi-note
