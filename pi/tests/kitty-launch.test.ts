@@ -273,6 +273,15 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   assert.deepEqual(sessions(), { lostSessions: { [task.id]: session }, liveSessions: [session] }, 'the session moved to another task');
   await quit(resumed);
   assert.deepEqual(sessions(), { lostSessions: { [task.id]: session, [other.id]: session } });
+  // Another process resumes the session without a task.
+  const pid = Object.getOwnPropertyDescriptor(process, 'pid')!;
+  Object.defineProperty(process, 'pid', { ...pid, value: process.ppid });
+  try {
+    LocalStore.openTask(database, session, first.ctx.sessionManager.getSessionFile(), null);
+    assert.deepEqual(sessions(), { lostSessions: { [task.id]: session, [other.id]: session }, liveSessions: [session] });
+    LocalStore.openTask(database, session, first.ctx.sessionManager.getSessionFile(), undefined);
+    assert.equal(sessions().liveSessions, undefined);
+  } finally { Object.defineProperty(process, 'pid', pid); }
   // /new carries the task into a conversation the task itself doesn't list.
   const before = await open(undefined, structuredClone(resumed.entries), 'startup', '', 'tui', session);
   const carried = await open(undefined, [], 'new');

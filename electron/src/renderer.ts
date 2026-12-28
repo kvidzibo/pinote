@@ -3409,7 +3409,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
     default: { const custom = customAction(action); if (custom) await runCustomAction(task, custom, state.kittyDuplicateOpen && custom.id === KITTY_ACTION.id && custom.mode === 'kitty'); }
   }
 }
-/** Resumes `lost`, or asks which of several sessions to resume. One a running Pi has open without the task needs confirmation. */
+/** Resumes `lost`, or asks which of several sessions to resume. One a running Pi moved to other work needs confirmation. */
 async function resumeSession(task: Task, lost?: string): Promise<void> {
   if (actionBlocked(task, 'resume') || !lost && !task.pi_sessions.length) return;
   const start = (session: string) => launch(task, false, 'Resume in Kitty', async current => {
@@ -3417,7 +3417,7 @@ async function resumeSession(task: Task, lost?: string): Promise<void> {
   });
   const run = async (session: string) => {
     if (!active?.liveSessions?.includes(session)) return start(session);
-    confirmAction('Session still open', `A running Pi still has this session open, without task ${task.id}. Select the task there to continue. A second copy would write to the same conversation, and reopening it later shows only the last writer's messages; the rest are under /tree.`,
+    confirmAction('Session still open', `A running Pi still has this session open. Continue there, selecting task ${task.id} if needed. A second copy would write to the same conversation, and reopening it later shows only the last writer's messages; the rest are under /tree.`,
       'Open second copy', () => start(session));
   };
   if (lost || task.pi_sessions.length === 1) return run(lost ?? task.pi_sessions[0]);
@@ -3654,7 +3654,7 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
   const detailsDirty = () => queuedTag !== undefined || Object.keys(pendingFields()).length > 0;
   const dirty = () => editor.value !== savedText || detailsDirty();
   // Cleared text is never sent: the backend refuses it, and a refusal would stop autosave for the text typed next.
-  const cleared = () => editor.value !== savedText && !editor.value.trim();
+  const cleared = () => editor.value !== savedText && /^[\p{White_Space}\x1c-\x1f]*$/u.test(editor.value);
   // Also an entry typed but not added yet (a repeat a unique list already has is not a change).
   const unsaved = () => dirty() || [...adders.values()].some(adder => adder.typed());
   const addEntries = () => fieldsLocked || [...adders.values()].map(adder => adder.add()).every(Boolean);

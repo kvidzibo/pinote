@@ -225,10 +225,18 @@ export class LocalStore {
       store.write(() => {
         store.db.prepare('UPDATE task_sessions SET open=CASE WHEN session=? THEN 2 ELSE 0 END WHERE pid=? AND NOT (session=? AND task_id IS ?)')
           .run(task === undefined ? null : session, process.pid, session, task ?? null);
-        if (typeof task !== 'number') return;
+        if (task === undefined) return;
+        const identity = processIdentity(process.pid) ?? null;
+        if (task === null) {
+          // A session reopened without a task has no row for this process yet: its earlier tasks must still see it open.
+          store.db.prepare(`INSERT OR REPLACE INTO task_sessions SELECT task_id,session,?,?,?,2,MAX(used)
+            FROM task_sessions WHERE session=? GROUP BY task_id`).run(file, process.pid, identity, session);
+          store.db.prepare('DELETE FROM task_sessions WHERE session=? AND open=0').run(session);
+          return;
+        }
         store.db.prepare('DELETE FROM task_sessions WHERE task_id=? AND session=? AND (open=0 OR pid=?)').run(task, session, process.pid);
         store.db.prepare('INSERT INTO task_sessions VALUES(?,?,?,?,?,1,?)')
-          .run(task, session, file, process.pid, processIdentity(process.pid) ?? null, Date.now());
+          .run(task, session, file, process.pid, identity, Date.now());
       }, true);
     } finally { store.close(); }
   }
