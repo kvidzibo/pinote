@@ -4472,12 +4472,15 @@ const footerInput = (source: FooterSettings): FooterInput => ({ titleWidth: sour
 /** A tab's bar once the other tab wrote its own: the fields either showed or hid since `from`, in the draft's order if it
  * reordered them, otherwise in the written one. */
 function mergeBar(from: FooterSettings, draft: FooterSettings, written: FooterSettings): string[] | null {
-  const unchanged = JSON.stringify(draft.bar) === JSON.stringify(from.bar);
+  // Removing a definition also takes it out of the bar, which is no choice about the bar.
+  const saved = (footer: FooterSettings) => footer.fields.filter(field => field.saved).map(field => field.name);
+  const kept = saved(draft), removed = saved(from).filter(name => !kept.includes(name));
+  const unchanged = JSON.stringify(draft.bar) === JSON.stringify(from.bar && from.bar.filter(name => !removed.includes(name)));
   if (!draft.bar && !unchanged || !written.bar && unchanged) return null;
   // Without a custom bar, Pi shows every saved field.
-  const shown = (footer: FooterSettings) => footer.bar ?? footer.fields.filter(field => field.saved).map(field => field.name);
+  const shown = (footer: FooterSettings) => footer.bar ?? saved(footer);
   const before = shown(from), mine = shown(draft), theirs = shown(written);
-  const reordered = mine.filter(name => before.includes(name)).join('\n') !== before.filter(name => mine.includes(name)).join('\n');
+  const reordered = !!draft.bar && mine.filter(name => before.includes(name)).join('\n') !== before.filter(name => mine.includes(name)).join('\n');
   const [first, second] = reordered ? [mine, theirs] : [theirs, mine];
   return [...first.filter(name => second.includes(name) || !before.includes(name)), ...second.filter(name => !before.includes(name) && !first.includes(name))];
 }
