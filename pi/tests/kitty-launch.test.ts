@@ -73,7 +73,7 @@ if (process.argv[5] === 'kitten') {
   const messages = worker.entries.filter(e => e.type === 'custom_message').map(e => ({ ...e, role: 'custom' }));
   const visible = await worker.handlers.get('context_with_system')!({ messages }, worker.ctx);
   assert.deepEqual(visible.messages.map((m: any) => JSON.parse(m.content).task), [
-    { id: task.id, text: task.text, tag: task.tag, state: 'in_progress', fields: {} },
+    { id: task.id, createdBy: 'agent', text: task.text, tag: task.tag, state: 'in_progress', fields: {} },
   ]);
   const working = cli('agent', 'get', String(task.id));
   assert.equal(working.agent_status, 'working');
@@ -479,7 +479,7 @@ test('replacement workers get only the claimed Request changes feedback in their
   const content = contents(worker.entries);
   assert.equal(content.length, 1, 'Startup and the first run share one snapshot');
   assert.deepEqual(JSON.parse(content[0]).task,
-    { id: task.id, text: task.text, tag: task.tag, state: 'in_progress', fields: {}, requestChangesFeedback: feedback });
+    { id: task.id, createdBy: 'agent', text: task.text, tag: task.tag, state: 'in_progress', fields: {}, requestChangesFeedback: feedback });
   assert.doesNotMatch(content[0], /<macOS>|Earlier answer|Earlier worker report/);
   assert.deepEqual(worker.userMessages, []);
   assert.deepEqual(worker.editor.writes, []);

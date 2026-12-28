@@ -428,7 +428,7 @@ test('agent context is the selected task only, read-only and fails closed', asyn
     const updated = await cli('agent', 'update', String(task.id), '--expected-updated-at', task.updated_at, '--set-json', JSON.stringify({ Next: 'Full handoff notes' }));
     state = { selectedId: task.id };
     const selectedText = await read();
-    assert.deepEqual(JSON.parse(selectedText), { task: { id: task.id, text: task.text, tag: 'Saved', state: task.state, fields: updated.agent_notes } });
+    assert.deepEqual(JSON.parse(selectedText), { task: { id: task.id, createdBy: 'agent', text: task.text, tag: 'Saved', state: task.state, fields: updated.agent_notes } });
     assert.equal(await read(), selectedText);
     assert.deepEqual(await cli('agent', 'get', String(task.id)), updated, 'Context reads never mutate the task');
     await cli('agent', 'done', String(task.id), '--expected-updated-at', updated.updated_at);
@@ -446,6 +446,7 @@ test('agent context is the selected task only, read-only and fails closed', asyn
     state = { selectedId: large.id };
     // Text that does not fit is cut from its end, with a note beside it.
     const cut = JSON.parse(await read()).task;
+    assert.equal(cut.createdBy, undefined, 'Only a recorded agent author is marked');
     assert.match(cut.textTruncated, new RegExp(`^text holds the first ${cut.text.length} of 65000 characters, as saved at \\S+; \`note agent get ${large.id}\``));
     assert.ok(cut.text.length > 63000 && /^x+$/.test(cut.text));
     // Markup is escaped to six characters each in the delivered message: a task of 20000 raw characters exceeds it.
