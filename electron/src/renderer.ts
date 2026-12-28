@@ -725,21 +725,26 @@ async function openMenu(event: MouseEvent): Promise<void> {
 // One page hosts every settings section. A pane has the layer members its builder uses.
 // Tabs sharing pi-note.json pass `saved` the revision they replaced and the one they wrote. `rebase` gives it to
 // the other tabs: one holding the replaced revision takes the new one and keeps its draft, any other stays stale.
+// Fields and Pi each edit a part of `footer`, so they also pass what they wrote and take the other's part from it.
+// `go` shows a section of another tab.
 // `saveWith` registers a tab's Save button (Ctrl+S anywhere on the page clicks the selected tab's). With Autosave on it is
 // hidden and clicked after `edited`, unless `manual`; a disabled button (an invalid value) is not clicked. A save covers the
 // edits made before it started. Saves run one at a time, so each gets the revision the previous one wrote.
 // Every tab ends in one footer: its state on the left, or what the tab reports with `note`, and its buttons on the right.
 // `saveWith` puts Save there, after `discard`, which drops the unsaved changes; other buttons join `footer` before them.
 type Pane = Pick<Layer, 'panel' | 'close' | 'update'> & { dirty: (value: boolean) => void; busy: (value: boolean) => void;
-  saved: (from: string | null, to: string) => void; rebase?: (from: string | null, to: string) => void;
+  saved: (from: string | null, to: string, footer?: FooterSettings) => void; rebase?: (from: string | null, to: string, footer?: FooterSettings) => void;
+  go: (tab: SettingsTab, section: string) => void;
   edited: (now?: boolean) => void; saveWith: (save: HTMLButtonElement, manual?: boolean, discard?: HTMLButtonElement) => void;
   footer: HTMLElement; note: (text: string, problem?: boolean) => void };
 // A builder gets the item to select, or `create` for a new one, only on the tab Settings opened on.
 // Three groups: what tasks have, the application, and what it works with. `SETTINGS_GROUPS` names each group's first tab.
+const piIcon = { src: 'icons/pi.svg' };
 const settingsTabs: [SettingsTab, string, IconSource, (pane: Pane, select?: string, create?: boolean) => void][] = [
   ['tags', 'Tags', 'tag', manageTags], ['templates', 'Templates', 'template', manageTemplates], ['fields', 'Fields', 'list', configureFields], ['actions', 'Actions', { src: customIconUrl('zap') }, configureTaskActions],
   ['editor', 'Editor', 'edit', configureComposer], ['window', 'Window', { src: customIconUrl('app-window') }, configureWindow], ['data', 'Data', { src: customIconUrl('database') }, configureData],
-  ['kitty', 'Kitty', { src: customIconUrl('kitty') }, configureKitty], ['watchers', 'Watchers', 'reveal', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
+  // Saved states name this tab `kitty`, its first label.
+  ['kitty', 'Pi', piIcon, configurePi], ['watchers', 'Watchers', 'reveal', configureWatchers], ['phone', 'Phone', { src: customIconUrl('smartphone') }, configurePhone],
 ];
 const SETTINGS_GROUPS: SettingsTab[] = ['editor', 'kitty'];
 function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: string, create = false): void {
@@ -847,7 +852,12 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
             }
           }, { capture: true });
         },
-        saved: (from, to) => { for (const other of panes.values()) if (other !== own) other.rebase?.(from, to); },
+        saved: (from, to, footer) => { for (const other of panes.values()) if (other !== own) other.rebase?.(from, to, footer); },
+        go: (id, section) => {
+          select(id);
+          const target = panels[settingsTabs.findIndex(([value]) => value === id)].querySelector<HTMLElement>(`section[aria-label="${section}"]`);
+          if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'start' }); }
+        },
         // A save disables its focused button: focus returns to the page once it settles. A save that worked shows
         // nothing, and a pane reports its own failure; `data-saving` is for the tests.
         busy: value => {
@@ -1008,7 +1018,7 @@ function configureComposer(modal: Pane): void {
     slash.value = savedSlash(); draft = state.toolbar; draw(); mark();
   }));
 }
-function configureKitty(modal: Pane): void {
+function configurePi(modal: Pane): void {
   // Start in Kitty: Electron-only working state.
   const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
   name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
@@ -1017,7 +1027,7 @@ function configureKitty(modal: Pane): void {
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
   const autostartWithoutPrompt = settingSwitch(), commandOnStart = settingSwitch(), commandPrefix = el('input');
   commandPrefix.spellcheck = false; commandPrefix.className = 'short';
-  const updates = segmented<TaskContextUpdates>('Task context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
+  const updates = segmented<TaskContextUpdates>('Context updates', 'kitty-context-updates', [['append-only', 'Append only'], ['latest-only', 'Latest only']]);
   const completion = segmented<TaskCompletionAction>('When a task is completed in Pi', 'kitty-completion', [['keep-open', 'Keep Pi open'], ['close-pi', 'Close Pi'], ['close-pane', 'Close Pi and its pane']]);
   autostart.append(...([['always', 'Always'], ['title-ends-with', 'If the title ends with'], ['text-ends-with', 'If the task ends with'],
     ['title-or-text-ends-with', 'If the title or the task ends with'], ['any-line-ends-with', 'If any line ends with'],
@@ -1043,25 +1053,58 @@ function configureKitty(modal: Pane): void {
     update(); modal.edited(true);
   });
   const endingsHint = el('p', 'Match any ending, one per line (up to 100 characters each). The title is the task\'s first line.', 'tag-hint');
-  const shared = [settingSection('Autostart',
-    settingRow('Autostart', autostart, endings, endingsHint),
-    settingRow('Autostart without prompt', autostartWithoutPrompt, 'Start with the task context alone instead of sending the autostart prompt.'),
-    settingRow('Autostart prompt', autoPrompt, 'Sent as your first message on autostart when the switch is off. No placeholders. Leave empty to draft instead.'),
-    settingRow('Invoke command on start', commandOnStart, 'With pi-note 0.80.0+, only a command starting the last line runs. Version 0.96.0+ ignores previews appended by the CLI. When it runs, Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
-    settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.'),
-    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. Requires pi-note 0.114.0+.')),
-  settingSection('Pi sessions',
-    settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
-    settingRow('Task context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
-    settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.'))];
-  for (const section of shared) { const badge = el('span', 'Pi', 'shared-badge'); badge.title = 'Shared with Pi settings'; section.firstElementChild!.append(badge); }
+  // Footer layout: `footer` in the same file. Fields edits its field definitions and which fields the bar shows.
+  const cells = (max: number, min = 3) => { const input = el('input'); input.type = 'number'; input.step = '1'; input.min = String(min); input.max = String(max); return input; };
+  const titleWidth = cells(1000), fieldWidth = cells(1000), maxFields = cells(64, 0), fieldIcons = settingSwitch(), fieldsOnNewLine = settingSwitch(), customBar = settingSwitch();
+  let footer: FieldSettings | undefined, bar: string[] | null = null;
+  const barRows = el('div', undefined, 'field-bar'); barRows.setAttribute('role', 'group'); barRows.setAttribute('aria-label', 'Bar order');
+  const barRow = settingRow('Bar order', barRows, 'Drag to reorder. Each field\'s Visible in Pi adds it here.');
+  const drawBar = (focus?: string) => {
+    const order = [...bar ?? []], change = (next: string[]) => { bar = next; update(); modal.edited(true); };
+    customBar.checked = !!bar; barRow.hidden = !bar;
+    orderedList(barRows, order, name => name, name => withFieldIcon(el('span', name, 'action-name'), footer?.footer.fields.find(item => item.name === name)), () => customBar.disabled,
+      name => { change(order); drawBar(name); },
+      (row, name) => row.append(button('close', `Hide ${name} from the bar`, () => { change(order.filter(other => other !== name)); drawBar(); }, customBar.disabled)));
+    focusHandle(barRows, focus);
+  };
+  customBar.addEventListener('change', () => {
+    bar = customBar.checked ? footer!.footer.fields.filter(item => item.saved).map(item => item.name) : null; drawBar(); update(); modal.edited(true);
+  });
+  for (const input of [titleWidth, fieldWidth, maxFields]) input.addEventListener('input', () => { update(); modal.edited(); });
+  for (const input of [fieldIcons, fieldsOnNewLine]) input.addEventListener('change', () => { update(); modal.edited(true); });
+  const footerDraft = ({ footer: saved }: FieldSettings): FooterSettings => {
+    const whole = (input: HTMLInputElement) => input.value === '' ? NaN : Number(input.value);
+    // An option never set stays out of the file.
+    const option = (input: HTMLInputElement, value?: boolean) => input.checked || value !== undefined ? input.checked : undefined;
+    return { ...saved, titleWidth: whole(titleWidth), fieldWidth: whole(fieldWidth), maxFields: whole(maxFields),
+      fieldIcons: option(fieldIcons, saved.fieldIcons), fieldsOnNewLine: option(fieldsOnNewLine, saved.fieldsOnNewLine), bar };
+  };
+  const footerChanged = () => !!footer && JSON.stringify(footerInput(footerDraft(footer))) !== JSON.stringify(footerInput(footer.footer));
+  const layoutProblem = () => footer && footerLayoutProblem(footerDraft(footer));
   modal.panel.append(settingSection('Start in Kitty',
     settingRow('Tab name', name, placeholderChips(name, ['{tag}', '{id}', '{title}', '{title:30}']), '{tag} adds "[tag] " for tagged tasks, {id} the task number and {title} its first line; {title:30} keeps the first 30 characters.'),
     settingRow('Start prompt', prompt, placeholderChips(prompt, ['{id}', '{tag}', '{title}', '{text}', '{folder}', '{state}', '{field:Name}', '{field:Name|text}']),
       'Draft for Pi\'s empty editor when not autostarting. Leave empty for none. {field:Name|text} uses the text when the field is empty.'),
-    settingRow('Use launch options for every start', launchOptions, 'Off: only Add and start in Kitty uses the start command, model and thinking level chosen in the toolbar.'),
+    settingRow('Always use launch options', launchOptions, 'Off: only Add and start in Kitty uses the start command, model and thinking level chosen in the toolbar.'),
     settingRow('Enter adds and starts', enter, 'Enter in the new-task editor also runs Start in Kitty. Right-clicking Add and start in Kitty switches this too.'),
-    settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')), ...shared);
+    settingRow('Duplicate open tasks', duplicate, 'If Pi already has the task open in Kitty, start a copy instead. The copy keeps the text, tag and fields only you set, without PRs, worktrees or fields with agent instructions.')),
+  settingSection('Autostart',
+    settingRow('When', autostart, endings, endingsHint),
+    settingRow('Without prompt', autostartWithoutPrompt, 'Start with the task context alone instead of sending the autostart prompt.'),
+    settingRow('Prompt', autoPrompt, 'Sent as your first message on autostart when Without prompt is off. No placeholders. Leave empty to draft instead.'),
+    settingRow('Last-line command', commandOnStart, 'With pi-note 0.80.0+, only a command starting the last line runs. Version 0.96.0+ ignores previews appended by the CLI. When it runs, Pi omits the command from the agent’s task text. Only use with trusted tasks.'),
+    settingRow('Command prefix', commandPrefix, '1 to 10 punctuation symbols, without spaces.'),
+    settingRow('Start priority', priorities, position, 'Drag to reorder. When several apply, only the highest runs. Requires pi-note 0.114.0+.')),
+  settingSection('Sessions',
+    settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
+    settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
+    settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
+  settingSection('Footer layout',
+    settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
+    settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
+    settingRow('Icons instead of labels', fieldIcons, 'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
+    settingRow('Fields on a new line', fieldsOnNewLine, 'Shows the fields below the task title instead of beside it.'),
+    settingRow('Custom bar order', customBar, 'Off: all fields in definition order.'), barRow));
   let settings: KittySettings | undefined, saving = false, failure = '';
   const draft = (): KittyShared | undefined => {
     const onTaskComplete = completion.chosen(), taskContextUpdates = updates.chosen();
@@ -1071,21 +1114,23 @@ function configureKitty(modal: Pane): void {
   };
   const sharedProblem = () => !validKittyStartPrompt(autoPrompt.value) ? 'Not saved: the autostart prompt takes at most 4000 characters, without control characters.'
     : settings && !validKittyEndings(readEndings()) ? 'Not saved: enter 1 to 100 endings, each up to 100 characters.'
-    : settings && !validKittyCommandPrefix(commandPrefix.value) ? 'Not saved: the command prefix needs 1 to 10 punctuation symbols, without spaces.' : '';
+    : settings && !validKittyCommandPrefix(commandPrefix.value) ? 'Not saved: the command prefix needs 1 to 10 punctuation symbols, without spaces.'
+    : layoutProblem() ? `Not saved: ${layoutProblem()}` : '';
   const update = () => {
     // With Autosave, saving never disables what is being edited.
     const held = saving && !autosave();
     toggle.disabled = !settings || held || readonly;
     for (const input of [...completion.inputs, ...updates.inputs, autostart, endings, autostartWithoutPrompt, autoPrompt, commandOnStart, commandPrefix]) input.disabled = toggle.disabled;
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
+    for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
     name.disabled = prompt.disabled = launchOptions.disabled = enter.disabled = duplicate.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
-    modal.note(problem || failure || (settings ? '' : 'Loading…'), !!(problem || failure));
+    modal.note(problem || failure || (settings && footer ? '' : 'Loading…'), !!(problem || failure));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || changed());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -1102,11 +1147,24 @@ function configureKitty(modal: Pane): void {
       autostartWithoutPrompt.checked = settings.autostartWithoutPrompt; autoPrompt.value = settings.autostartPrompt;
       commandOnStart.checked = settings.commandOnStart; commandPrefix.value = settings.commandPrefix; priority = settings.startPriority;
     }
-    update(); drawPriority();
+    if (footer) {
+      const saved = footer.footer;
+      titleWidth.value = String(saved.titleWidth); fieldWidth.value = String(saved.fieldWidth); maxFields.value = String(saved.maxFields);
+      fieldIcons.checked = saved.fieldIcons === true; fieldsOnNewLine.checked = saved.fieldsOnNewLine === true; bar = saved.bar;
+    }
+    update(); drawPriority(); drawBar();
   };
-  const load = () => api.kittySettings().then(loaded => { settings = loaded; failure = ''; fill(false); }, error => { failure = `Could not load Kitty settings: ${ipcMessage(error)}`; update(); });
-  modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
-  const save = button('save', 'Save Kitty settings', async () => {
+  const load = async () => {
+    try { [settings, footer] = await Promise.all([api.kittySettings(), api.fieldSettings()]); failure = ''; fill(false); }
+    catch (error) { failure = `Could not load Pi settings: ${ipcMessage(error)}`; update(); }
+  };
+  modal.rebase = (from, to, written) => {
+    if (settings?.raw === from) settings.raw = to;
+    if (footer?.raw !== from) return;
+    footer.raw = to; if (!written) return;
+    bar = mergeBar(footer.footer, bar, written); footer.footer = structuredClone(written); drawBar(); update();
+  };
+  const save = button('save', 'Save Pi settings', async () => {
     if (saving || readonly || stopped() || !stateLoaded || !validKittyTabTitle(name.value) || !validKittyStartPrompt(prompt.value) || sharedProblem()) return;
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
@@ -1126,12 +1184,16 @@ function configureKitty(modal: Pane): void {
         // What was sent is saved, with the revision of that write: a change made elsewhere since then makes the next save
         // stale instead of being overwritten. A choice changed during the save stays and is saved next.
         const from = settings.raw, to = await api.saveKittySettings(sent, from);
-        modal.saved(from, to); settings = { raw: to, ...sent };
+        modal.saved(from, to); settings = { raw: to, ...sent }; if (footer?.raw === from) footer.raw = to;
+      }
+      if (footer && footerChanged() && !layoutProblem()) {
+        const written = footerDraft(footer), from = footer.raw, to = await api.saveFieldSettings(footerInput(written), from);
+        modal.saved(from, to, written); footer = { raw: to, footer: written }; if (settings?.raw === from) settings.raw = to;
       }
     } catch (error) { failure = ipcMessage(error); }
     finally { saving = false; update(); }
   }, true);
-  modal.saveWith(save, false, button('undo', 'Discard unsaved Kitty changes', () => { if (!saving) { failure = ''; fill(); } }));
+  modal.saveWith(save, false, button('undo', 'Discard unsaved Pi changes', () => { if (!saving) { failure = ''; fill(); } }));
   fill(); void load();
 }
 function configureWindow(modal: Pane): void {
@@ -4187,7 +4249,7 @@ function launchMenu(): void {
     workers.append(el('span', tier === 'light' ? 'Light' : 'Standard', `launch-worker ${tier}`), ...pair.map(row => row.line));
     rows.push(...pair);
   }
-  menu.panel.append(...lines, workers, el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Kitty.', 'tag-hint'));
+  menu.panel.append(...lines, workers, el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Pi.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
 }
@@ -4393,12 +4455,34 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   modal.update = draw; if (!create) search.focus(); fitWindow();
 }
 const FIELD_TYPES: [FieldType, string][] = [['text', 'Text'], ['list', 'List'], ['unique-list', 'Unique list']];
-/** Why Pi would reject this footer, or nothing. Pi validates again when saving. */
-function footerProblem(footer: FooterSettings): string | undefined {
-  const control = /[\x00-\x1f\x7f-\x9f]/u, whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max;
+const whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max;
+/** The footer as written to pi-note.json. Presets that were never added stay out of the file. */
+const footerInput = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
+  ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
+  ...(source.fieldsOnNewLine === undefined ? {} : { fieldsOnNewLine: source.fieldsOnNewLine }),
+  ...(source.bar ? { bar: source.bar } : {}),
+  // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
+  ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
+    ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
+      ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
+/** A tab's bar once the other tab wrote its own: the draft's order, with the fields the other tab showed or hid since `from`. */
+function mergeBar(from: FooterSettings, draft: string[] | null, written: FooterSettings): string[] | null {
+  if (JSON.stringify(draft) === JSON.stringify(from.bar)) return written.bar && [...written.bar];
+  if (!draft) return draft;
+  // Without a custom bar, Pi shows every saved field.
+  const shown = (footer: FooterSettings) => footer.bar ?? footer.fields.filter(field => field.saved).map(field => field.name), before = shown(from), after = shown(written);
+  return [...draft.filter(name => after.includes(name) || !before.includes(name)), ...after.filter(name => !before.includes(name) && !draft.includes(name))];
+}
+/** Why Pi would reject the footer layout, or nothing. Pi validates again when saving. */
+function footerLayoutProblem(footer: FooterSettings): string | undefined {
   if (!whole(footer.titleWidth, 3, 1000)) return 'Title width must be a whole number from 3 to 1000.';
   if (!whole(footer.fieldWidth, 3, 1000)) return 'Field width must be a whole number from 3 to 1000.';
   if (!whole(footer.maxFields, 0, 64)) return 'Max fields must be a whole number from 0 to 64.';
+  return footer.bar && footer.bar.length > 64 ? 'At most 64 fields can be visible in Pi.' : undefined;
+}
+/** The same for the whole footer. */
+function footerProblem(footer: FooterSettings): string | undefined {
+  const control = /[\x00-\x1f\x7f-\x9f]/u, layout = footerLayoutProblem(footer); if (layout) return layout;
   for (const field of footer.fields.filter(field => field.saved)) {
     if (control.test(field.label) || Array.from(field.label).length > 64) return `${field.name}: the label takes at most 64 characters on one line.`;
     const tokens = formatPlaceholders(field.name);
@@ -4408,7 +4492,6 @@ function footerProblem(footer: FooterSettings): string | undefined {
     if (field.instructions.length > 4096 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(field.instructions)) return `${field.name}: instructions take at most 4096 characters.`;
     if (field.width !== undefined && !whole(field.width, 3, 1000)) return `${field.name}: the footer width must be a whole number from 3 to 1000.`;
   }
-  if (footer.bar && footer.bar.length > 64) return 'At most 64 fields can be visible in Pi.';
   return footer.fields.filter(field => field.saved).length > 64 ? 'At most 64 fields can be saved.' : undefined;
 }
 function configureFields(modal: Pane): void {
@@ -4418,28 +4501,29 @@ function configureFields(modal: Pane): void {
   search.type = 'search'; search.placeholder = 'Find field…'; search.setAttribute('aria-label', 'Find field');
   const count = el('p', undefined, 'tag-hint'), list = el('div', undefined, 'tag-list scroll');
   list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Fields');
-  // `selected` is a field name; the footer layout has its own entry below the fields.
-  let settings: FieldSettings | undefined, draft: FooterSettings | undefined, selected: string | undefined, layoutSelected = false, busy = false, note = '', error = '';
+  // `selected` is a field name.
+  let settings: FieldSettings | undefined, draft: FooterSettings | undefined, selected: string | undefined, busy = false, note = '', error = '';
+  // The shown field's Visible in Pi, which the Pi tab's bar also changes.
+  let visible: HTMLInputElement | undefined;
+  const inBar = (name: string) => draft?.bar?.includes(name) ?? true;
   // The draft as last seen: any change to it is an edit, however it was made.
   let edited: string | undefined;
-  // Presets that were never added stay out of the file.
-  const input = (source: FooterSettings): FooterInput => ({ titleWidth: source.titleWidth, fieldWidth: source.fieldWidth, maxFields: source.maxFields,
-    ...(source.fieldIcons === undefined ? {} : { fieldIcons: source.fieldIcons }),
-    ...(source.fieldsOnNewLine === undefined ? {} : { fieldsOnNewLine: source.fieldsOnNewLine }),
-    ...(source.bar ? { bar: source.bar } : {}),
-    // No field list at all stays that way until a field is saved: Pi then shows what a task's own Bar names.
-    ...(source.fieldsDefined || source.fields.some(field => field.saved) ? { fields: source.fields.filter(field => field.saved).map(({ saved: _saved, taskList, taskListIcon, taskListSmall, ...field }) =>
-      ({ ...field, ...(taskList ? { taskList } : {}), ...(taskListIcon ? { taskListIcon } : {}),
-        ...(taskListSmall === false ? { taskListSmall } : {}) })) } : {}) });
-  const dirty = () => !!settings && !!draft && JSON.stringify(input(draft)) !== JSON.stringify(input(settings.footer));
+  const dirty = () => !!settings && !!draft && JSON.stringify(footerInput(draft)) !== JSON.stringify(footerInput(settings.footer));
   const load = async () => {
     try {
-      settings = await api.fieldSettings(); draft = structuredClone(settings.footer); edited = JSON.stringify(input(draft));
-      if (!layoutSelected && !draft.fields.some(field => field.name === selected)) selected = draft.fields[0]?.name;
+      settings = await api.fieldSettings(); draft = structuredClone(settings.footer); edited = JSON.stringify(footerInput(draft));
+      if (!draft.fields.some(field => field.name === selected)) selected = draft.fields[0]?.name;
     } catch (reason) { settings = undefined; draft = undefined; note = `Could not load fields: ${ipcMessage(reason)}`; }
     draw();
   };
-  modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
+  modal.rebase = (from, to, written) => {
+    if (settings?.raw !== from) return;
+    settings.raw = to; if (!written || !draft) return;
+    const { fields: _fields, fieldsDefined: _defined, bar, ...layout } = written;
+    Object.assign(draft, layout, { bar: mergeBar(settings.footer, draft.bar, written) }); Object.assign(settings.footer, layout, { bar: bar && [...bar] });
+    if (visible && selected) visible.checked = inBar(selected);
+    edited = JSON.stringify(footerInput(draft)); update();
+  };
   // A new field is named in its own dialog, like a new tag.
   const add = button('add', 'Add field', () => {
     if (!draft || busy && !autosave()) return;
@@ -4454,7 +4538,7 @@ function configureFields(modal: Pane): void {
       if (problem.textContent) return;
       // After the saved fields: presets not saved yet stay last, as Pi lists them.
       draft.fields.splice(draft.fields.filter(field => field.saved).length, 0, { name, label: name, type: 'text', link: true, format: '<value>', instructions: '', saved: true });
-      selected = name; layoutSelected = false; search.value = ''; note = ''; dialog.close(); draw();
+      selected = name; search.value = ''; note = ''; dialog.close(); draw();
       editor.querySelector<HTMLSelectElement>('select')?.focus();
     }), 'Create');
     submit.classList.add('primary'); dialog.panel.append(named.wrapper, problem); controls(dialog.panel).append(submit);
@@ -4465,14 +4549,14 @@ function configureFields(modal: Pane): void {
   const save = button('save', 'Save field settings', async () => {
     if (!settings || !draft || busy || readonly || !dirty() || footerProblem(draft)) return;
     busy = true; error = ''; update();
-    const sent = JSON.stringify(input(draft)), footer = structuredClone(draft), quiet = autosave();
+    const sent = JSON.stringify(footerInput(draft)), footer = structuredClone(draft), quiet = autosave();
     try {
-      const from = settings.raw, to = await api.saveFieldSettings(input(draft), from); modal.saved(from, to); note = '';
+      const from = settings.raw, to = await api.saveFieldSettings(footerInput(draft), from); modal.saved(from, to, footer); note = '';
       // A Save shows the file as written when nothing changed meanwhile. Otherwise, and always after an autosave, the
       // draft and its controls are kept: they hold what was saved, or newer edits. The sent draft is what is saved, even
       // where the file normalises it differently, with the revision of that write: a change made elsewhere since then
       // makes the next save stale instead of being overwritten.
-      if (!quiet && !autosave() && JSON.stringify(input(draft)) === sent) await load();
+      if (!quiet && !autosave() && JSON.stringify(footerInput(draft)) === sent) await load();
       else {
         settings = { raw: to, footer };
         // Rows the written file implies, such as a removed preset returning, come from a read of that same file.
@@ -4504,12 +4588,11 @@ function configureFields(modal: Pane): void {
       target.fieldsDefined = written.fieldsDefined;
     }
     if (JSON.stringify(draft.fields.map(item => item.name)) === rows) return;
-    if (layoutSelected || draft.fields.some(item => item.name === selected)) drawList();
+    if (draft.fields.some(item => item.name === selected)) drawList();
     else { selected = draft.fields[0]?.name; draw(); }
   };
-  // The footer layout has its own entry, above the fields.
-  const layoutChoice = button('settings', 'Pi footer layout', () => { layoutSelected = true; draw(); }); layoutChoice.append(el('span', 'Pi footer layout'));
-  searchBar.append(search, add); sidebar.append(searchBar, count, layoutChoice, list,
+  const layoutLink = button(piIcon, 'Open Pi footer layout', () => modal.go('kitty', 'Footer layout')); layoutLink.className = 'tag-choice'; layoutLink.append(el('span', 'Footer layout'));
+  searchBar.append(search, add); sidebar.append(searchBar, count, layoutLink, list,
     el('p', 'Green: has instructions, so agents maintain it. This order applies to the task editor and Pi’s default footer. Editing a field keeps saved values.', 'tag-hint'));
   layout.append(sidebar, editor); modal.panel.append(layout); modal.saveWith(save, false, revert);
   const locked = () => busy && !autosave();
@@ -4553,11 +4636,12 @@ function configureFields(modal: Pane): void {
     const instructions = el('textarea');
     instructions.rows = 3; instructions.value = item.instructions; instructions.addEventListener('input', () => { item.instructions = instructions.value; update(); });
     // Pi's default bar shows every saved field.
-    const visible = toggle('Visible in Pi', draft?.bar ? draft.bar.includes(item.name) : true, checked => {
+    const shown = toggle('Visible in Pi', inBar(item.name), checked => {
       if (!draft) return;
       const bar = (draft.bar ?? fields.filter(other => other.saved).map(other => other.name)).filter(name => name !== item.name);
       draft.bar = checked ? [...bar, item.name] : bar; update();
-    }, 'Shows the saved value in Pi’s bottom bar. Order it under Pi footer layout.');
+    }, 'Shows the saved value in Pi’s bottom bar. Order it under Pi → Footer layout.');
+    visible = shown.querySelector('input')!;
     editor.append(withFieldIcon(el('h3', item.name), item),
       settingRow('Type', type, 'Text: one Markdown value. List: one entry per row, repeats allowed. Unique list: no repeats. A saved value changes shape the next time it is edited.'),
       settingSection('Agents',
@@ -4573,7 +4657,7 @@ function configureFields(modal: Pane): void {
       taskListOptions,
       toggle('Link URLs', item.link, checked => { item.link = checked; update(); }),
     ];
-    editor.append(settingSection('Display', ...display, visible));
+    editor.append(settingSection('Display', ...display, shown));
     const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
     explanation.append(el('p', 'Remove field', 'tag-editor-label'), el('p', 'Task values are kept. A preset returns with its defaults.', 'tag-hint'));
     danger.append(explanation, labelled(button('trash', `Remove field ${item.name}`, () => {
@@ -4582,25 +4666,6 @@ function configureFields(modal: Pane): void {
       selected = fields[Math.min(index, fields.length - 1)]?.name; draw();
     }), 'Remove'));
     editor.append(danger);
-  };
-  const drawLayout = (target: FooterSettings) => {
-    editor.append(el('h3', 'Pi footer'),
-      number('Title width', target.titleWidth, value => { target.titleWidth = value ?? NaN; update(); }),
-      number('Field width', target.fieldWidth, value => { target.fieldWidth = value ?? NaN; update(); }, '', 'Widths in terminal cells (3–1000).'),
-      number('Max fields', target.maxFields, value => { target.maxFields = value ?? NaN; update(); }, '', 'Caps the bottom bar (0–64); empty values stay hidden.'),
-      toggle('Icons instead of labels', target.fieldIcons === true, checked => { target.fieldIcons = checked; update(); },
-        'Needs the Pinote Icons font in the terminal; a field without an icon keeps its label.'),
-      toggle('Fields on a new line', target.fieldsOnNewLine === true, checked => { target.fieldsOnNewLine = checked; update(); },
-        'Shows the fields below the task title instead of beside it.'),
-      toggle('Custom bar order', target.bar !== null, checked => {
-        target.bar = checked ? target.fields.filter(item => item.saved).map(item => item.name) : null; draw();
-      }, 'Off: all fields in definition order.'));
-    const bar = target.bar; if (!bar) return;
-    const rows = el('div', undefined, 'field-bar'); rows.setAttribute('role', 'group'); rows.setAttribute('aria-label', 'Bar order');
-    orderedList(rows, bar, name => name, name => withFieldIcon(el('span', name, 'action-name'), target.fields.find(item => item.name === name)), locked,
-      name => { draw(); focusHandle(editor, name); },
-      (row, name) => row.append(button('close', `Hide ${name} from the bar`, () => { bar.splice(bar.indexOf(name), 1); draw(); })));
-    editor.append(settingRow('Bar order', rows, 'Drag to reorder. Each field\'s Visible in Pi adds it here.'));
   };
   // Without rebuilding controls: typing must keep its focus.
   const update = () => {
@@ -4614,10 +4679,10 @@ function configureFields(modal: Pane): void {
       row.title = `${item.name}: ${type}, ${item.saved ? status : 'preset, not added'}`; row.setAttribute('aria-label', row.title);
     }
     modal.busy(busy); modal.dirty(dirty());
-    const now = draft && JSON.stringify(input(draft)); if (now !== edited) { edited = now; modal.edited(); }
+    const now = draft && JSON.stringify(footerInput(draft)); if (now !== edited) { edited = now; modal.edited(); }
     modal.note(error || (problem && autosave() ? `Not saved: ${problem}` : problem) || note, !!(error || problem));
     // With Autosave, saving never disables what is being edited.
-    save.disabled = busy || readonly || !dirty() || !!problem; add.disabled = layoutChoice.disabled = locked() || !draft;
+    save.disabled = busy || readonly || !dirty() || !!problem; add.disabled = locked() || !draft;
   };
   // The handles order the whole list: a search shows its matches and locks them.
   const drawList = (moved?: string) => {
@@ -4625,21 +4690,20 @@ function configureFields(modal: Pane): void {
     count.textContent = !draft ? 'Loading fields…' : query ? `${matches.length} of ${all.length} fields` : `${all.filter(field => field.saved).length} of 64 used · drag to reorder`;
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
     orderedList(list, all.map(item => item.name), name => name, name => {
-      const item = all.find(other => other.name === name)!, chosen = !layoutSelected && selected === name;
-      const b = button('preview', name, () => { selected = name; layoutSelected = false; draw(); });
+      const item = all.find(other => other.name === name)!, chosen = selected === name;
+      const b = button('preview', name, () => { selected = name; draw(); });
       b.replaceChildren(el('span', undefined, 'watcher-dot'), withFieldIcon(el('span', name), item), el('span', undefined, 'field-kind'));
       b.className = `tag-choice${chosen ? ' chosen' : ''}`; b.dataset.field = b.dataset.choice = name; b.setAttribute('aria-pressed', String(chosen)); return b;
     }, () => !!query || locked(), (name, to) => { all.splice(to, 0, ...all.splice(all.findIndex(item => item.name === name), 1)); drawList(name); update(); },
     (row, name) => { row.hidden = !matches.some(item => item.name === name); });
     if (draft && !matches.length) list.append(el('p', 'No matching fields.', 'empty'));
-    layoutChoice.className = `tag-choice${layoutSelected ? ' chosen' : ''}`; layoutChoice.setAttribute('aria-pressed', String(layoutSelected));
     if (moved) focusHandle(list, moved); else if (focused) Array.from(list.querySelectorAll<HTMLElement>('[data-choice]')).find(node => node.dataset.choice === focused)?.focus();
   };
   const draw = () => {
-    error = ''; drawList(); editor.replaceChildren();
+    error = ''; visible = undefined; drawList(); editor.replaceChildren();
     if (draft) {
       const item = draft.fields.find(field => field.name === selected);
-      if (layoutSelected) drawLayout(draft); else if (item) drawField(item, draft.fields); else editor.append(el('p', 'Select a field, or add one with +.', 'empty'));
+      if (item) drawField(item, draft.fields); else editor.append(el('p', 'Select a field, or add one with +.', 'empty'));
     }
     update();
   };

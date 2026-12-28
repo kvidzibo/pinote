@@ -1761,7 +1761,7 @@ try {
     {
       const kitty = page.locator('#settings-pane-kitty'), name = kitty.getByRole('textbox',{name:'Tab name',exact:true});
       const prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true});
-      const save = kitty.getByRole('button',{name:'Save Kitty settings',exact:true});
+      const save = kitty.getByRole('button',{name:'Save Pi settings',exact:true});
       await openSettingsTab(page,'kitty');
       await name.waitFor(); for(let i=0;i<200 && await name.isDisabled();i++) await page.waitForTimeout(10);
       assert.equal(await name.inputValue(),'{tag}{title:30}');
@@ -1769,7 +1769,7 @@ try {
       // A placeholder chip inserts at the cursor; Discard returns to what is saved.
       await name.press('End'); await kitty.getByRole('button',{name:'Insert {id}',exact:true}).first().click();
       assert.equal(await name.inputValue(),'{tag}{title:30}{id}');
-      await kitty.getByRole('button',{name:'Discard unsaved Kitty changes',exact:true}).click();
+      await kitty.getByRole('button',{name:'Discard unsaved Pi changes',exact:true}).click();
       assert.equal(await name.inputValue(),'{tag}{title:30}');
       await name.fill('  '); assert.equal(await save.isDisabled(),true,'A blank tab name cannot be saved');
       await name.fill('{tag}{title}'); await prompt.fill('\u202e'); assert.equal(await save.isDisabled(),true,'A prompt with terminal controls cannot be saved');
@@ -1797,7 +1797,7 @@ try {
   // leaving saves first, asking only about what could not be saved. Off, the task editor writes only on Save.
   {
     const kitty = page.locator('#settings-pane-kitty'), name = kitty.getByRole('textbox',{name:'Tab name',exact:true});
-    const prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true}), kittySave = kitty.getByRole('button',{name:'Save Kitty settings',exact:true});
+    const prompt = kitty.getByRole('textbox',{name:'Start prompt',exact:true}), kittySave = kitty.getByRole('button',{name:'Save Pi settings',exact:true});
     const editorPane = page.locator('#settings-pane-editor'), kittyTab = page.locator('#settings-tab-kitty');
     const autosaveBox = editorPane.getByRole('checkbox',{name:'Autosave',exact:true}), editorSave = editorPane.getByRole('button',{name:'Save new task editor settings',exact:true});
     const discard = page.getByRole('dialog',{name:'Discard changes?',exact:true}), load = () => page.evaluate(()=>window.pinote.loadState());
@@ -1812,7 +1812,7 @@ try {
     await page.locator('#settings-tab-watchers').click();
     assert.ok(await page.locator('#settings-pane-watchers').getByRole('button',{name:'Save watcher settings…',exact:true}).isVisible(),'Watchers saves only after its confirmation');
     await kittyTab.click(); assert.equal(await kittySave.isVisible(),false,'No Save button with Autosave');
-    await page.waitForFunction(()=>document.querySelector('#settings-tab-kitty').getAttribute('aria-label')==='Kitty');
+    await page.waitForFunction(()=>document.querySelector('#settings-tab-kitty').getAttribute('aria-label')==='Pi');
     // On, typing saves after a pause.
     await prompt.fill('Autosaved prompt'); await stateHas('kittyStartPrompt','Autosaved prompt','Typing saves after a pause');
     // An invalid value is not saved and says why; other tabs still save.
@@ -1820,13 +1820,13 @@ try {
     await kitty.getByText('Not saved: the tab name needs text on one line, at most 256 characters.',{exact:true}).waitFor();
     await page.waitForTimeout(900);
     assert.equal((await load()).kittyTabTitle,'{title}','An invalid value is not saved');
-    assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty, unsaved changes');
+    assert.equal(await kittyTab.getAttribute('aria-label'),'Pi, unsaved changes');
     const markdown = editorPane.getByRole('checkbox',{name:'Start as Markdown',exact:true});
     await page.locator('#settings-tab-editor').click(); await markdown.check(); await stateHas('composerStartAsMarkdown',true,'Another tab still saves');
     await markdown.uncheck(); await stateHas('composerStartAsMarkdown',false,'A checkbox saves at once');
     // Leaving asks only about what could not be saved, then saves a pending edit instead of asking.
     await page.keyboard.press('Escape');
-    await discard.getByText('Changes in Kitty are not saved and will be lost.',{exact:true}).waitFor();
+    await discard.getByText('Changes in Pi are not saved and will be lost.',{exact:true}).waitFor();
     await discard.getByRole('button',{name:'Discard changes',exact:true}).click(); await settingsPage(page).waitFor({state:'detached'});
     assert.equal((await load()).kittyTabTitle,'{title}');
     await openKitty(); await name.fill('{tag}{title}'); await page.keyboard.press('Escape');

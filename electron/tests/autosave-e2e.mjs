@@ -212,13 +212,13 @@ try {
   await openTab('fields'); await hold('save-field-settings');
   await label.fill('Manual label'); await page.keyboard.press('Control+s'); await held();
   await openTab('kitty'); await perTab.check();
-  await kitty.getByRole('button',{name:'Save Kitty settings',exact:true}).click();
+  await kitty.getByRole('button',{name:'Save Pi settings',exact:true}).click();
   await quit(); await page.locator('body[inert]').waitFor({state:'attached'});
   assert.equal(!!(await saved()).kittyOneTaskPerTab,false,'Kitty waits for Fields');
   await release(); await confirmQuit('Templates');
   assert.equal((await saved()).footer.fields[0].label,'Manual label');
   assert.equal((await saved()).kittyOneTaskPerTab,true);
-  assert.equal(await tabLabel('fields'),'Fields'); assert.equal(await tabLabel('kitty'),'Kitty');
+  assert.equal(await tabLabel('fields'),'Fields'); assert.equal(await tabLabel('kitty'),'Pi');
   assert.equal(await page.getByText(stale).count(),0);
   assert.equal(await stored('Not submitted'),undefined);
   await openTab('templates'); assert.equal(await templateText.textContent(),'# Not submitted');
@@ -242,7 +242,7 @@ try {
   await editorPane.getByRole('button',{name:'Save new task editor settings',exact:true}).click();
   await until(async () => (await page.evaluate(() => window.pinote.kittySettings())).oneTaskPerTab === true, 'Kitty saves');
   await until(async () => (await saved()).footer.fields[0].label === 'Shared label', 'Fields saves');
-  await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved');
+  await until(async () => await tabLabel('kitty') === 'Pi' && await tabLabel('fields') === 'Fields', 'Both tabs are saved');
   // Autosave on: Ctrl+S on Kitty while a Fields autosave is in flight waits for it instead of making it stale.
   const kittyFile = async () => { const value = await saved(); return [value.kittyOneTaskPerTab, value.onTaskComplete]; };
   await openTab('fields'); await hold('save-field-settings');
@@ -252,7 +252,7 @@ try {
   assert.equal((await kittyFile())[0], true, 'Kitty waits for the Fields save');
   await release();
   await until(async () => (await saved()).footer.fields[0].label === 'Queued label' && (await kittyFile())[0] === false, 'Both save');
-  await until(async () => await tabLabel('kitty') === 'Kitty' && await tabLabel('fields') === 'Fields', 'Both tabs are saved after the queued Ctrl+S');
+  await until(async () => await tabLabel('kitty') === 'Pi' && await tabLabel('fields') === 'Fields', 'Both tabs are saved after the queued Ctrl+S');
   // Kitty: a change made to pi-note.json elsewhere after an autosave makes the next one stale; it is not written over.
   const [, action] = await kittyFile(), other = action === 'close-pi' ? 'keep-open' : 'close-pi';
   await hold('kitty-settings'); await perTab.check();
@@ -263,7 +263,7 @@ try {
   await perTab.uncheck();
   await kitty.getByText(stale).waitFor({timeout:5000});
   assert.deepEqual(await kittyFile(), [true, other], 'The external choice is kept');
-  await quit(); await confirmQuit('Kitty');
+  await quit(); await confirmQuit('Pi');
   assert.equal(await perTab.isChecked(),false,'Cancel keeps the rejected change');
   assert.equal(await kitty.getByText(stale).isVisible(),true);
   assert.deepEqual(await kittyFile(), [true, other], 'Quit did not overwrite the external edit');

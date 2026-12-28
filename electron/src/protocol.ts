@@ -473,7 +473,7 @@ export type PinoteApi = BackendApi & {
   /** Settles where a custom action will run for a task: its tag's folder, or one asked for in a native dialog when the
    * tag has none. False when that was cancelled. */
   actionFolder(task: number): Promise<boolean>;
-  /** Before Start in Kitty: copies the task if Pi already has it open (Settings → Kitty) and settles the copy's folder.
+  /** Before Start in Kitty: copies the task if Pi already has it open (Settings → Pi) and settles the copy's folder.
    * An unchanged result has the task's own ID. */
   duplicateOpen(target: Target): Promise<Result<Operations['duplicate_open']['result']>>;
   /** Runs a saved action or resumes a recorded Pi session in the folder `actionFolder` settled.

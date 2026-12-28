@@ -85,7 +85,7 @@ try {
     'Only the footer changes, and the unchanged preset stays out of the file');
   assert.match((await saved()).footer.fields[2].instructions,/Append each PR URL/);
 
-  // A new field, an invalid one, and the footer layout.
+  // A new field, an invalid one, and the footer layout in the Pi tab.
   // + names a new field in its own dialog; the box beside it searches the list.
   const creating = page.getByRole('dialog',{name:'New field',exact:true}), newName = creating.getByRole('textbox',{name:'Name',exact:true});
   const addField = async name => { await dialog.getByRole('button',{name:'Add field',exact:true}).click(); await newName.fill(name); await newName.press('Enter'); };
@@ -114,27 +114,47 @@ try {
   await list.getByRole('button',{name:/^PRs:/}).click();
   await format.fill('#<number> '); await diff.click();
   assert.equal(await format.inputValue(),'#<number> <diff>');
-  await dialog.getByRole('button',{name:'Pi footer layout',exact:true}).click();
-  await dialog.getByRole('spinbutton',{name:'Max fields',exact:true}).fill('6');
-  await dialog.getByRole('checkbox',{name:'Icons instead of labels',exact:true}).check();
-  await dialog.getByRole('checkbox',{name:'Fields on a new line',exact:true}).check();
-  await dialog.getByRole('checkbox',{name:'Custom bar order',exact:true}).check();
-  const bar = dialog.getByRole('group',{name:'Bar order',exact:true});
+  await dialog.getByRole('button',{name:'Open Pi footer layout',exact:true}).click();
+  const pi = page.locator('#settings-pane-kitty'), maxFields = pi.getByRole('spinbutton',{name:'Max fields',exact:true});
+  const piSave = pi.getByRole('button',{name:'Save Pi settings',exact:true}), savePi = async () => { await piSave.click(); await settingsSaved(page,'Kitty'); };
+  await pi.locator('input[type="number"]:enabled').first().waitFor();
+  await page.waitForFunction(() => {
+    const pane = document.querySelector('#settings-pane-kitty').getBoundingClientRect(), box = document.querySelector('section[aria-label="Footer layout"]').getBoundingClientRect();
+    return box.top >= pane.top && box.top < pane.bottom - 100;
+  });
+  await maxFields.fill('65'); await pi.getByText('Not saved: Max fields must be a whole number from 0 to 64.',{exact:true}).waitFor();
+  assert.equal(await piSave.isDisabled(),true,'An invalid layout cannot be saved');
+  await maxFields.fill('6');
+  await pi.getByRole('checkbox',{name:'Icons instead of labels',exact:true}).check();
+  await pi.getByRole('checkbox',{name:'Fields on a new line',exact:true}).check();
+  await pi.getByRole('checkbox',{name:'Custom bar order',exact:true}).check();
+  const bar = pi.getByRole('group',{name:'Bar order',exact:true}), barOrder = () => bar.locator('[data-element]').evaluateAll(rows=>rows.map(row=>row.dataset.element));
   await bar.getByRole('button',{name:'Hide Notes from the bar',exact:true}).click();
   await bar.getByRole('button',{name:'Reorder PRs',exact:true}).press('ArrowUp');
-  await capture('fields-layout-760');
+  await page.screenshot({path:join(root,'pi-layout-760.png')});
+  await savePi();
+  const layout = (await saved()).footer;
+  assert.deepEqual([layout.maxFields,layout.bar,layout.fields.map(field=>field.name)],[6,['PRs','Links'],['Notes','Links','PRs']],'Unsaved fields stay unsaved');
+  await page.locator('#settings-tab-fields').click();
   await saveAll();
   const footer = (await saved()).footer;
   assert.deepEqual([footer.maxFields,footer.fieldIcons,footer.fieldsOnNewLine,footer.bar,footer.fields.map(field=>[field.name,field.type,field.format])],
-    [6,true,true,['Links','PRs','Owner'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number> <diff>']]]);
+    [6,true,true,['PRs','Links'],[['Notes','text','<value>'],['Links','unique-list','<value>'],['Owner','list','@<value>'],['PRs','unique-list','#<number> <diff>']]]);
   await list.getByRole('button',{name:/^Owner:/}).click();
   const visible = dialog.getByRole('checkbox',{name:'Visible in Pi',exact:true});
-  assert.equal(await visible.isChecked(),true,'A field in the bar is visible in Pi');
-  await visible.uncheck(); await saveAll();
-  assert.deepEqual((await saved()).footer.bar,['Links','PRs'],'Hiding a field takes it out of the bar');
-  await list.getByRole('button',{name:/^Notes:/}).click();
+  assert.equal(await visible.isChecked(),false,'A field outside the custom bar is hidden in Pi');
   await visible.check(); await saveAll();
-  assert.deepEqual((await saved()).footer.bar,['Links','PRs','Notes'],'Showing a field adds it after the others');
+  assert.deepEqual((await saved()).footer.bar,['PRs','Links','Owner'],'Showing a field adds it after the others');
+  // Both tabs change the bar before either saves: the order and the hidden field are both kept.
+  await page.locator('#settings-tab-kitty').click(); assert.deepEqual(await barOrder(),['PRs','Links','Owner'],'The Pi tab shows the new field');
+  await bar.getByRole('button',{name:'Reorder Owner',exact:true}).press('ArrowUp');
+  await page.locator('#settings-tab-fields').click(); await list.getByRole('button',{name:/^Links:/}).click();
+  await visible.uncheck(); await saveAll();
+  assert.deepEqual((await saved()).footer.bar,['PRs','Owner'],'Hiding a field takes it out of the bar');
+  await page.locator('#settings-tab-kitty').click(); assert.deepEqual(await barOrder(),['PRs','Owner']);
+  await bar.getByRole('button',{name:'Reorder Owner',exact:true}).press('ArrowUp'); await savePi();
+  assert.deepEqual((await saved()).footer.bar,['Owner','PRs']);
+  await page.locator('#settings-tab-fields').click();
   await list.getByRole('button',{name:/^Owner:/}).click();
   await resize(420); await capture('fields-420');
   await resize(760);
