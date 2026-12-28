@@ -280,7 +280,7 @@ export default function pinote(pi: ExtensionAPI): void {
           if (resume ? reason !== 'startup' || parsed.resume !== ctx.sessionManager.getSessionId() : !fresh) throw new Error('Launch requires a fresh or the resumed Pi session');
           if (!parsed || !Number.isSafeInteger(parsed.task_id) || parsed.task_id < 1 ||
               typeof parsed.updated_at !== 'string' || !parsed.updated_at.length || parsed.updated_at.length > 128) throw new Error('Invalid launch request');
-          if (resume && ['launch_id', 'dispatch', 'live', 'prompt', 'startCommand'].some(key => parsed[key] !== undefined)) throw new Error('Invalid resume');
+          if (resume && ['launch_id', 'dispatch', 'live', 'startCommand'].some(key => parsed[key] !== undefined)) throw new Error('Invalid resume');
           if (parsed.launch_id !== undefined && (!uuid(parsed.launch_id) || parsed.live !== undefined)) throw new Error('Invalid launch ID');
           if (parsed.dispatch !== undefined && (parsed.dispatch !== true || !parsed.launch_id || parsed.prompt !== undefined ||
               ctx.mode !== 'tui' || !ctx.sessionManager.getSessionId())) throw new Error('Invalid dispatch');
@@ -333,7 +333,7 @@ export default function pinote(pi: ExtensionAPI): void {
         // revision shown at Start, before selecting the task changes its timestamp.
         let settings: Autostart & { startPriority: StartSource[] } | undefined, command: string | undefined, matched = false;
         const before = (a: StartSource, b: StartSource) => settings!.startPriority.indexOf(a) < settings!.startPriority.indexOf(b);
-        if ((prompt !== undefined || startCommand) && ctx.mode === 'tui') {
+        if (!resumed && (prompt !== undefined || startCommand) && ctx.mode === 'tui') {
           try {
             const { value } = readConfigDocument();
             settings = { ...parseAutostart(value), startPriority: parseStartPriority(value) };
@@ -374,10 +374,6 @@ export default function pinote(pi: ExtensionAPI): void {
             }
           }
         }
-        if (autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
-          if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
-          else ctx.ui.setEditorText(prompt);
-        }
       } catch (error) {
         if (launch.dispatch) local.stop();
         if (!unselected) throw error;
@@ -389,6 +385,11 @@ export default function pinote(pi: ExtensionAPI): void {
       }
       if (reason === 'new' && previous) transfers.delete(previous);
       const selected = session.view?.state.selectedId;
+      // A resumed session may have kept its task selected, with nothing to launch.
+      if ((launch || resumed && selected === resumed.task_id) && autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
+        if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
+        else ctx.ui.setEditorText(prompt);
+      }
       if (typeof selected === 'number' && (reason === 'new' || launch && selected === launch.task_id)) startupTask = selected;
     } catch (error) {
       // Fixed strings only: CLI output is never shown.

@@ -243,10 +243,14 @@ test('Resume hands the task to its session, except for an agent task', async () 
   const handoff = () => tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1).find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK='));
   assert.equal((await run()).ok, true);
   assert.deepEqual(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)), { task_id: Number(id), updated_at: store(s => s.get(id)).updated_at, resume });
-  for (const bad of [{ resume: '' }, { handoff: false }, { prompt: 'go' }]) assert.equal((await run(bad)).ok, false);
+  for (const bad of [{ resume: '' }, { handoff: false }, { startCommand: 'go' }]) assert.equal((await run(bad)).ok, false);
+  assert.equal((await run({ prompt: 'continue' })).ok, true);
+  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt, 'continue');
   store(s => s.agentAction(id, 'assign', s.get(id).updated_at));
   assert.equal((await run()).ok, true);
   assert.equal(handoff(), undefined);
+  assert.equal((await run({ prompt: 'continue' })).ok, true);
+  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt, 'continue');
 });
 test('launch arguments fill placeholders independently without changing fields or prompts', async () => {
   const id = add('Launch');

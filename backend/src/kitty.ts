@@ -238,8 +238,8 @@ export async function start_in_kitty(directory: string, note: Note, title: strin
     : cli?.dispatch ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, launch_id: cli.launch_id, dispatch: true })
     // Send a command instead of a prompt: older Pi extensions only select the task, never run its last line.
     : handoff && startCommand ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, startCommand })
-    // Only this session may select the task, without a prompt or a new turn.
-    : handoff && resume ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, resume })
+    // Only this session may select the task, without a new turn. Older Pi extensions reject a resume with a prompt.
+    : handoff && resume ? jsonStringify({ task_id: note.id, updated_at: note.updated_at, resume, prompt: prompt || undefined })
     : handoff ? launch_request(note, prompt, folder, cli?.launch_id) : '';
   // Existing Kitty instances need not share the dispatcher's profile.
   const profile = cli?.dispatch ? ['/usr/bin/env', `XDG_DATA_HOME=${cli.dataHome}`]
