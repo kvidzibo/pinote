@@ -224,12 +224,12 @@ test('agent runs on an ordinary task record their time and cost, without waiting
   const client = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
   const fire = (name: string) => client.handlers.get(name)!({}, client.ctx);
   const spend = (total: number) => client.entries.push({ type: 'message', message: { role: 'assistant', usage: { totalTokens: 10, cost: { total } } } });
-  const runs = () => LocalStore.taskRuns(database, [BigInt(task.id), BigInt(other.id)]) ?? {};
+  const runs = () => LocalStore.taskRuns(database);
   let now = 1_000_000;
   t.mock.method(Date, 'now', () => now);
   spend(9);
   await fire('agent_start');
-  assert.equal(runs()[task.id].running, now);
+  assert.deepEqual(runs()[task.id].running, [now]);
   now += 5000; spend(0.25);
   await fire('agent_start'); // A retry or queued follow-up continues the same run.
   now += 1000; await fire('agent_settled');
@@ -237,8 +237,8 @@ test('agent runs on an ordinary task record their time and cost, without waiting
   now += 2000; spend(0.5); await client.choose('Clear'); await client.choose('Other');
   now += 3000; spend(1); await fire('agent_settled');
   assert.deepEqual(runs(), {
-    [task.id]: { worked: 8000, running: null, finished: 1_068_000, usd: 0.75, partial: false, pending: true },
-    [other.id]: { worked: 3000, running: null, finished: 1_071_000, usd: 1, partial: false, pending: true },
+    [task.id]: { worked: 8000, running: [], finished: 1_068_000, usd: 0.75, partial: false, pending: true },
+    [other.id]: { worked: 3000, running: [], finished: 1_071_000, usd: 1, partial: false, pending: true },
   });
 });
 

@@ -88,8 +88,8 @@ function subtotal(prices: (number | null)[]) {
   return { usd, partial };
 }
 type Subtotal = ReturnType<typeof subtotal>;
-/** Work on a task selected by a person: total agent time in ms, and whether its latest settled run still needs a summary. */
-export type TaskRun = { worked: number; running: number | null; finished: number | null; usd: number | null; partial: boolean; pending: boolean };
+/** Work on a task selected by a person: total settled agent time in ms, the starts of runs still going, and whether settled work still needs a summary. */
+export type TaskRun = { worked: number; running: number[]; finished: number | null; usd: number | null; partial: boolean; pending: boolean };
 export type OrdinaryRun = { id: string; task: number; file: string; started: number; finished: number | null; usd: number | null };
 export type TaskCosts = { manager: Subtotal; earlier: Subtotal; total: Subtotal };
 
@@ -169,7 +169,7 @@ export class LocalStore {
         id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, file TEXT NOT NULL, pid INTEGER NOT NULL, identity TEXT,
         started INTEGER NOT NULL, finished INTEGER, usd REAL);
       CREATE INDEX IF NOT EXISTS task_run ON task_runs(task_id);
-      CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS task_summaries (task_id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, report TEXT);`);
   }
 
   private static path(database: string, create: boolean) {
@@ -241,45 +241,46 @@ export class LocalStore {
     } finally { store.close(); }
   }
 
-  // Totals over a task's settled runs, plus the start of one still going. A run whose process died has no known end.
-  static taskRuns(database: string, tasks: bigint[]) {
-    if (!tasks.length) return;
+  // Every ordinary task with recorded runs. A run whose process died has no known end and is left out.
+  static taskRuns(database: string): Record<string, TaskRun> {
+    const runs: Record<string, TaskRun> = {};
     try {
       const path = LocalStore.path(database, false);
-      if (!path) return;
+      if (!path) return runs;
       const db = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(path, { readOnly: true });
       try {
-        const wanted = new Set(tasks.map(String)), covered = new Map<string, number>(), runs: Record<string, TaskRun> = {};
+        const covered = new Map<string, number>();
         for (const row of db.prepare('SELECT task_id,finished FROM task_summaries').all()) covered.set(String(row.task_id), Number(row.finished));
         for (const row of db.prepare('SELECT * FROM task_runs ORDER BY started').all()) {
           const id = String(row.task_id);
-          if (!wanted.has(id) || row.finished === null && dead(Number(row.pid), row.identity)) continue;
-          const run = runs[id] ??= { worked: 0, running: null, finished: null, usd: null, partial: false, pending: false };
-          if (row.finished === null) { run.running ??= Number(row.started); continue; }
+          if (row.finished === null && dead(Number(row.pid), row.identity)) continue;
+          const run = runs[id] ??= { worked: 0, running: [], finished: null, usd: null, partial: false, pending: false };
+          if (row.finished === null) { run.running.push(Number(row.started)); continue; }
           run.worked += Math.max(0, Number(row.finished) - Number(row.started));
           run.finished = Math.max(run.finished ?? 0, Number(row.finished));
           run.pending = run.finished > (covered.get(id) ?? 0);
           if (row.usd === null) run.partial = true; else run.usd = (run.usd ?? 0) + Number(row.usd);
         }
-        return Object.keys(runs).length ? runs : undefined;
       } finally { db.close(); }
     } catch { /* An unavailable or older local store must not block the task list. */ }
+    return runs;
   }
 
-  // The settled runs, or none when their summary is already saved, and the mark that says so.
+  // A task's settled runs, marking those since its last summary, and that summary's text.
   static settledRuns(database: string, task: number) {
     const store = LocalStore.open(database);
     try {
-      return (store?.db.prepare(`SELECT file,started,finished FROM task_runs WHERE task_id=?1 AND finished IS NOT NULL AND EXISTS (SELECT 1 FROM task_runs
-        WHERE task_id=?1 AND finished>coalesce((SELECT finished FROM task_summaries WHERE task_id=?1),0)) ORDER BY started`).all(task) ?? []) as
-        { file: string; started: number; finished: number }[];
+      const last = store?.db.prepare('SELECT finished,report FROM task_summaries WHERE task_id=?').get(task);
+      const rows = store?.db.prepare('SELECT file,started,finished FROM task_runs WHERE task_id=? AND finished IS NOT NULL').all(task) ?? [];
+      return { report: (last?.report ?? null) as string | null, runs: rows.map(row => ({ file: String(row.file), started: Number(row.started),
+        finished: Number(row.finished), fresh: Number(row.finished) > Number(last?.finished ?? 0) })) };
     } finally { store?.close(); }
   }
-  static summarized(database: string, task: number, finished: number) {
+  static summarized(database: string, task: number, finished: number, report: string | null) {
     const store = LocalStore.open(database);
     try {
-      store?.write(() => store.db.prepare(`INSERT INTO task_summaries VALUES(?,?)
-        ON CONFLICT(task_id) DO UPDATE SET finished=max(finished,excluded.finished)`).run(task, finished));
+      store?.write(() => store.db.prepare(`INSERT INTO task_summaries VALUES(?,?,?)
+        ON CONFLICT(task_id) DO UPDATE SET finished=max(finished,excluded.finished),report=excluded.report`).run(task, finished, report));
     } finally { store?.close(); }
   }
 

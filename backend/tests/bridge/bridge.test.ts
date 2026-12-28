@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { restoreEnv } from '../environment.ts';
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync, statSync, symlinkSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, statSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -364,10 +364,26 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   rmSync(asked);
   assert.deepEqual((await summarize()).result, { changed: false });
   assert.ok(!existsSync(asked), 'Nothing new to summarize');
-  LocalStore.recordRun(paths.database, { ...run, id: 'two', started: 3000, finished: 4000 });
-  assert.ok(await pending());
-  store.agentAction(id, 'assign', revision);
-  assert.deepEqual((await summarize()).result, { changed: false }, 'Delegated work reports for itself');
+  // Work moves to another session and back; a missing file is never passed off as summarized.
+  const second = join(root, 'second.jsonl');
+  LocalStore.recordRun(paths.database, { ...run, id: 'two', file: second, started: 3000, finished: 4000 });
+  assert.equal((await summarize()).ok, false); assert.ok(await pending());
+  writeFileSync(second, entry(3500, says('Second')));
+  appendFileSync(file, entry(5500, says('Third')));
+  const finished = Date.now();
+  LocalStore.recordRun(paths.database, { ...run, id: 'three', started: 5000, finished });
+  const unsummarized = async () => (await call('snapshot', { view: 'active' })).unsummarized ?? {};
+  assert.deepEqual(await unsummarized(), {}, 'Open work waits for its preview');
+  store.transition(id, 'done');
+  assert.deepEqual(await unsummarized(), { [String(id)]: finished });
+  assert.deepEqual((await summarize()).result, { changed: true });
+  assert.deepEqual(JSON.parse(readFileSync(asked, 'utf8')).conversation.map((message: { text: string }) => message.text), ['Please fix it', 'Fixed. Tests pass.', 'Second', 'Third']);
+  assert.deepEqual(await unsummarized(), {});
+  rmSync(asked);
+  LocalStore.recordRun(paths.database, { ...run, id: 'four', started: finished, finished: finished + 1 });
+  assert.ok(store.setSummary(id, 'Worker report', 'Build fixed.\n\nVerification: tests pass'));
+  assert.deepEqual((await summarize()).result, { changed: false });
+  assert.deepEqual([store.get(id).agent_report, existsSync(asked)], ['Worker report', false], 'A report from elsewhere is kept, and nothing is sent');
 });
 
 test('snapshot names the last Pi session of started tasks with no live one', async t => {

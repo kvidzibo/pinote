@@ -19,11 +19,11 @@ Reply in Markdown with nothing but these parts:
 
 Report only what the conversation says. Never claim, infer or suggest a check that it does not mention.`;
 
-type Run = { file: string; started: number; finished: number };
+type Run = ReturnType<typeof LocalStore.settledRuns>['runs'][number];
 type Message = { from: 'person' | 'agent'; text: string };
 
 async function conversation(runs: Run[]): Promise<Message[]> {
-  const messages: Message[] = [];
+  const found: { at: number; message: Message }[] = [];
   for (const file of new Set(runs.map(run => run.file))) {
     const spans = runs.filter(run => run.file === file);
     try {
@@ -36,10 +36,16 @@ async function conversation(runs: Run[]): Promise<Message[]> {
         if (message.role !== 'user' && !(message.role === 'assistant' && message.stopReason === 'stop')) continue;
         const text = (typeof message.content === 'string' ? message.content : Array.isArray(message.content)
           ? message.content.filter((part: any) => part?.type === 'text' && typeof part.text === 'string').map((part: any) => part.text).join('\n') : '').trim();
-        if (text) messages.push({ from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text });
+        if (text) found.push({ at, message: { from: message.role === 'user' ? 'person' : 'agent', text: text.length > MAX_MESSAGE ? text.slice(0, MAX_MESSAGE) + '…' : text } });
       }
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      // Older work may be gone, but a summary must not claim to cover new work it never saw.
+      if (spans.some(run => run.fresh)) throw new NoteError('The Pi session file is missing.');
+    }
   }
+  // A task can move between sessions and back.
+  const messages = found.sort((a, b) => a.at - b.at).map(item => item.message);
   let left = MAX_CHARS;
   const first = messages.findLastIndex(message => (left -= message.text.length) < 0);
   return messages.slice(first + 1);
@@ -47,16 +53,17 @@ async function conversation(runs: Run[]): Promise<Message[]> {
 
 /** Whether a summary was saved. Runs that finish while the model answers stay unsummarized. */
 export async function summarize(database: string, id: number, model: string): Promise<boolean> {
-  const runs = LocalStore.settledRuns(database, id);
-  if (!runs.length) return false;
+  const { runs, report: previous } = LocalStore.settledRuns(database, id);
+  if (!runs.some(run => run.fresh)) return false;
   const finished = Math.max(...runs.map(run => run.finished)), messages = await conversation(runs);
-  let saved = false;
+  let saved = false, latest = previous;
   if (messages.some(message => message.from === 'agent')) {
     const read = new Store(database, { timeout: 1, readOnly: true });
     let input: string;
     try {
       const note = read.get(BigInt(id));
-      if (note.agent_status || !['active', 'in_progress', 'done'].includes(note.state)) return false;
+      if (note.agent_status) return false;
+      if (note.agent_report !== previous) { LocalStore.summarized(database, id, finished, previous); return false; } // A worker's report stays.
       input = jsonStringify({ task: note.text, fields: note.agent_notes, conversation: messages });
     } finally { read.close(); }
     let report: string;
@@ -68,9 +75,10 @@ export async function summarize(database: string, id: number, model: string): Pr
     try { report = validate_text(report); } catch { report = ''; }
     if (!report || report.length > MAX_REPORT) throw new NoteError('The summary model gave an unusable answer.');
     const store = new Store(database, { timeout: 2 });
-    try { saved = store.setSummary(BigInt(id), report); } finally { store.close(); }
+    try { saved = store.setSummary(BigInt(id), report, previous); } finally { store.close(); }
     if (!saved) return false;
+    latest = report;
   }
-  LocalStore.summarized(database, id, finished);
+  LocalStore.summarized(database, id, finished, latest);
   return saved;
 }

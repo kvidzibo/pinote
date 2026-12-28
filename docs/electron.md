@@ -789,8 +789,8 @@ For a task you select in Pi yourself, its preview and expanded Archive entry sho
   when it last finished. A run cut off by a crash is not counted.
 - **Cost**: the estimated USD price of those runs. `≥` means some had no price.
 - **Agent summary**: the outcome, what to look at and the checks the agent said it ran.
-  A separate model writes it when you open the preview after new work, or when the task
-  is completed while Pinote is open. If that fails, choose **Retry summary**.
+  A separate model writes it when you open the preview after new work, or once the task is
+  completed and its agent has stopped, if Pinote runs within a day. A Manager worker's report is kept. If that fails, choose **Retry summary**.
 
 Summaries need a **Summary model** or **Decision model** in
 [Settings → Pi → Agent tasks](#configuration). A hosted model receives the task's text, its

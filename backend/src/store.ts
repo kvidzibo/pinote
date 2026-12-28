@@ -277,9 +277,9 @@ export class Store {
       tag,previous_tag:r.tag,agent_notes:r.agent_notes,previous_agent_notes:r.agent_notes});
     return [true,when];
   }
-  /** A generated summary of ordinary work. It keeps the revision: nothing the user or an agent wrote changes. */
-  setSummary(id:Id,report:string):boolean {
-    return this.transaction(()=>this.run('UPDATE notes SET agent_report=? WHERE id=? AND agent_status IS NULL AND agent_accepted=0',report,id).changes>0);
+  /** A generated summary of ordinary work. It keeps the revision: nothing the user or an agent wrote changes. Only the summary it replaces may be there, never a worker's report. */
+  setSummary(id:Id,report:string,previous:string|null):boolean {
+    return this.transaction(()=>this.run('UPDATE notes SET agent_report=? WHERE id=? AND agent_status IS NULL AND agent_report IS ?',report,id,previous).changes>0);
   }
   private changeState(id:Id,action:string|null,previous:string,target:string,remind_at:string|null=null,review?:Review):string {
     const r=this.row('SELECT * FROM notes WHERE id=?',id)!; const when=timestamp(r.updated_at);

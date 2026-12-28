@@ -288,8 +288,10 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (result.taskRuns !== undefined && (!record(result.taskRuns) ||
       !Object.entries(result.taskRuns).every(([key, run]) => id(Number(key)) && String(Number(key)) === key &&
         exact(run, ['worked','running','finished','usd','partial','pending']) && count(run.worked) &&
-        (run.running === null || count(run.running)) && (run.finished === null || count(run.finished)) &&
+        Array.isArray(run.running) && run.running.every(count) && (run.finished === null || count(run.finished)) &&
         workerCost(run.usd) && typeof run.partial === 'boolean' && typeof run.pending === 'boolean'))) return false;
+    if (result.unsummarized !== undefined && (!record(result.unsummarized) ||
+      !Object.entries(result.unsummarized).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && count(value)))) return false;
     if (result.agentRuns !== undefined) {
       if (!record(result.agentRuns)) return false;
       const statuses = new Map(result.notes.map(n => [String(n.id), n.agent_status]));

@@ -2141,8 +2141,8 @@ const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':'); };
 /** Agent time on an ordinary task, without the time it waited for the user. */
 function workTime(run: TaskRun): { text: string; description: string } {
-  const time = duration(run.worked + (run.running === null ? 0 : Date.now() - run.running));
-  if (run.running !== null || run.finished === null) return { text: time, description: 'Agent working: ' + time };
+  const time = duration(run.running.reduce((sum, started) => sum + Date.now() - started, run.worked));
+  if (run.running.length || run.finished === null) return { text: time, description: 'Agent working: ' + time };
   const at = new Date(run.finished), today = at.toDateString() === new Date().toDateString();
   return { text: time + ' · finished ' + (today ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString()),
     description: 'Agent worked ' + time + ', finished ' + at.toLocaleString() };
@@ -2150,19 +2150,25 @@ function workTime(run: TaskRun): { text: string; description: string } {
 const summaryModel = () => state.taskSummaries === false ? undefined : state.summaryModel ?? state.decisionModel;
 /** Tasks being summarized, and the finish time of the runs last tried: only new work or Retry asks again. */
 const summarizing = new Set<number>(), summaryTried = new Map<number, number>(), summaryFailed = new Set<number>();
+let summaryTurn: Promise<unknown> = Promise.resolve();
 async function summarizeTask(id: number, finished: number, retry = false): Promise<void> {
-  const model = summaryModel();
-  if (!model || readonly || closing || summarizing.has(id) || !retry && summaryTried.get(id) === finished) return;
+  if (!summaryModel() || readonly || closing || summarizing.has(id) || !retry && summaryTried.get(id) === finished) return;
   summaryTried.set(id, finished); summaryFailed.delete(id); summarizing.add(id);
-  let ok = false;
-  try { ok = (await api.summarize(id, model)).ok; } catch { /* Shown as a failed summary. */ }
-  finally { summarizing.delete(id); }
+  // One at a time, each with the settings at its turn: turning summaries off also stops the waiting ones.
+  const turn = summaryTurn.then(async () => {
+    const model = summaryModel();
+    if (!model) { summaryTried.delete(id); return true; }
+    try { return (await api.summarize(id, model)).ok; } catch { return false; }
+  });
+  summaryTurn = turn;
+  const ok = await turn;
+  summarizing.delete(id);
   if (!ok) summaryFailed.add(id);
   await refreshAfterWrite();
 }
 /** Summarizes work that has settled since the last summary, and shows how that goes. */
 function summaryStatus(id: number, run: TaskRun | undefined): HTMLElement | undefined {
-  const finished = run?.pending && run.running === null ? run.finished : null;
+  const finished = run?.pending && !run.running.length ? run.finished : null;
   if (finished === null || !summaryModel()) return;
   void summarizeTask(id, finished);
   if (summarizing.has(id)) return el('p', 'Summarizing…', 'summary-status');
@@ -2199,7 +2205,7 @@ function reviewMetrics(panel: HTMLElement) {
     if (!run) {
       if (!work) return;
       const { text, description } = workTime(work);
-      clock(text, description, work.running === null ? 'final' : 'live');
+      clock(text, description, work.running.length ? 'live' : 'final');
       for (const metric of [light, standard, review]) metric(undefined);
       return;
     }
@@ -5155,11 +5161,7 @@ async function poll(): Promise<void> {
     for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
-    // Work on a task completed anywhere is summarized while the conversation is at hand; the backend skips deleted tasks.
-    if (old?.taskRuns) for (const task of old.notes) {
-      const run = old.taskRuns[task.id];
-      if (run && !next.notes.some(n => n.id === task.id) && (run.pending || run.running !== null)) void summarizeTask(task.id, run.finished ?? 0, true);
-    }
+    for (const [id, finished] of Object.entries(next.unsummarized ?? {})) void summarizeTask(Number(id), finished);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
     baseline = !document.hidden && !collapsed;
     // A restored row must cancel a still-running exit animation.
