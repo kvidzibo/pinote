@@ -106,7 +106,7 @@ const icons = {
   remove: 'archive', trash: 'edit-delete', folder: 'folder', tag: 'tag',
   filter: 'view-filter', clear: 'view-filter-clear', all: 'edit-select-all',
   preview: 'task-view', unread: 'task-view-unread', reveal: 'view-reveal', menu: 'open-menu', settings: 'settings',
-  close: 'window-close', schedule: 'preferences-system-notifications', find: 'edit-find',
+  close: 'window-close', warning: 'notice-warning', information: 'notice-information', schedule: 'preferences-system-notifications', find: 'edit-find',
   list: 'view-list', collapse: 'view-collapse', expand: 'view-expand', move: 'move', grip: 'drag-handle', undo: 'edit-undo', back: 'go-previous', template: 'template', refresh: 'view-refresh', space: 'toolbar-space',
 } as const;
 type Icon = keyof typeof icons;
@@ -131,8 +131,16 @@ function fitWindow(): void {
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
-function report(message: string): void {
-  notice.replaceChildren(el('span', message));
+type NoticeKind = 'warning' | 'information';
+const noticeIcon = el('img', undefined, 'notice-icon');
+function setNoticeKind(kind: NoticeKind): void {
+  notice.dataset.kind = kind; noticeIcon.src = `icons/${icons[kind]}-symbolic.svg`; noticeIcon.alt = kind === 'warning' ? 'Warning' : 'Information';
+}
+/** Adds a button before the last one, which dismisses the notice or enables writes. */
+function addNoticeAction(action: HTMLButtonElement): void { notice.lastElementChild!.before(action); }
+function report(message: string, kind: NoticeKind = 'warning'): void {
+  setNoticeKind(readonly && state.warning ? 'warning' : kind);
+  notice.replaceChildren(noticeIcon, el('span', message));
   notice.hidden = false;
   if (readonly && state.warning) {
     if (message !== state.warning) notice.append(el('span', state.warning));
@@ -246,10 +254,10 @@ async function pruneImages(): Promise<void> {
     for (const editor of liveEditors) for (const hash of editor.imageHashes) keep.add(hash);
     for (const draft of Object.values(state.edits)) for (const hash of imageHashes(draft.text)) keep.add(hash);
     for (const template of state.templates ?? []) for (const hash of imageHashes(template.text)) keep.add(hash);
-    // Not a journaled task write: a failure only leaves unused images until the next prune.
+    // Not a journaled task write: a failure only leaves unused images until the next prune, so main logs it without a notice.
     const result = await track(api.image_prune({ keep: [...keep] }));
-    if (!result.ok && result.error.code !== 'busy') report(`Unused images were not deleted: ${result.error.message}`);
-  } catch (e) { report(`Unused images were not deleted: ${message(e)}`); }
+    if (!result.ok) console.error(`Unused images were not deleted: ${result.error.code}`);
+  } catch (e) { console.error(`Unused images were not deleted: ${message(e)}`); }
   finally { pruning = false; if (pruneQueued) void pruneImages(); }
 }
 // The refresh loop repeats its reads every second, so only lasting contention needs a notice.
@@ -350,12 +358,12 @@ function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
   const saved = task ?? created;
   if (!saved) return;
   if (!found(saved)) closeFind(false);
-  if (task && tucked(task)) { report('The saved task waits in its chain. Expand the chain line to see it.'); return; }
+  if (task && tucked(task)) { report('The saved task waits in its chain. Expand the chain line to see it.', 'information'); return; }
   if (task ? !visible(task) : !matches(saved)) {
     const status = task && !matchesAgent(task);
-    report(status ? 'Saved task is hidden by the agent filter.' : 'Saved task is hidden by the tag filter.');
+    report(status ? 'Saved task is hidden by the agent filter.' : 'Saved task is hidden by the tag filter.', 'information');
     notice.querySelector('span')!.dataset.hiddenTask = String(id);
-    notice.append(button('reveal', status ? 'Show task (clear filters)' : 'Show task (select all tags)', () => { scrollToId = id; clearFilters(); if (!readonly || !state.warning) notice.hidden = true; }));
+    addNoticeAction(button('reveal', status ? 'Show task (clear filters)' : 'Show task (select all tags)', () => { scrollToId = id; clearFilters(); if (!readonly || !state.warning) notice.hidden = true; }));
   }
 }
 function slashOnLastLine(): boolean { return state.slashOnLastLine === true; }
@@ -376,7 +384,7 @@ async function addTask(start: boolean): Promise<void> {
   if (!composerEditor.value.trim() || (state.composerStartAsMarkdown && /^#\s*$/.test(composerEditor.value)) || adding || readonly || closing) return;
   const text = composerEditor.value, tag = creationTag, version = draftVersion;
   adding = true; renderToolbar();
-  const priorNotice = notice.firstChild;
+  const priorNotice = notice.querySelector('span');
   let result: Mutation | null = null, added: Task | undefined;
   try {
     result = await call('add', { text, tag, ...(assignNext && { assign: true }) });
@@ -1886,8 +1894,8 @@ async function sendToPhone(): Promise<void> {
     waiting.close = () => { void api.cancelPhoneSend(); close(); };
     try {
       const sent = await api.sendToPhone(copies);
-      report(sent ? `Sent ${copies.length} task${copies.length === 1 ? '' : 's'} to phone.`
-        : 'Delivery not confirmed. Check the phone before sending again.');
+      if (sent) report(`Sent ${copies.length} task${copies.length === 1 ? '' : 's'} to phone.`, 'information');
+      else report('Delivery not confirmed. Check the phone before sending again.');
     } finally {
       // Receiving copies can open a report on top. Do not dismiss it or its editor.
       if (layers.at(-1) === waiting) close();
@@ -2316,7 +2324,7 @@ function openReview(initial: Task, trigger: string): void {
   void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
-function handleManagerWake(wake: Mutation['managerWake'], priorNotice: ChildNode | null) {
+function handleManagerWake(wake: Mutation['managerWake'], priorNotice: HTMLElement | null) {
   if (!wake) return;
   void manager.refresh();
   if (wake === 'started') return;
@@ -2326,7 +2334,7 @@ function handleManagerWake(wake: Mutation['managerWake'], priorNotice: ChildNode
   // Keep any filter or field-write notice and its recovery controls.
   const current = notice.querySelector('span');
   if (notice.hidden || !current || current === priorNotice) report(warning);
-  else { current.prepend(warning + '\n'); fitWindow(); }
+  else { current.prepend(warning + '\n'); setNoticeKind('warning'); fitWindow(); }
 }
 
 async function reviewAction(task: Task, action: ReviewAction, message?: string): Promise<boolean> {
@@ -2334,7 +2342,7 @@ async function reviewAction(task: Task, action: ReviewAction, message?: string):
   const review = layers.find(l => l.kind === 'review' && l.taskId === task.id);
   busyTasks.add(task.id);
   try {
-    const priorNotice = notice.firstChild;
+    const priorNotice = notice.querySelector('span');
     const result = await call('agent_action', { ...target(task), action, ...(message !== undefined && { message }) });
     if (!result) return false;
     marked.delete(task.id);
@@ -3944,7 +3952,7 @@ function laterNotice(tasks: Task[]): void {
     dismissLaterNotice = undefined;
     if (message.isConnected) {
       const launches = message.querySelector('.chain-launches');
-      if (launches) report(launches.textContent!.trim());
+      if (launches) report(launches.textContent!.trim(), notice.dataset.kind as NoticeKind);
       else { notice.replaceChildren(); notice.hidden = true; }
     } else undo.remove();
     fitWindow();
@@ -3956,8 +3964,8 @@ function laterNotice(tasks: Task[]): void {
     if (current?.length) await setLater(current, false);
   }), notice.hidden ? 'Undo' : 'Undo move');
   // Keep an outstanding warning visible without losing the chance to undo.
-  if (notice.hidden) notice.replaceChildren(message, labelled(button(laterIcon, 'View Later', () => { dismiss(); auxiliary('later'); }), 'View'), undo);
-  else notice.append(undo);
+  if (notice.hidden) { setNoticeKind('information'); notice.replaceChildren(noticeIcon, message, labelled(button(laterIcon, 'View Later', () => { dismiss(); auxiliary('later'); }), 'View'), undo); }
+  else addNoticeAction(undo);
   notice.hidden = false; fitWindow(); setTimeout(dismiss, 5000);
 }
 function schedule(task: Task): void {
@@ -5334,7 +5342,7 @@ function showPhoneReport(next: PhoneReport): void {
     open.addEventListener('click', () => {
       const task = active?.notes.find(t => t.id === entry.id);
       // An editor opened before the report stays beneath it.
-      if (layers.some(l => l.kind === 'edit' && l.taskId === entry.id)) report(`Task #${entry.id} is open for editing behind this report.`);
+      if (layers.some(l => l.kind === 'edit' && l.taskId === entry.id)) report(`Task #${entry.id} is open for editing behind this report.`, 'information');
       else if (task) void track(edit(task)); else report(`Task #${entry.id} is not in the open list.`); });
     line.append(open);
     return line;
@@ -5364,11 +5372,11 @@ api.onChainLaunched((started, problem) => void track(refresh()).finally(() => {
   const titles = started.map(id => { const task = active?.notes.find(note => note.id === id); return task ? compactTitle(task.text) : `task #${id}`; });
   const message = [titles.length ? `Started in Kitty: ${titles.join(', ')}` : '', problem].filter(Boolean).join('\n');
   const current = notice.querySelector('span');
-  if (notice.hidden || !current) report(message);
+  if (notice.hidden || !current) report(message, problem ? 'warning' : 'information');
   else {
     // Keep earlier failures and any live recovery or Undo controls.
     const launches = current.querySelector('.chain-launches') ?? el('span', undefined, 'chain-launches');
-    launches.prepend(message + '\n'); current.prepend(launches); fitWindow();
+    launches.prepend(message + '\n'); current.prepend(launches); if (problem) setNoticeKind('warning'); fitWindow();
   }
 }));
 api.onCloseRequested(() => {
