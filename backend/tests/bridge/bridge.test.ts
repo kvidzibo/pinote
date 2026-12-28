@@ -716,9 +716,8 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   await done(second, 'in_progress'); await done(folderless, 'active');
   assert.equal((await respond(request('chain_start', { ...start, database: join(root, 'other.db') }), paths)).error.code, 'conflict');
   // Nothing opened: the task is not started again and says why.
-  process.env.PATH = join(root, 'empty');
-  const failed = await call('chain_start', start);
-  assert.match(failed.error, /cannot find kitty/);
+  const failed = await call('chain_start', { ...start, command: ['missing-pi'] });
+  assert.match(failed.error, /cannot find missing-pi on PATH/);
   const [note] = (await call('snapshot', { view: 'active' })).notes.filter((n: any) => Number(n.id) === last);
   assert.equal(note.state, 'active');
   assert.deepEqual(await call('chain_start', start), { changed: false });
