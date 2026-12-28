@@ -125,9 +125,9 @@ export class Store {
     text=validate_text(text); const tag=validate_tag(options.tag??null);
     return this.transaction(()=>this.insert(text,'active','add',timestamp(),this.registerTag(tag),'{}',options));
   }
-  addFollowUp(parent:Id,text:string,tag:string,options:{creator?:string;launch?:string;preview?:Preview;requestId?:string}={}):Note {
+  addFollowUp(parent:Id,text:string,tag:string,options:{creator?:string;launch?:string;preview?:Preview;requestId?:string;after?:Id[]}={}):Note {
     text=validate_text(text);
-    const {creator,launch,preview,requestId}=options, session=validatePiSession(creator);
+    const {creator,launch,preview,requestId,after}=options, session=validatePiSession(creator);
     return this.transaction(()=>{
       // Recover a committed request, not a match against mutable task contents.
       // Like images, this optional table needs no migration for older readers.
@@ -136,7 +136,7 @@ export class Store {
         this.connection.exec(`CREATE TABLE IF NOT EXISTS follow_up_requests (
           request_id TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, note_id INTEGER NOT NULL REFERENCES notes(id)
         )`);
-        const hash=createHash('sha256').update(JSON.stringify([String(parent),session,launch,text,tag,preview?.alt]));
+        const hash=createHash('sha256').update(JSON.stringify([String(parent),session,launch,text,tag,preview?.alt,...(after?[after.map(String)]:[])]));
         if(preview) hash.update(preview.bytes);
         fingerprint=hash.digest('hex');
         const prior=this.row('SELECT fingerprint,note_id FROM follow_up_requests WHERE request_id=?',requestId);
@@ -153,7 +153,9 @@ export class Store {
         !session||row.pi_session_id!==session||row.launch_id!==launch||!['working','needs_input'].includes(row.agent_status)))
         throw new CreationConflict('parent_changed');
       this.requireSavedTag(tag);
+      const link=after&&this.planAfter(after);
       const id=this.insert(this.withPreview(text,preview),'active','add',timestamp(),tag,'{}',{origin:{session,related:parent}});
+      link?.(id);
       if(requestId!==undefined) this.run('INSERT INTO follow_up_requests VALUES (?,?,?)',requestId,fingerprint!,id);
       return this.get(id);
     });
@@ -170,15 +172,18 @@ export class Store {
       return this.get(this.insert(source.text,'active','add',timestamp(),source.tag,agentJSON(fields)));
     });
   }
-  add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview;images?:Preview[]}={}):Note {
+  add_note(text:string,options:{tag?:string|null;requireSavedTag?:boolean;cwd?:string|null;origin?:Origin;preview?:Preview;images?:Preview[];after?:Id[]}={}):Note {
     text=validate_text(text); const tag=validate_tag(options.tag??null), cwd=options.cwd??null;
     if(cwd!==null&&!isAbsolute(cwd)) throw new NoteError('--cwd must be an absolute project directory.');
     return this.transaction(()=>{
       const related=options.origin?.related;
       if(related!=null && (related<1n || related>9007199254740991n || !this.row('SELECT 1 FROM notes WHERE id=?',related))) throw new NoteError('Invalid related task ID.');
       for(const image of options.images??[]) text=this.withPreview(text,image);
+      // Checked first: a new tag may create a folder, which a rollback would leave behind.
+      const link=options.after&&this.planAfter(options.after);
       const id=this.insert(this.withPreview(text,options.preview),'active','add',timestamp(),
         options.requireSavedTag ? this.requireSavedTag(options.tag) : this.registerTag(tag),'{}',{origin:options.origin});
+      link?.(id);
       if(cwd!==null) { this.changeState(id,'start','active','in_progress'); this.saveSelection(id,cwd); }
       return this.get(id);
     });
@@ -314,26 +319,59 @@ export class Store {
       AND note_id IN (SELECT id FROM notes WHERE state='active' AND agent_status IS NULL)`,task.chain_id,task.chain_id,task.step);
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
-  /** Creates a chain or replaces the steps of an existing one. Saving starts nothing: only a later completion does. */
-  save_chain(steps:Id[][],chain?:Id):Id {
-    return this.transaction(()=>{
-      if(chain!==undefined&&!this.row('SELECT 1 FROM chains WHERE id=?',chain)) throw new NoteError(missingChain);
-      const saved=new Map(chain===undefined?[]:this.query('SELECT * FROM chain_tasks WHERE chain_id=?',chain).map(r=>[r.note_id as Id,r]));
-      const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
-        const note=this.row('SELECT state FROM notes WHERE id=?',id), kept=saved.get(id);
-        if(!note) throw new NoteError(`No note with ID ${id}.`);
-        if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
-        if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
-        return {id,step,status:kept?.status??(note.state==='in_progress'?'started':'waiting'),error:kept?.error??null};
-      }));
+  /** Creates a chain or replaces the steps of an existing one. Saving starts nothing: only a later completion does.
+   *  `keepStarted` rejects adding tasks to a step that has already started, where nothing would start them. */
+  save_chain(steps:Id[][],chain?:Id,options:{keepStarted?:boolean}={}):Id {
+    return this.transaction(()=>this.planChain(steps,chain,options.keepStarted)());
+  }
+  /** Checks the steps before anything is written. `null` is the task about to be created, whose ID the returned write takes. */
+  private planChain(steps:(Id|null)[][],chain?:Id,keepStarted=false):(created?:Id)=>Id {
+    if(chain!==undefined&&!this.row('SELECT 1 FROM chains WHERE id=?',chain)) throw new NoteError(missingChain);
+    if(steps.length<2) throw new NoteError('A task chain needs at least two steps.');
+    this.rejectRepeated(steps.flat());
+    const saved=new Map(chain===undefined?[]:this.query('SELECT * FROM chain_tasks WHERE chain_id=?',chain).map(r=>[r.note_id as Id,r]));
+    if(keepStarted) steps.forEach((ids,index)=>{
+      const kept=ids.map(id=>id===null?undefined:saved.get(id)), started=kept.filter(task=>task&&task.status!=='waiting').map(task=>task!.step);
+      if(started.length&&kept.some(task=>!task||task.status==='waiting'&&!started.includes(task.step)))
+        throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
+    });
+    const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
+      if(id===null) return {id,step,status:'waiting',error:null};
+      const note=this.row('SELECT state FROM notes WHERE id=?',id), kept=saved.get(id);
+      if(!note) throw new NoteError(`No note with ID ${id}.`);
+      if(note.state==='removed'||note.state==='done'&&!kept) throw new NoteError(`Note ${id} is ${note.state}; restore it first.`);
+      if(!kept&&this.row('SELECT 1 FROM chain_tasks WHERE note_id=?',id)) throw new NoteError(`Note ${id} is already in another task chain.`);
+      return {id,step,status:kept?.status??(note.state==='in_progress'?'started':'waiting'),error:kept?.error??null};
+    }));
+    return created=>{
       const target=chain??this.run('INSERT INTO chains DEFAULT VALUES').lastInsertRowid as Id;
       this.run('DELETE FROM chain_tasks WHERE chain_id=?',target);
-      for(const {id,step,status,error} of tasks) this.run('INSERT INTO chain_tasks(note_id,chain_id,step,status,error) VALUES (?,?,?,?,?)',id,target,step,status,error);
+      for(const {id,step,status,error} of tasks) this.run('INSERT INTO chain_tasks(note_id,chain_id,step,status,error) VALUES (?,?,?,?,?)',id??created!,target,step,status,error);
       // A task about to start still does only if the step now before it is completed.
       this.run(`UPDATE chain_tasks AS c SET status='waiting' WHERE chain_id=? AND status='ready' AND (step=0
         OR EXISTS(SELECT 1 FROM chain_tasks p JOIN notes n ON n.id=p.note_id WHERE p.chain_id=c.chain_id AND p.step=c.step-1 AND n.state<>'done'))`,target);
       return target;
-    });
+    };
+  }
+  private rejectRepeated(ids:(Id|null)[]):void {
+    const repeated=ids.find((id,index)=>ids.indexOf(id)!==index);
+    if(repeated!==undefined) throw new NoteError(`Note ${repeated} is listed more than once.`);
+  }
+  /** Puts the task about to be created in the step after the latest one holding a listed task. */
+  private planAfter(after:Id[]):(created:Id)=>Id {
+    this.rejectRepeated(after);
+    const links=after.map(id=>{ this.get(id); return this.row('SELECT chain_id FROM chain_tasks WHERE note_id=?',id)?.chain_id as Id|undefined; });
+    const linked=links.findIndex(chain=>chain!==undefined), chain=links[linked];
+    if(chain===undefined) return this.planChain([after,[null]]);
+    const other=links.findIndex(link=>link!==chain);
+    if(other>=0) throw new NoteError(`Notes ${after[linked]} and ${after[other]} are not in the same task chain.`);
+    const tasks=this.chainRows('c.chain_id=?',chain)[0].steps;
+    const step=tasks.findLastIndex(tasks=>tasks.some(task=>after.includes(task.id)));
+    // Its completion has passed, so nothing would start the new task.
+    if(tasks[step].every(task=>task.state==='done')) throw new NoteError(`Step ${step+1} is already done; a task after it would never start on its own.`);
+    const steps:(Id|null)[][]=tasks.map(tasks=>tasks.map(task=>task.id));
+    (steps[step+1]??=[]).push(null);
+    return this.planChain(steps,chain,true);
   }
   remove_chain(chain:Id):boolean {
     return this.transaction(()=>{
@@ -344,10 +382,19 @@ export class Store {
   }
   /** Chains with a task left to complete; the others have ended. */
   chains():Chain[] {
+    return this.chainRows("c.chain_id IN (SELECT o.chain_id FROM chain_tasks o JOIN notes t ON t.id=o.note_id WHERE t.state<>'done')");
+  }
+  /** The chain holding this task, even if it has ended. */
+  chain_of(id:Id):Chain {
+    this.get(id);
+    const [chain]=this.chainRows('c.chain_id=(SELECT chain_id FROM chain_tasks WHERE note_id=?)',id);
+    if(!chain) throw new NoteError(`Note ${id} is not in a task chain.`);
+    return chain;
+  }
+  private chainRows(where:string,...params:SQLInputValue[]):Chain[] {
     const chains=new Map<Id,{chain:Chain;step:Id}>();
     for(const r of this.query(`SELECT c.*,n.state,${titleSQL('n.text')} AS title FROM chain_tasks c JOIN notes n ON n.id=c.note_id
-      WHERE c.chain_id IN (SELECT o.chain_id FROM chain_tasks o JOIN notes t ON t.id=o.note_id WHERE t.state<>'done')
-      ORDER BY c.chain_id,c.step,c.note_id`)) {
+      WHERE ${where} ORDER BY c.chain_id,c.step,c.note_id`,...params)) {
       let entry=chains.get(r.chain_id);
       if(!entry) chains.set(r.chain_id,entry={chain:{id:r.chain_id,steps:[]},step:-1n});
       if(entry.step!==r.step) { entry.step=r.step; entry.chain.steps.push([]); }

@@ -6,7 +6,7 @@ import { DEFAULT_START_PROMPT, start_in_kitty, tab_title, UncertainLaunch } from
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { MAX_STATE_FILE_BYTES, tagFolderPath, validTagBaseFolder } from './electron-state.ts';
-import { Store, NoteError, CreationConflict, type Note } from './store.ts';
+import { Store, NoteError, CreationConflict, type Chain, type Note } from './store.ts';
 import { markdown as noteMarkdown, validate_tag, validate_text, validateAgentPatch, validatePiSession, validateImportEntries, timestamp, strip, type AgentNotes } from './compat.ts';
 import { parse_reminder_time, local_reminder_time } from './reminders.ts';
 import { VERSION, decodeIdentity, discoverPaths, configureLogging, log, jsonStringify, withDisplayLock, checkCancelled, realpathUtf8, resolvePath, expandHome, checkProfileIdentity, checkedEnv, InputEncodingError, type Paths } from './runtime.ts';
@@ -16,7 +16,7 @@ import type { Preview } from './preview.ts';
 import { Backups } from './backups.ts';
 import * as notify from './notify.ts';
 
-const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'kitty', 'response', 'message', 'import', 'export', 'schedule', 'reminders', 'backup', 'agent']);
+const COMMANDS = new Set(['add', 'edit', 'list', 'done', 'start', 'rm', 'restore', 'history', 'events', 'field-events', 'task-events', 'show', 'kitty', 'response', 'message', 'import', 'export', 'schedule', 'reminders', 'backup', 'chain', 'agent']);
 const MUTATIONS = new Set(['add', 'edit', 'done', 'start', 'rm', 'restore', 'import', 'schedule']);
 const AGENT_STATUSES = ['none', 'assigned', 'working', 'needs_input', 'complete'];
 const DELEGATION_ACTIONS = new Set(['assign', 'unassign', 'work', 'release', 'needs-input', 'reply', 'complete']);
@@ -45,6 +45,7 @@ function safeTaskId(value: string): bigint {
   if (id > BigInt(Number.MAX_SAFE_INTEGER)) throw new ArgumentError('Task ID exceeds the safe integer range.');
   return id;
 }
+const taskIds = (value: string) => value.split(',').map(safeTaskId);
 export function event_cursor(value: string): bigint {
   if (!/^[0-9]{1,16}$/.test(value) || BigInt(value) > 9007199254740991n) throw new ArgumentError('Cursor must be a nonnegative safe integer');
   return BigInt(value);
@@ -58,6 +59,7 @@ export interface Arguments {
   backup?: 'create' | 'stats' | 'list' | 'cleanup' | 'apply';
   command: string; no_notify: boolean; agent_action?: string; id?: bigint;
   text?: string[]; when?: string; path?: string; all?: boolean; json?: boolean; agent_status?: string; dispatch?: boolean;
+  chain_action?: 'create' | 'show' | 'set' | 'remove'; steps?: bigint[][]; after_tasks?: bigint[];
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
   launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string; pr_event?: string; clarify?: boolean;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
@@ -90,14 +92,20 @@ export function arguments_(input: string[]): Arguments {
     if (args.agent_action === 'show') throw new ArgumentError('agent show does not exist; to read a task use agent get ID or show ID --json');
     if (!args.agent_action || !AGENT_MUTATIONS.has(args.agent_action) && !['get', 'selected', 'tags', 'open', 'image'].includes(args.agent_action)) throw new ArgumentError('the following arguments are required: agent_action');
   }
+  if (args.command === 'chain' && !['-h', '--help'].includes(argv[0])) {
+    const action = argv.shift();
+    if (action !== 'create' && action !== 'show' && action !== 'set' && action !== 'remove')
+      throw new ArgumentError('expected chain create, show, set or remove; for a note starting with "chain" use pinote add "chain ..."');
+    args.chain_action = action;
+  }
   const positionals: string[] = [];
   const allowed = new Set<string>(args.command === 'agent' ? [] : ['--no-notify']);
   const values = new Set<string>();
   const allowValue = (...names: string[]) => { for (const name of names) { allowed.add(name); values.add(name); } };
   if (['events', 'field-events', 'task-events'].includes(args.command)) allowValue('--after', '--limit');
   if (['list', 'export'].includes(args.command)) allowed.add('--all');
-  if (['add', 'list', 'show', 'kitty', 'response', 'message'].includes(args.command)) allowed.add('--json');
-  if (args.command === 'add' || args.agent_action === 'create') allowed.add('--checked');
+  if (['add', 'list', 'show', 'kitty', 'response', 'message', 'chain'].includes(args.command)) allowed.add('--json');
+  if (args.command === 'add' || args.agent_action === 'create') { allowed.add('--checked'); allowValue('--after'); }
   if (args.command === 'add') allowValue('--tag', '--image');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
@@ -150,7 +158,10 @@ export function arguments_(input: string[]): Arguments {
         case '--require-saved-tag': args.require_saved_tag = true; break;
         case '--checked': args.checked = true; break;
         case '--clear': args.clear = true; break;
-        case '--after': args.after = event_cursor(value!); break;
+        case '--after':
+          if (args.command === 'add' || args.command === 'agent') (args.after_tasks ??= []).push(...taskIds(value!));
+          else args.after = event_cursor(value!);
+          break;
         case '--limit': args.limit = event_limit(value!); break;
         case '--max-parallel':
           if (!/^[1-9]\d*$/.test(value!) || !Number.isSafeInteger(Number(value))) throw new ArgumentError('--max-parallel requires a positive safe integer');
@@ -172,6 +183,18 @@ export function arguments_(input: string[]): Arguments {
   if (args.command === 'edit') {
     if (positionals.length < 2) throw new ArgumentError(`the following arguments are required: ${positionals.length ? 'text' : 'id'}`);
     args.id = positive_id(positionals[0]); args.text = positionals.slice(1); return args;
+  }
+  if (args.command === 'chain') {
+    const steps = args.chain_action === 'create' ? positionals : positionals.splice(1);
+    if (args.chain_action !== 'create') {
+      if (!positionals.length) throw new ArgumentError('the following arguments are required: id');
+      args.id = safeTaskId(positionals[0]);
+    }
+    if (args.chain_action === 'create' || args.chain_action === 'set') {
+      if (!steps.length) throw new ArgumentError('the following arguments are required: step');
+      args.steps = steps.map(taskIds);
+    } else if (steps.length) throw new ArgumentError(`unrecognized arguments: ${steps.join(' ')}`);
+    return args;
   }
   if (['done', 'start', 'rm', 'restore', 'history', 'schedule'].includes(args.command)) { count = args.command === 'schedule' ? 2 : 1; optional = args.command === 'history'; }
   if (args.command === 'import' || args.command === 'kitty' || args.command === 'show' && args.json) count = 1;
@@ -209,6 +232,7 @@ export function arguments_(input: string[]): Arguments {
       if (args.launch_id !== undefined || args.request_id !== undefined) requireOption('follow_up_to', '--follow-up-to');
       if (args.request_id !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(args.request_id))
         throw new ArgumentError('--request-id requires a lowercase UUID');
+      if (args.after_tasks && args.cwd !== undefined) throw new ArgumentError('--after cannot be combined with --cwd, which starts the task');
       if (args.follow_up_to !== undefined && (args.related_task_id !== undefined || args.cwd !== undefined || args.folder !== undefined))
         throw new ArgumentError('--follow-up-to cannot be combined with --related-task-id, --cwd or --folder');
     }
@@ -241,6 +265,24 @@ function explicitTag(value: string): string {
   const tag = validate_tag(value);
   if (tag === null) throw new NoteError('Tag names cannot be empty.');
   return tag;
+}
+// "next" is the earliest step with a task not started yet; later steps wait.
+function chainProgress(chain: Chain) {
+  const next = chain.steps.findIndex(step => step.some(task => !['done', 'in_progress'].includes(task.state)));
+  return { id: chain.id, steps: chain.steps.map((step, index) => step.map(task => ({ ...task,
+    progress: task.state === 'done' ? 'done' : task.state === 'in_progress' ? 'now' : index === next ? 'next' : 'waiting' }))) };
+}
+function execute_chain(args: Arguments, store: Store): void {
+  const saved = args.chain_action === 'create' ? undefined : store.chain_of(args.id!);
+  if (args.chain_action === 'remove') {
+    store.remove_chain(saved!.id);
+    print(args.json ? jsonStringify({ id: saved!.id, removed: true }) : 'Task chain removed; its tasks are kept.');
+    return;
+  }
+  if (args.steps) store.save_chain(args.steps, saved?.id, { keepStarted: true });
+  const chain = chainProgress(store.chain_of(args.steps?.[0][0] ?? args.id!));
+  print(args.json ? jsonStringify(chain) : chain.steps.map((step, index) => [`Step ${index + 1}`,
+    ...step.map(task => `  ${task.id}  ${task.progress}  ${task.title}${task.error ? ` (not started: ${task.error})` : ''}`)].join('\n')).join('\n'));
 }
 const print = (value: string) => process.stdout.write(value + '\n');
 function parseAgentFields(value: string): unknown {
@@ -396,11 +438,11 @@ export function execute_agent(args: Arguments, store: Store, database: string): 
   } else if (action === 'create') {
     if (args.follow_up_to !== undefined) {
       note = store.addFollowUp(args.follow_up_to, args.agent_text!, args.tag!, {
-        creator: args.pi_session_id, launch: args.launch_id, preview: args.attachment, requestId: args.request_id,
+        creator: args.pi_session_id, launch: args.launch_id, preview: args.attachment, requestId: args.request_id, after: args.after_tasks,
       });
     } else note = store.add_note(args.agent_text!, {
       tag: args.tag, requireSavedTag: args.require_saved_tag, cwd: args.cwd,
-      origin: { session: args.pi_session_id, related: args.related_task_id }, preview: args.attachment,
+      origin: { session: args.pi_session_id, related: args.related_task_id }, preview: args.attachment, after: args.after_tasks,
     });
   } else if (action === 'tag') {
     store.set_tag(args.id!, args.clear ? null : explicitTag(args.tag!), { expected_updated_at: args.expected_updated_at! });
@@ -480,10 +522,11 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
       }
       switch (args.command) {
         case 'agent': execute_agent(args, store, paths.database); break;
+        case 'chain': execute_chain(args, store); break;
         case 'add': {
           // Only an agent's shell has a session: record it as the creator and don't let it invent tags.
           const session = args.pi_session_id;
-          const note = store.add_note(args.text!.join(' '), { tag: args.tag, images: args.images, requireSavedTag: !!session && args.tag !== undefined, origin: session ? { session } : undefined });
+          const note = store.add_note(args.text!.join(' '), { tag: args.tag, images: args.images, after: args.after_tasks, requireSavedTag: !!session && args.tag !== undefined, origin: session ? { session } : undefined });
           print(args.json ? jsonStringify(agent_task(note)) : `Added note ${note.id}.`);
           break;
         }
@@ -670,7 +713,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
-    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--image FILE]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
+    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--after ID[,ID...]] [--image FILE]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --after  link the note into the chain step after these tasks; starts a chain if they have none\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
@@ -688,7 +731,8 @@ function help(args: Arguments): string {
     schedule: 'schedule a reminder for a note\n  id\n  when  local time or ISO time, e.g. "2030-01-02 09:30"',
     reminders: 'list scheduled reminders',
     backup: 'save a private database and desktop snapshot\n  [list|stats|cleanup [--dry-run|--yes]]  cleanup previews unless confirmed with --yes',
-    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,attach,assign,unassign,executions,release,work,needs-input,reply,complete,tag,tags,open,image}\n  start, select, assign and create --cwd are for people, not agent shells\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT --tag TAG [--folder PATH | --require-saved-tag] [--preview FILE [--alt LABEL]] [--pi-session-id SESSION] [--related-task-id ID] [--cwd CWD] [--checked]\n    --checked  create from an agent shell after comparing the open notes with this tag\n    --require-saved-tag requires an exact saved spelling at insertion\n    --cwd also starts and selects the task for that project\n  create --text TEXT --follow-up-to ID --tag SAVED_TAG [--request-id UUID] [--preview FILE [--alt LABEL]] [--pi-session-id SESSION] [--launch-id UUID] [--checked]\n    --tag must exactly match a saved tag for follow-ups\n    creator session defaults to PI_SESSION_ID when available\n  attach ID --expected-updated-at REVISION --preview FILE [--alt LABEL]\n    --preview stores a PNG inline (render .svg via rsvg-convert); identical attachments are skipped\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  reply ID --expected-updated-at REVISION --launch-id UUID --reply-to EVENT --message TEXT  record a human answer or review correction in the owning Manager chat\n  complete ID --expected-updated-at REVISION [--message TEXT] [--reply-to EVENT]  use last_event_id after standalone takeover\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  open [--tag TAG]  open notes to compare before creating one (null if none)\n  image HASH',
+    chain: 'link tasks into steps that follow each other\n  create STEP STEP...  a STEP is one task ID or several joined by commas, e.g. create 12 13,14 15\n  show ID              steps of the chain containing task ID, each task done, now, next or waiting\n  set ID STEP STEP...  replace the steps of that chain\n  remove ID            unlink the whole chain; its tasks are kept\n  --json  return the chain as JSON\n  No command here starts a task.',
+    agent: 'create/tag tasks and read/update agent fields (JSON, no desktop refresh)\n  {get,selected,select,start,update,done,create,attach,assign,unassign,executions,release,work,needs-input,reply,complete,tag,tags,open,image}\n  start, select, assign and create --cwd are for people, not agent shells\n  get ID\n  selected --cwd CWD\n  select ID --cwd CWD\n  start ID --expected-updated-at REVISION [--pi-session-id SESSION]\n  update ID --expected-updated-at REVISION [--set-json JSON] [--remove LABEL ...]  (JSON: label to Markdown text or a list of single-line strings)\n  done ID --expected-updated-at REVISION\n  create --text TEXT --tag TAG [--folder PATH | --require-saved-tag] [--preview FILE [--alt LABEL]] [--pi-session-id SESSION] [--related-task-id ID] [--after ID[,ID...]] [--cwd CWD] [--checked]\n    --after  link the task into the chain step after these tasks (not with --cwd)\n    --checked  create from an agent shell after comparing the open notes with this tag\n    --require-saved-tag requires an exact saved spelling at insertion\n    --cwd also starts and selects the task for that project\n  create --text TEXT --follow-up-to ID --tag SAVED_TAG [--request-id UUID] [--preview FILE [--alt LABEL]] [--pi-session-id SESSION] [--launch-id UUID] [--after ID[,ID...]] [--checked]\n    --tag must exactly match a saved tag for follow-ups\n    creator session defaults to PI_SESSION_ID when available\n  attach ID --expected-updated-at REVISION --preview FILE [--alt LABEL]\n    --preview stores a PNG inline (render .svg via rsvg-convert); identical attachments are skipped\n  assign ID --expected-updated-at REVISION\n  unassign ID --expected-updated-at REVISION\n  executions [--max-parallel COUNT]  inspect dispatches or set the profile limit (default 3)\n  release ID --launch-id UUID --expected-updated-at REVISION  cancel an unattached launch after checking Kitty\n  work ID --expected-updated-at REVISION [--pi-session-id SESSION [--launch-id UUID]]\n  needs-input ID --expected-updated-at REVISION --message TEXT\n  reply ID --expected-updated-at REVISION --launch-id UUID --reply-to EVENT --message TEXT  record a human answer or review correction in the owning Manager chat\n  complete ID --expected-updated-at REVISION [--message TEXT] [--reply-to EVENT]  use last_event_id after standalone takeover\n  tag ID --expected-updated-at REVISION (--tag TAG [--folder PATH] | --clear)\n    --folder PATH  create or reuse this directory instead of the default for a new tag\n  tags\n  open [--tag TAG]  open notes to compare before creating one (null if none)\n  image HASH',
   };
   return `${usage}\n\nPinned desktop reminders with stable IDs and durable history.\n\nCommands:\n${[...COMMANDS].map(command => `  ${command}  ${descriptions[command].split('\n')[0]}`).join('\n')}\n\n${args.command}: ${descriptions[args.command]}\n\nOptions:\n  -h, --help  show this help message and exit\n  --version   show program's version number and exit\n  --no-notify skip automatic desktop refresh\n\nShortcuts: pinote lists active notes; pinote "some text" adds a note. Use pinote add "done" for text matching a command name.`;
 }
