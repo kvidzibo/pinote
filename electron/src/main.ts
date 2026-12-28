@@ -23,6 +23,7 @@ import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { previewWindow } from './preview-window.ts';
 import { imageViewer } from './image-window.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
+import type { ChildWorkerOptions } from '../../backend/src/launch.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
 import { MAX_STATE_FILE_BYTES, MIN_WINDOW, mutating, safeLink, validCustomActions, validManagerParams, validMenuRequest, validParams, validState, validWindowStartup } from './security.ts';
 
@@ -504,6 +505,12 @@ async function boot() {
       ...(launchThinking && (piLaunch || command.some(part => /\{launch:thinking(?:\|[^{}]*)?\}/.test(part))) && { launchThinking }),
     };
   };
+  // Pi Child's workers travel in the tab's environment, so only Kitty launches take them.
+  const workerOptions = (action: CustomAction, fromComposer = false, saved = state): ChildWorkerOptions => {
+    if (action.id !== KITTY_ACTION.id || !fromComposer && !saved.kittyLaunchOptions) return {};
+    const { childModel, childThinking, lightModel, lightThinking } = saved;
+    return { ...(childModel && { childModel }), ...(childThinking && { childThinking }), ...(lightModel && { lightModel }), ...(lightThinking && { lightThinking }) };
+  };
   // Remember the saved path even when it is unavailable and a native pick is needed.
   const tagFolder = async (id: number) => {
     const snapshot = await backend.call('snapshot', { view: 'active' });
@@ -519,7 +526,7 @@ async function boot() {
   const chainParams = (): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
     return { database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
-      handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }, false, saved), ...(action.tags && { tags: action.tags }),
+      handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }, false, saved), ...workerOptions(action, false, saved), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
@@ -820,7 +827,7 @@ async function boot() {
       const tabTitle = state.kittyTabTitle, options = await actionOptions(action, fromComposer === true);
       if (closing) throw new Error('Invalid action');
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
-      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...(tabTitle === undefined ? {} : { tabTitle }) });
+      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...workerOptions(action, fromComposer === true), ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
       if (!expanded.ok) return expanded;
