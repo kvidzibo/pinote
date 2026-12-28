@@ -454,13 +454,23 @@ try {
     assert.equal(await row(plain).count(),0);
     await back.click(); await details.waitFor({state:'detached'});
     assert.ok(await draft.evaluate(n=>n===document.activeElement));
-    // Only a task that is gone closes its page by itself.
+    // Finishing a task from its page offers Undo even when the filter hides its row.
     await filter('assigned');
     await openPlain.click();
     reassign('unassign');
     await details.getByRole('button',{name:'Assign to agent',exact:true}).waitFor();
     assert.equal(await row(plain).count(),0);
-    call('transition',{id:plain,revision:task(plain).updated_at,state:'active',action:'rm'});
+    await details.getByRole('button',{name:'Start',exact:true}).click();
+    await details.getByRole('button',{name:'Complete',exact:true}).click();
+    await details.waitFor({state:'detached'});
+    assert.equal(task(plain),undefined);
+    await row(plain).getByRole('button',{name:`Undo: restore task ${plain}`,exact:true}).click();
+    await row(plain).waitFor({state:'detached'});
+    assert.equal(task(plain).state,'in_progress');
+    // Only a task that is gone closes its page by itself.
+    await filter('unassigned');
+    await openPlain.click(); await details.waitFor();
+    call('transition',{id:plain,revision:task(plain).updated_at,state:'in_progress',action:'rm'});
     await details.waitFor({state:'detached'});
     assert.ok(await draft.evaluate(n=>n===document.activeElement));
 
