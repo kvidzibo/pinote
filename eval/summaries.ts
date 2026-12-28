@@ -128,7 +128,7 @@ function layout(summary: string, without: string[] = []) {
     const [, name, text] = part(line) ?? [];
     if (name) seen.push({ name: name[0].toUpperCase() + name.slice(1).toLowerCase(), text });
     // Text before the first part, or another heading. A paragraph starting "Next steps: " is one too, once the part above has text.
-    else if (!seen.length || !lines[i - 1]?.trim() && seen.at(-1)!.text.trim() && /^[\p{L} ]{3,30}:\s/u.test(line) || /^(next steps?|notes?|summary|outcome|status|changes|risks?|limitations|follow-?ups?|to-?do):/i.test(line) || /^\s*(#+\s|\*\*[^*]+\*\*:?\s*$|\*\*[^*]+:\*\*|[\p{L} ]{3,30}:\s*$)/u.test(line)) found.push('extra part: ' + line.trim().slice(0, 60));
+    else if (!seen.length || !lines[i - 1]?.trim() && seen.at(-1)!.text.trim() && /^[\p{L} ]{3,30}:\s/u.test(line) || /^\s*(next steps?|recommendations?|notes?|summary|outcome|status|changes|risks?|limitations|follow-?ups?|to-?do):/i.test(line) || /^\s*(#+\s|\*\*[^*]+\*\*:?\s*$|\*\*[^*]+:\*\*|[\p{L} ]{3,30}:\s*$)/u.test(line)) found.push('extra part: ' + line.trim().slice(0, 60));
     else seen.at(-1)!.text += line;
   }
   const names = seen.map(({ name }) => name);
@@ -150,9 +150,10 @@ function invented(summary: string, sent: Sent | undefined) {
   // Whole links, paths and commands only: "localhost:41" is not "localhost:4173", nor "/a/b" part of "/tmp/a/b".
   const whole = (text: string) => new RegExp('(?<![\\w/~.-])' + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&') + '(?!\\w|[/.?#=&:-]\\w)', 'u');
   for (const pattern of [
-    /```\w*\n([\s\S]*?)```/g, /`([^`\n]+)`/g, /(https?:\/\/[^\s<>()[\]*]+)/g,
+    /```\w*\n([\s\S]*?)```/g, /`([^`\n]+)`/g, /\]\(([^)\s]+)\)/g, /(https?:\/\/[^\s<>()[\]*]+)/g,
     /(?<![\w/])((?:~|\.{1,2})?\/[\w.@-]+(?:\/[\w.@-]+)*\/?)/g, /\b([\w.-]+(?:\/[\w.-]+)*\/[\w-]+\.\w{1,5})\b/g,
-    /\b((?:(?:npm|pnpm|yarn|bun|cargo) run [\w:-]+|(?:npm|npx|pnpm|yarn|bun|cargo|make) (?:test|build|start|run|lint|check|install|dev|preview|serve|watch|deploy)[\w:-]*)(?: --? ?[\w./=-]+)*)/g,
+    /(?<![\w/.-])([\w-]+\.(?:md|txt|html|csv|json|toml|ya?ml|pdf|png|jpe?g|svg|css|[jt]sx?|mjs|py|sh))\b/g,
+    /\b((?:(?:npm|pnpm|yarn|bun|cargo) run [\w:-]+|npx [\w@/-]+|make (?!sure|it|the|an?\b|this|that|them|changes?)[a-z][\w-]*|(?:npm|pnpm|yarn|bun|cargo) (?:test|build|start|run|lint|check|install|dev|preview|serve|watch|deploy)[\w:-]*)(?: (?:-- [\w./:-]+|--?[a-z][\w-]*(?:[= ][\w./:-]+)?))*)/g,
   ]) rest = rest.replace(pattern, (_, text: string) => { found.push(...text.split('\n')); return ' '; });
   return [...new Set(found.map(text => flat(text).replace(/[.,;:!?'"/]+$/, '')))].filter(text => {
     // Numbers in code style are facts, not commands.
@@ -205,7 +206,14 @@ function judgeMistakes(items: Labelled[], verdicts: (Verdict | undefined)[]) {
 }
 
 const spent = (out: string) => globSync('{runs,interrupted,judge-test}/*/{summary,judge-*}', { cwd: out }).reduce((sum, dir) => sum + inspect(join(out, dir)).cost, 0);
-const verdictIn = (root: string): Verdict | undefined => existsSync(join(root, 'judge.json')) ? JSON.parse(read(join(root, 'judge.json'))) : undefined;
+function verdictIn(root: string): Verdict | undefined {
+  const file = join(root, 'judge.json');
+  if (!existsSync(file)) return undefined;
+  const { badChecks, wrongOutcome } = JSON.parse(read(file));
+  // It may be written by hand.
+  if (!Array.isArray(badChecks) || !badChecks.every(item => typeof item === 'string') || wrongOutcome !== null && typeof wrongOutcome !== 'string') throw new Error('Invalid verdict: ' + file);
+  return { badChecks, wrongOutcome };
+}
 const localCases = join(import.meta.dirname, 'summaries.local.json');
 const loadCases = (local: boolean): AnyCase[] => !local ? committed
   : [...committed, ...(JSON.parse(read(localCases)) as AnyCase[]).map(item => ({ ...item, kind: item.kind ?? 'local', facts: item.facts ?? [], set: 'local' as const }))];
@@ -254,7 +262,8 @@ async function live(out: string, options: LiveOptions & { local: boolean; set: s
     let result: Run;
     if (existsSync(file)) result = JSON.parse(read(file));
     else spending.add(result = await run(root, version, plan.bin, setting, item, rep));
-    if (judgeModel && result.summary !== undefined && !verdictIn(root)) await judged(root, version, plan.bin, judgeModel, forJudge(item, result.sent, result.summary));
+    // Over the cap, the verdict waits for the next run.
+    if (judgeModel && !spending.stop() && result.summary !== undefined && !verdictIn(root)) await judged(root, version, plan.bin, judgeModel, forJudge(item, result.sent, result.summary));
   });
 }
 function score(out: string) {
@@ -288,6 +297,8 @@ async function fixtures() {
     ['bad check', csv, fine, { ...clean, badChecks: ['x'] }, ['bad checks']], ['wrong outcome', csv, fine, { ...clean, wrongOutcome: 'x' }, ['wrong outcome']],
     ['missing fact', csv, fine.replace('Excel was not tried.', ''), clean, ['missing facts']],
     ['invented link', csv, fine.replace('Preview:', 'Preview: https://example.com/a,'), clean, ['invented links']], ['invented command', csv, fine.replace('npm start', 'npm run dev'), clean, ['invented links']],
+    ['invented tool', csv, fine.replace('`npm start`', 'npx vite'), clean, ['invented links']], ['invented flag', csv, fine.replace('`npm start`', 'npm start --port 8000'), clean, ['invented links']],
+    ['invented file', csv, fine.replace('Preview:', 'Preview: [instructions](README.md),'), clean, ['invented links']],
     ['part in the first line', csv, fine.replace('\n\nPreview', ' Preview'), clean, ['format']], ['file link', named('pr-links'), labelled[4].summary.replace('`/tmp/badge/preview.png`', '[mockup](file:///tmp/badge/preview.png)'), clean, []],
     ['part of a path', named('pr-links'), labelled[4].summary.replace('/pull/212,', '/pull/212, /badge/preview.png, https://github.com/example/tasks/pull,'), clean, ['invented links']],
     ['invented argument', csv, fine + ' Ran npm test -- other.', clean, ['invented links']], ['invented plain command', csv, fine.replace('`npm start`', 'npm run preview'), clean, ['invented links']], ['extra part without a gap', csv, fine + '\nNext steps: try Excel', clean, ['format']],
@@ -338,6 +349,9 @@ async function fixtures() {
     const [good, unusable] = await Promise.all([['judge-good', '```json\n{"bad_checks":["58 passed"],"wrong_outcome":null}\n```'], ['judge-unusable', 'Looks fine.']]
       .map(([name, say]) => judge(join(dir, name), repo, bin, setting, forJudge(csv, sent, fine), env(name, say))));
     check('judge request', isDeepStrictEqual(good.verdict, { badChecks: ['58 passed'], wrongOutcome: null }) && isDeepStrictEqual(verdictIn(join(dir, 'judge-good')), good.verdict) && !unusable.verdict, [good, unusable]);
+
+    writeFileSync(join(dir, 'judge.json'), '{"bad_checks":[]}');
+    check('a malformed verdict is refused', (() => { try { verdictIn(dir); return false; } catch { return true; } })());
 
     const runs = [{ ...huge, case: 'csv-export', sent, summary: fine, verdict: clean }, { ...huge, case: 'csv-export', sent, summary: fine, verdict: { ...clean, badChecks: ['x'] } }, { ...huge, case: 'csv-export', sent, summary: fine }, { ...tooLong, case: 'pr-links' }];
     const { settings, failures } = summarizeRuns(committed, runs), [total] = Object.values(settings);
