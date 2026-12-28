@@ -45,7 +45,7 @@ const Context = z.object({ conversationId: z.string().min(1).max(256), piSession
   field: z.string().refine((value) => [...value].length <= 64, 'Field name exceeds 64 code points').optional(), search: z.string().max(256).optional(),
 }).default({}) });
 type State = z.infer<typeof Context>['state'];
-type Task = { id: number; text: string; state: string; agent_status?: string | null; agent_feedback?: string | null; agent_report?: string | null; worker_launch_id?: string; review_launch_id?: string; unassigned_worker?: { launch: string; session: string }; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
+type Task = { id: number; text: string; state: string; agent_origin?: 'agent' | null; agent_status?: string | null; agent_feedback?: string | null; agent_report?: string | null; worker_launch_id?: string; review_launch_id?: string; unassigned_worker?: { launch: string; session: string }; tag: string | null; updated_at: string; agent_notes: Record<string, FieldValue>; 'pi-sessions': string[] };
 type Scalar = string | number | boolean | null;
 type Control = { id: string; label: string; revision?: string; kind: 'action' | 'text' | 'number' | 'toggle' | 'select'; value?: Scalar; icon?: string; description?: string; multiline?: boolean; confirm?: string; options?: { label: string; value: Scalar }[] };
 const Action = z.object({
@@ -457,10 +457,12 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
 }
 /** Truncation notices appear only when the corresponding text was cut from its end. */
 export type AgentTask = { id: number; text: string; tag: string | null; state: string; fields: Record<string, FieldValue>;
+  /** Set only for a recorded agent; otherwise the author is a person or unknown. */
+  createdBy?: 'agent';
   /** Where to read the referenced images. */
   images?: string;
   textTruncated?: string; requestChangesFeedback?: string; requestChangesFeedbackTruncated?: string };
-export type TaskMetadata = Pick<AgentTask, 'id' | 'tag' | 'state' | 'fields'>;
+export type TaskMetadata = Pick<AgentTask, 'id' | 'createdBy' | 'tag' | 'state' | 'fields'>;
 export type TaskRequest = Pick<AgentTask, 'id' | 'text' | 'images' | 'textTruncated' | 'requestChangesFeedback' | 'requestChangesFeedbackTruncated'>;
 export type AgentChecks = { fields: Omit<FieldStatus, 'value' | 'checkedAt'>[]; omitted: number };
 /** Only task and checks go in the message. */
@@ -555,7 +557,7 @@ async function agentContext(state: State, signal: AbortSignal, automation?: Fiel
     }
   }
   const images = await imageFiles(task.text, signal); // Including those in a launch command left out above.
-  let data: AgentTask = { id: task.id, text, ...(images && { images }), tag: task.tag, state: task.state,
+  let data: AgentTask = { id: task.id, ...(task.agent_origin === 'agent' && { createdBy: 'agent' }), text, ...(images && { images }), tag: task.tag, state: task.state,
     fields: task.agent_notes };
   const original = data; // Truncation replaces data, leaving the complete request here.
   const feedback = task.agent_feedback;

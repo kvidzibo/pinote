@@ -152,8 +152,8 @@ export default function pinote(pi: ExtensionAPI): void {
         return hash ? { content, details: { requestHash: hash } } : { content };
       }
       if (content === seen) return;
-      const { id, tag, state, fields } = task;
-      const update = agentMessage({ task: { id, tag, state, fields }, checks });
+      const { id, createdBy, tag, state, fields } = task;
+      const update = agentMessage({ task: { id, createdBy, tag, state, fields }, checks });
       return update === seen ? undefined : { content: update };
     } finally { applyTools(); }
   };
