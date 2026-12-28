@@ -43,8 +43,6 @@ const fieldNames = (v: unknown) => Array.isArray(v) && v.length <= 65 &&
 const workerOptions = {
   childModel: (v: unknown) => v === undefined || validLaunchModel(v),
   childThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
-  lightModel: (v: unknown) => v === undefined || validLaunchModel(v),
-  lightThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
 };
 const actionOptions = {
   piLaunch: (v: unknown) => v === undefined || v === true,

@@ -24,7 +24,8 @@ export class WorkerMetrics {
 
   tool(event: ToolEvent, aborted: boolean) {
     if (event.toolName === 'pi_child' && event.type === 'tool_execution_end' && !event.isError) {
-      const { taskId, tier }: { taskId?: unknown; tier?: unknown } = event.result?.details ?? {};
+      // Pi Child 0.49 dropped tiers; count its children with the former Standard ones.
+      const { taskId, tier = 'standard' }: { taskId?: unknown; tier?: unknown } = event.result?.details ?? {};
       if (!positiveInt(taskId) || (tier !== 'light' && tier !== 'standard') || this.children.has(taskId)) return false;
       this.children.set(taskId, undefined);
       this.missingRows++;

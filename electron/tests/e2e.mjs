@@ -55,7 +55,9 @@ console.log(JSON.stringify({items:[item],recheckAfterSeconds:item.state==='merge
 }
 // A saved filter and tag selector stay as they are; the layout and queue checks rely on this one.
 await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true,mode:0o700});
-await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar()}));
+await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/state.json'),JSON.stringify({draft:'',filters:[''],read:{},edits:{},warning:'',toolbar:defaultToolbar(),
+  // Saved by versions with a separate Light worker; must not make the state unreadable.
+  lightModel:'example/light',clearedLaunch:{lightThinking:'low'}}));
 const faultFile=join(root,'backend-fault');
 const slowAddMarker=join(root,'slow-add-dispatched');
 const completeMarker=join(root,'completion-committed');

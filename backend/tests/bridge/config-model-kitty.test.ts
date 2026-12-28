@@ -491,7 +491,7 @@ test('bridge Kitty headings, stale revisions and unknown partial launch outcomes
     return found && JSON.parse(found.slice(':PI_CHILD_LAUNCH='.length));
   };
   assert.equal(await workerLaunch({}), undefined);
-  assert.deepEqual(await workerLaunch({ childModel: 'a/large', childThinking: 'high', lightThinking: 'low' }), { model: 'a/large', thinking: 'high', light: { thinking: 'low' } });
+  assert.deepEqual(await workerLaunch({ childModel: 'a/large', childThinking: 'high' }), { model: 'a/large', thinking: 'high' });
   // Electron's start prompt reaches Pi's launch handoff; without one, the default is drafted.
   const handoff = () => JSON.parse(tools.calls().filter((a: string[]) => a[3] === 'launch').at(-1).find((x: string) => x.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt;
   for (const prompt of ['Check scope\n🌱', '', '🌱'.repeat(4000)]) {
