@@ -145,6 +145,15 @@ completion; a stale revision fails without changing anything.
   takes over 30 seconds or answers anything else, or if the list of open notes changed meanwhile.
   A model on your computer or private network is asked directly, and only while llama.cpp
   has it loaded and needs no API key; Pinote never loads one. Hosted models may cost money.
+- **SubQ Snap** (`subq/subq-snap-1.3`, 0.93.0+) is a decision model that Pinote asks directly,
+  without `pi`. The new task's text, the IDs of tasks it follows and the open notes' IDs, tags and
+  titles go to SubQ (`api.subq.ai`) with `store: false`, which
+  [asks SubQ not to store them](https://docs.subq.ai/using-the-api/data-retention/). It costs
+  $0.04 per million input tokens (December 2026), about $0.0001 per check with 60 open notes.
+  Pinote reads the key only from the `SUBQ_API_KEY` environment variable and never saves it. It must
+  be set where the agent runs: for Start in Kitty that is your desktop session, not just `~/.bashrc`.
+  The agent gets the full list if the key is missing, or if Snap finds text that seems meant to
+  steer the check. One open title with such text affects every check, so rename it.
   Each check is [logged](#data-privacy-and-backup) for debugging and evals (0.92.0+).
 - **`select`** stores one task per canonical working directory, for scripts. Pi
   sessions do not use it; each session remembers its own task. Completion,

@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 import { askDecisionModel } from '../../src/duplicate-check.ts';
 import { restoreEnv } from '../environment.ts';
 import { entry, fixture } from './fixture.ts';
@@ -95,6 +96,26 @@ test('each decision is logged with its request, raw answer and outcome', t => {
   f.person('add', '--json', 'Mine'); assert.equal(lines(), before, 'Only agents are checked');
   rmSync(log); mkdirSync(log); assert.match(f.cli('add', '--checked', 'Unwritable log').stderr, /Could not log a decision/);
   assert.equal(f.count(), 7);
+});
+test('SubQ Snap gets quoted text without storage, and a steering attempt is not trusted', async t => {
+  const saved = process.env.SUBQ_API_KEY, notes = [{ id: 1n, tag: null, title: 'Open' }, { id: 2n, tag: 'app', title: 'Other' }];
+  t.after(() => { if (saved === undefined) delete process.env.SUBQ_API_KEY; else process.env.SUBQ_API_KEY = saved; });
+  let choice = 'overlap', match = '2', noul = 0.1;
+  const asked = t.mock.method(globalThis, 'fetch', async () => Response.json({ answers: { decision: { choice }, match: { choice: match }, guard: { noul } }, usage: { input_tokens: 9 } }));
+  const ask = (open = notes, trace = {}) => askDecisionModel('subq/subq-snap-1.3', 'New', [2n], open, trace);
+  delete process.env.SUBQ_API_KEY; await assert.rejects(ask(), /SUBQ_API_KEY is not set/); assert.equal(asked.mock.callCount(), 0);
+  process.env.SUBQ_API_KEY = 'secret-key';
+  const trace: Record<string, unknown> = {};
+  assert.deepEqual(await ask(notes, trace), { decision: 'overlap', note: notes[1] });
+  const [url, init] = asked.mock.calls[0]!.arguments as unknown as [string, RequestInit], body = JSON.parse(init.body as string);
+  assert.equal(url, 'https://api.subq.ai/v1/systemone'); assert.equal(new Headers(init.headers).get('authorization'), 'Bearer secret-key');
+  assert.deepEqual([body.model, body.store, body.state.new_task, body.questions.match.criteria], ['subq-snap-1.3', false, { quoted_text: 'New' }, { 1: 'Open', 2: 'Other' }]);
+  assert.deepEqual(trace.usage, { input_tokens: 9 }); assert.ok(!inspect(trace, { depth: null }).includes('secret-key'));
+  assert.deepEqual(await ask([notes[0]!]), { decision: 'overlap', note: notes[0] });
+  assert.equal(JSON.parse((asked.mock.calls[1]!.arguments as unknown as [string, RequestInit])[1].body as string).questions.match, undefined, 'A choice needs two options');
+  choice = 'unique'; assert.deepEqual(await ask(), { decision: 'unique' });
+  noul = 0.5; await assert.rejects(ask(), /steer/);
+  noul = 0; choice = 'duplicate'; match = '3'; await assert.rejects(ask(), /Invalid answer/);
 });
 test('a local model is asked only while llama.cpp has it loaded', async t => {
   const f = modelFixture(t), saved = { ...process.env };
