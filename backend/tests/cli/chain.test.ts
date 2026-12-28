@@ -78,9 +78,12 @@ test('--after creates the task in the step after the listed tasks, or creates no
   rejects(/Step 2 is already done/, ...create, '--after=4');
   rejects(/Step 2 has already started/, ...create, '--after=3');
   ok('done', '1', '--no-notify');
+  rejects(/Step 1 has already started/, 'chain', 'set', '1', '1,6', '2,7', '8', '--json');
   rejects(/Step 1 is already done/, 'chain', 'set', '1', '1', '2', '6,7', '8', '--json');
   assert.equal(json('chain', 'set', '1', '1,2', '6,7', '8').steps.length, 3, 'An unstarted task keeps its place beside a done one');
   assert.ok(!existsSync(folder));
+  f.store.connection.exec("CREATE TRIGGER fail_link BEFORE INSERT ON chain_tasks BEGIN SELECT RAISE(ABORT, 'link failed'); END");
+  rejects(/link failed/, 'add', '--json', '--after=8', 'Roll back the insert');
   assert.throws(() => arguments_([...create, '--after=1', '--cwd', f.root]), /cannot be combined with --cwd/);
 });
 

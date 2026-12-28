@@ -18,7 +18,7 @@ npm install -g ./backend   # optional global installation
 Since 0.46.0, `pinote` is the primary command. The `note` alias runs the same CLI
 with the same database.
 
-**Upgrading to 0.87.0:** `chain` is now a command name. Unquoted text starting with
+**Upgrading to 0.88.0:** `chain` is now a command name. Unquoted text starting with
 that word no longer adds a note; use `pinote add "chain ..."`.
 
 **Upgrading to 0.83.0:** `add` accepts `--tag`. From Pi's shell, it marks the task as
@@ -380,7 +380,7 @@ from Electron, Pi or the CLI, makes the next step ready, and Electron
 its report is accepted. The CLI alone starts nothing: tasks that become ready
 while Electron is closed start when it next opens.
 
-Create and manage chains from the CLI (0.87.0+), also from Pi's shell:
+Create and manage chains from the CLI (0.88.0+), also from Pi's shell:
 
 ```sh
 pinote chain create 12 13,14 15   # 12 first, then 13 and 14 together, then 15 after both

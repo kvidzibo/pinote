@@ -332,16 +332,19 @@ export class Store {
     const old:Chain['steps']=chain===undefined?[]:this.chainRows('c.chain_id=?',chain)[0]?.steps??[];
     const saved=new Map(old.flat().map(task=>[task.id,task]));
     if(keepStarted) {
-      const started=(ids:(Id|null)[])=>ids.some(id=>(saved.get(id!)?.status??'waiting')!=='waiting');
-      const follows=(ids:(Id|null)[]|undefined)=>!!ids&&ids.every(id=>saved.get(id!)?.state==='done');
-      const before=old.map(step=>step.map(task=>task.id));
-      const siblings=new Set<Id|null>(before.filter(started).flat());
-      const reached=new Set<Id|null>(before.flatMap((ids,index)=>ids.filter(id=>started([id])||follows(before[index-1]))));
+      const original=new Map(old.flatMap((step,index)=>step.map(task=>[task.id,index] as const)));
       steps.forEach((ids,index)=>{
-        const added=ids.filter(id=>!reached.has(id));
-        if(!added.length) return;
-        if(started(ids)&&!added.every(id=>siblings.has(id))) throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
-        if(follows(steps[index-1])) throw new NoteError(`Step ${index} is already done; a task added after it would never start on its own.`);
+        // A started step may move or shrink, but cannot gain new members.
+        const started=ids.find(id=>id!==null&&(saved.get(id)?.status??'waiting')!=='waiting');
+        if(started!=null&&ids.some(id=>id===null||original.get(id)!==original.get(started)))
+          throw new NoteError(`Step ${index+1} has already started, so no task can be added to it.`);
+        // A completed predecessor cannot emit another completion for a newly placed waiting task.
+        if(!steps[index-1]?.every(id=>id!==null&&saved.get(id)?.state==='done')) return;
+        for(const id of ids) {
+          const previous=id===null?undefined:original.get(id);
+          if(previous!==undefined&&(saved.get(id!)!.status!=='waiting'||old[previous-1]?.every(task=>task.state==='done'))) continue;
+          throw new NoteError(`Step ${index} is already done; a task added after it would never start on its own.`);
+        }
       });
     }
     const tasks=steps.flatMap((ids,step)=>ids.map(id=>{
