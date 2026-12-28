@@ -4,5 +4,6 @@
 #
 # Run from android/ with the toolchain of docs/development.md. The generation takes a few minutes and needs KVM.
 set -euo pipefail
+[ $# = 0 ] || { echo "Usage: scripts/baseline-profile.sh" >&2; exit 2; }
 cd "$(dirname "$0")/.."
 ./gradlew :app:generateBaselineProfile
