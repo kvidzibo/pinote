@@ -5100,9 +5100,9 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
       if (view !== 'later') metadata.append(el('span', view === 'archive' ? `${task.state === 'done' ? 'Completed' : 'Deleted'} · ${task.archived_at ? new Date(task.archived_at).toLocaleString() : ''}` : `${task.remind_at ? new Date(task.remind_at).toLocaleString() : ''}`));
       if (task.tag) metadata.append(tagBadge(task.tag));
       if (view === 'archive') {
-        const blocked = readonly || busyTasks.has(task.id);
-        metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), blocked),
-          button('duplicate', 'Duplicate task without its fields', async () => { if (await duplicate(task)) modal.close(); }, blocked));
+        // Both skip a busy task themselves. The list isn't redrawn when it is free again.
+        metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), readonly),
+          button('duplicate', 'Duplicate task without its fields', async () => { if (await duplicate(task)) modal.close(); }, readonly));
       } else {
         const undated = view === 'later';
         metadata.classList.add('later-actions');
