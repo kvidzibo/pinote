@@ -53,6 +53,7 @@ test('settings with removed field types and flags still load, keeping hidden fie
   // Adding a hidden field again shows it to agents.
   assert.deepEqual(parseFooterConfig({ footer: { ...config, fields: [{ name: 'PRs' }, { name: 'Model' }] } }).hidden, ['Child']);
   assert.throws(() => parseFooterConfig({ footer: { hidden: 'Model' } }), /hidden must be/);
+  assert.throws(() => parseFooterConfig({ footer: { hidden: ['Model'], fields: Array.from({ length: 64 }, (_, i) => `F${i}`) } }), /at most 64 fields together/);
   // A disabled flag that cannot be read never makes a field public.
   for (const disabled of ['true', 0, null]) assert.throws(() => parseFooterConfig({ footer: { fields: [{ name: 'Notes', disabled }] } }), /disabled must be a boolean/);
   for (const fields of [[{ name: 'PRs' }, { name: 'PR', disabled: true }], [{ name: 'PR' }, { name: 'PRs', disabled: true }]]) {

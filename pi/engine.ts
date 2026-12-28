@@ -322,7 +322,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
           : `Hide ${field.name} from the bottom bar and renumber the remaining fields?`,
       });
     }
-    controls.push({ id: 'add-field', label: 'Add field', icon: icons.add, kind: 'text', value: '', description: 'Unique nonblank field name, at most 64 characters; Bar is reserved. Changes display definitions, not task values.', confirm: 'Add this global footer field?' });
+    controls.push({ id: 'add-field', label: 'Add field', icon: icons.add, kind: 'text', value: '', description: 'Unique nonblank field name, at most 64 characters; Bar is reserved. Changes display definitions, not task values.', confirm: `Add this global footer field?${config.config.hidden ? ` Agents can't see these fields, hidden by an earlier version; adding one shows its saved values to them: ${config.config.hidden.join(', ')}.` : ''}` });
     fields(config.config, task?.agent_notes).forEach((field) => action(`field:${field.name}`, field.name, { description: `${field.preset ? 'Preset, not added' : (field.instructions ?? defaultFieldInstructions(field.name)).trim() ? 'Maintained by agents' : 'Not maintained by agents'} · ${field.label || '(no label)'} · ${field.format}` }));
     controls.push({ id: 'add-watcher', label: 'Add watcher file', icon: icons.add, kind: 'text', value: '',
       description: 'Absolute executable path. Added disabled; enable separately after reviewing trusted code.',
@@ -338,7 +338,7 @@ function view(data: Snapshot, scoped = false, features: { footerNativeActions?: 
     const field = fields(config.config, task?.agent_notes).find((f) => f.name === state.field);
     if (!field) throw new Error('Field no longer exists; open Settings again');
     title = `Pinote · ${field.name}`; body = 'Shared field display and agent instructions; affects all connected clients. Saved task values are retained, including in Electron.';
-    if (field.preset) action('add-preset', 'Add field', { icon: icons.add, description: `Not saved yet. Adding it asks agents to maintain it: ${field.instructions}`, confirm: 'Add this shared field?' });
+    if (field.preset) action('add-preset', 'Add field', { icon: icons.add, description: `Not saved yet. Adding it asks agents to maintain it: ${field.instructions}`, confirm: `Add this shared field?${config.config.hidden?.includes(field.name) ? ' An earlier version hid it from agents; adding it shows its saved values to them.' : ''}` });
     else {
       controls.push({ id: 'instructions', label: 'Agent instructions', kind: 'text', multiline: true, value: field.instructions ?? defaultFieldInstructions(field.name), description: 'What to save and when; up to 4096 characters. Trusted shared rule for the field\'s agent tool, applied from the next session start; not task data. A field without instructions gets no agent tool.', confirm: 'Save these shared agent instructions?' });
       controls.push({ id: 'label', label: 'Label', kind: 'text', value: field.label, description: 'Up to 64 characters; blank hides the label.', confirm: 'Save this global field label?' });

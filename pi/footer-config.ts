@@ -176,6 +176,7 @@ export function parseFooterConfig(value: unknown): FooterConfig {
   // Adding a field again shows it to agents.
   const defined = new Set(fields?.map((field) => canonical(field.name)));
   const hidden = [...new Set([...(footer.hidden as string[] | undefined ?? []).map((name) => canonical(name.normalize("NFC").trim())), ...hiddenNow])].filter((name) => !defined.has(name));
+  if ((fields?.length ?? 0) + hidden.length > 64) throw new Error("fields and hidden can name at most 64 fields together");
   let bar: string[] | null = null;
   if (footer.bar !== undefined && footer.bar !== null) {
     if (!Array.isArray(footer.bar) || footer.bar.length > 64) throw new Error("bar must be null or an array of at most 64 field names");

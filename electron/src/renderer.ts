@@ -4062,17 +4062,20 @@ function configureFields(modal: Pane): void {
     draw();
   };
   modal.rebase = (from, to) => { if (settings?.raw === from) settings.raw = to; };
+  const reveals = (name: string) => `An earlier version hid ${name} from agents. Adding it shows its saved values to them.`;
   // A new field is named in its own dialog, like a new tag.
   const add = button('add', 'Add field', () => {
     if (!draft || busy && !autosave()) return;
     const dialog = layer('New field'), named = field('Name'), problem = el('p', undefined, 'warning'); problem.setAttribute('role', 'alert'); named.input.spellcheck = false;
+    let warned = '';
     const submit = labelled(button('done', 'Create field', () => {
       const name = named.input.value.normalize('NFC').trim();
       if (!draft || !name) return;
       problem.textContent = /[\x00-\x1f\x7f-\x9f]/u.test(name) || Array.from(name).length > 64 ? 'A field name takes at most 64 characters on one line.'
         : name === 'Bar' || name === 'PR' ? `${name} is reserved${name === 'PR' ? '; use PRs' : ''}.`
         : draft.fields.some(field => field.name === name) ? `${name} already exists.`
-        : draft.fields.filter(field => field.saved).length >= 64 ? 'At most 64 fields can be saved.' : '';
+        : draft.fields.filter(field => field.saved).length + (draft.hidden ?? []).filter(hidden => hidden !== name).length >= 64 ? 'At most 64 fields can be saved.'
+        : draft.hidden?.includes(name) && warned !== name ? `${reveals(warned = name)} Create it again to confirm.` : '';
       if (problem.textContent) return;
       // After the saved fields: presets not saved yet stay last, as Pi lists them.
       draft.fields.splice(draft.fields.filter(field => field.saved).length, 0, { name, label: name, type: 'text', link: true, format: '<value>', instructions: '', saved: true });
@@ -4123,7 +4126,7 @@ function configureFields(modal: Pane): void {
         const next = written.fields.slice(at + 1).map(field => target.fields.findIndex(other => other.name === field.name)).find(index => index >= 0);
         target.fields.splice(next ?? target.fields.length, 0, structuredClone(item));
       });
-      target.fieldsDefined = written.fieldsDefined;
+      target.fieldsDefined = written.fieldsDefined; target.hidden = written.hidden;
     }
     if (JSON.stringify(draft.fields.map(item => item.name)) === rows) return;
     if (layoutSelected || draft.fields.some(item => item.name === selected)) drawList();
@@ -4147,7 +4150,8 @@ function configureFields(modal: Pane): void {
     if (!item.saved) {
       const line = el('div', undefined, 'controls');
       line.append(labelled(button('add', `Add field ${item.name}`, () => { item.saved = true; draw(); editor.querySelector<HTMLSelectElement>('select')?.focus(); }), 'Add'));
-      editor.append(withFieldIcon(el('h3', item.name), item), el('p', `Not added yet. Once added, agents maintain it: ${item.instructions}`, 'tag-hint'), line);
+      editor.append(withFieldIcon(el('h3', item.name), item), el('p', `Not added yet. Once added, agents maintain it: ${item.instructions}`, 'tag-hint'),
+        ...draft?.hidden?.includes(item.name) ? [el('p', reveals(item.name), 'warning')] : [], line);
       return;
     }
     // Rows may join or leave the list after a save: actions find the field when used.
