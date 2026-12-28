@@ -1100,7 +1100,7 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Complete','Start in Kitty…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Remove to archive'],'Start and Preview are already in the row');
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Complete','Start in Kitty…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Remove to archive'],'Start and Preview are already in the row');
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon and accessible name');
     const actionName=row.locator('.task-action-name');
     assert.equal(await actionName.textContent(),'Edit text…','The focused action is named');
@@ -1122,7 +1122,7 @@ try {
     await page.keyboard.press('End'); await focusReturns(bar.getByRole('button',{name:'Remove to archive',exact:true}));
     await page.keyboard.press('ArrowRight'); await focusReturns(bar.getByRole('button',{name:'Edit text…',exact:true}));
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Home');
-    for(let i=0;i<6;i++) await page.keyboard.press('ArrowRight');
+    for(let i=0;i<7;i++) await page.keyboard.press('ArrowRight');
     await focusReturns(bar.getByRole('button',{name:'Copy note',exact:true})); await page.keyboard.press('Enter');
     const expectedCopy=call('snapshot',{view:'active'}).notes.find(n=>n.id===first).text;
     await expectClipboard(expectedCopy);
@@ -1233,7 +1233,7 @@ try {
     const inRow = label => settings.getByRole('checkbox',{name:`Show ${label} in row`,exact:true});
     const add = label => inRow(label).check(), remove = label => inRow(label).uncheck();
     // Migration inserts the actions added since; the old default order becomes the grouped one.
-    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','resume','delegate','copy','duplicate','export','preview','archive'];
+    const original = ['kitty','copy','start','done','archive','edit','schedule','tag'], current = ['edit','tag','schedule','start','done','kitty','link','resume','delegate','copy','duplicate','export','preview','archive'];
     const defaultRow = primary => [primary,'task-tag','task-text','agent-status','more-lines','preview','actions'];
     const defaults = {
       active:{order:current,hidden:[],row:defaultRow('start')},
@@ -1302,6 +1302,18 @@ try {
     assert.deepEqual(await rowOrder(),defaultRow('unmark'));
     await page.keyboard.press('Home');
     await save(); assert.deepEqual(await load(),defaults);
+    // A trailing command has a compact name and keeps its arguments in the tooltip.
+    const commandTask = call('add',{text:'Check changes\n/review src/main.ts',tag:null});
+    const commandRow = page.locator(`[data-id="${commandTask.id}"]`), chip = commandRow.locator('.command-chip');
+    await chip.waitFor();
+    assert.equal(await chip.textContent(),'review');
+    assert.equal(await chip.getAttribute('title'),'/review src/main.ts');
+    await openSettings(); await tab('Not started').click(); await remove('Slash command');
+    assert.equal(await settings.locator('.layout-preview .command-chip').count(),0);
+    await save(); await page.reload(); await commandRow.waitFor();
+    assert.equal(await chip.count(),0);
+    const commandRevision = call('snapshot',{view:'active'}).notes.find(n=>n.id===commandTask.id).updated_at;
+    call('transition',{id:commandTask.id,revision:commandRevision,state:'active',action:'rm'});
     // Per-state legacy migration preserves each primary and hidden list too.
     await page.evaluate(async ({original}) => {
       const state=await window.pinote.loadState();
@@ -1360,7 +1372,7 @@ try {
     await settings.getByRole('button',{name:'Reorder Copy note',exact:true}).dragTo(settings.locator('.action-settings-list [data-element="kitty"]'),{targetPosition:{x:50,y:2}});
     await settings.getByRole('button',{name:'Reorder Change tag…',exact:true}).focus();
     await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
-    const customMenu=['edit','schedule','start','tag','done','copy','kitty','resume','delegate','duplicate','export','preview','archive'];
+    const customMenu=['edit','schedule','start','tag','done','copy','kitty','link','resume','delegate','duplicate','export','preview','archive'];
     assert.deepEqual(await menuOrder(),customMenu);
     // Hide every menu action; overflowing row actions must still be reachable.
     for(const checkbox of await settings.getByRole('checkbox',{name:/ in menu$/}).all()) await checkbox.uncheck();

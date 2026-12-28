@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BackendApi, PinoteApi } from './protocol.ts';
 
-const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','image_add','image_prune'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
+const backend = Object.fromEntries(['snapshot','add','duplicate','edit','checkpoint','transition','tag','agent','agent_action','schedule','create_tag','rename_tag','tag_usage','delete_tag','tag_folder','completions','template_uses','save_chain','remove_chain','image_add','image_prune'].map(operation => [operation, (params: unknown) => ipcRenderer.invoke('backend', operation, params)])) as BackendApi;
 const api: PinoteApi = {
   ...backend,
   manager: params => ipcRenderer.invoke('manager', params),
@@ -49,7 +49,7 @@ const api: PinoteApi = {
   collapse: collapsed => ipcRenderer.invoke('collapse', collapsed),
   fit: (height, minimum) => ipcRenderer.invoke('fit', height, minimum),
   onPhoneReceived: callback => { ipcRenderer.removeAllListeners('phone-received'); ipcRenderer.on('phone-received', (_event, report, warning) => callback(report, warning)); },
-  onChainFailed: callback => { ipcRenderer.removeAllListeners('chain-failed'); ipcRenderer.on('chain-failed', (_event, problem) => callback(problem)); },
+  onChainLaunched: callback => { ipcRenderer.removeAllListeners('chain-launched'); ipcRenderer.on('chain-launched', (_event, started, problem) => callback(started, problem)); },
   onPhoneStatus: callback => { ipcRenderer.removeAllListeners('phone-status'); ipcRenderer.on('phone-status', (_event, status) => callback(status)); },
   onCloseRequested: callback => { ipcRenderer.removeAllListeners('close-requested'); ipcRenderer.on('close-requested', () => callback()); },
   finishClose: unsaved => ipcRenderer.invoke('finish-close', unsaved),

@@ -28,7 +28,8 @@ textarea { resize: none; line-height: 1.5; }
 .task-row:hover:not(.completed) { background-image: linear-gradient(rgb(255 255 255 / 4%), rgb(255 255 255 / 4%)); }
 .task-row.selected { border-color: #94a3b8; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid #677b98; border-radius: 4px; background: #333e50; }
-.bulk-bar span { flex: 1; }
+.bulk-bar > span { flex: 1; }
+@media (max-width: 380px) { .bulk-bar button.labelled span { display: none; } }
 .bulk-preview .action-setting { grid-template-columns: 28px minmax(0, 1fr) 50px; }
 .bulk-preview .bulk-task { cursor: default; gap: 6px; padding: 0 6px; }
 .bulk-preview .task-row + .task-row { margin-top: 4px; }
@@ -44,6 +45,46 @@ textarea { resize: none; line-height: 1.5; }
 .bulk-add { display: flex; gap: 4px; }
 @media (max-height: 260px) { .bulk-body { flex-shrink: 0; overflow: visible; } }
 .bulk-apply { margin-left: auto; background: #36455d; border-color: #677b98; }
+/* A chain: one line under its current tasks, and the editor of its steps. */
+.chain-line { border-radius: 0 0 4px 4px; }
+.chain-line.progress { background: #30333a; }
+.task-row:has(+ .chain-line) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.task-row:has(+ .chain-line)::after { display: none; }
+.chain-summary { width: 100%; min-height: 22px; justify-content: flex-start; gap: 7px; padding: 1px 8px 3px 35px; color: #b6bfce; font-size: 11px; }
+.chain-summary strong { color: #f3f5f8; font-weight: normal; }
+.chain-title { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.chain-bar { display: flex; flex-shrink: 0; gap: 3px; }
+.chain-bar span { width: 12px; height: 5px; border-radius: 2px; background: #4b5363; }
+.chain-bar span.done { background: #a6da95; }
+.chain-bar span.now { background: #e5b567; }
+.chain-bar.dense { width: 20%; gap: 0; overflow: hidden; border-radius: 2px; }
+.chain-bar.dense span { flex: 1; width: 0; border-radius: 0; }
+@media (max-width: 380px) {
+  .chain-summary { padding-inline: 4px; gap: 4px; }
+  .chain-bar { max-width: 12%; gap: 1px; }
+  .chain-bar span { width: 7px; }
+}
+.chain-line ul { margin: 0; padding: 0 8px 4px 35px; list-style: none; }
+.chain-line li { display: flex; align-items: center; gap: 8px; min-height: 25px; }
+.chain-line li img { width: 14px; height: 14px; flex-shrink: 0; }
+.chain-line li > :last-child { color: #b6bfce; font-size: 11px; }
+.chain-line li.done { color: #949eae; }
+.chain-line li.now .chain-title { color: #f0c27b; }
+.chain-steps { display: flex; flex: 1; flex-direction: column; }
+.chain-step { display: flex; flex-direction: column; flex-shrink: 0; gap: 4px; padding: 5px; border: 1px solid #4b5563; border-radius: 4px; }
+.chain-step h3 { margin: 0; color: #b6bfce; font-size: 11px; font-weight: normal; }
+.chain-step.drop { border-color: #89b4fa; background: #2a3444; }
+/* A drop between steps makes a new one; the last gap takes the space left. */
+.chain-gap { position: relative; flex: 0 0 8px; }
+.chain-gap:last-child { flex: 1 0 14px; }
+.chain-gap.drop::before { content: ''; position: absolute; top: 3px; left: 0; right: 0; height: 2px; background: #89b4fa; }
+.chain-task { display: flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 6px 0 3px; border: 1px solid #4b5563; border-radius: 4px; background: #2d3440; cursor: grab; }
+.chain-task.now { border-color: #8a6a2f; background: #4a3a1c; }
+.chain-task.done { color: #949eae; cursor: default; }
+.chain-task > img { width: 16px; height: 16px; margin: 0 6px; }
+.chain-task .action-drag { min-height: 26px; }
+.chain-footer { align-items: center; }
+.chain-footer .tag-hint { flex: 1; }
 .task-content, .task-actions { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .task-actions { background: #343c49; overflow-x: auto; scrollbar-width: none; }
 .task-actions::-webkit-scrollbar { display: none; }
@@ -192,6 +233,10 @@ button.running::after { content: ''; position: absolute; width: 12px; height: 12
 .task-content > .icon-only .field-icon { margin: 0; }
 .task-field.small { font-size: 11px; }
 .task-field.small .field-icon { width: 11px; height: 11px; margin-right: 3px; }
+.command-chip { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 24%; height: 20px; margin: 0 3px; padding: 0 5px; border-radius: 4px; background: #303b4e; color: #c6dafe; font-size: 11px; white-space: nowrap; }
+.command-chip::before { content: ''; flex: none; width: 14px; height: 14px; background: currentColor; mask: url(icons/slash-command.svg) center/contain no-repeat; }
+.command-chip span { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) { .command-chip span { display: none; } }
 .character-count { flex-shrink: 0; margin: 0 2px; color: #8f9bb0; font-size: 11px; }
 /* Four digits line up; longer numbers grow. */
 .task-id { flex-shrink: 0; min-width: 5ch; margin: 0 4px 0 2px; color: #8f9bb0; font-size: 11px; text-align: right; }

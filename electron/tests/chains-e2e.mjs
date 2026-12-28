@@ -1,4 +1,5 @@
 // Task chains in the running desktop: completing a step through the CLI starts the next one in Kitty, once, with the window hidden.
+// Then a chain linked, watched and completed in the window.
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
 import { bridgeCaller } from './bridge-call.mjs';
+import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -21,6 +23,7 @@ const env = { ...process.env, PINOTE_BRIDGE_COMMAND: resolve('../backend/bin/pin
 for (const name of ['WAYLAND_DISPLAY','I3SOCK','SWAYSOCK','KITTY_WINDOW_ID','ELECTRON_RUN_AS_NODE','PINOTE_LAUNCH_TASK','PI_SESSION_ID']) delete env[name];
 for (const name of ['HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR','PI_CODING_AGENT_DIR']) await mkdir(env[name],{recursive:true,mode:0o700});
 await mkdir(bin); await mkdir(project);
+await mkdir(join(env.XDG_DATA_HOME,'pinote/electron'),{recursive:true}); await writeFile(join(env.XDG_DATA_HOME,'pinote/electron/window.json'),JSON.stringify({width:480,height:520}));
 // Kitty only records what it was asked to do.
 await writeFile(join(bin,'kitty'), '#!' + process.execPath + "\nconst args=process.argv.slice(2);require('node:fs').appendFileSync(process.env.TEST_KITTY_LOG,JSON.stringify(args)+'\\n');if(args.includes('launch'))process.stdout.write('42\\n');if(args.includes('ls'))process.stdout.write('[]');\n",{mode:0o700});
 await writeFile(join(bin,'pi'),'#!/bin/sh\n',{mode:0o700});
@@ -61,6 +64,88 @@ try {
   await until(async()=>state(last)==='in_progress','The last step starts after a restart');
   await new Promise(r=>setTimeout(r,2500));
   assert.deepEqual(await launched(),[left,right,last],'Each task starts once');
+  await page.getByText('Started in Kitty: Last').waitFor();
+  await page.getByRole('button',{name:'Dismiss notice'}).click();
+  cli('done',String(last));
+
+  // Link tasks from one of them.
+  const migrate = add('Migrate the schema',null), staging = add('Deploy to staging','work'), client = add('Update the API client','work'), announce = add('Announce the release','work'), other = add('Fix the redirect','work');
+  const row = id => page.locator(`.task-row[data-id="${id}"]`), line = page.locator('.chain-line'), summary = line.locator('.chain-summary');
+  const shot = async name => { for (const width of [480,320]) {
+    await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,520),width);
+    await page.waitForFunction(width=>innerWidth===width,width); await page.screenshot({path:join(root,`${name}-${width}.png`)});
+  } };
+  await row(other).waitFor();
+  await selectTaskAction(page,migrate,'Link tasks…');
+  const link = page.locator('.bulk-bar').getByRole('button',{name:'Link selected tasks'});
+  assert.equal(await row(migrate).getByRole('checkbox').isChecked(),true);
+  assert.equal(await link.isDisabled(),true,'One task is no chain');
+  for (const id of [announce,client,staging]) await row(id).getByRole('checkbox').check();
+  await shot('select'); await link.click();
+  const editor = page.getByRole('dialog',{name:'Link 4 tasks'});
+  const steps = () => editor.locator('.chain-step').evaluateAll(nodes=>nodes.map(node=>[node.querySelector('h3').textContent,...Array.from(node.querySelectorAll('.chain-task'),task=>task.textContent)]));
+  assert.deepEqual(await steps(),[['Step 1 · starts first','Migrate the schema'],['Step 2 · after all of step 1','Deploy to staging'],['Step 3 · after all of step 2','Update the API client'],['Step 4 · after all of step 3','Announce the release']]);
+  // Dragging and the arrow keys both move a task into another step, or into a new one between two.
+  await editor.locator('.chain-task',{hasText:'Update the API client'}).dragTo(editor.locator('.chain-step').nth(1));
+  assert.deepEqual((await steps()).map(step=>step.slice(1)),[['Migrate the schema'],['Deploy to staging','Update the API client'],['Announce the release']]);
+  await editor.locator('.chain-task',{hasText:'Update the API client'}).dragTo(editor.locator('.chain-gap').first());
+  assert.deepEqual((await steps()).map(step=>step.slice(1)),[['Update the API client'],['Migrate the schema'],['Deploy to staging'],['Announce the release']]);
+  const handle = editor.getByRole('button',{name:'Move Update the API client'});
+  await handle.focus();
+  for (const count of [3,4,3]) { await page.keyboard.press('ArrowDown'); assert.equal((await steps()).length,count); }
+  assert.deepEqual((await steps()).map(step=>step.slice(1)),[['Migrate the schema'],['Deploy to staging','Update the API client'],['Announce the release']]);
+  assert.ok(await handle.evaluate(node=>node===document.activeElement),'The moved task keeps the focus');
+  await shot('steps');
+  assert.equal(call('snapshot',{view:'active'}).chains,undefined,'Nothing is saved before Save');
+  await editor.getByRole('button',{name:'Save'}).click(); await editor.waitFor({state:'detached'});
+
+  // The current task stands for its chain; Find and a filter that hides it still reach the waiting ones.
+  await line.waitFor();
+  assert.equal(await summary.getAttribute('aria-label'),'0 of 4 done · next: Deploy to staging, Update the API client');
+  const listed = () => page.locator('.task-row').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.id)));
+  assert.deepEqual((await listed()).sort((a,b)=>a-b),[migrate,other]);
+  await page.keyboard.press('Control+f'); await page.keyboard.type('announce'); await row(announce).waitFor();
+  await row(announce).locator('.task-title').click({modifiers:['Control']});
+  assert.ok(await row(announce).getByRole('checkbox').isChecked());
+  await page.keyboard.press('Escape'); await row(announce).waitFor({state:'detached'});
+  await page.getByRole('button',{name:/^Filter by tag/}).click(); await page.getByRole('checkbox',{name:/^No tag/}).click(); await page.keyboard.press('Escape');
+  await row(migrate).waitFor({state:'detached'}); await row(announce).waitFor(); assert.equal(await line.count(),1);
+  await page.getByRole('button',{name:'Show all tasks'}).click(); await row(announce).waitFor({state:'detached'});
+  // A task is in one chain only.
+  await row(migrate).locator('.task-title').click({modifiers:['Control']}); await row(other).getByRole('checkbox').check(); await link.click();
+  await page.getByText('is already in another chain').waitFor(); assert.equal(await page.getByRole('dialog').count(),0);
+  await page.getByRole('button',{name:'Dismiss notice'}).click(); await page.getByRole('button',{name:'Cancel selection'}).click();
+
+  // Completing the step shows the next one, started, in its place.
+  await row(migrate).locator('[data-row-element="start"]').click(); await row(migrate).locator('[data-row-element="done"]').click();
+  await page.getByText('Started in Kitty: Deploy to staging, Update the API client').waitFor();
+  await until(async()=>await row(staging).locator('[data-row-element="done"]').count()===1 && await row(client).locator('[data-row-element="done"]').count()===1,'Both tasks of the next step are in progress');
+  assert.deepEqual([state(staging),state(client),state(announce)],['in_progress','in_progress','active']);
+  await until(async()=>await summary.getAttribute('aria-label')==='1 of 4 done · next, after both: Announce the release','The chain line follows');
+  assert.equal(await row(announce).count(),0);
+  assert.ok(await line.evaluate(node=>node.previousElementSibling?.matches('.task-row.progress')),'The line is under the last current task');
+  await row(migrate).waitFor({state:'detached'}); await page.getByRole('button',{name:'Dismiss notice'}).click();
+  await shot('chain');
+  await summary.click();
+  assert.deepEqual(await line.locator('li').evaluateAll(nodes=>nodes.map(node=>node.lastElementChild.textContent)),['done','now','now','next']);
+  await shot('chain-open');
+
+  // The editor of a saved chain changes it only on Save; its line leaves with the last task.
+  await selectTaskAction(page,staging,'Link tasks…');
+  const saved = page.getByRole('dialog',{name:'Linked tasks'}); await shot('saved-steps');
+  await saved.locator('.chain-task',{hasText:'Announce the release'}).dragTo(saved.locator('.chain-gap').first());
+  assert.ok(await saved.getByRole('button',{name:'Save'}).isDisabled(),'A finished step cannot interrupt future launches');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(call('snapshot',{view:'active'}).chains[0].steps.map(step=>step.length),[1,2,1]);
+  await selectTaskAction(page,staging,'Link tasks…');
+  await saved.waitFor();
+  cli('done',String(staging));
+  await saved.getByText(/This chain changed/).waitFor();
+  assert.ok(await saved.getByRole('button',{name:'Unlink all'}).isDisabled());
+  await page.keyboard.press('Escape');
+  cli('done',String(client));
+  await until(async()=>state(announce)==='in_progress','The last step starts');
+  cli('done',String(announce)); await line.waitFor({state:'detached'});
   passed = true;
 } finally {
   if (!passed && app) await saveFailure(app, root).catch(()=>{});

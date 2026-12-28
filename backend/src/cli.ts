@@ -279,7 +279,7 @@ function execute_chain(args: Arguments, store: Store): void {
     print(args.json ? jsonStringify({ id: saved!.id, removed: true }) : 'Task chain removed; its tasks are kept.');
     return;
   }
-  if (args.steps) store.save_chain(args.steps, saved?.id, { keepStarted: true });
+  if (args.steps) store.save_chain(args.steps, saved?.id, undefined, { keepStarted: true });
   const chain = chainProgress(store.chain_of(args.steps?.[0][0] ?? args.id!));
   print(args.json ? jsonStringify(chain) : chain.steps.map((step, index) => [`Step ${index + 1}`,
     ...step.map(task => `  ${task.id}  ${task.progress}  ${task.title}${task.error ? ` (not started: ${task.error})` : ''}`)].join('\n')).join('\n'));

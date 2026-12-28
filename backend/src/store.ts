@@ -319,10 +319,19 @@ export class Store {
       AND note_id IN (SELECT id FROM notes WHERE state='active' AND agent_status IS NULL)`,task.chain_id,task.chain_id,task.step);
   }
   private pruneChain(chain:Id):void { this.run('DELETE FROM chains WHERE id=? AND NOT EXISTS (SELECT 1 FROM chain_tasks WHERE chain_id=chains.id)',chain); }
+  /** Compare the editor's original step membership and progress inside the write transaction. */
+  private checkChain(chain:Id,expected:string):void {
+    const current=this.chains().find(entry=>entry.id===chain);
+    if(!current||JSON.stringify(current.steps.map(step=>step.map(({id,state,status})=>[Number(id),state,status])))!==expected)
+      throw new NoteError('This chain changed. Close and reopen it to edit.');
+  }
   /** Creates a chain or replaces the steps of an existing one. Saving starts nothing: only a later completion does.
    *  `keepStarted` rejects adding tasks to a step whose turn has already come, where nothing would start them. */
-  save_chain(steps:Id[][],chain?:Id,options:{keepStarted?:boolean}={}):Id {
-    return this.transaction(()=>this.planChain(steps,chain,options.keepStarted)());
+  save_chain(steps:Id[][],chain?:Id,expected?:string,options:{keepStarted?:boolean}={}):Id {
+    return this.transaction(()=>{
+      if(chain!==undefined&&expected!==undefined) this.checkChain(chain,expected);
+      return this.planChain(steps,chain,options.keepStarted)();
+    });
   }
   /** Checks the steps before anything is written. `null` is the task about to be created, whose ID the returned write takes. */
   private planChain(steps:(Id|null)[][],chain?:Id,keepStarted=false):(created?:Id)=>Id {
@@ -390,8 +399,9 @@ export class Store {
     (steps[step+1]??=[]).push(null);
     return this.planChain(steps,chain,true);
   }
-  remove_chain(chain:Id):boolean {
+  remove_chain(chain:Id,expected?:string):boolean {
     return this.transaction(()=>{
+      if(expected!==undefined) this.checkChain(chain,expected);
       this.run('DELETE FROM chain_tasks WHERE chain_id=?',chain);
       if(!this.run('DELETE FROM chains WHERE id=?',chain).changes) throw new NoteError(missingChain);
       return true;

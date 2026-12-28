@@ -59,8 +59,8 @@ export type Operations = {
   // Runs an action's command in a Kitty tab. Only the main process sends it.
   kitty: { params: ActionParams & ChildWorkerOptions & { tabTitle?: string; live?: string; startCommand?: string; resume?: string }; result: Mutation };
   // Creates a chain, or replaces the steps of the named one.
-  save_chain: { params: { steps: number[][]; chain?: number }; result: { changed: true; chain: number } };
-  remove_chain: { params: { chain: number }; result: Mutation };
+  save_chain: { params: { steps: number[][]; chain?: number; expected?: string }; result: { changed: true; chain: number } };
+  remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
   // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
   chain_start: { params: LaunchOptions & ChildWorkerOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[] }; result: Mutation & { error?: string } };
@@ -86,7 +86,7 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
 // The default menu order: edit, run and copy actions, then Archive.
-export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','resume','delegate','copy','duplicate','export','preview','archive'] as const;
+export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -158,9 +158,9 @@ export const TASK_ROW_INDICATORS = ['agent-status', 'more-lines'] as const;
 export type TaskRowElementId = TaskActionId | TaskRowLabelId | typeof TASK_ROW_INDICATORS[number] | 'task-id' | 'task-text' | 'actions';
 export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] as const;
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
-export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; hideAgentOrigin?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
+export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -168,7 +168,7 @@ type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: 
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? ['unmark', ...TASK_ACTION_IDS] : [...TASK_ACTION_IDS];
 /** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
-const UNGROUPED_ORDER = ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
+const UNGROUPED_ORDER = ['kitty','link','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
 export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'custom' | 'archive';
 const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
 export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? (id.startsWith('custom:') ? 'custom' : 'run');
@@ -207,10 +207,10 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
   for (const state of TASK_ACTION_STATES) {
     if (state === from) continue;
     const target = settings[state], valid = (id: string) => !shared(id) || (target.order as string[]).includes(id);
-    const styles = source.styles ? { styles: { ...source.styles } } : {};
+    const appearance = { ...(source.styles && { styles: { ...source.styles } }), ...(source.hideSlashCommand && { hideSlashCommand: true }) };
     if (from === 'assigned') {
       settings[state] = { order: copyAssigned(source.order, target.order), hidden: copyAssigned(source.hidden, target.hidden),
-        row: copyAssigned(source.row, target.row), ...styles, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
+        row: copyAssigned(source.row, target.row), ...appearance, ...(target.hideAgentOrigin && { hideAgentOrigin: true }) };
       continue;
     }
     const both = source.row.includes(PRIMARY_ACTIONS[from]) && source.row.includes(PRIMARY_ACTIONS[state]);
@@ -220,7 +220,7 @@ export function applyTaskActions(settings: TaskActionSettings, from: TaskActionS
     const order = source.order.filter(valid);
     for (const [index, id] of target.order.entries()) if (!shared(id)) order.splice(Math.min(index, order.length), 0, id);
     settings[state] = { order,
-      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...styles,
+      hidden: [...source.hidden.filter(valid), ...target.hidden.filter(id => !shared(id))], row, ...appearance,
       ...(state !== 'assigned' && source.hideAgentOrigin && { hideAgentOrigin: true }) };
   }
 }
@@ -231,6 +231,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     const order = known(preferences.order);
     // Insert missing built-ins without moving actions already placed.
     if (!order.includes('resume')) order.splice(order.indexOf('kitty') + 1, 0, 'resume');
+    if (!order.includes('link')) order.splice(order.indexOf('kitty') + 1, 0, 'link');
     const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
     if (!order.includes('delegate')) order.splice(order.indexOf('start') + 1, 0, 'delegate');
@@ -254,7 +255,8 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
       order.splice(0, order.length, ...taskActionIds(marked ? 'marked' : 'active').slice(0, -1), ...order.slice(builtin.length), 'archive');
     order.splice(order.at(-1) === 'archive' ? -1 : order.length, 0, ...ids.filter(id => !order.includes(id)));
     return { order, hidden: known(preferences.hidden), row,
-      ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(Object.keys(styles).length && { styles }) };
+      ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(preferences.hideSlashCommand && { hideSlashCommand: true }),
+      ...(Object.keys(styles).length && { styles }) };
   };
   // Queued tasks used the active layout before they had their own tab. Normalize it twice so edits stay independent.
   const all = ({ active, assigned = active, in_progress, marked }: SavedPerStateActions): TaskActionSettings =>
@@ -270,7 +272,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
   };
   return all({ active: clone(value.active), assigned: 'assigned' in value ? value.assigned : undefined, in_progress: clone(value.in_progress), marked: clone(value.marked) });
 }
-export const BULK_ACTIONS = ['edit', 'later', 'done', 'archive', 'phone'] as const;
+export const BULK_ACTIONS = ['link', 'edit', 'later', 'done', 'archive', 'phone'] as const;
 export type BulkActionId = typeof BULK_ACTIONS[number];
 export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
@@ -500,8 +502,8 @@ export type PinoteApi = BackendApi & {
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;
-  /** Chained tasks that could not start, for the user to start manually. */
-  onChainFailed(callback: (problem: string) => void): void;
+  /** The main process started these chained tasks in Kitty; `problem` names those it could not start, or is empty. */
+  onChainLaunched(callback: (started: number[], problem: string) => void): void;
   /** The phone link was switched on or off, also by its idle time. */
   onPhoneStatus(callback: (status: PhoneStatus) => void): void;
   onCloseRequested(callback: () => void): void; finishClose(unsaved: SettingsTab[]): Promise<boolean>; cancelClose(): Promise<void>;
