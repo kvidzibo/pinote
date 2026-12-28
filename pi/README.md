@@ -364,8 +364,9 @@ or adding command instructions to the prompt. Both modes use the local
 | `worktree ID ROOT` | `pinote_add_worktrees` |
 
 The CLI prefix runs the packaged Node client through a private Unix socket in
-a temporary directory. Pi closes it when the session stops. Commands require
-the matching Pi session ID during a run. Writes to a selected task require
+a temporary directory, which Pi's shell passes on in its environment. The
+prefix stays the same after a reload or resume, so the prompt cache survives.
+Pi closes the socket when the session stops. Commands require the matching Pi session ID during a run. Writes to a selected task require
 its ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
 reply is lost, check the task before retrying. Run it without arguments or with

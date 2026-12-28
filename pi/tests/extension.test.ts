@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { StaleAction } from '../engine.ts';
@@ -924,9 +924,9 @@ test('the session CLI explains wrong calls before checking the task, and saves o
   const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } }, true);
   (h.ctx as any).signal = new AbortController().signal;
   await h.emit('session_start', { reason: 'startup' });
-  const [, client, socket] = /`node '([^']+)' (\S+) COMMAND`/.exec(h.preview()[0].promptGuidelines.at(-1))!;
+  const [, client] = /`node '([^']+)' COMMAND`/.exec(h.preview()[0].promptGuidelines.at(-1))!;
   const run = (...args: string[]) => new Promise<{ code: unknown; stdout: string; stderr: string }>((resolve) =>
-    execFile(process.execPath, [client, socket, ...args], { env: { ...process.env, PI_SESSION_ID: 'harness' } },
+    execFile(process.execPath, [client, ...args], { env: { ...process.env, PI_SESSION_ID: 'harness' } },
       (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
   const help = "Commands (ID = active task ID):\n  pr ID URL\nFor other task operations, use `'/opt/my notes/work'` (see `'/opt/my notes/work' --help` and `'/opt/my notes/work' agent --help`).\n";
   const url = 'https://github.com/o/r/pull/2';
@@ -946,6 +946,33 @@ test('the session CLI explains wrong calls before checking the task, and saves o
     assert.deepEqual(await run('pr', '7', value), { code: 0, stdout: '[]\n', stderr: '' });
     assert.deepEqual((h.calls.mock.calls.at(-1)!.arguments as unknown[])[1], { task_id: 7, field: 'PRs', type: 'unique-list', value });
   }
+});
+
+test('one session open in two Pi processes keeps their commands apart', { skip: process.platform === 'win32', timeout: 20_000 }, async t => {
+  const script = `
+    import { execFile } from 'node:child_process';
+    import { sessionCli } from ${JSON.stringify(new URL('../extension/session-cli.ts', import.meta.url).href)};
+    const bash = { name: 'bash', sourceInfo: { source: 'builtin' } }, live = new AbortController();
+    const cli = await sessionCli({ getActiveTools: () => ['bash'], getAllTools: () => [bash] },
+      { sessionManager: { getSessionId: () => 'same' }, signal: live.signal }, { signal: live.signal },
+      [{ command: process.env.FIXTURE, field: 'F', instructions: '' }]);
+    process.on('message', message => message === 'close' ? (live.abort(), process.send('closed')) : execFile('bash', ['-c', cli + ' help'], { env: { ...process.env, PI_SESSION_ID: 'same' } },
+      (error, stdout) => process.send(cli + stdout)));
+    process.send(cli);`;
+  const start = async (name: string) => {
+    const child = spawn(process.execPath, ['--input-type=module-typescript', '-e', script],
+      { cwd: join(import.meta.dirname, '..'), env: { ...process.env, FIXTURE: name }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    t.after(() => child.kill());
+    const reply = () => new Promise<string>((resolve, reject) => { child.once('message', value => resolve(String(value))); child.once('exit', reject); });
+    return { cli: await reply(), send: (message: string) => { const next = reply(); child.send(message); return next; } };
+  };
+  const [a, b] = await Promise.all(['first', 'second'].map(start));
+  assert.equal(a.cli, b.cli);
+  const [one, two] = await Promise.all([a.send('run'), b.send('run')]);
+  assert.match(one, /  first ID/);
+  assert.match(two, /  second ID/);
+  await a.send('close');
+  assert.match(await b.send('run'), /  second ID/, 'Closing one leaves the other usable');
 });
 
 test('a PRs field of another type accepts any entry', async t => {
@@ -991,8 +1018,7 @@ test('the same setup gives the same prompt and tools with or without a task', { 
         assert.deepEqual(await setup(), initial);
       }
       await h.emit('session_start', { reason: 'reload' });
-      const reloaded = await setup(), masked = (value: unknown) => JSON.stringify(value).replace(/\/tmp\/pinote-\w+/g, '/tmp/pinote-*');
-      assert.equal(masked(reloaded), masked(initial), 'Starting with a selected task');
+      assert.deepEqual(await setup(), initial, 'Starting with a selected task');
     });
   }
 });

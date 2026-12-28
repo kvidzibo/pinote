@@ -151,7 +151,7 @@ test('default package loads through Pi and two sessions share real local notes',
       install('99.0.0');
       const updated = { cwd: temp, selectedTools: activeTools.get(entries)!() };
       await event(shell, 'before_agent_start', shellCtx, { systemPromptOptions: updated });
-      assert.equal(buildSystemPrompt(updated), prompt, 'The live guide and socket stay together');
+      assert.equal(buildSystemPrompt(updated), prompt, 'The live guide stays the same');
       t.mock.timers.tick(60_000);
       assert.deepEqual(warnings(), [], 'Do not interrupt a busy session');
       idle = true;
@@ -172,7 +172,7 @@ test('default package loads through Pi and two sessions share real local notes',
       assert.deepEqual(activeTools.get(entries)!(), ['read', 'pinote_set_next', 'bash']);
       const run = command(cli, ctx.sessionManager.getSessionId());
       const id = String(task.id);
-      await assert.rejects(run(['pr', id, 'wrong session'], otherCtx.sessionManager.getSessionId()), /active bash/);
+      await assert.rejects(run(['pr', id, 'wrong session'], otherCtx.sessionManager.getSessionId()), /unavailable/);
       // The advertised creation runs as is from the agent's shell, with a task selected.
       const shellEnv = { env: { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() }, encoding: 'utf8' as const };
       execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', 'agent', 'create', '--text=Tag fixture', '--tag=Docs', '--pi-session-id=fixture']);
@@ -213,7 +213,7 @@ test('default package loads through Pi and two sessions share real local notes',
         assert.match(guide, /add --tag TAG TEXT.*agent tags.*pr ID URL.*worktree ID PATH/);
         assert.doesNotMatch(guide, /propose TITLE|follow-up ID|tags \(saved tags\)/);
         const prefix = guide.match(/run `(node .*?) COMMAND`/)![1];
-        assert.notEqual(prefix, cli);
+        assert.equal(prefix, cli, 'A reload or resume keeps the prompt cache');
         await command(prefix, ctx.sessionManager.getSessionId())(['pr', id, url]);
         await event(extension, 'agent_settled', shellCtx);
         assert.equal(warnings().length, 2, 'Updated instances need no warning');
