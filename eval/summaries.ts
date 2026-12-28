@@ -221,7 +221,7 @@ function mistakes(cases: AnyCase[]) {
 }
 
 async function live(out: string, options: LiveOptions & { local: boolean; set: string; judge: string }) {
-  const all = loadCases(options.local), cases = all.filter(({ set }) => options.set === 'all' || set === options.set || set === 'local'), found = mistakes(all), judgeModel = parseModel(options.judge);
+  const all = loadCases(options.local), cases = all.filter(({ set }) => options.set === 'all' || set === options.set || set === 'local'), found = mistakes(all), judgeModel = options.judge === 'none' ? null : parseModel(options.judge);
   if (found.length) throw new Error(found.join('\n'));
   if (!['tuning', 'held-out', 'all'].includes(options.set)) throw new Error('Use --set tuning, held-out or all.');
   const plan = prepare(out, options, cases, { judge: judgeModel, judgePrompt: JUDGE, tests: tests() }), spending = budget(spent(out), plan.cap);
@@ -237,7 +237,7 @@ async function live(out: string, options: LiveOptions & { local: boolean; set: s
   }) }));
   const version = join(out, 'versions', plan.settings[0].variant), verdicts: (Verdict | undefined)[] = [], judged = async (...request: Parameters<typeof judge>) => { const result = await judge(...request); spending.add(result); return result.verdict; };
   // Test the judge first: with a bad one, the rest is wasted.
-  for (let i = 0; i < labelled.length; i += 4) {
+  if (judgeModel) for (let i = 0; i < labelled.length; i += 4) {
     const reason = spending.stop();
     if (reason) { console.log(reason); return; }
     verdicts.push(...await Promise.all(tests().slice(i, i + 4).map(({ request }, j) => {
@@ -245,20 +245,20 @@ async function live(out: string, options: LiveOptions & { local: boolean; set: s
       return verdictIn(root) ?? judged(root, version, plan.bin, judgeModel, request);
     })));
   }
-  if (!judgeMistakes(labelled, verdicts).passed) { console.log('Stopped: the judge failed its test.'); process.exitCode = 1; return; }
+  if (judgeModel && !judgeMistakes(labelled, verdicts).passed) { console.log('Stopped: the judge failed its test.'); process.exitCode = 1; return; }
   await runAll(out, { ...plan, selected }, spending, async (root, version, setting, item, rep) => {
     const file = join(root, 'run.json');
     let result: Run;
     if (existsSync(file)) result = JSON.parse(read(file));
     else spending.add(result = await run(root, version, plan.bin, setting, item, rep));
-    if (result.summary !== undefined && !verdictIn(root)) await judged(root, version, plan.bin, judgeModel, forJudge(item, result.sent, result.summary));
+    if (judgeModel && result.summary !== undefined && !verdictIn(root)) await judged(root, version, plan.bin, judgeModel, forJudge(item, result.sent, result.summary));
   });
 }
 function score(out: string) {
-  const { cases, tests: labelled }: Plan<AnyCase> & { tests: Labelled[] } = JSON.parse(read(join(out, 'plan.json')));
-  const tested = judgeMistakes(labelled, labelled.map((_, i) => verdictIn(join(out, 'judge-test', String(i)))));
-  console.log(`Judge test: ${tested.passed ? 'passed' : 'FAILED'}, ${tested.mistakes.length} mistakes in ${labelled.length} summaries.`);
-  if (tested.mistakes.length) console.table(tested.mistakes.map(({ case: name, mistake }) => ({ case: name, mistake })));
+  const { cases, judge, tests: labelled }: Plan<AnyCase> & { judge: Judge | null; tests: Labelled[] } = JSON.parse(read(join(out, 'plan.json')));
+  const tested = judge && judgeMistakes(labelled, labelled.map((_, i) => verdictIn(join(out, 'judge-test', String(i)))));
+  console.log(!tested ? 'No judge model.' : `Judge test: ${tested.passed ? 'passed' : 'FAILED'}, ${tested.mistakes.length} mistakes in ${labelled.length} summaries.`);
+  if (tested?.mistakes.length) console.table(tested.mistakes.map(({ case: name, mistake }) => ({ case: name, mistake })));
   const runs = globSync('runs/*/run.json', { cwd: out }).sort().map((file): Run & { verdict?: Verdict } => ({ ...JSON.parse(read(join(out, file))), verdict: verdictIn(join(out, file, '..')) }));
   const scores = summarizeRuns(cases, runs), total = spent(out);
   console.table(scores.settings); console.table(scores.kinds); console.table(scores.failures);

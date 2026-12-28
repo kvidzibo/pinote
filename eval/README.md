@@ -160,7 +160,7 @@ models are those of the [duplicate check](#duplicate-check), plus:
 | Option | Default |
 |---|---|
 | `--set` | `tuning`. Also `held-out` or `all` |
-| `--judge` | `openai-codex/gpt-6.1-terra:medium` |
+| `--judge` | `openai-codex/gpt-6.1-terra:medium`. With `none`, judge by hand: put `{"badChecks": [], "wrongOutcome": null}` with any quotes in `judge.json` beside each `run.json`, then `score` |
 | `--local` | Off. Adds `summaries.local.json` |
 | `--cap` | 2 (USD), including the judge |
 
