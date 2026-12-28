@@ -545,6 +545,21 @@ try {
     if (on) { await duplicates.scrollIntoViewIfNeeded(); await shot('kitty-duplicate-open'); }
     await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
   };
+  {
+    // The CLI reads both from the saved state.
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
+    const detect = kittyPane.getByRole('checkbox',{name:'Automatic duplicate detection',exact:true});
+    await until(async()=>!await detect.isDisabled(),'Agent task settings load');
+    assert.equal(await detect.isChecked(),false); await detect.check();
+    await kittyPane.getByRole('button',{name:'Decision model: None',exact:true}).click();
+    const search = page.getByRole('searchbox',{name:'Search Pi models',exact:true}); await search.fill('ASTRA');
+    await page.getByRole('group',{name:'Pi models',exact:true}).getByRole('button',{name:'example/org/astra',exact:true}).click();
+    const chosen = kittyPane.getByRole('button',{name:'Decision model: example/org/astra',exact:true}); await chosen.waitFor();
+    await page.keyboard.press('Control+s');
+    await until(async()=>{ const s=await saved(); return s.duplicateDetection===true&&s.decisionModel==='example/org/astra'; },'The decision model is saved');
+    await chosen.scrollIntoViewIfNeeded(); await shot('kitty-decision-model');
+    await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  }
   const activeIds = () => call('snapshot',{view:'active'}).notes.map(note=>note.id);
   // Its environment names the database, as Pi's does.
   holder = spawn('sleep',['600'],{env,stdio:'ignore'});

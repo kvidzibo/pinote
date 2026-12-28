@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { askDecisionModel } from '../../src/duplicate-check.ts';
+import { restoreEnv } from '../environment.ts';
+import { entry, fixture } from './fixture.ts';
+
+function modelFixture(t: Parameters<typeof fixture>[0]) {
+  const f = fixture(t), agent = join(f.root, 'agent'), asked = join(f.root, 'asked');
+  mkdirSync(agent); mkdirSync(join(f.root, 'data/pinote/electron'), { recursive: true });
+  Object.assign(f.env, { PI_CODING_AGENT_DIR: agent });
+  /** A pi that records its request, runs `before` and prints `answer`. */
+  const answer = (text: string, before = '') => writeFileSync(join(f.bin, 'pi'),
+    `#!/bin/sh\n{ printf '%s\\n' "$PWD|$PI_SESSION_ID" "$@"; cat; } > '${asked}'\n${before}\nprintf '%s' '${text}'\n`, { mode: 0o700 });
+  const settings = (value: object) => writeFileSync(join(f.root, 'data/pinote/electron/state.json'), JSON.stringify(value));
+  const request = () => { const text = readFileSync(asked, 'utf8'); rmSync(asked); return text; };
+  f.ok('agent', 'create', '--text=Fix backups\n\nPrivate details', '--tag=Docs'); f.ok('add', 'Untagged');
+  f.env.PI_SESSION_ID = 'worker';
+  settings({ duplicateDetection: true, decisionModel: 'hosted/org/small' });
+  return { ...f, agent, asked, answer, settings, request, count: () => JSON.parse(f.ok('list', '--all', '--json')).length as number };
+}
+const create = ['agent', 'create', '--tag=docs', '--text=Write a guide\n\nWith pictures'];
+
+test('the decision model lets a unique task through and names the note a duplicate or overlap repeats', t => {
+  const f = modelFixture(t);
+  f.answer('{"decision":"unique","task_id":null}');
+  assert.equal(JSON.parse(f.ok(...create)).id, 3);
+  const asked = f.request();
+  assert.match(asked, /^\/\|\n--print\n--provider\nhosted\n--model\norg\/small\n/, 'Runs outside the project and session');
+  assert.ok(asked.endsWith(JSON.stringify({ new_task: 'Write a guide\n\nWith pictures', related_ids: [], open_tasks: [{ id: 1, tag: 'Docs', title: 'Fix backups' }] })));
+  for (const [decision, status] of [['duplicate', /tell the user its ID/], ['overlap', /ask the user/]] as const) {
+    f.answer(`{"decision":"${decision}","task_id":1}`);
+    for (const args of [create, ['add', '--tag=Docs', 'Write a guide'], ['add', 'Write a guide']]) {
+      const result = f.cli(...args), output = JSON.parse(result.stdout);
+      assert.equal(result.status, 1); assert.match(output.status, status); assert.match(output.status, /--checked/);
+      assert.deepEqual([output.outcome, output.note, output.notes], [decision, { id: 1, tag: 'Docs', title: 'Fix backups' }, undefined]);
+    }
+  }
+  assert.equal(f.count(), 3); f.request();
+  f.ok('agent', 'create', '--checked', '--tag=Docs', '--text=Guide');
+  f.person('agent', 'create', '--text=Old', '--tag=Empty'); f.ok('done', '5');
+  const first = ['agent', 'create', '--text=First', '--tag=Empty', '--follow-up-to=2', '--request-id', randomUUID()];
+  assert.equal(f.ok(...first), f.ok(...first));
+  assert.ok(!existsSync(f.asked), 'No request with --checked, without open notes or for a retry');
+});
+test('without a usable verdict the agent compares the open notes itself', t => {
+  const f = modelFixture(t);
+  const listed = (reason: string, args = create) => {
+    const result = f.cli(...args), output = JSON.parse(result.stdout);
+    assert.deepEqual([result.status, output.outcome], [1, 'check_open_notes'], reason);
+    return output.notes.length as number;
+  };
+  for (const text of ['', 'unique', '{"decision":"maybe","task_id":1}', '{"decision":"duplicate","task_id":2}', '{"decision":"duplicate","task_id":null}',
+    '{"decision":"unique","task_id":1}', '{"decision":"unique","task_id":null,"note":"x"}']) { f.answer(text); listed(text); }
+  f.answer('{"decision":"unique","task_id":null}', 'exit 1'); listed('A failed request'); listed('Plain add', ['add', 'Guide']);
+  // Another writer gets the lock during the request, and its note voids the verdict.
+  f.answer('{"decision":"unique","task_id":null}', `env -u PI_SESSION_ID '${process.execPath}' --experimental-strip-types '${entry}' agent create --tag=Docs --text=Meanwhile >/dev/null 2>&1`);
+  assert.equal(listed('Changed notes'), 2);
+  f.request(); f.answer('{"decision":"unique","task_id":null}');
+  for (const value of [{ decisionModel: 'hosted/small' }, { duplicateDetection: true }, { duplicateDetection: true, decisionModel: 'small' }]) { f.settings(value); listed('Not set up'); }
+  assert.ok(!existsSync(f.asked));
+  rmSync(join(f.bin, 'pi')); f.settings({ duplicateDetection: true, decisionModel: 'hosted/small' }); listed('No Pi');
+  assert.equal(f.count(), 3);
+});
+test('a local model is asked only while llama.cpp has it loaded', async t => {
+  const f = modelFixture(t), saved = { ...process.env };
+  t.after(() => restoreEnv(saved));
+  Object.assign(process.env, { PATH: f.env.PATH, PI_CODING_AGENT_DIR: f.agent });
+  const model = { id: 'small', owned_by: 'llamacpp' }, router = (value: string) => ({ ...model, status: { value } });
+  let data: object[] = [], sleeping = false; const paths = new Set<string>();
+  const server = createServer((request, response) => {
+    paths.add(`${request.method} ${request.url}`);
+    response.end(JSON.stringify(request.url!.startsWith('/props') ? { is_sleeping: sleeping } : { data }));
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done)); t.after(() => server.close());
+  // Comments and trailing commas are allowed in models.json.
+  writeFileSync(join(f.agent, 'models.json'), `{ // mine\n"providers": { "local": { "baseUrl": "http://127.0.0.1:${(server.address() as AddressInfo).port}/v1", "models": [{ "id": "small" },] } } }`);
+  f.answer('{"decision":"unique","task_id":null}');
+  const ask = () => askDecisionModel('local/small', 'New', [], [{ id: 1n, tag: null, title: 'Open' }]);
+  for (const list of [[], [router('unloaded')], [router('loading')], [{ ...model, owned_by: 'library' }], [model, { ...model, id: 'other' }]]) {
+    data = list; await assert.rejects(ask(), /not loaded/);
+  }
+  data = [model]; sleeping = true; await assert.rejects(ask(), /not loaded/);
+  assert.ok(!existsSync(f.asked)); sleeping = false;
+  for (const list of [[model], [router('loaded'), { ...router('unloaded'), id: 'other' }]]) { data = list; assert.deepEqual(await ask(), { decision: 'unique' }); }
+  assert.deepEqual([...paths], ['GET /v1/models', 'GET /props?model=small&autoload=false'], 'Only requests that never load a model');
+  server.closeAllConnections(); await new Promise(done => server.close(done));
+  await assert.rejects(ask());
+});

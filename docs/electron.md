@@ -892,7 +892,7 @@ Pi sends the autostart **Prompt** as your first message. If **Without prompt** i
 the **Start prompt** in the editor for you to review. A tab keeps its task: starting Pi again in it, or
 `/new`, selects the task unless another Pi pane in the tab already holds it.
 
-**Settings → Pi** has the sections **Start in Kitty**, **Autostart**, **Sessions** and **Footer layout**:
+**Settings → Pi** has the sections **Start in Kitty**, **Autostart**, **Sessions**, **Agent tasks** and **Footer layout**:
 
 | Setting | Behavior |
 | --- | --- |
@@ -910,14 +910,16 @@ the **Start prompt** in the editor for you to review. A tab keeps its task: star
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
 | Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
 | When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
+| Automatic duplicate detection | Off by default. When an agent adds a task, the decision model [compares it with the open notes](usage.md#agent-handoffs) instead of the agent. Needs a decision model and, with an external backend, Pinote 0.90.0+. |
+| Decision model | None by default. Choose from Pi's models. A hosted model receives the new task's text and the open tasks' titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don't work: Pinote runs Pi without extensions, so the agent compares the notes itself. |
 | Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
 | Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
 | Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |
 | Fields on a new line | Off by default. Shows the fields below the task title. |
 | Custom bar order | Off by default: all fields in definition order. On, drag the fields or press **↑** / **↓** on a handle to order them; **Visible in Pi** in **Settings → Fields** adds one. |
 
-The first five are saved with Electron's working state; the rest are shared
-with Pi through `pi-note.json`.
+**Start in Kitty** and **Agent tasks** are saved with Electron's working state; the
+rest are shared with Pi through `pi-note.json`.
 
 On macOS, Pinote also looks for `kitty` in `/Applications/kitty.app` and
 `~/Applications/kitty.app`, for `pi` in `~/.pi/agent/bin`, and for both, and
