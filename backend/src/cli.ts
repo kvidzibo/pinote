@@ -63,7 +63,7 @@ export interface Arguments {
   after?: bigint; limit: number; cwd?: string; expected_updated_at?: string;
   launch_id?: string; from_footer?: string; max_parallel?: number; reply_to?: string; pr_event?: string; clarify?: boolean;
   pi_session_id?: string; set_json: string; remove: string[]; tag?: string; folder?: string; clear?: boolean;
-  preview?: string; alt?: string; attachment?: Preview; image?: string[]; images?: Preview[];
+  preview?: string; alt?: string; attachment?: Preview; image?: string[]; file?: string[]; attachments?: Preview[];
   help?: boolean; version?: boolean; agent_text?: string; require_saved_tag?: boolean; checked?: boolean; hash?: string; related_task_id?: bigint; follow_up_to?: bigint; request_id?: string; message?: string;
 }
 export function arguments_(input: string[]): Arguments {
@@ -106,7 +106,7 @@ export function arguments_(input: string[]): Arguments {
   if (['list', 'export'].includes(args.command)) allowed.add('--all');
   if (['add', 'list', 'show', 'kitty', 'response', 'message', 'chain'].includes(args.command)) allowed.add('--json');
   if (args.command === 'add' || args.agent_action === 'create') { allowed.add('--checked'); allowValue('--after'); }
-  if (args.command === 'add') allowValue('--tag', '--image');
+  if (args.command === 'add') allowValue('--tag', '--image', '--file');
   if (args.command === 'kitty') { allowed.add('--dispatch'); allowValue('--expected-updated-at'); }
   if (args.command === 'list') allowValue('--agent-status');
   if (args.command === 'done') allowValue('--from-footer', '--launch-id', '--pi-session-id', '--expected-updated-at');
@@ -169,6 +169,9 @@ export function arguments_(input: string[]): Arguments {
         case '--remove': args.remove.push(value!); break;
         case '--image': (args.image ??= []).push(value!);
           if (args.image.length > 20) throw new ArgumentError('--image accepts at most 20 files');
+          break;
+        case '--file': (args.file ??= []).push(value!);
+          if (args.file.length > 10) throw new ArgumentError('--file accepts at most 10 files');
           break;
         case '--text': args.agent_text = value; break;
         case '--related-task-id': args.related_task_id = safeTaskId(value!); break;
@@ -532,7 +535,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
         case 'add': {
           // Only an agent's shell has a session: record it as the creator and don't let it invent tags.
           const session = args.pi_session_id;
-          const note = store.add_note(args.text!.join(' '), { tag: args.tag, images: args.images, after: args.after_tasks, requireSavedTag: !!session && args.tag !== undefined, origin: session ? { session } : undefined });
+          const note = store.add_note(args.text!.join(' '), { tag: args.tag, attachments: args.attachments, after: args.after_tasks, requireSavedTag: !!session && args.tag !== undefined, origin: session ? { session } : undefined });
           print(args.json ? jsonStringify(agent_task(note)) : `Added note ${note.id}.`);
           break;
         }
@@ -719,7 +722,7 @@ async function execute(args: Arguments, paths: Paths, imported: PreparedImport |
 const usage = 'usage: pinote [--version] [--no-notify] COMMAND ...';
 function help(args: Arguments): string {
   const descriptions: Record<string, string> = {
-    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--after ID[,ID...]] [--image FILE]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --after  link the note into the chain step after these tasks; starts a chain if they have none\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
+    add: 'add a note (also the default for text arguments)\n  [--json] [--checked] [--tag TAG] [--after ID[,ID...]] [--image FILE]... [--file FILE.md]... text ...  note text; quote shell metacharacters\n  --tag  tag for the note; from an agent shell it must already exist\n  --after  link the note into the chain step after these tasks; starts a chain if they have none\n  --image  attach a PNG, JPEG, GIF or WebP file (max 4 MiB, 4096px per side); repeat for up to 20\n  --file  attach a Markdown (.md) file (UTF-8 text, max 1 MiB); repeat for up to 10\n  --checked  add from an agent shell after comparing the open notes\n  --json  return the saved task without refreshing the desktop',
     edit: 'replace the text of an active or in-progress note\n  id        positive note ID\n  text ...  new note text; quote shell metacharacters',
     list: `list active notes\n  --json  emit notes as a JSON array\n  --all   include all states\n  --agent-status {${AGENT_STATUSES.join(',')}}  filter by delegation status`,
     done: 'mark a note done\n  id  positive note ID', start: 'mark a note in progress (not from an agent shell)\n  id  positive note ID',
@@ -756,10 +759,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { readPreview } = await import('./preview.ts');
       args.attachment = await readPreview(args.preview, args.alt);
     }
-    if (args.image) {
-      const { readImage } = await import('./preview.ts');
-      args.images = [];
-      for (const path of args.image) args.images.push(await readImage(path));
+    if (args.image || args.file) {
+      const { readImage, readMarkdown } = await import('./preview.ts');
+      args.attachments = [];
+      for (const path of args.image ?? []) args.attachments.push(await readImage(path));
+      for (const path of args.file ?? []) args.attachments.push(readMarkdown(path));
     }
     if (args.command === 'import') {
       const source = realpathUtf8(expandHome(args.path!));

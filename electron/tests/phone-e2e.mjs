@@ -31,7 +31,8 @@ const toolbar = { order:['tag','template','assign','manager','startCommand','lau
 await writeFile(join(dataDir,'state.json'),JSON.stringify({draft:'',filters:null,read:{},edits:{},warning:'',toolbar}));
 const saved = async () => JSON.parse(await readFile(phoneFile,'utf8'));
 // Tasks saved beforehand: the first shows when the window has loaded its tasks.
-for (const text of ['On the computer', 'Collect the parcel', 'Keep on this PC']) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',text],{env});
+const list = join(root,'list.md'); await writeFile(list,'# List\n');
+for (const [text, ...options] of [['On the computer'], ['Collect the parcel','--file',list], ['Keep on this PC']]) execFileSync(env.PINOTE_NOTE_COMMAND,['--no-notify','add',...options,text],{env});
 
 // One sealed request: nonce | ciphertext | tag, the reply bound to the request's nonce. Resolves to the reply, or the HTTP status.
 const phone = async ({ key, port }, payload) => {
@@ -137,7 +138,7 @@ try {
   assert.deepEqual(await phone(pairing,{op:'tags'}), {ok:true, tags:['Garden']});
   assert.deepEqual(await phone(pairing,send), {ok:true});
   const open = await page.evaluate(() => window.pinote.snapshot({ view:'active' }));
-  assert.deepEqual(open.result.notes.map(note => note.text), ['On the computer','Collect the parcel','Keep on this PC',mine.text]);
+  assert.deepEqual(open.result.notes.map(note => note.text.replace(/\n\n\[list.*/, '')), ['On the computer','Collect the parcel','Keep on this PC',mine.text]);
   await page.getByRole('button',{name:'Close Received from phone',exact:true}).click();
   assert.equal(await phone({ ...pairing, key:randomBytes(32).toString('base64url') },{op:'transfer'}), 404);
   // A new pairing code retires the old key and port.
@@ -239,11 +240,14 @@ if (operation !== 'kitty') {
   await page.getByText('Open Pinote on your phone to connect.').waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.__phoneDialogs), []);
   await page.screenshot({path:join(root,'phone-waiting.png')});
-  const queued = await poll();
-  assert.deepEqual(queued.delivery.tasks.map(t => t.text),['On the computer','Collect the parcel']);
+  // The attached file is read before the delivery is ready.
+  let queued; for (let i=0;i<100 && !(queued = await poll()).delivery;i++) await new Promise(r=>setTimeout(r,50));
+  assert.deepEqual(queued.delivery.tasks.map(t => t.text.split('\n')[0]),['On the computer','Collect the parcel']);
+  assert.match(queued.delivery.tasks[1].text, /\n\n\[list\.md\]\(pinote:sha256-[0-9a-f]{64}\)$/);
+  assert.deepEqual(queued.delivery.hashes, [], 'An attached Markdown file is left out');
   assert.deepEqual(await poll(),queued);
   assert.deepEqual(await phone(pairing,{op:'transfer',tasks:[],ack:queued.delivery.batch}),{ok:true});
-  await page.getByText('Sent 2 tasks to phone.').waitFor();
+  await page.getByText('Sent 2 tasks to phone. Attached Markdown files are not sent (1); they stay on this computer.',{exact:true}).waitFor();
   assert.deepEqual(await poll(),{ok:true});
   await page.getByRole('button',{name:'Send to Phone'}).click();
   await page.getByText('Open Pinote on your phone to connect.').waitFor();

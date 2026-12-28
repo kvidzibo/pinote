@@ -9,7 +9,7 @@ import { TASK_LAUNCH_LIMIT, actionForTag, applyTaskActions, commandFields, comma
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
-import { agentLabels, el, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
+import { agentLabels, el, fillFile, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
 import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
@@ -127,7 +127,7 @@ function fitWindow(): void {
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(task => listed(task) && !chainWaiting(task)) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
   const height = list + (filterBar.hidden ? 0 : 34) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name, .chain-line'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
-  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain') ? 560
+  const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk' || l.kind === 'chain' || l.kind === 'file') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
 }
@@ -435,7 +435,7 @@ function layer(title: string, kind = '', taskId?: number): Layer {
     else if (parent?.kind === 'review') parent.panel.focus();
     else composer.focus();
     renderSelected();
-    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'later' || kind === 'schedule') fitWindow();
+    if (collapsed || kind === 'review' || kind === 'settings' || kind === 'edit' || kind === 'bulk' || kind === 'chain' || kind === 'file' || kind === 'later' || kind === 'schedule') fitWindow();
   } };
   header.append(button('close', `Close ${title}`, () => item.close())); panel.append(header); overlay.append(panel); popupRoot.append(overlay); layers.push(item);
   overlay.addEventListener('pointerdown', e => { if (e.target === overlay) item.close(); });
@@ -448,6 +448,16 @@ function layer(title: string, kind = '', taskId?: number): Layer {
   });
   panel.focus(); renderSelected(); if (collapsed) fitWindow(); return item;
 }
+const openLink = (url: string) => { void api.openLink(url).catch(e => report(message(e))); };
+/** Shows an attached Markdown file, read-only. */
+const openFile = (hash: string, name: string) => {
+  void api.readAttachment(hash).then(text => {
+    if (closing || layers.at(-1)?.kind === 'file') return; // A second click while the first was loading.
+    const file = layer(name, 'file'), body = el('div', undefined, 'preview file-content');
+    body.tabIndex = 0; fillFile(body, text, openLink);
+    file.panel.append(body); body.focus(); fitWindow();
+  }).catch(e => report(ipcMessage(e)));
+};
 function renderSelected(): void {
   for (const [id, row] of rowNodes) row.classList.toggle('selected', taskActions?.task.id === id || layers.some(l => l.taskId === id));
 }
@@ -1473,6 +1483,7 @@ function configureData(modal: Pane): void {
     tasks.append(...counts.flatMap(([name, count], index) => [...index ? [' '] : [], el('span', `${count} ${name}${index < counts.length - 1 ? ' ·' : ''}`)]));
     const numbers = el('div', undefined, 'data-grid');
     numbers.append(label('Size'), value(formatBytes(stats.database.bytes)), label('Tasks'), tasks, label('Images'), value(`${stats.images.count} · ${formatBytes(stats.images.bytes)}`),
+      ...(stats.files ? [label('Markdown files'), value(`${stats.files.count} · ${formatBytes(stats.files.bytes)}`)] : []),
       label('History'), value(`${stats.events} events`), label('Modified'), value(new Date(stats.database.modified).toLocaleString()));
     database.replaceChildren(database.firstElementChild!, settingRow('File', pathField(path(stats.database.path),
       button('copy', 'Copy database path', () => api.copy(stats.database.path)), button('folder', 'Show database in folder', () => api.showDataFile('database')))), numbers);
@@ -1887,7 +1898,7 @@ async function sendToPhone(): Promise<void> {
     waiting.close = () => { void api.cancelPhoneSend(); close(); };
     try {
       const sent = await api.sendToPhone(copies);
-      if (sent) report(`Sent ${copies.length} task${copies.length === 1 ? '' : 's'} to phone.`, 'information');
+      if (sent) report(`Sent ${copies.length} task${copies.length === 1 ? '' : 's'} to phone.${sent.omittedFiles ? ` Attached Markdown files are not sent (${sent.omittedFiles}); they stay on this computer.` : ''}`, 'information');
       else report('Delivery not confirmed. Check the phone before sending again.');
     } finally {
       // Receiving copies can open a report on top. Do not dismiss it or its editor.
@@ -2295,7 +2306,7 @@ function openReview(initial: Task, trigger: string): void {
       if (task.tag) tools.before(tagBadge(task.tag));
       editText.disabled = task.agent_status === 'complete';
       fillPreview(summary, task, { markdown, fields: fieldDisplays(),
-        openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
+        openLink, openFile,
         review: { sidebar, task: taskText, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
       reply.update(task); drawControls(task);
       fitTitle();
@@ -5205,7 +5216,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
             : button('reset', 'Release reminder now', () => transition(task, 'restore'), readonly));
       }
       row.append(metadata);
-      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
+      if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink, openFile });
         const run = runs?.[task.id], status = statuses.get(task.id);
         if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         if (status) body.append(status);

@@ -18,10 +18,11 @@ import { Backend } from './backend.ts';
 import { idleTimer, lanAddresses, newPhoneKey, pairingUri, startPhoneLink, validPhoneConfig } from './phone-link.ts';
 import type { PhoneConfig, PhoneReply, PhoneRequest, PhoneStatus } from './phone-link.ts';
 import { imageHashes } from './image-refs.ts';
-import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from './export.ts';
+import { exportFileName, exportAssetName, exportMarkdown, linkExportedAssets, validExportNote } from './export.ts';
 import { backendCommand, supportsDelegation } from './backend-command.ts';
 import { processEnvironment, verifyProfilePaths } from './environment.ts';
 import { imageViewer } from './image-window.ts';
+import { MARKDOWN } from '../../backend/src/images.ts';
 import { DATA_FILES, IMAGE_VIEWS, AUTOSTART_MODES, SETTINGS_TABS, KITTY_ACTION, LAUNCH_HISTORY_LIMIT, TASK_COMPLETION_ACTIONS, TASK_CONTEXT_UPDATES, actionForTag, customIconFile, initialState, summaryModel, normalizeTaskActions, shownCommand, tagFolderPath, validKittyCommandPrefix, validStartPriority, validKittyEndings } from './protocol.ts';
 import type { ChildWorkerOptions } from '../../backend/src/launch.ts';
 import type { ActionFailure, AutostartMode, CustomAction, DataFile, DataStats, FooterSettings, ImageView, LaunchSelection, MenuAction, MenuRequest, Operations, ReviewPR, Result, Snapshot, TagFolderStatus, TaskCompletionAction, TaskContextUpdates, WindowStartup } from './protocol.ts';
@@ -307,8 +308,8 @@ async function boot() {
   const assets = new Set(['index.html','renderer.js','image.html','image.js','style.css', ...readdirSync(join(__dirname, 'icons')).filter(f => /^[\w-]+\.svg$/.test(f)).map(f => `icons/${f}`)]);
   // Stored images never change under their hash: keep recent ones in memory and drop pruned ones.
   const images = new Map<string, { mime: string; bytes: Buffer }>(); let imageBytes = 0;
-  // Null for an image the backend no longer has; `strict` throws when it cannot be read instead.
-  const loadImage = async (hash: string, strict = false) => {
+  // An image or attached Markdown file; null for one the backend no longer has. `strict` throws when it cannot be read instead.
+  const loadStored = async (hash: string, strict = false) => {
     const cached = images.get(hash);
     if (cached) { images.delete(hash); images.set(hash, cached); return cached; }
     const response = await backend.call('image', { hash });
@@ -322,6 +323,7 @@ async function boot() {
     for (const [key, value] of images) { if (imageBytes <= 64 * 1024 * 1024) break; images.delete(key); imageBytes -= value.bytes.length; }
     return image;
   };
+  const loadImage = async (hash: string) => { const stored = await loadStored(hash); return stored?.mime === MARKDOWN ? null : stored; };
   const forgetImages = (hashes?: string[]) => {
     for (const hash of hashes ?? [...images.keys()]) { const image = images.get(hash); if (image) { images.delete(hash); imageBytes -= image.bytes.length; } }
   };
@@ -639,24 +641,28 @@ async function boot() {
       const delivery = { batch: randomUUID(), tasks: selected };
       if (!Array.isArray(selected) || !validParams('phone_transfer', delivery) || Buffer.byteLength(JSON.stringify(delivery)) > 4 * 1024 * 1024)
         throw new Error('Select fewer tasks. One transfer carries up to 4 MB or 20,000 tasks.');
-      const photos = new Map<string, string>();
+      const photos = new Map<string, string>(); let omitted = 0;
       preparing = delivery.batch;
       try {
         let size = 0;
         for (const hash of new Set(selected.flatMap(task => imageHashes(task.text)))) {
-          const image = await loadImage(hash, true);
+          const image = await loadStored(hash, true);
           // Closing the waiting dialog also cancels a snapshot still being prepared.
-          if (preparing !== delivery.batch || exiting || closing) return false;
+          if (preparing !== delivery.batch || exiting || closing) return null;
           if (!image) continue;
+          // The phone shows images only; the task keeps its link.
+          if (image.mime === MARKDOWN) { omitted++; continue; }
           const data = image.bytes.toString('base64');
           size += data.length + 70;
           if (size > 8 * 1024 * 1024) throw new Error('Select fewer images. One transfer carries up to 6 MiB of images.');
           photos.set(hash, data);
         }
+        if (omitted) log(`Phone transfer leaves out attached files: ${omitted}`);
       } finally {
         if (preparing === delivery.batch) preparing = undefined;
       }
-      return new Promise<boolean>((finish, reject) => { outbox = { delivery: { batch: delivery.batch, tasks: selected, hashes: [...photos.keys()] }, photos, finish, reject }; });
+      const sent = await new Promise<boolean>((finish, reject) => { outbox = { delivery: { batch: delivery.batch, tasks: selected, hashes: [...photos.keys()] }, photos, finish, reject }; });
+      return sent ? { omittedFiles: omitted } : null;
     },
     // Live access lasts only for this link and pairing.
     'set-live-tasks': async (_event, enabled: unknown) => {
@@ -706,6 +712,12 @@ async function boot() {
           if (phoneServer || !fresh || tried.size > 5) return phoneStatus();
         }
       } finally { phoneSaving = false; }
+    },
+    'read-attachment': async (_event, hash: unknown) => {
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) throw new Error('Invalid attachment');
+      const file = await loadStored(hash, true);
+      if (file?.mime !== MARKDOWN) { log(`Attached file ${hash.slice(0, 16)} not opened: ${file ? file.mime : 'missing'}`); throw new Error('This attached file was deleted or cannot be loaded.'); }
+      return new TextDecoder().decode(file.bytes);
     },
     'view-image': (_event, hash: unknown) => closing ? false : viewer.open(hash),
     'popup-menu': async (_event, request: unknown) => { if (!validMenuRequest(request)) throw new Error('Invalid menu request'); return popupMenu(request); },
@@ -991,16 +1003,16 @@ async function boot() {
       try {
         const result = await dialog.showSaveDialog(window!, { title: 'Export note', defaultPath: join(state.exportFolder ?? app.getPath('documents'), exportFileName(note)), filters: [{ name: 'Markdown', extensions: ['md'] }], properties: ['showOverwriteConfirmation'] });
         if (result.canceled || !result.filePath) return null;
-        // Images go to `<file name without .md>.assets` beside the file, which links them by relative path. A deleted image keeps
+        // Images and attached files go to `<file name without .md>.assets` beside the file, which links them by relative path. A deleted one keeps
         // its reference; one that cannot be read fails the export.
         const path = result.filePath, assets = `${path.replace(/\.md$/i, '')}.assets`, files = new Map<string, string>();
         try {
           for (const hash of new Set(imageHashes(note.text))) {
-            const image = await loadImage(hash, true);
+            const image = await loadStored(hash, true);
             if (!image) continue;
-            const name = exportImageName(hash, image.mime), file = join(assets, name);
+            const name = exportAssetName(hash, image.mime), file = join(assets, name);
             await mkdir(assets, { recursive: true });
-            // Created exclusively, so nothing is ever replaced: a file already there must be the same image. A failed write or close removes its own file.
+            // Created exclusively, so nothing is ever replaced: a file already there must be the same. A failed write or close removes its own file.
             const created = await open(file, 'wx').catch((error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return null; throw error; });
             if (!created) { if (!(await readFile(file)).equals(image.bytes)) throw new Error(`${file} is another file`); }
             else try { await created.writeFile(image.bytes); await created.close(); } catch (error) { await created.close().catch(() => {}); await rm(file, { force: true }); throw error; }
@@ -1010,7 +1022,7 @@ async function boot() {
           // renamed over it: a failed write leaves the earlier export intact.
           const mode = await stat(path).then(file => file.mode & 0o777, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; }), temp = join(dirname(path), `.${randomUUID()}.tmp`);
           try {
-            await writeFile(temp, linkExportedImages(exportMarkdown(note), basename(assets), files), { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
+            await writeFile(temp, linkExportedAssets(exportMarkdown(note), basename(assets), files), { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
             if (mode !== undefined) await chmod(temp, mode);
             await rename(temp, path);
           } finally { await rm(temp, { force: true }); }

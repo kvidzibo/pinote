@@ -159,8 +159,8 @@ last tabs. Settings reopens on the tab used last.
   when automatic cleanup is off. In that mode, only confirming a manual
   cleanup removes copies.
   The rest is read-only: where `notes.db`, `pi-note.json` and the
-  backend's `app.log` are and their sizes, task counts by state, stored images
-  and history events. Icons copy the database path or show a file in its folder;
+  backend's `app.log` are and their sizes, task counts by state, stored images,
+  attached Markdown files and history events. Icons copy the database path or show a file in its folder;
   the refresh icon beside **Database** reads them again.
 
 ### Composer and editor
@@ -378,6 +378,13 @@ once and shown on its own line; the text keeps a short
   **System viewer** (a temporary copy, removed when Pinote quits). A click or
   **Escape** closes Pinote's own views. Pictures inside links open the link.
 
+### Attached Markdown files
+
+Files attached with [`pinote add --file`](usage.md) are links in the task text.
+Click one in a preview to read it here as rendered Markdown; it cannot be edited.
+Only web and mail links in it open, and its images are not loaded. Like images, a
+file is kept while a task, draft or template links it.
+
 ### Export
 
 **Export to Markdown…** in a task's actions saves that task as a Markdown file;
@@ -387,10 +394,10 @@ the same button in the task editor exports the text as edited, saved or not.
   Documents folder when none is set, and suggests `<id>-<first line>.md`.
 - The file holds YAML front matter (`id`, `tag` unless untagged, `state`,
   `created`, `updated`), then the task text unchanged. Agent fields are not exported.
-- Pictures are written to a `<file name>.assets` folder beside the file and
-  linked by relative path. A picture that was deleted keeps its
-  `pinote:sha256-…` reference. An existing picture file is reused when it is
-  the same picture and never replaced; the dialog asks before replacing the
+- Pictures and attached Markdown files are written to a `<file name>.assets` folder beside the file and
+  linked by relative path. One that was deleted keeps its
+  `pinote:sha256-…` reference. An existing file there is reused when it is
+  the same and never replaced; the dialog asks before replacing the
   Markdown file.
 - Export works in a read-only window too.
 

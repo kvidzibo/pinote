@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportFileName, exportImageName, exportMarkdown, linkExportedImages, validExportNote } from '../src/export.ts';
+import { exportFileName, exportAssetName, exportMarkdown, linkExportedAssets, validExportNote } from '../src/export.ts';
 
 const note = { id: 671, text: '# Export: each note → md file\n- draft', tag: 'pinote', state: 'in_progress', created_at: '2026-11-29T09:14:02Z', updated_at: '2026-11-29T10:41:37.123+00:00' };
 
@@ -23,8 +23,8 @@ test('a note exports as front matter and its text, under a name from its id and 
 
 test('exported images are linked by relative path and missing ones keep their reference', () => {
   const kept = 'a'.repeat(64), missing = 'b'.repeat(64);
-  assert.equal(exportImageName(kept, 'image/jpeg'), `${'a'.repeat(16)}.jpg`);
-  assert.equal(linkExportedImages(`![one](pinote:sha256-${kept}) ![two](pinote:sha256-${missing}) ![again](pinote:sha256-${kept})`, 'my note (1).assets', new Map([[kept, 'a.png']])),
+  assert.equal(exportAssetName(kept, 'image/jpeg'), `${'a'.repeat(16)}.jpg`);
+  assert.equal(linkExportedAssets(`![one](pinote:sha256-${kept}) ![two](pinote:sha256-${missing}) ![again](pinote:sha256-${kept})`, 'my note (1).assets', new Map([[kept, 'a.png']])),
     `![one](my%20note%20%281%29.assets/a.png) ![two](pinote:sha256-${missing}) ![again](my%20note%20%281%29.assets/a.png)`);
 });
 

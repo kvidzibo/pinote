@@ -70,7 +70,7 @@ export type Operations = {
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
-  // Read by the main process for pinote-app://ui/images/<hash>; not exposed to renderers.
+  // A stored image or attached Markdown file. Read by the main process, for pinote-app://ui/images/<hash> among others; not exposed to renderers.
   image: { params: { hash: string }; result: { found: true; mime: string; data: string } | { found: false } };
   image_prune: { params: { keep: string[] }; result: { changed: boolean; removed: string[] } };
   // The main process imports a whole batch or none. A retry has no new report.
@@ -81,7 +81,9 @@ export type Operations = {
   summarize: { params: { id: number; model: string }; result: { changed: boolean } };
 };
 export type BackendStats = { database: { path: string; bytes: number; modified: string }; log: { path: string; bytes: number | null };
-  tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number }; events: number };
+  tasks: { active: number; in_progress: number; scheduled: number; done: number; removed: number }; images: { count: number; bytes: number };
+  /** Attached Markdown files; absent before backend 0.98.0. */
+  files?: { count: number; bytes: number }; events: number };
 /** Settings → Data: the backend's counts, plus the shared settings file and the home directory to abbreviate paths with. */
 export type DataStats = BackendStats & { settings: { path: string; bytes: number | null }; home: string };
 type PhoneEntry = { id: number; text: string };
@@ -472,7 +474,8 @@ export type PinoteApi = BackendApi & {
   windowSettings(): Promise<WindowSettings>; saveWindowSettings(startup: WindowStartup, imageView: ImageView): Promise<void>;
   phoneLink(): Promise<PhoneStatus>;
   setLiveTasks(enabled: boolean): Promise<PhoneStatus>;
-  sendToPhone(tasks: unknown[]): Promise<boolean>;
+  /** Resolves once the phone has the tasks, with the number of attached files left out, or to null when delivery is not confirmed. */
+  sendToPhone(tasks: unknown[]): Promise<{ omittedFiles: number } | null>;
   cancelPhoneSend(): Promise<void>;
   /** Turns the phone link on or off; `renew` replaces the pairing code. Resolves to the resulting status. */
   setPhoneLink(enabled: boolean, renew: boolean): Promise<PhoneStatus>;
@@ -501,6 +504,8 @@ export type PinoteApi = BackendApi & {
   openLink(url: string): Promise<void>;
   /** Opens a stored image; true means this window should show it itself. */
   viewImage(hash: string): Promise<boolean>;
+  /** The text of an attached Markdown file; rejects when it is missing. */
+  readAttachment(hash: string): Promise<string>;
   collapse(collapsed: boolean): Promise<void>; fit(height: number, minimum?: number): Promise<void>;
   /** A transfer from the paired phone has been saved, or, with a `warning`, may have been: the window then enters recovery. */
   onPhoneReceived(callback: (report: PhoneReport | null, warning: string) => void): void;

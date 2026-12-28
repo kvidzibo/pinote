@@ -47,6 +47,27 @@ test('the task message says where to read stored images', { skip: process.platfo
 
   const many = cli('agent', 'create', '--text', Array.from({ length: 21 }, (_, i) => `![x](pinote:sha256-${String(i).padStart(64, '0')})`).join('\n'), '--tag=Work');
   assert.match((await read(many.id)).images, /Only the first 20 images are provided\.$/);
+  // Markdown files have their own copies, wording and limit.
+  writeFileSync(join(temp, 'audit [1].md'), '# Audit\n');
+  const report = cli('add', '--json', '--image', join(temp, 'choice.png'), '--file', join(temp, 'audit [1].md'), 'Read it');
+  const reportHash = createHash('sha256').update('# Audit\n').digest('hex'), attached = await read(report.id);
+  assert.equal(attached.images, task.images);
+  assert.equal(attached.files, `Read the attached Markdown file (not an image) linked as pinote:sha256-HASH from ${join(directory, 'HASH.md')}. If there is no such file, the attachment is unavailable.`);
+  assert.equal(readFileSync(join(directory, `${reportHash}.md`), 'utf8'), '# Audit\n');
+  assert.equal(statSync(join(directory, `${reportHash}.md`)).mode & 0o777, 0o600);
+  assert.notEqual(requestHash(attached), requestHash({ ...attached, files: undefined }));
+  // The stored type decides, not how the text refers to the file.
+  const plainLink = await read(cli('agent', 'create', '--tag=Work', '--text', `See [the design](pinote:sha256-${hash})`).id);
+  assert.deepEqual([plainLink.images, plainLink.files], [task.images, undefined]);
+  rmSync(join(directory, `${reportHash}.md`));
+  const inCode = await read(cli('agent', 'create', '--tag=Work', '--text', `See \`pinote:sha256-${reportHash}\``).id);
+  assert.deepEqual([inCode.images, inCode.files], [undefined, attached.files]);
+  const referenced = (await read(cli('agent', 'create', '--tag=Work', '--text', `Read\n\n[report][r]\n\n[r]: pinote:sha256-${'9'.repeat(64)}`).id));
+  assert.deepEqual([referenced.images, referenced.files], [undefined, attached.files]);
+  const reference = (i: number) => `pinote:sha256-${String(i).padStart(64, '0')}`;
+  const both = await read(cli('agent', 'create', '--tag=Work', '--text', [...Array.from({ length: 11 }, (_, i) => `[a.md](${reference(i)})`), ...Array.from({ length: 20 }, (_, i) => `![x](${reference(20 + i)})`)].join('\n')).id);
+  assert.match(both.files, /Only the first 10 Markdown files are provided\.$/);
+  assert.doesNotMatch(both.images, /Only the first/);
   // Another profile must not see this one's files.
   process.env.XDG_DATA_HOME = join(temp, 'data2');
   const other = cli('agent', 'create', '--text', `![gone](pinote:sha256-${hash})`, '--tag=Work');
