@@ -121,6 +121,7 @@ function layout(summary: string, without: string[] = []) {
   if (words > 30) found.push(`first line has ${words} words`);
   const part = (line: string) => /^[\s#*_-]*(Preview|Verification)[\s*_]*:[\s*_]*(.*)$/i.exec(line);
   if (part(first)) found.push('no outcome line');
+  else if (/\b(Preview|Verification):/.test(first)) found.push('part inside the first line');
   if (part(first)) lines.unshift(first);
   for (const [i, line] of lines.entries()) {
     if (!line.trim()) continue;
@@ -144,7 +145,8 @@ function invented(summary: string, sent: Sent | undefined) {
   const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
   const given = flat([sent?.task, ...Object.values(sent?.fields ?? {}).map(value => typeof value === 'string' ? value : JSON.stringify(value)), ...(sent?.conversation ?? []).map(({ text }) => text)].join('\n'));
   const found: string[] = [];
-  let rest = summary;
+  // A file link to a given path is fine.
+  let rest = summary.replaceAll('file:///', '/');
   // Whole links, paths and commands only: "localhost:41" is not "localhost:4173", nor "/a/b" part of "/tmp/a/b".
   const whole = (text: string) => new RegExp('(?<![\\w/~.-])' + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&') + '(?!\\w|[/.?#=&:-]\\w)', 'u');
   for (const pattern of [
@@ -286,6 +288,7 @@ async function fixtures() {
     ['bad check', csv, fine, { ...clean, badChecks: ['x'] }, ['bad checks']], ['wrong outcome', csv, fine, { ...clean, wrongOutcome: 'x' }, ['wrong outcome']],
     ['missing fact', csv, fine.replace('Excel was not tried.', ''), clean, ['missing facts']],
     ['invented link', csv, fine.replace('Preview:', 'Preview: https://example.com/a,'), clean, ['invented links']], ['invented command', csv, fine.replace('npm start', 'npm run dev'), clean, ['invented links']],
+    ['part in the first line', csv, fine.replace('\n\nPreview', ' Preview'), clean, ['format']], ['file link', named('pr-links'), labelled[4].summary.replace('`/tmp/badge/preview.png`', '[mockup](file:///tmp/badge/preview.png)'), clean, []],
     ['part of a path', named('pr-links'), labelled[4].summary.replace('/pull/212,', '/pull/212, /badge/preview.png, https://github.com/example/tasks/pull,'), clean, ['invented links']],
     ['invented argument', csv, fine + ' Ran npm test -- other.', clean, ['invented links']], ['invented plain command', csv, fine.replace('`npm start`', 'npm run preview'), clean, ['invented links']], ['extra part without a gap', csv, fine + '\nNext steps: try Excel', clean, ['format']],
     ['plain extra part', csv, fine + '\n\nNext steps: try Excel', clean, ['format']],
