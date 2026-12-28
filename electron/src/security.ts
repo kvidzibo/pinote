@@ -1,4 +1,4 @@
-import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
+import { BULK_ACTIONS, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, LAUNCH_HISTORY_LIMIT, MAX_LAYOUT_FIELDS, MAX_TOOLBAR_ITEMS, SETTINGS_TABS, TASK_ACTION_IDS, TASK_ACTION_STATES, TASK_LAUNCH_LIMIT, TASK_ROW_INDICATORS, TEMPLATE_LIMITS, TOOLBAR_ITEMS, TOOLBAR_LABELLED, TOOLBAR_REQUIRED, taskActionIds, templateProblem, validKittyStartPrompt, validKittyTabTitle, validTagBaseFolder } from './protocol.ts';
 import type { CustomAction, Template } from './protocol.ts';
 import { validPromptName } from '../../pi/config-path.js';
 import { validWorkerUsage } from '../../pi/extension/worker-usage.ts';
@@ -44,6 +44,11 @@ const workerOptions = {
   childModel: (v: unknown) => v === undefined || validLaunchModel(v),
   childThinking: (v: unknown) => v === undefined || validLaunchThinking(v),
 };
+const ownLaunch: Record<string, (v: unknown) => boolean> = { ...workerOptions, id, created: v => str(v, 128),
+  prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v), startCommand: v => v === undefined || validPromptName(v),
+  piLaunch: v => v === undefined || v === true, launchModel: workerOptions.childModel, launchThinking: workerOptions.childThinking };
+const validOwnLaunch = (v: unknown) => record(v) && Object.hasOwn(v, 'id') && Object.hasOwn(v, 'created') &&
+  Object.entries(v).every(([key, option]) => Object.hasOwn(ownLaunch, key) && ownLaunch[key](option));
 const actionOptions = {
   piLaunch: (v: unknown) => v === undefined || v === true,
   launchModel: (v: unknown) => v === undefined || validLaunchModel(v),
@@ -78,7 +83,8 @@ const specs: Record<Exclude<Operation, 'manager'>, Record<string, (v: unknown) =
     command: v => command(v), handoff: v => typeof v === 'boolean', prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v),
     startCommand: v => v === undefined || validPromptName(v), piLaunch: actionOptions.piLaunch, launchModel: actionOptions.launchModel, launchThinking: actionOptions.launchThinking,
     tabTitle: v => v === undefined || typeof v === 'string' && validKittyTabTitle(v),
-    tags: v => v === undefined || Array.isArray(v) && v.length <= CUSTOM_ACTION_LIMITS.tags && v.every(tag => str(tag, 256)) },
+    tags: v => v === undefined || Array.isArray(v) && v.length <= CUSTOM_ACTION_LIMITS.tags && v.every(tag => str(tag, 256)),
+    own: v => v === undefined || Array.isArray(v) && v.length <= TASK_LAUNCH_LIMIT && v.every(validOwnLaunch) },
   action_command: { id, revision: str, ...actionOptions, directory: str, command: v => command(v), handoff: v => typeof v === 'boolean',
     prompt: v => v === undefined || typeof v === 'string' && validKittyStartPrompt(v) },
   image_add: { data: v => base64(v) }, image: { hash: imageHash },
@@ -128,9 +134,9 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
   const optional = legacy ? [] : ['styles', 'hideAgentOrigin', 'hideSlashCommand'].filter(key => Object.hasOwn(value, key));
   if (!exact(value, ['order', 'hidden', legacy ? 'primary' : 'row', ...optional])) return false;
   for (const key of ['hideAgentOrigin', 'hideSlashCommand']) if (Object.hasOwn(value, key) && typeof value[key] !== 'boolean') return false;
-  // Older orders can predate Duplicate, Export, Delegate, Resume and Link tasks.
+  // Older orders can predate Duplicate, Export, Delegate, Resume, Link tasks and Launch options.
   const order = value.order;
-  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
+  if (!uniqueList(order, ids) || !builtin.every(id => id === 'duplicate' || id === 'export' || id === 'delegate' || id === 'resume' || id === 'link' || id === 'launch' || order.includes(id)) || !uniqueList(value.hidden, ids)) return false;
   if (legacy) return action(value.primary);
   const elements = [...ids, 'task-id', 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'actions'];
   if (!Array.isArray(value.row) || value.row.length > elements.length + MAX_LAYOUT_FIELDS) return false;
@@ -142,12 +148,12 @@ function validTaskActionPreferences(value: unknown, builtin: readonly string[], 
 }
 function validTaskActions(value: unknown, custom: readonly string[]): boolean {
   if (!record(value)) return false;
-  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link'), true);
+  if (Object.hasOwn(value, 'order')) return validTaskActionPreferences(value, TASK_ACTION_IDS.filter(id => id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch'), true);
   const active = value.active;
   const legacy = record(active) && Object.hasOwn(active, 'primary');
   const states = TASK_ACTION_STATES.filter(state => state !== 'assigned' || !legacy && Object.hasOwn(value, 'assigned'));
   return exact(value, states) && states.every(state =>
-    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link'), legacy, legacy ? [] : custom));
+    validTaskActionPreferences(value[state], taskActionIds(state).filter(id => !legacy || id !== 'preview' && id !== 'export' && id !== 'duplicate' && id !== 'delegate' && id !== 'resume' && id !== 'link' && id !== 'launch'), legacy, legacy ? [] : custom));
 }
 // A saved order may lack items added since; Settings is never missing or hidden.
 function validToolbar(value: unknown): boolean {
@@ -163,10 +169,14 @@ function validLaunchSelection(value: Record<string, unknown>) {
     Object.entries(workerOptions).every(([key, valid]) => !Object.hasOwn(value, key) || value[key] !== undefined && valid(value[key])) &&
     (!Object.hasOwn(value, 'kittyStartCommand') || validPromptName(value.kittyStartCommand));
 }
+const launchKeys = ['kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions)];
 const onlyLaunchSelection = (value: unknown): value is Record<string, unknown> => record(value) && validLaunchSelection(value) &&
-  Object.keys(value).every(k => ['kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions)].includes(k));
+  Object.keys(value).every(k => launchKeys.includes(k));
+// Null turns a global option off for one task.
+const validTaskLaunch = (value: unknown) => record(value) && onlyLaunchSelection(Object.fromEntries(Object.entries(value).filter(([, option]) => option !== null))) &&
+  Object.keys(value).every(key => launchKeys.includes(key));
 export function validState(value: unknown): value is UIState {
-  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','duplicateDetection','decisionModel','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions),'launchHistory','clearedLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
+  if (!record(value) || Object.keys(value).some(k => !['draft','filters','read','later','edits','replies','warning','taskActions','creationTag','creationFields','collapsed','scroll','composerStartAsMarkdown','composerAtTop','slashOnLastLine','autosave','enterStarts','kittyTabTitle','kittyStartPrompt','kittyDuplicateOpen','kittyLaunchOptions','duplicateDetection','decisionModel','taskSummaries','summaryModel','kittyStartCommand','launchModel','launchThinking',...Object.keys(workerOptions),'launchHistory','clearedLaunch','taskLaunch','tagBaseFolder','exportFolder','settingsTab','templates','customActions','toolbar','bulkActions'].includes(k))) return false;
   if (Object.hasOwn(value, 'customActions') && !validCustomActions(value.customActions)) return false;
   if (Object.hasOwn(value, 'creationTag') && value.creationTag !== null && (typeof value.creationTag !== 'string' || !str(value.creationTag, 256) || !value.creationTag.length)) return false;
   // Saved by versions with new-task field pickers.
@@ -185,8 +195,11 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'launchHistory') && (!Array.isArray(history) || history.length > LAUNCH_HISTORY_LIMIT ||
     ![...history].every(item => onlyLaunchSelection(item) && (item.kittyStartCommand || item.launchModel)))) return false;
   if (Object.hasOwn(value, 'clearedLaunch') && !onlyLaunchSelection(value.clearedLaunch)) return false;
+  if (Object.hasOwn(value, 'taskLaunch') && (!record(value.taskLaunch) || Object.keys(value.taskLaunch).length > TASK_LAUNCH_LIMIT || !Object.entries(value.taskLaunch).every(([key, entry]) =>
+    /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(entry, ['created','options']) && str(entry.created, 128) && validTaskLaunch(entry.options)))) return false;
   if (Object.hasOwn(value, 'kittyStartPrompt') && (typeof value.kittyStartPrompt !== 'string' || !validKittyStartPrompt(value.kittyStartPrompt))) return false;
   if (Object.hasOwn(value, 'kittyDuplicateOpen') && typeof value.kittyDuplicateOpen !== 'boolean') return false;
+  // Saved by versions where launch options could skip existing tasks.
   if (Object.hasOwn(value, 'kittyLaunchOptions') && typeof value.kittyLaunchOptions !== 'boolean') return false;
   if (Object.hasOwn(value, 'duplicateDetection') && typeof value.duplicateDetection !== 'boolean') return false;
   if (Object.hasOwn(value, 'decisionModel') && !validLaunchModel(value.decisionModel)) return false;
@@ -218,7 +231,7 @@ export function validState(value: unknown): value is UIState {
   if (Object.hasOwn(value, 'replies') && (!record(value.replies) || Object.keys(value.replies).length > 1000 || !Object.entries(value.replies).every(([key, reply]) =>
     /^[1-9]\d*$/.test(key) && id(Number(key)) && exact(reply, ['action','text','about']) && Number.isSafeInteger(reply.about) && ['reply','changes'].includes(reply.action as string) && str(reply.text,65536)))) return false;
   if (!record(value.read) || !Object.entries(value.read).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) return false;
-  return record(value.edits) && Object.keys(value.edits).length <= 1000 && Object.entries(value.edits).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && record(v) && Object.keys(v).every(x => ['text','revision','pendingTag','pendingTagFolder','pendingTagFolderIfNew','fields'].includes(x)) && (!Object.hasOwn(v, 'fields') || agentFields(v.fields)) && str(v.text,65536) && str(v.revision,128) && (!Object.hasOwn(v, 'pendingTag') || v.pendingTag === null || str(v.pendingTag,256)) && (!Object.hasOwn(v, 'pendingTagFolder') || typeof v.pendingTag === 'string' && (v.pendingTagFolder === null || str(v.pendingTagFolder))) && (!Object.hasOwn(v, 'pendingTagFolderIfNew') || typeof v.pendingTag === 'string' && str(v.pendingTagFolderIfNew))) && Buffer.byteLength(JSON.stringify({ ...value, warning: '' })) <= MAX_STATE_PAYLOAD_BYTES;
+  return record(value.edits) && Object.keys(value.edits).length <= 1000 && Object.entries(value.edits).every(([k,v]) => /^[1-9]\d*$/.test(k) && Number.isSafeInteger(Number(k)) && record(v) && Object.keys(v).every(x => ['text','revision','pendingTag','pendingTagFolder','pendingTagFolderIfNew','pendingLaunch','fields'].includes(x)) && (!Object.hasOwn(v, 'pendingLaunch') || validTaskLaunch(v.pendingLaunch)) && (!Object.hasOwn(v, 'fields') || agentFields(v.fields)) && str(v.text,65536) && str(v.revision,128) && (!Object.hasOwn(v, 'pendingTag') || v.pendingTag === null || str(v.pendingTag,256)) && (!Object.hasOwn(v, 'pendingTagFolder') || typeof v.pendingTag === 'string' && (v.pendingTagFolder === null || str(v.pendingTagFolder))) && (!Object.hasOwn(v, 'pendingTagFolderIfNew') || typeof v.pendingTag === 'string' && str(v.pendingTagFolderIfNew))) && Buffer.byteLength(JSON.stringify({ ...value, warning: '' })) <= MAX_STATE_PAYLOAD_BYTES;
 }
 export function safeLink(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 8192 || /[\x00-\x20\x7f]/.test(value)) return false;

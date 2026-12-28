@@ -253,6 +253,7 @@ async function boot() {
     if (old?.clearedLaunch && !Object.keys(old.clearedLaunch).length) delete old.clearedLaunch;
     if (!validState(value)) throw new Error('Invalid state');
     delete (value as { creationFields?: unknown }).creationFields; // New-task field pickers were removed.
+    delete (value as { kittyLaunchOptions?: unknown }).kittyLaunchOptions; // Launch options now apply to every Start in Kitty.
     state = durableState = value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { readonly = true; state.warning = 'Electron state/drafts cannot be read safely. This window is read-only; close it and repair or back up electron/state.json before retrying.'; }
@@ -496,12 +497,17 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
+  let actionSaving = false; const actionFolders = new Map<number, { created: string; launchTask: number; tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
+  /** The global launch options with the task's own in their place; null there means none. `created` tells tasks of different databases apart. */
+  const launchSelection = (task: number, created: string, saved = state): LaunchSelection => {
+    const { kittyStartCommand, launchModel, launchThinking, childModel, childThinking } = saved, own = saved.taskLaunch?.[task];
+    const merged = { kittyStartCommand, launchModel, launchThinking, childModel, childThinking, ...(own?.created === created && own.options) };
+    return Object.fromEntries(Object.entries(merged).filter(([, value]) => value)) as LaunchSelection;
+  };
   // Expansion stays in the backend, with the checked task revision.
-  // Start in Kitty on an existing task uses the launch options only when Settings → Pi says so.
-  const actionOptions = (action: CustomAction, fromComposer = false, saved = state) => {
+  const actionOptions = (action: CustomAction, launch: LaunchSelection, saved = state) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
-    const { kittyStartCommand, launchModel, launchThinking }: LaunchSelection = !start || fromComposer || saved.kittyLaunchOptions ? saved : {};
+    const { kittyStartCommand, launchModel, launchThinking } = launch;
     const startCommand = start && action.mode === 'kitty' && action.handoff ? kittyStartCommand : undefined;
     const piLaunch = start && /(?:^|\/)pi$/.test(command[0]) && !!(launchModel || launchThinking);
     const prompt = startCommand || !action.handoff ? undefined : action.prompt ?? saved.kittyStartPrompt;
@@ -514,9 +520,8 @@ async function boot() {
     };
   };
   // Pi Child's workers travel in the tab's environment, so only Kitty launches take them.
-  const workerOptions = (action: CustomAction, fromComposer = false, saved = state): ChildWorkerOptions => {
-    if (action.id !== KITTY_ACTION.id || !fromComposer && !saved.kittyLaunchOptions) return {};
-    const { childModel, childThinking } = saved;
+  const workerOptions = (action: CustomAction, { childModel, childThinking }: LaunchSelection): ChildWorkerOptions => {
+    if (action.id !== KITTY_ACTION.id) return {};
     return { ...(childModel && { childModel }), ...(childThinking && { childThinking }) };
   };
   // Remember the saved path even when it is unavailable and a native pick is needed.
@@ -526,15 +531,20 @@ async function boot() {
     const { notes, tags, lostSessions } = snapshot.result as Snapshot, note = notes.find(task => task.id === id), lost = lostSessions?.[id];
     if (!note) throw new Error('This task changed elsewhere. Refresh before trying again.');
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
-    return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
+    return { created: note.created_at, launchTask: note.id, tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
       sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
   };
   // Saved settings only: a proposed change that fails to save must not start anything.
   const chainParams = (): Operations['chain_start']['params'] => {
     const saved = durableState, action = saved.customActions?.find(entry => entry.id === KITTY_ACTION.id) ?? KITTY_ACTION;
+    const resolved = (launch: LaunchSelection) => ({ ...actionOptions({ ...action, mode: 'kitty' }, launch, saved), ...workerOptions(action, launch) });
+    const own = Object.entries(saved.taskLaunch ?? {}).map(([id, { created }]) => {
+      const { command: _shared, ...options } = resolved(launchSelection(Number(id), created, saved));
+      return { id: Number(id), created, ...options };
+    });
     return { database, later: Object.entries(saved.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
-      handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }, false, saved), ...workerOptions(action, false, saved), ...(action.tags && { tags: action.tags }),
+      handoff: action.handoff, ...resolved(saved), ...(own.length && { own }), ...(action.tags && { tags: action.tags }),
       ...(saved.kittyTabTitle === undefined ? {} : { tabTitle: saved.kittyTabTitle }) };
   };
   const callBackend = async (op: unknown, params: unknown, grant?: LiveTasks) => {
@@ -825,7 +835,7 @@ async function boot() {
       if (copied.ok && copied.result.changed) { actionFolders.delete(id); actionFolders.set(copied.result.id, { ...settled, sessions: [] }); }
       return copied;
     },
-    'run-action': async (_event, id: unknown, target: unknown, fromComposer: unknown) => {
+    'run-action': async (_event, id: unknown, target: unknown) => {
       if (closing || !validParams('checkpoint', target)) throw new Error('Invalid action');
       // A folder is settled for the run that follows it, not for one much later.
       const task = (target as { id: number }).id, settled = actionFolders.get(task);
@@ -843,10 +853,12 @@ async function boot() {
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
       if (!action || !actionForTag(action, tag)) throw new Error('Invalid action');
-      const tabTitle = state.kittyTabTitle, options = await actionOptions(action, fromComposer === true);
+      const tabTitle = state.kittyTabTitle, launch = launchSelection(settled.launchTask, settled.created), options = actionOptions(action, launch);
+      const own = state.taskLaunch?.[settled.launchTask];
+      if (own?.created === settled.created) log(`Task launch uses its own options: ${Object.keys(own.options).join(', ')}`);
       if (closing) throw new Error('Invalid action');
       const run = { ...target as { id: number; revision: string }, tag, folder, directory, handoff: action.handoff, ...options };
-      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...workerOptions(action, fromComposer === true), ...(tabTitle === undefined ? {} : { tabTitle }) });
+      if (action.mode === 'kitty') return callBackend('kitty', { ...run, ...workerOptions(action, launch), ...(tabTitle === undefined ? {} : { tabTitle }) });
       if (readonly || state.warning) return { protocol:1,ok:false,error:{code:'invalid',message:'Draft storage is read-only; repair it before running actions.'} };
       const expanded = await backend.call('action_command', run);
       if (!expanded.ok) return expanded;
@@ -860,7 +872,7 @@ async function boot() {
       // A command is held to what could be saved.
       const preview = [{ ...KITTY_ACTION, id: startInKitty === true ? KITTY_ACTION.id : 'preview', command, handoff: false }];
       if (!validCustomActions(preview)) throw new Error('This command cannot be saved: check its length and characters.');
-      const { directory } = await tagFolder(id), options = await actionOptions(preview[0]);
+      const { directory, created } = await tagFolder(id), options = actionOptions(preview[0], launchSelection(id, created));
       if (!directory && options.command.some(part => /\{folder(\|[^{}]*)?\}/.test(part))) return { command: null, directory: null };
       const params = { ...target as object, directory: directory ?? homedir(), handoff: false, ...options };
       if (!validParams('action_command', params) || Object.keys(target as object).length !== 2) throw new Error('Invalid command');

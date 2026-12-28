@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.94.0', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.95.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -749,7 +749,7 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   for (const [text, tag] of [['First', null], ['Second', 'work'], ['No folder', null], ['Other tag', 'work'], ['Last', 'work']]) ids.push(Number((await call('add', { text, tag })).id));
   const [first, second, folderless, , last] = ids, start = { database: paths.database, later: [], command: ['pi'], handoff: true, launchModel: 'example/model', piLaunch: true, childModel: 'example/worker' };
   for (const steps of [[], [[first]], [[first], []], [[first], [first]], [[first], ['2']], [first, second]]) assert.throws(() => validate(request('save_chain', { steps })));
-  for (const patch of [{ later: [{ id: second }] }, { directory: project }, { command: [] }, { tags: 'work' }]) assert.throws(() => validate(request('chain_start', { ...start, ...patch })));
+  for (const patch of [{ later: [{ id: second }] }, { directory: project }, { command: [] }, { tags: 'work' }, { own: [{ id: second }] }, { own: [{ id: second, created: 'x', launchModel: 'bad' }] }, { own: [{ id: second, created: 'x', command: ['sh'] }] }]) assert.throws(() => validate(request('chain_start', { ...start, ...patch })));
   const { chain } = await call('save_chain', { steps: [[first], [second, folderless], [last]] });
   assert.deepEqual(await call('chain_start', start), { changed: false });
   const done = async (id: number, state: string) => call('transition', { ...target(BigInt(id)), state, action: 'done' });
@@ -760,7 +760,9 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
     const params = { chain: Number(chain), expected, ...(op === 'save_chain' && { steps: originalSteps }) };
     assert.equal((await respond(request(op, params), paths)).ok, false, 'The chain advanced before the write');
   }
-  assert.deepEqual(await call('chain_start', start), { changed: true, id: BigInt(second) });
+  // Another task's own options, or those of an earlier database's task, are not used.
+  const own = [{ id: last, created: 'x', launchModel: 'example/other', piLaunch: true }, { id: second, created: 'x', launchModel: 'example/other', piLaunch: true }];
+  assert.deepEqual(await call('chain_start', { ...start, own }), { changed: true, id: BigInt(second) });
   assert.match(launches()[0], /PI_CHILD_LAUNCH=\{"model":"example\/worker"\}/);
   assert.equal(launches().length, 1);
   assert.match(launches()[0], new RegExp(`--cwd=${project} .*"task_id":${second},.*:--model :example/model`, 's'));

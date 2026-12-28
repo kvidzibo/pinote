@@ -1106,7 +1106,7 @@ try {
     const serial=(await menuState()).serial;
     await title.click({button:'right'});
     assert.equal((await menuState()).serial,serial,'Task actions must not open a native menu');
-    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Complete','Start in Kitty…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Remove to archive'],'Start and Preview are already in the row');
+    assert.deepEqual(await bar.getByRole('button').evaluateAll(nodes=>nodes.filter(n=>n.checkVisibility()).map(n=>n.getAttribute('aria-label'))),['Edit text…','Change tag…','Later or reminder…','Complete','Start in Kitty…','Launch options…','Link tasks…','Assign to agent','Copy note','Duplicate task','Export to Markdown…','Remove to archive'],'Start and Preview are already in the row');
     assert.ok(await bar.getByRole('button').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label') && n.querySelector('img'))),'Every action needs an icon and accessible name');
     const actionName=row.locator('.task-action-name');
     assert.equal(await actionName.textContent(),'Edit text…','The focused action is named');

@@ -234,9 +234,9 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and the Pi Child pickers, and is highlighted while one is set. By default only **Add and start in Kitty**
-  uses them; to use them when starting existing tasks too, turn on
-  **Settings → Pi → Start in Kitty → Always use launch options**. Each of the three can also be a toolbar button of its own.
+  below and the Pi Child pickers, and is highlighted while one is set. Every Start in Kitty
+  uses them, except for options [set on the task](#launch-options-for-one-task). Adding a task does not copy them to it.
+  Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it; right-click
@@ -290,16 +290,17 @@ last tabs. Settings reopens on the tab used last.
   are not recoverable versions. A tag, state, CLI or agent change first records
   pending edits to that task. After an interruption, the desktop recovers
   unpublished saves on refresh once they are five minutes old.
-- With Autosave off, the footer shows unsaved changes and a save under way, and nothing once saved. Text, tag (even a new one) and agent-field changes wait for the footer's
+- With Autosave off, the footer shows unsaved changes and a save under way, and nothing once saved. Text, tag (even a new one), launch option and agent-field changes wait for the footer's
   **Save** button, **Ctrl+S** or **Ctrl+Enter** (saves and closes). From the
   request until that save has settled (it first waits for images still being
   stored), text, fields and tag are read-only, so it writes exactly what was
   submitted; **Escape/Close** then lets it finish. Otherwise **Escape/Close** asks before
   discarding unsaved changes. Quitting writes nothing new: the changes stay a
   private draft for **Menu → Recover edit drafts…**.
-- The header **tag button** chooses, creates or clears a tag; with Autosave the
-  change saves immediately. **Undo** (**Ctrl+Z**) reverts text edits in the open
-  editor, not tag changes.
+- The header **tag button** chooses, creates or clears a tag, and **Launch options**
+  beside it sets [the task's own launch options](#launch-options-for-one-task); with
+  Autosave either change saves immediately. **Undo** (**Ctrl+Z**) reverts text edits in the open
+  editor, not tag or launch option changes.
 - **Menu → Select tasks…** or **Ctrl/Cmd+click** a task title to select tasks.
   Click rows to toggle, **Shift+click** for a range, or use the top checkbox
   for all tasks in the filtered list (including in-progress tasks).
@@ -543,14 +544,14 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
   **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
   **Later or reminder…**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
-  assignment), then **Copy note**, **Duplicate task** and **Export**, your
+  **Launch options…**, assignment), then **Copy note**, **Duplicate task** and **Export**, your
   [custom actions](#custom-actions), and **Remove to archive** in red. The
   hovered or focused action is named below. **Start** and **Preview** are left out
   while the row shows them. A menu order you changed stays as it was. Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
   with the Actions button, **Escape**, **Tab** or a click outside.
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
-  a new, unstarted task with the saved text, tag, fields and pictures. It has
+  a new, unstarted task with the saved text, tag, fields, pictures and launch options. It has
   its own history and no reminders or Pi sessions. Older action menus get
   **Duplicate task** after **Copy note**. If you use an external backend,
   duplication requires Pinote 0.42.0+.
@@ -834,8 +835,8 @@ continues its session but doesn't reconnect it to the Manager.
 ### Start in Kitty
 
 **Start in Kitty…** is a [custom action](#custom-actions) that ships with
-Pinote and runs `pi`, adding `--model` and `--thinking` for a selected launch
-model and thinking level when [launch options](#composer-and-editor) apply. Otherwise Pi uses its default. To take
+Pinote and runs `pi`, adding `--model` and `--thinking` for the
+model and thinking level in the task's own or the global [launch options](#composer-and-editor). Without one Pi uses its default. To take
 the model from a task field instead, edit the command to add
 `--model {field:Name}`.
 
@@ -848,6 +849,23 @@ the effective arguments. Neither the saved command nor the task is changed.
 
 For wrappers and other custom actions, use `{launch:model}` and
 `{launch:thinking}` explicitly where the command expects those values.
+
+#### Launch options for one task
+
+**Launch options…** in a task's actions, or beside the tag in its editor, sets the
+start command, model, thinking level, and Pi Child model and thinking level for that
+task alone. Each option you set wins over the global one behind **▾**; the button is
+highlighted while there is one.
+
+- **Use global**, the initial choice, follows the global option and shows its current value.
+- **None** ignores the global option for this task, leaving the choice to Pi or Pi Child.
+- Right-click an option to return it to **Use global**.
+
+They apply to every later Start in Kitty of the task, including when a
+[chain](#task-chains) starts it, and to `{launch:model}` and
+`{launch:thinking}`; Resume never uses them. They stay on this computer, not in the
+shared task, and a duplicate gets a copy. Tasks assigned to an agent don't use them. For chains, an
+external backend needs Pinote 0.95.0+.
 
 Start in Kitty uses the tag's default
 folder, or opens a directory chooser. Electron marks the task in progress
@@ -892,7 +910,7 @@ When the last open task of a [chain](usage.md#task-chains) step is completed, in
 client, Electron marks each task of the next step in progress and starts it in
 its own Kitty tab, also while its window is hidden. It uses the Start in Kitty
 command, its tag limit, tab name and handoff setting, in the tag's folder.
-The composer's launch options apply only with **Always use launch options**.
+The task's own [launch options](#launch-options-for-one-task) apply, then the global ones.
 
 - A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
@@ -902,7 +920,7 @@ The composer's launch options apply only with **Always use launch options**.
 - Tasks in Later, scheduled or delegated are not started. The chain waits until you start and complete them.
 - Removing a task drops it from its chain without starting anything; start the next step manually.
 
-With a **Start command** in use (see **Always use launch options** below), Pi runs that personal
+With a **Start command** in use, Pi runs that personal
 template once instead of reading a command from the task, autostarting or
 drafting a prompt. This works even with **Last-line command** off.
 To let a last-line command or autostart win instead, change **Settings → Pi → Start priority**.
@@ -925,7 +943,6 @@ and **Footer layout**. They share one Save, and Pi reopens on the last one used 
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. The chips under it and under the start prompt insert a placeholder at the cursor. |
 | Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
-| Always use launch options | Off by default: only **Add and start in Kitty** uses the toolbar's [launch options](#composer-and-editor), and Start in Kitty on an existing task runs without them. On: every Start in Kitty uses them. Resume never does. Custom actions fill `{launch:model}` and `{launch:thinking}` either way. |
 | Enter adds and starts | Off by default. **Enter** in the new-task editor also starts the task, like right-clicking **Add and start in Kitty**. |
 | Duplicate open tasks | Off by default. If a running Pi has the task selected in any Kitty Pinote can find, **Start in Kitty** leaves that task and session alone and starts a copy in a new tab. The copy has the same text, pictures and tag, and the fields only you set: those without **Agent instructions**. PRs, Worktrees and all other fields are left out. **Test run** in the action editor and a Start in Kitty changed to run in the background never copy. Pi in other terminals is not detected, and a tab still starting may not be. On macOS, a task with the same ID open from another Pinote database also counts. Requires pi-note's Kitty tab support and, with an external backend, Pinote 0.77.0+. |
 | Prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |

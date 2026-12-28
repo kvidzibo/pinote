@@ -303,11 +303,26 @@ try {
   await page.keyboard.press('Control+s');
   await until(async()=>(await saved()).kittyStartPrompt===startPrompt,'The Kitty settings are saved');
   await page.keyboard.press('Escape'); await kittyPane.waitFor({state:'detached'});
+  // The task turns each global option off for itself.
+  const ownDialog = page.getByRole('dialog',{name:'Launch options for this task',exact:true}), rowBar = page.getByRole('toolbar',{name:new RegExp(`^Actions for task ${task.id}:`)});
+  const own = async () => (await saved()).taskLaunch?.[task.id]?.options;
+  const pickOwn = async (row,choice) => {
+    await ownDialog.getByRole('button',{name:new RegExp(`^${row}:`)}).click();
+    const picker = page.getByRole('dialog',{name:row,exact:true}); await picker.getByRole('button',{name:choice,exact:true}).click(); await picker.waitFor({state:'detached'});
+  };
+  await selectTaskAction(page,task.id,'Launch options…');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Global: /review','Global: org/astra','Global: low','Global','Global']);
+  const ownKeys = ['Start command','Launch model','Launch thinking','Child model','Child thinking'];
+  for (const row of ownKeys) await pickOwn(row,'None');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['None','Default','Default','Default','Default']);
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  await until(async()=>Object.values(await own()??{}).filter(value=>value===null).length===5,'The options are saved with the task');
   await writeFile(kittyLog,'');
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>(await readFile(kittyLog,'utf8')).includes('"launch"'),'Kitty was asked for a tab by Start in Kitty');
   const shipped = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
-  assert.equal(shipped.at(-1),`:${join(bin,'pi')}`,'Without the setting, an existing task starts without the launch options');
+  assert.equal(shipped.at(-1),`:${join(bin,'pi')}`,'None on the task turns the global launch options off');
+  assert.ok(!shipped.some(arg=>arg.includes('PI_CHILD_LAUNCH')));
   assert.ok(shipped.includes(`--tab-title=#${task.id} Run me`));
   const shippedRequest = JSON.parse(shipped.find(arg=>arg.startsWith('--env=PINOTE_LAUNCH_TASK=')).slice('--env=PINOTE_LAUNCH_TASK='.length));
   assert.equal(shippedRequest.startCommand,undefined);
@@ -446,8 +461,33 @@ try {
   assert.equal(await readFile(kittyLog,'utf8'),'');
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
 
-  // With the setting on, an existing task starts with the launch options too.
-  await setKitty('Always use launch options',true,'kittyLaunchOptions');
+  // One option set on the task wins; the others follow the global ones. The editor opens the same dialog.
+  await selectTaskAction(page,task.id,'Edit text…');
+  const taskEditor = page.getByRole('dialog',{name:`Edit task ${task.id}`,exact:true}); await taskEditor.getByRole('button',{name:/^Launch options · Start command: None/}).click();
+  for (const row of await ownDialog.locator('.launch-row').all()) await row.click({button:'right'});
+  await pickOwn('Launch thinking','high');
+  assert.deepEqual(await ownDialog.locator('.launch-value').allTextContents(),['Global: /review','Global: org/astra','high','Global','Global']);
+  await shot('task-launch-options');
+  await page.keyboard.press('Escape'); await taskEditor.getByRole('button',{name:'Launch options · Launch thinking: high',exact:true}).waitFor();
+  await until(async()=>JSON.stringify(await own())==='{"launchThinking":"high"}','Only thinking is the task’s own'); await shot('task-launch-editor');
+  await page.keyboard.press('Escape'); await taskEditor.waitFor({state:'detached'});
+  await selectTaskAction(page,task.id,'Start in Kitty…');
+  await until(async()=>await launches()===1,'The task starts with its own thinking level');
+  const ownLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
+  assert.deepEqual(ownLaunch.slice(-4),[':--model',':example/org/astra',':--thinking',':high']);
+  await writeFile(kittyLog,'');
+  const ownButton = rowBar.getByRole('button',{name:'Launch options… · Launch thinking: high',exact:true});
+  // A refresh after the start can close the bar.
+  await until(async()=>{
+    if (!await rowBar.count()) await page.getByRole('button',{name:`Actions for task ${task.id}`,exact:true}).click();
+    return await ownButton.evaluate(node=>getComputedStyle(node).backgroundColor,undefined,{timeout:1000}).catch(()=>'')==='rgb(53, 76, 107)';
+  },'Options of its own highlight the button');
+  await shot('task-launch-action');
+  await selectTaskAction(page,task.id,'Launch options… · Launch thinking: high');
+  await pickOwn('Launch thinking','Use global: low');
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  await until(async()=>!(await saved()).taskLaunch,'Following the global options again leaves nothing saved');
+  // An existing task starts with the global launch options too.
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
   const optionsLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));

@@ -65,7 +65,9 @@ export type Operations = {
   remove_chain: { params: { chain: number; expected?: string }; result: Mutation };
   // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
   chain_start: { params: LaunchOptions & ChildWorkerOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
-    prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[] }; result: Mutation & { error?: string } };
+    prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[];
+    /** Tasks with their own launch options: the ones they start with, in place of the shared ones. */
+    own?: (LaunchOptions & ChildWorkerOptions & { id: number; created: string; prompt?: string; startCommand?: string; piLaunch?: boolean })[] }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };
   image_add: { params: { data: string }; result: { changed: boolean; hash: string; mime: string; width: number; height: number } };
@@ -90,7 +92,7 @@ export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
 // The default menu order: edit, run and copy actions, then Archive.
-export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
+export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','launch','link','resume','delegate','copy','duplicate','export','preview','archive'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -164,7 +166,7 @@ export const TASK_ACTION_STATES = ['active','assigned','in_progress','marked'] a
 export type TaskActionState = typeof TASK_ACTION_STATES[number];
 export type TaskActionPreferences = { order: TaskActionId[]; hidden: TaskActionId[]; row: TaskRowElementId[]; hideAgentOrigin?: boolean; hideSlashCommand?: boolean; styles?: Partial<Record<TaskRowLabelId, TaskRowStyle>> };
 export type TaskActionSettings = Record<TaskActionState, TaskActionPreferences>;
-export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link'>;
+export type LegacyTaskActionId = Exclude<BuiltinTaskActionId, 'preview' | 'export' | 'duplicate' | 'delegate' | 'resume' | 'link' | 'launch'>;
 export type LegacyTaskActionPreferences = { order: LegacyTaskActionId[]; hidden: LegacyTaskActionId[]; primary: LegacyTaskActionId };
 export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, 'assigned'>, LegacyTaskActionPreferences>;
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
@@ -172,7 +174,7 @@ type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: 
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
 export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? ['unmark', ...TASK_ACTION_IDS] : [...TASK_ACTION_IDS];
 /** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
-const UNGROUPED_ORDER = ['kitty','link','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
+const UNGROUPED_ORDER = ['kitty','launch','link','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
 export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'custom' | 'archive';
 const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
 export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? (id.startsWith('custom:') ? 'custom' : 'run');
@@ -189,7 +191,7 @@ export const findCustomAction = (id: string, actions?: readonly CustomAction[]) 
   actions?.find(action => customActionId(action) === id) ?? (id === 'kitty' ? KITTY_ACTION : undefined);
 export function unavailableForAgent(status: NonNullable<Task['agent_status']>, id: TaskRowElementId, actions?: readonly CustomAction[]): boolean {
   const custom = findCustomAction(id, actions);
-  return id === 'start' && status === 'assigned' || ['duplicate', 'archive', 'schedule'].includes(id) || id === 'edit' && status === 'complete'
+  return id === 'start' && status === 'assigned' || ['duplicate', 'archive', 'schedule', 'launch'].includes(id) || id === 'edit' && status === 'complete'
     || !!(custom?.start || custom?.handoff);
 }
 // Force complete is always in the menu, never a configurable row action.
@@ -236,6 +238,7 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     // Insert missing built-ins without moving actions already placed.
     if (!order.includes('resume')) order.splice(order.indexOf('kitty') + 1, 0, 'resume');
     if (!order.includes('link')) order.splice(order.indexOf('kitty') + 1, 0, 'link');
+    if (!order.includes('launch')) order.splice(order.indexOf('kitty') + 1, 0, 'launch');
     const missing = (['duplicate', 'export'] as const).filter(id => !order.includes(id));
     order.splice(order.indexOf('copy') + 1, 0, ...missing);
     if (!order.includes('delegate')) order.splice(order.indexOf('start') + 1, 0, 'delegate');
@@ -315,22 +318,28 @@ export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): Toolba
   return { order, hidden: [...hidden], compact };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
-export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
+export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; pendingLaunch?: TaskLaunch; fields?: Record<string, FieldValue> };
 /** `about` is a checksum of the question or report it was written for. */
 export type ReplyDraft = { action: 'reply' | 'changes'; text: string; about: number };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & ChildWorkerOptions & { kittyStartCommand?: string };
+/** A task's own launch options: a missing one follows the global option, null means none for this task. */
+export type TaskLaunch = { [K in keyof LaunchSelection]?: LaunchSelection[K] | null };
+/** Keeps a chained start, which carries each one with its start prompt, within the backend's request limit. */
+export const TASK_LAUNCH_LIMIT = 500;
 export const LAUNCH_HISTORY_LIMIT = 100;
 export type UIState = LaunchSelection & {
   launchHistory?: LaunchSelection[];
   /** What each launch picker held before it was last cleared. */
   clearedLaunch?: LaunchSelection;
+  /** Launch options set on a task, by task. They win over the global ones above. */
+  taskLaunch?: Record<string, { created: string; options: TaskLaunch }>;
   draft: string; filters: string[] | null; read: Record<string, number>;
   /** Desktop-only: a new schedule, completion or removal ends an earlier deferral. */
   later?: Record<string, { created: string; event: string | null }>;
   creationTag?: string | null;
-  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; kittyLaunchOptions?: boolean; duplicateDetection?: boolean; decisionModel?: string; taskSummaries?: boolean; summaryModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
+  collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; duplicateDetection?: boolean; decisionModel?: string; taskSummaries?: boolean; summaryModel?: string; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
   edits: Record<string, EditDraft>; warning: string;
   /** Unsent answers and change requests, by task. */
@@ -486,7 +495,7 @@ export type PinoteApi = BackendApi & {
   duplicateOpen(target: Target): Promise<Result<Operations['duplicate_open']['result']>>;
   /** Runs a saved action or resumes a recorded Pi session in the folder `actionFolder` settled.
    * A Kitty launch answers like `kitty`; a background run resolves when the command ends. */
-  runAction(action: string | { session: string }, target: Target, fromComposer?: boolean): Promise<Result<Mutation> | ActionFailure>;
+  runAction(action: string | { session: string }, target: Target): Promise<Result<Mutation> | ActionFailure>;
   /** What a command would run for a task, placeholders filled, and where: nothing runs. `directory` is null when the
    * task's tag has no folder, which a run asks for; a command that names {folder} is then not known either. */
   previewAction(command: string[], target: Target, startInKitty?: boolean): Promise<{ command: string[] | null; directory: string | null }>;

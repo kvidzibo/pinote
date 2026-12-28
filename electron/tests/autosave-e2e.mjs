@@ -292,6 +292,22 @@ try {
   await until(async () => !(await load()).edits[String(task.id)], 'No draft is left');
   await page.waitForTimeout(300);
   assert.equal(current().text, 'Text A', 'Nothing typed after the request is written');
+  // Launch options wait for Save like the tag; discarding the edit drops them.
+  const launch = edit.getByRole('button',{name:/^Launch options/}), ownDialog = page.getByRole('dialog',{name:'Launch options for this task',exact:true});
+  const pickThinking = async level => {
+    await launch.click(); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click();
+    await page.getByRole('dialog',{name:'Launch thinking',exact:true}).getByRole('button',{name:level,exact:true}).click();
+    await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+    assert.equal(await launch.getAttribute('title'), `Launch options · Launch thinking: ${level} (not saved)`);
+  };
+  await openEditor(); await pickThinking('high');
+  await until(async () => (await load()).edits[String(task.id)]?.pendingLaunch?.launchThinking === 'high', 'The choice is kept as a draft');
+  assert.equal((await load()).taskLaunch, undefined, 'and not saved yet');
+  await page.keyboard.press('Control+s');
+  await until(async () => (await load()).taskLaunch?.[task.id]?.options.launchThinking === 'high' && !(await load()).edits[String(task.id)], 'Save saves the launch options');
+  await pickThinking('low'); await page.keyboard.press('Escape');
+  await discard.getByRole('button',{name:'Discard changes',exact:true}).click(); await edit.waitFor({state:'detached'});
+  assert.equal((await load()).taskLaunch[task.id].options.launchThinking, 'high', 'Discarded launch options are not saved');
   // Ctrl+Enter saves and closes from an agent field, and from a list entry once the entry is added.
   await openEditor();
   const notes = edit.getByRole('textbox',{name:'Agent field Notes',exact:true});
