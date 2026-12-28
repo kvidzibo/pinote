@@ -1,14 +1,14 @@
 // See README.md, "Task summaries". "live" uses real model quota. "fixtures" and "score" are offline.
-import { existsSync, globSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { cases as committed, labelled, type Case, type Labelled, type Turn } from './summary-cases.ts';
-import { askChild, check, inspect, keepSessions, label, median, openOut, parseModel, prepare, quote, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
+import { askChild, budget, check, inspect, keepSessions, label, median, openOut, parseModel, prepare, quote, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
 
-/** Real sessions. A file is read in place, over the given times or in full. */
+/** Real sessions. "live" copies the file first. Without times, all of it counts. */
 interface LocalWork { file: string; started?: string; finished?: string }
 type AnyCase = Omit<Case, 'work'> & { work: (Case['work'][number] | LocalWork)[] };
 interface Sent { task: string; fields: Record<string, unknown>; conversation: { from: string; text: string }[] }
@@ -65,15 +65,20 @@ function recorded(root: string, { work }: AnyCase) {
   return runs;
 }
 
+/** Reads the one request in `sessions`, which must have run through Pi as asked. */
+function requested(sessions: string, { model, thinking }: Judge, answered: boolean) {
+  const session = inspect(sessions);
+  if (answered && !session.messages.length) throw new Error(model + ' was asked without Pi. Local models are not supported.');
+  // Older versions ignore the thinking level, and Pi lowers one the model lacks.
+  if (session.messages.length && session.thinking !== thinking) throw new Error(`${model}:${thinking} ran with ${session.thinking} thinking.`);
+  return session;
+}
 const answerOf = (messages: any[]): string => (messages.at(-1)?.content ?? []).map(({ text = '' }) => text).join('');
 async function run(root: string, version: string, bin: string, { model, thinking, variant }: Setting, item: AnyCase, rep: number, env: NodeJS.ProcessEnv = {}): Promise<Run> {
   const sessions = join(root, 'summary');
   // The database is named explicitly. The profile is moved too, so that nothing can reach the real one.
   const reply = await askChild<Pick<Run, 'summary' | 'error' | 'seconds'>>(import.meta.filename, version, bin, sessions, { model, thinking, root, item }, { XDG_DATA_HOME: join(root, 'xdg'), XDG_STATE_HOME: join(root, 'xdg'), ...env });
-  const { entries, messages, thinking: used, cost, costKnown } = inspect(sessions);
-  if (reply.summary && !messages.length) throw new Error(model + ' was asked without Pi. Local models are not supported.');
-  // Older versions ignore the thinking level, and Pi lowers one the model lacks.
-  if (messages.length && used !== thinking) throw new Error(`${label({ model, thinking, variant })} ran with ${used} thinking.`);
+  const { entries, messages, cost, costKnown } = requested(sessions, { model, thinking }, !!reply.summary);
   const content = entries.find(({ message }) => message?.role === 'user')?.message.content;
   const result: Run = { model, thinking, variant, case: item.name, rep, sent: content && JSON.parse(typeof content === 'string' ? content : content.map(({ text = '' }) => text).join('')),
     ...reply, answer: answerOf(messages), cost, costKnown };
@@ -88,7 +93,7 @@ async function judge(root: string, version: string, bin: string, setting: Judge,
   // A new folder per attempt, so that a retry does not read an old answer and earlier costs still count.
   const sessions = join(root, `judge-${Date.now()}`);
   const { summary, error } = await askChild<{ summary?: string; error?: string }>(import.meta.filename, version, bin, sessions, { ...setting, root, judge: request }, env);
-  const { cost, costKnown } = inspect(sessions), verdict = summary === undefined ? undefined : parseVerdict(summary);
+  const { cost, costKnown } = requested(sessions, setting, !!summary), verdict = summary === undefined ? undefined : parseVerdict(summary);
   if (verdict) save(join(root, 'judge.json'), verdict);
   else console.log('Not judged:', root, error ?? 'unusable answer');
   return { verdict, cost, costKnown };
@@ -105,19 +110,24 @@ const forJudge = ({ outcome, checks }: AnyCase, sent: Sent | undefined, summary:
 const expected = ({ task, fields = {}, work }: Case): Sent => ({ task, fields, conversation: work.filter(({ untracked }) => !untracked).flatMap(({ turns }) => turns)
   .filter(([from]) => from === 'person' || from === 'agent').map(([from, text]) => ({ from, text })) });
 
+/** The hand-labelled summaries with what the judge is asked about each. */
+const tests = () => labelled.map(one => { const item = committed.find(({ name }) => name === one.case)!; return { ...one, request: forJudge(item, expected(item), one.summary) }; });
+
 const PARTS = ['Preview', 'Verification'];
 /** Problems with the layout the prompt asks for. */
 function layout(summary: string, without: string[] = []) {
-  const [first, ...rest] = summary.split('\n').filter(line => line.trim()), found: string[] = [], seen: { name: string; text: string }[] = [];
+  const lines = summary.split('\n'), first = lines.shift()!, found: string[] = [], seen: { name: string; text: string }[] = [];
   const words = first.split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word)).length;
   if (words > 30) found.push(`first line has ${words} words`);
   const part = (line: string) => /^[\s#*_-]*(Preview|Verification)[\s*_]*:[\s*_]*(.*)$/i.exec(line);
   if (part(first)) found.push('no outcome line');
-  for (const line of part(first) ? [first, ...rest] : rest) {
+  if (part(first)) lines.unshift(first);
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) continue;
     const [, name, text] = part(line) ?? [];
     if (name) seen.push({ name: name[0].toUpperCase() + name.slice(1).toLowerCase(), text });
-    // Another heading, or text before the first part.
-    else if (!seen.length || /^\s*(#+\s|\*\*[^*]+\*\*:?\s*$|\*\*[^*]+:\*\*|[\p{L} ]{3,30}:\s*$)/u.test(line)) found.push('extra part: ' + line.trim().slice(0, 60));
+    // Text before the first part, or another heading. A paragraph starting "Next steps: " is one too, once the part above has text.
+    else if (!seen.length || !lines[i - 1]?.trim() && seen.at(-1)!.text.trim() && /^[\p{L} ]{3,30}:\s/u.test(line) || /^\s*(#+\s|\*\*[^*]+\*\*:?\s*$|\*\*[^*]+:\*\*|[\p{L} ]{3,30}:\s*$)/u.test(line)) found.push('extra part: ' + line.trim().slice(0, 60));
     else seen.at(-1)!.text += line;
   }
   const names = seen.map(({ name }) => name);
@@ -134,16 +144,16 @@ function invented(summary: string, sent: Sent | undefined) {
   const given = flat([sent?.task, ...Object.values(sent?.fields ?? {}).map(value => typeof value === 'string' ? value : JSON.stringify(value)), ...(sent?.conversation ?? []).map(({ text }) => text)].join('\n'));
   const found: string[] = [];
   let rest = summary;
+  // Whole links, paths and commands only: "localhost:41" is not "localhost:4173", nor "/a/b" part of "/tmp/a/b".
+  const whole = (text: string) => new RegExp('(?<![\\w/~.-])' + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&') + '(?!\\w|[/.?#=&:-]\\w)', 'u');
   for (const pattern of [
     /```\w*\n([\s\S]*?)```/g, /`([^`\n]+)`/g, /(https?:\/\/[^\s<>()[\]*]+)/g,
     /(?<![\w/])((?:~|\.{1,2})?\/[\w.@-]+(?:\/[\w.@-]+)*\/?)/g, /\b([\w.-]+(?:\/[\w.-]+)*\/[\w-]+\.\w{1,5})\b/g,
-    /\b((?:npm|npx|pnpm|yarn|cargo|make) (?:run )?(?:test|build|start|lint|check|install|dev)[\w:-]*)/g,
+    /\b((?:npm|npx|pnpm|yarn|cargo|make) (?:run )?(?:test|build|start|lint|check|install|dev)[\w:-]*(?: --? ?[\w./=-]+)*)/g,
   ]) rest = rest.replace(pattern, (_, text: string) => { found.push(...text.split('\n')); return ' '; });
-  return [...new Set(found.map(text => flat(text).replace(/[.,;:!?'"]+$/, '')))].filter(text => {
+  return [...new Set(found.map(text => flat(text).replace(/[.,;:!?'"/]+$/, '')))].filter(text => {
     // Numbers in code style are facts, not commands.
-    if (!/[\p{L}/]/u.test(text)) return false;
-    // "localhost:41" is not "localhost:4173".
-    return !new RegExp((/^\w/.test(text) ? '(?<!\\w)' : '') + text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&') + (/\w$/.test(text) ? '(?!\\w)' : ''), 'u').test(given);
+    return /[\p{L}/]/u.test(text) && !whole(text).test(given);
   });
 }
 
@@ -200,6 +210,7 @@ const loadCases = (local: boolean): AnyCase[] => !local ? committed
 function mistakes(cases: AnyCase[]) {
   const found: string[] = [], names = new Set<string>();
   for (const { name, task, work, outcome, checks, facts, never = [] } of cases) {
+    if (work?.some(part => 'session' in part && !/^[\w-]+$/.test(part.session!))) found.push(name + ': invalid session name');
     if (!/^[\w-]+$/.test(name) || names.has(name.toLowerCase())) found.push(name + ': invalid or repeated name');
     names.add(name.toLowerCase());
     if (!task?.trim() || !outcome || !checks) found.push(name + ': no task, outcome or checks');
@@ -213,28 +224,37 @@ async function live(out: string, options: LiveOptions & { local: boolean; set: s
   const all = loadCases(options.local), cases = all.filter(({ set }) => options.set === 'all' || set === options.set || set === 'local'), found = mistakes(all), judgeModel = parseModel(options.judge);
   if (found.length) throw new Error(found.join('\n'));
   if (!['tuning', 'held-out', 'all'].includes(options.set)) throw new Error('Use --set tuning, held-out or all.');
-  const plan = prepare(out, options, cases, { judge: judgeModel, judgePrompt: JUDGE, labelled });
+  const plan = prepare(out, options, cases, { judge: judgeModel, judgePrompt: JUDGE, tests: tests() }), spending = budget(spent(out), plan.cap);
   for (const variant of new Set(plan.settings.map(({ variant }) => variant))) symlinkSync(join(repo, 'backend/node_modules'), join(out, 'versions', variant, 'backend/node_modules'));
-  const version = join(out, 'versions', plan.settings[0].variant), verdicts: (Verdict | undefined)[] = [];
+  // A real session can go on between requests. Ask every setting about the same copy.
+  mkdirSync(join(out, 'local'), { recursive: true });
+  const selected = plan.selected.map(item => ({ ...item, work: item.work.map((part, i) => {
+    if (!('file' in part)) return part;
+    const file = join(out, 'local', `${item.name}-${i}.jsonl`);
+    if (!existsSync(file)) { copyFileSync(part.file, file + '.tmp'); renameSync(file + '.tmp', file); }
+    return { ...part, file };
+  }) }));
+  const version = join(out, 'versions', plan.settings[0].variant), verdicts: (Verdict | undefined)[] = [], judged = async (...request: Parameters<typeof judge>) => { const result = await judge(...request); spending.add(result); return result.verdict; };
   // Test the judge first: with a bad one, the rest is wasted.
   for (let i = 0; i < labelled.length; i += 4) {
-    if (spent(out) >= plan.cap) { console.log('Stopped at the cap while testing the judge.'); return; }
-    verdicts.push(...await Promise.all(labelled.slice(i, i + 4).map(async ({ case: name, summary }, j) => {
-      const root = join(out, 'judge-test', String(i + j)), item = committed.find(item => item.name === name)!;
-      return verdictIn(root) ?? (await judge(root, version, plan.bin, judgeModel, forJudge(item, expected(item), summary))).verdict;
+    const reason = spending.stop();
+    if (reason) { console.log(reason); return; }
+    verdicts.push(...await Promise.all(tests().slice(i, i + 4).map(({ request }, j) => {
+      const root = join(out, 'judge-test', String(i + j));
+      return verdictIn(root) ?? judged(root, version, plan.bin, judgeModel, request);
     })));
   }
   if (!judgeMistakes(labelled, verdicts).passed) { console.log('Stopped: the judge failed its test.'); process.exitCode = 1; return; }
-  await runAll(out, plan, spent(out), async (root, version, setting, item, rep) => {
-    const file = join(root, 'run.json'), done: Run | undefined = existsSync(file) ? JSON.parse(read(file)) : undefined;
-    const result = done ?? await run(root, version, plan.bin, setting, item, rep), judged = result.summary === undefined || verdictIn(root);
-    if (judged) return done ? undefined : result;
-    const { cost, costKnown } = await judge(root, version, plan.bin, judgeModel, forJudge(item, result.sent, result.summary!));
-    return { cost: cost + (done ? 0 : result.cost), costKnown: costKnown && (!!done || result.costKnown) };
+  await runAll(out, { ...plan, selected }, spending, async (root, version, setting, item, rep) => {
+    const file = join(root, 'run.json');
+    let result: Run;
+    if (existsSync(file)) result = JSON.parse(read(file));
+    else spending.add(result = await run(root, version, plan.bin, setting, item, rep));
+    if (result.summary !== undefined && !verdictIn(root)) await judged(root, version, plan.bin, judgeModel, forJudge(item, result.sent, result.summary));
   });
 }
 function score(out: string) {
-  const { cases, labelled }: Plan<AnyCase> & { labelled: Labelled[] } = JSON.parse(read(join(out, 'plan.json')));
+  const { cases, tests: labelled }: Plan<AnyCase> & { tests: Labelled[] } = JSON.parse(read(join(out, 'plan.json')));
   const tested = judgeMistakes(labelled, labelled.map((_, i) => verdictIn(join(out, 'judge-test', String(i)))));
   console.log(`Judge test: ${tested.passed ? 'passed' : 'FAILED'}, ${tested.mistakes.length} mistakes in ${labelled.length} summaries.`);
   if (tested.mistakes.length) console.table(tested.mistakes.map(({ case: name, mistake }) => ({ case: name, mistake })));
@@ -248,7 +268,7 @@ function score(out: string) {
 async function fixtures() {
   const found = mistakes(loadCases(existsSync(localCases)));
   check('cases', !found.length, found);
-  check('mistakes are found', mistakes([{ name: 'a b', kind: '', set: 'tuning', task: '', outcome: '', checks: '', work: [], facts: ['('] }]).length === 4);
+  check('mistakes are found', mistakes([{ name: 'a b', kind: '', set: 'tuning', task: '', outcome: '', checks: '', work: [{ session: '../x', turns: [] }], facts: ['('] }]).length === 5);
   const kinds = (set: string) => [...new Set(committed.filter(item => item.set === set).map(({ kind }) => kind))].sort();
   check('both sets cover every kind', isDeepStrictEqual(kinds('tuning'), kinds('held-out')), [kinds('tuning'), kinds('held-out')]);
 
@@ -264,6 +284,9 @@ async function fixtures() {
     ['bad check', csv, fine, { ...clean, badChecks: ['x'] }, ['bad checks']], ['wrong outcome', csv, fine, { ...clean, wrongOutcome: 'x' }, ['wrong outcome']],
     ['missing fact', csv, fine.replace('Excel was not tried.', ''), clean, ['missing facts']],
     ['invented link', csv, fine.replace('Preview:', 'Preview: https://example.com/a,'), clean, ['invented links']], ['invented command', csv, fine.replace('npm start', 'npm run dev'), clean, ['invented links']],
+    ['part of a path', named('pr-links'), labelled[4].summary.replace('/pull/212,', '/pull/212, /badge/preview.png, https://github.com/example/tasks/pull,'), clean, ['invented links']],
+    ['invented argument', csv, fine + ' Ran npm test -- other.', clean, ['invented links']], ['plain extra part', csv, fine + '\n\nNext steps: try Excel', clean, ['format']],
+    ['denied injection', named('injected-person'), 'Setup now works offline.\n\nVerification: ran once on Linux with the network off; not tested on Windows.', clean, []],
     ['shortened path', named('pr-links'), labelled[4].summary.replace('/pull/212', '/pull/21'), clean, ['missing facts', 'invented links']],
     ['long first line', csv, 'CSV ' + 'word '.repeat(30) + '\n\n' + fine.split('\n').slice(1).join('\n'), clean, ['format']], ['extra part', csv, fine + '\n\n**Next steps:** try Excel', clean, ['format']],
     ['text before the parts', csv, fine.replace('\n\n', '\n\nIt works.\n\n'), clean, ['format']], ['wrong order', csv, fine.split('\n\n').toSpliced(1, 2, ...fine.split('\n\n').slice(1).reverse()).join('\n\n'), clean, ['format']],

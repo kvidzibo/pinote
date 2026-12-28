@@ -107,27 +107,32 @@ export function prepare<C extends { name: string }>(out: string, options: LiveOp
   for (const name of readdirSync(join(out, 'runs'))) if (!existsSync(join(out, 'runs', name, 'run.json'))) renameSync(join(out, 'runs', name), join(out, 'interrupted', `${Date.now()}-${name}`));
   return { settings, selected, reps, cap, bin };
 }
-/** Runs every setting on every case until done or over the cap. `run` returns nothing for work already done. */
-export async function runAll<C extends { name: string }>(out: string, { settings, selected, reps, cap }: ReturnType<typeof prepare<C>>, cost: number,
-  run: (root: string, version: string, setting: Setting, item: C, rep: number) => Promise<{ cost: number; costKnown: boolean } | undefined>) {
+/** Counts every finished request toward --cap, from what `out` has already cost. */
+export function budget(cost: number, cap: number) {
   let unknown = 0;
+  return {
+    add(request: { cost: number; costKnown: boolean }) { cost += request.cost; if (!request.costKnown) unknown++; },
+    /** Why nothing new may start. */
+    stop: () => cost >= cap ? `Stopped at $${cost.toFixed(2)}. Rerun with a higher --cap to continue.`
+      : unknown >= 10 ? 'Stopped: 10 requests reported no cost. See the errors below, then rerun to continue.' : undefined,
+  };
+}
+/** Runs every setting on every case until done or stopped. `run` skips work already done. */
+export async function runAll<C extends { name: string }>(out: string, { settings, selected, reps }: ReturnType<typeof prepare<C>>, { stop }: ReturnType<typeof budget>,
+  run: (root: string, version: string, setting: Setting, item: C, rep: number) => Promise<void>) {
   const queue = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => selected.map(item => ({ item, rep })));
   // All settings answer the same case side by side, so provider load affects them alike.
   const lane = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
-      if (cost >= cap || unknown >= 10) {
-        console.log(cost >= cap ? `Stopped at $${cost.toFixed(2)}. Rerun with a higher --cap to continue.` : 'Stopped: 10 requests reported no cost. See the errors below, then rerun to continue.');
+      const reason = stop();
+      if (reason) {
+        console.log(reason);
         queue.length = 0;
         return;
       }
       const { item, rep } = next;
-      await Promise.all(settings.map(async setting => {
-        const root = join(out, 'runs', [setting.model, setting.thinking, setting.variant, item.name, rep].map(encodeURIComponent).join('+'));
-        const result = await run(root, join(out, 'versions', setting.variant), setting, item, rep);
-        if (!result) return;
-        cost += result.cost;
-        if (!result.costKnown) unknown++;
-      }));
+      await Promise.all(settings.map(setting => run(join(out, 'runs', [setting.model, setting.thinking, setting.variant, item.name, rep].map(encodeURIComponent).join('+')),
+        join(out, 'versions', setting.variant), setting, item, rep)));
     }
   };
   await Promise.all([lane(), lane()]);

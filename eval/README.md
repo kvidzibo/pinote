@@ -185,7 +185,7 @@ conversation are sent to every chosen model **and the judge**:
 }]
 ```
 
-Without times, the whole file is used. `outcome` and `checks` tell the judge the
+`live` copies the file into `--out` first. Without times, all of it is used. `outcome` and `checks` tell the judge the
 truth. `facts` are regular expressions the summary must match.
 
 ## Scores

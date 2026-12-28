@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { cases as committed, few, many, type Answer, type Case, type Decision } from './duplicate-cases.ts';
 import { SNAP_MODEL } from '../backend/src/launch.ts';
-import { askChild, check, inspect, keepSessions, label, median, openOut, prepare, quote, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
+import { askChild, budget, check, inspect, keepSessions, label, median, openOut, prepare, quote, read, redact, repo, runAll, save, type LiveOptions, type Plan, type Setting } from './shared.ts';
 
 interface Reply { decision?: Decision; id?: number; error?: string; seconds: number }
 interface Run extends Reply, Setting { case: string; rep: number; answer: string; cost: number; costKnown: boolean }
@@ -120,7 +120,8 @@ async function live(out: string, options: LiveOptions & { local: boolean }) {
   const cases = loadCases(options.local), found = mistakes(cases);
   if (found.length) throw new Error(found.join('\n'));
   const plan = prepare(out, options, cases), cost = [...readRuns(out).map(item => item.cost), ...interrupted(out)].reduce((sum, value) => sum + value, 0);
-  await runAll(out, plan, cost, async (root, version, setting, item, rep) => existsSync(join(root, 'run.json')) ? undefined : run(root, version, plan.bin, setting, item, rep));
+  const spending = budget(cost, plan.cap);
+  await runAll(out, plan, spending, async (root, version, setting, item, rep) => { if (!existsSync(join(root, 'run.json'))) spending.add(await run(root, version, plan.bin, setting, item, rep)); });
 }
 
 async function fixtures() {
