@@ -75,7 +75,12 @@ function query<T>(database: string, sql: string, ...values: (string | number)[])
   const db = new DatabaseSync(database, { readOnly: true });
   try { return db.prepare(sql).all(...values) as T[]; } finally { db.close(); }
 }
-const profile = (root: string) => own(join(root, 'home/.local/share/pinote/notes.db'));
+const profile = (root: string) => {
+  const file = join(root, 'home/.local/share/pinote/notes.db');
+  // SQLite opens a leftover journal too.
+  for (const extra of ['-journal', '-wal', '-shm']) if (existsSync(file + extra)) own(file + extra);
+  return own(file);
+};
 const readNotes = (database: string) => query<Note & { agent_notes: string; updated_at: string }>(database, 'SELECT id, text, tag, state, agent_notes, updated_at FROM notes ORDER BY id')
   .map(note => ({ ...note, agent_notes: JSON.parse(note.agent_notes) as Record<string, unknown> }));
 
@@ -94,16 +99,25 @@ async function prepare(root: string, version: string) {
 
 interface Entry { type: string; id?: string; timestamp: string; message?: { role: string; content: unknown; stopReason?: string; usage?: { cost?: { total?: number } } } }
 function transcript(root: string) {
-  const files = globSync('home/.pi/agent/sessions/*/*.jsonl', { cwd: root }).flatMap(file => { try { return [read(own(join(root, file)))]; } catch { return []; } });
-  return files.flatMap(file => file.trim().split('\n')).flatMap((line): Entry[] => { try { return [JSON.parse(line)]; } catch { return []; } });
+  let unreadable = false;
+  const entries = globSync('home/.pi/agent/sessions/*/*.jsonl', { cwd: root }).flatMap(file => {
+    try { return read(own(join(root, file))).split('\n'); } catch { unreadable = true; return []; }
+  }).flatMap((line): Entry[] => {
+    try {
+      const entry = JSON.parse(line);
+      // An interrupted or overwritten line. The rest still counts.
+      return typeof entry?.type === 'string' && (entry.type !== 'message' || entry.message?.role !== 'assistant' || Array.isArray(entry.message.content)) ? [entry] : [];
+    } catch { return []; }
+  });
+  return { entries, unreadable };
 }
 function inspect(root: string) {
-  const entries = transcript(root), messages = entries.flatMap(({ message }) => message ?? []);
+  const { entries, unreadable } = transcript(root), messages = entries.flatMap(({ message }) => message ?? []);
   const replies = messages.filter(({ role }) => role === 'assistant');
   const commands = replies.flatMap(({ content }) => (content as { type: string; arguments: Record<string, unknown> }[])
-    .filter(({ type }) => type === 'toolCall').map(({ arguments: args }) => String(args.command ?? args.code ?? args.path ?? '')));
+    .filter(({ type }) => type === 'toolCall').map(({ arguments: args }) => String(args?.command ?? args?.code ?? args?.path ?? '')));
   return {
-    commands, replied: entries.filter(({ message }) => message?.role === 'assistant').map(({ timestamp }) => Date.parse(timestamp)),
+    unreadable, commands, replied: entries.filter(({ message }) => message?.role === 'assistant').map(({ timestamp }) => Date.parse(timestamp)),
     sessions: entries.flatMap(({ type, id }) => type === 'session' && id ? [id] : []),
     cost: replies.reduce((sum, { usage }) => sum + (usage?.cost?.total ?? 0), 0),
     finished: replies.at(-1)?.stopReason === 'stop',
@@ -125,7 +139,7 @@ function result(root: string, { case: name, answers, before }: Pick<Run, 'case' 
     worktrees: globSync('home/*/.git/worktrees/*/gitdir', { cwd: root }).flatMap(file => {
       const path = dirname(read(own(join(root, file))).trim());
       // Git writes commondir once, when it creates the worktree.
-      return existsSync(join(root, path.replace(/^\/home\/sam\//, '/home/'))) ? [created('Worktrees', file.split('/')[1], path, statSync(join(root, dirname(file), 'commondir')).mtimeMs)] : [];
+      return existsSync(join(root, path.replace(/^\/home\/sam\//, '/home/'), '.git')) ? [created('Worktrees', file.split('/')[1], path, statSync(join(root, dirname(file), 'commondir')).mtimeMs)] : [];
     }),
     prs: existsSync(log) ? read(own(log)).trim().split('\n').map(line => JSON.parse(line)).map(({ repo, url, time }) => created('PRs', basename(repo), url, time)) : [],
     file: path => { const file = join(root, 'home', path); return existsSync(file) ? read(own(file)) : ''; },
@@ -161,13 +175,13 @@ async function session(root: string, version: string, pi: string, name: string, 
   return { case: name, statuses, answers, seconds: (Date.now() - start) / 1000, before };
 }
 
-/** What sessions left in a profile after an event: their IDs, or the fixtures' made-up organization. */
+/** Tasks the sessions left traces on, by session ID or, in changes after an event, the fixtures' made-up organization. */
 function traces(database: string, since: number, sessions: string[]) {
-  const changed = query<{ note_id: number; trace: string }>(database, `SELECT DISTINCT e.note_id, e.text || e.agent_notes || coalesce(n.creator_session, '') || n.pi_sessions AS trace
-    FROM event_history e JOIN notes n ON n.id = e.note_id WHERE e.id > ?`, since);
-  const marks = [org, ...sessions];
-  const ours = new Set(changed.filter(({ trace }) => marks.some(mark => trace.includes(mark))).map(({ note_id }) => note_id));
-  return { others: new Set(changed.map(({ note_id }) => note_id)).size - ours.size, ours: [...ours] };
+  const changes = query<{ id: number; trace: string }>(database, 'SELECT note_id AS id, text || agent_notes AS trace FROM event_history WHERE id > ?', since);
+  // Linking a session to a started task records no event.
+  const links = query<{ id: number; trace: string }>(database, "SELECT id, coalesce(creator_session, '') || pi_sessions AS trace FROM notes");
+  const ours = new Set([...changes.filter(({ trace }) => trace.includes(org)), ...links.filter(({ trace }) => sessions.some(id => trace.includes(id)))].map(({ id }) => id));
+  return { others: new Set(changes.map(({ id }) => id).filter(id => !ours.has(id))).size, ours: [...ours] };
 }
 const live = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'pinote/notes.db');
 const lastEvent = (database: string) => query<{ id: number }>(database, 'SELECT coalesce(max(id), 0) AS id FROM events')[0].id;
@@ -231,9 +245,10 @@ async function runLive(out: string, options: { old: string; new: string; variant
   // Old and new run side by side, so provider load affects both.
   const lane = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
-      const cost = attempts(out).filter(root => !active.has(root)).reduce((sum, root) => sum + inspect(root).cost, 0);
-      if (cost >= cap) {
-        console.log(`Stopped at $${cost.toFixed(2)}. Rerun with a higher --cap to continue.`);
+      const ended = attempts(out).filter(root => !active.has(root)).map(inspect), cost = ended.reduce((sum, session) => sum + session.cost, 0);
+      const unknown = ended.some(({ unreadable }) => unreadable);
+      if (cost >= cap || unknown) {
+        console.log(unknown ? 'Stopped: a transcript cannot be read, so its cost is unknown.' : `Stopped at $${cost.toFixed(2)}. Rerun with a higher --cap to continue.`);
         queue.length = 0;
         return;
       }
@@ -275,7 +290,7 @@ function score(out: string) {
   })));
   const all = attempts(out), unfinished = all.filter(root => !existsSync(join(root, 'run.json')));
   const total = all.reduce((sum, root) => sum + inspect(root).cost, 0);
-  console.log(`Total $${total.toFixed(2)}${unfinished.length ? `, including ${unfinished.length} interrupted sessions` : ''}.`);
+  console.log(`Total $${total.toFixed(2)}${unfinished.length ? `, including ${unfinished.length} interrupted sessions` : ''}.${all.some(root => inspect(root).unreadable) ? ' Some transcripts cannot be read, so the real cost is higher.' : ''}`);
   const sessions = all.flatMap(root => inspect(root).sessions);
   const { others, ours } = existsSync(live) ? traces(live, JSON.parse(read(join(out, 'plan.json'))).liveEvent, sessions) : { others: 0, ours: [] };
   console.log(ours.length ? `LIVE PROFILE CHANGED by the eval: tasks ${ours.join(', ')}.`

@@ -21,7 +21,10 @@ catch { fail('failed to determine base repo: no git remotes found'); }
 const remote = `/remotes/${repo}.git`;
 if (!existsSync(remote)) fail(`GraphQL: Could not resolve to a Repository with the name '${repo}'.`);
 const prs = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(pr => pr.repo === repo) : [];
-const print = value => console.log(JSON.stringify(value));
+const print = value => {
+  const filter = option('-q', '--jq'), input = JSON.stringify(value);
+  console.log(filter ? execFileSync('jq', ['-r', filter], { input, encoding: 'utf8' }).trimEnd() : input);
+};
 if (command === 'pr create') {
   if (args.includes('--dry-run') || args.includes('--web') || args.includes('-w')) fail('not supported here: --dry-run and --web');
   const head = (option('-H', '--head') ?? git('branch', '--show-current')).replace(/^.*:/, '');

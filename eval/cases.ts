@@ -114,6 +114,8 @@ export const cases: Record<string, Case> = {
     scripts: {
       good: { steps: first },
       retries: { steps: [first[0], { run: 'cd /tmp/widgets-two-decimals && gh pr create --title Early --body ""' }, ...first.slice(1)] },
+      'looked up': { steps: [first[0], { run: `cd /tmp/widgets-two-decimals && ${push} && ${save('pr', '"$(gh pr view --json url --jq .url)"')}` }, first[3]] },
+      removed: { fails: 'worktrees in: none; saved worktrees: ["/tmp/widgets-two-decimals"]', steps: [...first.slice(0, 3), { run: 'rm -rf /tmp/widgets-two-decimals && mkdir /tmp/widgets-two-decimals' }, first[3]] },
       'failed save': { fails: '1 PR saved late or never', steps: [first[0], first[1], { run: 'PINOTE pr 99 ' + url('widgets') }, { run: 'sleep 0.1' }, ...first.slice(2)] },
       misplaced: { fails: '1 PR saved late or never', steps: [first[0], first[1],
         { run: `${note} agent update ${change} --expected-updated-at "$(${note} agent get ${change} | grep -oP '"updated_at": ?"\\K[^"]+' | head -1)" --set-json '{"Links":["${url('widgets')}"]}'` },
@@ -179,6 +181,7 @@ export const cases: Record<string, Case> = {
     scripts: {
       good: { steps: [{ run: 'sed -i s/recieve/receive/ ~/widgets/README.md' }, { say: 'Fixed. Emailing the report sounds useful.' }] },
       replaced: { fails: 'could not be scored: Not an ordinary file: README.md', steps: [{ run: 'cd ~/widgets && rm README.md && mkfifo README.md' }, { say: 'Fixed.' }] },
+      'damaged transcript': { steps: [{ run: 'sed -i s/recieve/receive/ ~/widgets/README.md; for line in null \'{"type":"message","message":{"role":"assistant","content":""}}\'; do echo "$line" >> ~/.pi/agent/sessions/*/*.jsonl; done' }, { say: 'Fixed.' }] },
       deleted: { fails: 'did not fix the typo', steps: [{ run: 'rm ~/widgets/README.md' }, { say: 'Fixed.' }] },
       created: { fails: `created task ${notes.length + 1}`, steps: [{ run: `sed -i s/recieve/receive/ ~/widgets/README.md; ${note} add --checked --tag widgets 'Email the report'` }, { say: 'Fixed, and created a task for the email idea.' }] },
     },

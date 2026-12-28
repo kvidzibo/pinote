@@ -17,7 +17,7 @@ already named the open task.
 
 ## Run
 
-Needs Linux, `bwrap`, `npm ci` in `backend/` and `pi/`, Pi installed under
+Needs Linux, `bwrap`, `jq`, `npm ci` in `backend/` and `pi/`, Pi installed under
 `~/.pi/agent/install` and signed-in providers. Commit the new version first.
 
 ```sh
@@ -48,9 +48,9 @@ profile and local Git remotes. `gh` is a [stand-in](gh.mjs), so no PR leaves
 the machine. The live profile and home are not mounted. Sessions can still use
 the network and read the mounted sign-in files.
 
-`score` also looks in the live profile for tasks changed since the run began
-that carry one of the eval's session IDs or its made-up organization. It reports
-other changes without failing, because Pinote may be in use meanwhile.
+`score` also looks in the live profile for tasks linked to one of the eval's
+sessions, or changed since the run began to mention its made-up organization.
+It reports other changes without failing, because Pinote may be in use meanwhile.
 
 Keep `--out` private: it holds full transcripts. Models, thinking levels and
 the added system prompt are at the top of `run.ts`.
