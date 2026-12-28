@@ -83,7 +83,7 @@ Compact titles hide leading Markdown heading markers; saved text is unchanged.
 #### Field icons
 
 **Field icons** in **Footer layout** (**Icons instead of labels** in the
-desktop's Pi footer settings) shows a field's [icon](#field-types) in place of its label; a
+desktop's **Settings → Pi**) shows a field's [icon](#field-types) in place of its label; a
 field without an icon keeps its label. The icons are glyphs of the bundled
 **Pinote Icons** font at U+100100 onwards, so the terminal needs that font:
 without it they show as empty boxes. Install `fonts/PinoteIcons.ttf` from the
@@ -155,7 +155,7 @@ These need local Kitty with remote control enabled, `kitty` on `PATH`, and
 
 Electron's **Start in Kitty…** opens a named tab with the task selected and
 prefills an empty editor with its **Start prompt**, or sends the separate
-[**Autostart prompt**](#autostart) as your first message. The
+[autostart **Prompt**](#autostart) as your first message. The
 one-shot `PINOTE_LAUNCH_TASK` handoff carries the task ID, revision and optional
 prompt: no pairing key, and task text only where the prompt's placeholders put it. Only a fresh session consumes it, or
 for **Resume in Kitty…** the exact resumed session, without a prompt or turn. A missing
@@ -248,7 +248,7 @@ or quitting ends sharing. A carried or resumed selection never reattaches.
 
 ### Autostart
 
-`autostart` in `pi-note.json` (Electron: **Settings → Kitty → Autostart**)
+`autostart` in `pi-note.json` (Electron: **Settings → Pi → Autostart**)
 decides when Pi starts a turn instead of inserting the draft:
 
 - `text-ends-with` (default): when the task text ends with any configured ending.
@@ -278,13 +278,13 @@ disable autostart. A handoff that omits `prompt` only selects the task.
 
 Electron’s **Start command** picker (desktop 0.118.0+, pi-note 0.113.0+)
 overrides the last-line command, autostart and draft on each fresh **Add and
-start in Kitty**, and on every **Start in Kitty** with **Settings → Kitty → Use
-launch options for every start** on, unless you change the [Start priority](#start-priority). It runs the selected personal prompt template without arguments
+start in Kitty**, and on every **Start in Kitty** with **Settings → Pi → Always
+use launch options** on, unless you change the [Start priority](#start-priority). It runs the selected personal prompt template without arguments
 and keeps the full task text. If the template is unavailable or shadowed,
 Pi warns instead of running a different command. Right-click the picker or
 choose **None** to return to the behavior below.
 
-In **Settings → Kitty → Autostart**, enable **Invoke command on start**
+In **Settings → Pi → Autostart**, enable **Last-line command**
 (`"commandOnStart": true` in `pi-note.json`). It is off by default.
 `commandPrefix` defaults to `/`.
 
@@ -307,7 +307,7 @@ containing control characters other than tabs are skipped.
 ### Start priority
 
 When several of these apply to a **Start in Kitty**, only the highest runs.
-Reorder them in **Settings → Kitty → Start priority** (desktop 0.120.0+,
+Reorder them in **Settings → Pi → Start priority** (desktop 0.120.0+,
 pi-note 0.114.0+), or list all three in `startPriority` in `pi-note.json`,
 highest first. The default is:
 
@@ -316,7 +316,7 @@ highest first. The default is:
 ```
 
 - `start-command`: a template is selected in the **Start command** picker.
-- `last-line-command`: **Invoke command on start** is on and the last line is
+- `last-line-command`: **Last-line command** is on and the last line is
   an available command. If something else wins, the line stays in the agent’s
   task text.
 - `autostart`: the [autostart](#autostart) condition matches. With **Always**,
@@ -437,7 +437,7 @@ marker, the author is a person or unknown.
 
 By default (`taskContextUpdates`: `"append-only"` in `pi-note.json`), model
 requests keep all Pinote messages still in context. Set `"latest-only"` in
-**Electron → Settings → Kitty → Task context updates** to keep only the newest
+**Electron → Settings → Pi → Context updates** to keep only the newest
 metadata and the current instructions at their original position, if still in
 context. Deselection or an unavailable notice replaces both. Changes apply at
 the start of the next run. Neither mode edits session history.

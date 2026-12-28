@@ -488,7 +488,7 @@ async function boot() {
   };
   let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
   // Expansion stays in the backend, with the checked task revision.
-  // Start in Kitty on an existing task uses the launch options only when Settings → Kitty says so.
+  // Start in Kitty on an existing task uses the launch options only when Settings → Pi says so.
   const actionOptions = (action: CustomAction, fromComposer = false, saved = state) => {
     const { command } = action, start = action.id === KITTY_ACTION.id;
     const { kittyStartCommand, launchModel, launchThinking }: LaunchSelection = !start || fromComposer || saved.kittyLaunchOptions ? saved : {};
@@ -879,13 +879,13 @@ async function boot() {
     'kitty-settings': async () => (await watcherHost()).kittySettings(),
     'save-kitty-settings': async (_event, settings: unknown, raw: unknown) => {
       const { oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority } = (settings ?? {}) as Record<string, unknown>;
-      if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Kitty settings.');
+      if (readonly || state.warning) throw new Error('Resolve the saved-state warning before changing Pi settings.');
       if (exiting || typeof oneTaskPerTab !== 'boolean' || !TASK_COMPLETION_ACTIONS.includes(onTaskComplete as TaskCompletionAction) ||
         !TASK_CONTEXT_UPDATES.includes(taskContextUpdates as TaskContextUpdates) ||
         !AUTOSTART_MODES.includes(autostart as AutostartMode) || !validKittyEndings(autostartSuffix) ||
         typeof autostartWithoutPrompt !== 'boolean' || typeof autostartPrompt !== 'string' || autostartPrompt.length > 8000 || typeof commandOnStart !== 'boolean' ||
         typeof commandPrefix !== 'string' || !validKittyCommandPrefix(commandPrefix) || !validStartPriority(startPriority) ||
-        !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Kitty settings');
+        !(raw === null || typeof raw === 'string' && Buffer.byteLength(raw) <= 2 * 1024 * 1024)) throw new Error('Invalid Pi settings');
       return (await watcherHost()).saveKittySettings({ oneTaskPerTab, onTaskComplete, taskContextUpdates, autostart, autostartSuffix, autostartWithoutPrompt, autostartPrompt, commandOnStart, commandPrefix, startPriority }, raw);
     },
     'window-settings': () => {
@@ -992,7 +992,7 @@ async function boot() {
       if (!closing) throw new Error('Close was not requested.');
       if (!Array.isArray(unsaved) || unsaved.length > SETTINGS_TABS.length || !unsaved.every(id => SETTINGS_TABS.includes(id))) throw new Error('Invalid Settings tabs.');
       if (unsaved.length) {
-        const names = unsaved.map(id => id[0].toUpperCase() + id.slice(1)).join(', ');
+        const names = unsaved.map(id => id === 'kitty' ? 'Pi' : id[0].toUpperCase() + id.slice(1)).join(', ');
         const result = await dialog.showMessageBox(window!, { type: 'warning', message: 'Discard unsaved Settings changes and quit?',
           detail: `Unsaved changes in ${names} will be lost.`, buttons: ['Cancel', 'Discard and quit'], defaultId: 0, cancelId: 0 });
         if (result.response !== 1) { closing = false; return false; }

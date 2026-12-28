@@ -834,7 +834,6 @@ button.labelled.danger:hover { background: #914050; border-color: #e0808d; }
 .settings-section { display: flex; flex-direction: column; gap: 10px; }
 .settings-section:not(:first-child) { border-top: 1px solid #414b5b; padding-top: 10px; }
 .settings-section > .warning:empty { display: none; }
-.shared-badge { border: 1px solid #4b5563; border-radius: 9px; padding: 0 6px; color: #b6bfce; font-size: 10px; font-weight: normal; }
 .settings-list { margin: 0; padding-left: 18px; color: #b6bfce; font-size: 11px; line-height: 1.7; }
 /* A row: the label on the left, its control and hints on the right. Narrow windows stack them. */
 .setting-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 12px; align-items: start; }

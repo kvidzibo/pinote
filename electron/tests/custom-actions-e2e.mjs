@@ -294,7 +294,7 @@ try {
   await until(async()=>current().state==='in_progress','The task is started first');
 
   // Start in Kitty as shipped runs Pi with the task, under the saved tab name and start prompt, placeholders filled.
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
   const kittyPane = page.locator('#settings-pane-kitty'), tabName = kittyPane.getByRole('textbox',{name:'Tab name',exact:true});
   await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
   const startPrompt = 'Ticket {field:Ticket}; hidden: {field:Hidden|none}';
@@ -394,7 +394,7 @@ try {
   assert.equal(await launches(),1,'Only one Enter started a task');
   await until(async()=>(await saved()).enterStarts===false,'The cleared Enter choice is saved');
   const setKitty = async (label,on,key) => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
     const toggle = kittyPane.getByRole('checkbox',{name:label,exact:true});
     await until(async()=>!await tabName.isDisabled(),'Kitty settings load');
     assert.equal(await toggle.isChecked(),!on); await toggle.setChecked(on);
@@ -446,7 +446,7 @@ try {
   await page.getByRole('button',{name:'Dismiss notice',exact:true}).click();
 
   // With the setting on, an existing task starts with the launch options too.
-  await setKitty('Use launch options for every start',true,'kittyLaunchOptions');
+  await setKitty('Always use launch options',true,'kittyLaunchOptions');
   await selectTaskAction(page,task.id,'Start in Kitty…');
   await until(async()=>await launches()===1,'Kitty was asked for a tab with the launch options');
   const optionsLaunch = (await readFile(kittyLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line)).find(args=>args.includes('launch'));
@@ -537,7 +537,7 @@ try {
   // Opt-in: a task Pi has open in Kitty stays as it is, and a copy without the agent's fields starts instead.
   const duplicates = kittyPane.getByRole('checkbox',{name:'Duplicate open tasks',exact:true});
   const setDuplicates = async on => {
-    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Kitty',exact:true}).click();
+    await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.getByRole('tab',{name:'Pi',exact:true}).click();
     await until(async()=>!await duplicates.isDisabled(),'Kitty settings load');
     assert.equal(await duplicates.isChecked(),!on);
     await duplicates.setChecked(on); await page.keyboard.press('Control+s');

@@ -231,7 +231,7 @@ last tabs. Settings reopens on the tab used last.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
   below and the Pi Child worker pickers, and is highlighted while one is set. By default only **Add and start in Kitty**
   uses them; to use them when starting existing tasks too, turn on
-  **Settings → Kitty → Use launch options for every start**. Each of the three can also be a toolbar button of its own.
+  **Settings → Pi → Always use launch options**. Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection stays on this device across restarts, even if
   you hide the picker. Right-click or choose **None** to clear it; right-click
@@ -261,7 +261,7 @@ last tabs. Settings reopens on the tab used last.
   other tags. Right-click the button to make **Enter** in the new-task editor do
   the same; the button and editor turn green while it does. While green, either
   left-click or right-click the button to turn this off without submitting the draft.
-  The choice is kept across restarts and is also in **Settings → Kitty → Enter adds
+  The choice is kept across restarts and is also in **Settings → Pi → Enter adds
   and starts**, where it works with the button hidden. While the button is off, Enter only adds.
 - **Settings → Templates** adds, edits (with Autosave, or the save button or
   **Ctrl+S**) and deletes templates. Write a template like a task: the first line
@@ -322,8 +322,7 @@ last tabs. Settings reopens on the tab used last.
   Agents maintain every field with instructions; leave them empty for a field only
   you set. **Add** turns on a preset (**PRs**, **Worktrees**).
   **+** names a new field; the box beside it searches the list. Drag a field's
-  handle, or press **↑** / **↓** on it, to change the order; the bar
-  order moves the same way. The format's chips insert its placeholders.
+  handle, or press **↑** / **↓** on it, to change the order. The format's chips insert its placeholders.
   In **PRs**, use `#<number> <diff>` to show the PR watcher's added and deleted
   line counts in Pi's footer. The task preview shows available counts
   automatically.
@@ -337,11 +336,7 @@ last tabs. Settings reopens on the tab used last.
   icon, one of the shipped icons below, shows before the field name in the
   task editor, previews and these settings; with none
   only the name shows.
-  **Pi footer layout** sets the title and field widths, the maximum number of
-  fields, the bar order and **Icons instead of labels**, which shows a field's
-  icon in place of its label in Pi's footer
-  ([needs the Pinote Icons font](../pi/README.md#field-icons)). **Fields on a new
-  line** shows the fields below the task title. Task values are kept when a
+  **Footer layout** opens that section of **Settings → Pi**. Task values are kept when a
   definition changes or is removed; a value saved as text becomes a list the
   next time it is edited. Removing a saved preset brings back its
   default. Saving is refused if the file changed meanwhile, also between two
@@ -697,7 +692,7 @@ you set.
   environment variable, for commands that start Pi: Pi then selects the task
   and drafts the start prompt or starts a turn according to the autostart settings.
 - **Start prompt** is that draft for this action, up to 4000 characters;
-  empty uses the one in **Settings → Kitty**. It takes the placeholders
+  empty uses the one in **Settings → Pi**. It takes the placeholders
   below.
 
 Placeholders expand inside an argument, which always stays one argument,
@@ -871,7 +866,7 @@ When the last open task of a [chain](usage.md#task-chains) step is completed, in
 client, Electron marks each task of the next step in progress and starts it in
 its own Kitty tab, also while its window is hidden. It uses the Start in Kitty
 command, its tag limit, tab name and handoff setting, in the tag's folder.
-The composer's launch options apply only with **Use launch options for every start**.
+The composer's launch options apply only with **Always use launch options**.
 
 - A notice names the tasks that started.
 - Each task starts once. Restoring a completed task neither stops nor restarts the tasks after it.
@@ -881,10 +876,10 @@ The composer's launch options apply only with **Use launch options for every sta
 - Tasks in Later, scheduled or delegated are not started. The chain waits until you start and complete them.
 - Removing a task drops it from its chain without starting anything; start the next step manually.
 
-With a **Start command** in use (see **Use launch options for every start** below), Pi runs that personal
+With a **Start command** in use (see **Always use launch options** below), Pi runs that personal
 template once instead of reading a command from the task, autostarting or
-drafting a prompt. This works even with **Invoke command on start** off.
-To let a last-line command or autostart win instead, change **Settings → Kitty → Start priority**.
+drafting a prompt. This works even with **Last-line command** off.
+To let a last-line command or autostart win instead, change **Settings → Pi → Start priority**.
 The task text stays intact. If the template is missing or shadowed, Pi warns
 and sends nothing. Only Start in Kitty with a Kitty tab and task handoff uses
 the selection, not Resume or other actions. Requires pi-note 0.113.0+;
@@ -893,28 +888,33 @@ older versions just select the task.
 Otherwise the launch passes the task ID, revision and an optional start prompt. Pi does not
 select the task if the revision no longer matches. Launching never completes the
 task. By default, if the task text ends with `?` (ignoring trailing whitespace),
-Pi sends the **Autostart prompt** as your first message. With **Autostart without prompt** enabled, Pi starts that turn with the task context alone. When the autostart condition does not match, Pi puts
+Pi sends the autostart **Prompt** as your first message. If **Without prompt** is on, Pi starts that turn with the task context alone. When the autostart condition does not match, Pi puts
 the **Start prompt** in the editor for you to review. A tab keeps its task: starting Pi again in it, or
 `/new`, selects the task unless another Pi pane in the tab already holds it.
 
-**Settings → Kitty** sets:
+**Settings → Pi** has the sections **Start in Kitty**, **Autostart**, **Sessions** and **Footer layout**:
 
 | Setting | Behavior |
 | --- | --- |
 | Tab name | Default `{tag}{title:30}`: a `[tag] ` prefix if tagged, then the first line without a heading marker, cut to 30 characters. `{title}` keeps the whole line; `{id}` adds the task number. Cut to 1024 characters. The chips under it and under the start prompt insert a placeholder at the cursor. |
 | Start prompt | Default `is task clear?`. Placed in Pi's empty editor when not autostarting. Leave empty for no draft. Takes the [custom action placeholders](#custom-actions), such as `{field:Name}`. Up to 4000 characters; tabs and newlines allowed, other terminal controls not. |
-| Use launch options for every start | Off by default: only **Add and start in Kitty** uses the toolbar's [launch options](#composer-and-editor), and Start in Kitty on an existing task runs without them. On: every Start in Kitty uses them. Resume never does. Custom actions fill `{launch:model}` and `{launch:thinking}` either way. |
+| Always use launch options | Off by default: only **Add and start in Kitty** uses the toolbar's [launch options](#composer-and-editor), and Start in Kitty on an existing task runs without them. On: every Start in Kitty uses them. Resume never does. Custom actions fill `{launch:model}` and `{launch:thinking}` either way. |
 | Enter adds and starts | Off by default. **Enter** in the new-task editor also starts the task, like right-clicking **Add and start in Kitty**. |
 | Duplicate open tasks | Off by default. If a running Pi has the task selected in any Kitty Pinote can find, **Start in Kitty** leaves that task and session alone and starts a copy in a new tab. The copy has the same text, pictures and tag, and the fields only you set: those without **Agent instructions**. PRs, Worktrees and all other fields are left out. **Test run** in the action editor and a Start in Kitty changed to run in the background never copy. Pi in other terminals is not detected, and a tab still starting may not be. On macOS, a task with the same ID open from another Pinote database also counts. Requires pi-note's Kitty tab support and, with an external backend, Pinote 0.77.0+. |
-| Autostart prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
-| Autostart | Choose **Always** or **Never**, or check for endings on the whole task (default), the title (first line), the title or task, or any line. **If any line ends with** ignores trailing whitespace on each line and requires pi-note 0.86.0+. Enter one ending per line, e.g. `?` and `!` on separate lines. Default: `?`. Up to 100 endings of 1–100 characters each. The prompt is independent of which ending matches. Multiple endings require pi-note 0.78.0+; older versions draft instead. |
-| Autostart without prompt | Off by default. Start with just the task whenever **Autostart** matches. The saved autostart prompt is ignored, even if blank. If a turn has already started, Pi skips the automatic turn. Requires pi-note 0.77.0+; older versions still use the prompt. |
-| Invoke command on start | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. For command and autostart matching, pi-note 0.96.0+ ignores previews appended by the CLI, but not ordinary pasted images. |
+| Prompt | Default `?`. Sent literally, without expanding placeholders. Same length and character limits as the draft. Leave blank to draft instead. Requires pi-note 0.69.0 or later; older versions send the draft. |
+| When | Choose **Always** or **Never**, or check for endings on the whole task (default), the title (first line), the title or task, or any line. **If any line ends with** ignores trailing whitespace on each line and requires pi-note 0.86.0+. Enter one ending per line, e.g. `?` and `!` on separate lines. Default: `?`. Up to 100 endings of 1–100 characters each. The prompt is independent of which ending matches. Multiple endings require pi-note 0.78.0+; older versions draft instead. |
+| Without prompt | Off by default. Start with just the task whenever the autostart condition matches. The saved autostart prompt is ignored, even if blank. If a turn has already started, Pi skips the automatic turn. Requires pi-note 0.77.0+; older versions still use the prompt. |
+| Last-line command | Off by default. On **Start in Kitty**, run an available Pi command with its arguments only if it starts the last line, without indentation. Pi omits that line from the agent’s task text but keeps it in the note. Otherwise normal autostart applies. Only enable for trusted tasks. Requires pi-note 0.80.0+ for last-line behavior; 0.74.0–0.79.x run the first match anywhere. For command and autostart matching, pi-note 0.96.0+ ignores previews appended by the CLI, but not ordinary pasted images. |
 | Command prefix | Default `/`. With prefix `!`, for example, `!audit security` runs `/audit security`. |
-| Start priority | Drag to choose what runs when several apply: the **Start command** picker, the last-line command or autostart. Default: in that order. A last-line command that doesn’t win stays in the agent’s task text. With **Autostart** set to **Always**, anything below it never runs. Requires pi-note 0.114.0+; older versions use the default order. |
+| Start priority | Drag to choose what runs when several apply: the **Start command** picker, the last-line command or autostart. Default: in that order. A last-line command that doesn’t win stays in the agent’s task text. With autostart set to **Always**, anything below it never runs. Requires pi-note 0.114.0+; older versions use the default order. |
 | One task per tab | Selecting a task in Pi moves a split pane whose tab already shows another task to a new tab beside it. |
-| Task context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
-| When a task is completed in Pi | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
+| Context updates | **Append only** (default) keeps earlier task snapshots in the prompt so updates can reuse the cache. **Latest only** sends just the newest snapshot, which can invalidate the cache. In both modes the newest snapshot determines the active task. Requires pi-note 0.75.0+. |
+| When completed | **Keep Pi open**, **Close Pi** (default; also closes a Start in Kitty tab) or **Close Pi and its pane** (also ends the shell Pi ran in). |
+| Title width, Field width | Widths in Pi's footer, 3–1000 terminal cells. |
+| Max fields | Most fields the bottom bar shows, 0–64. Empty values stay hidden. |
+| Icons instead of labels | Off by default. Shows a field's icon in place of its label ([needs the Pinote Icons font](../pi/README.md#field-icons)). |
+| Fields on a new line | Off by default. Shows the fields below the task title. |
+| Custom bar order | Off by default: all fields in definition order. On, drag the fields or press **↑** / **↓** on a handle to order them; **Visible in Pi** in **Settings → Fields** adds one. |
 
 The first five are saved with Electron's working state; the rest are shared
 with Pi through `pi-note.json`.

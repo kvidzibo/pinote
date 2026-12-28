@@ -243,10 +243,10 @@ try {
   // Kitty: Pi's one-task-per-tab and completion keys, saved without touching the rest of the shared file.
   await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click(); await dialog.waitFor({state:'detached'});
   const kitty = page.locator('#settings-pane-kitty'), oneTask = kitty.getByRole('checkbox',{name:'One task per tab',exact:true});
-  const choice = (name) => kitty.getByRole('radio',{name,exact:true}), autostart = kitty.getByRole('combobox',{name:'Autostart',exact:true});
-  const kittyTab = page.getByRole('tab',{name:'Kitty',exact:true});
-  const invoke = kitty.getByRole('checkbox',{name:'Invoke command on start',exact:true}), prefix = kitty.getByRole('textbox',{name:'Command prefix',exact:true});
-  const kittySave = kitty.getByRole('button',{name:'Save Kitty settings',exact:true});
+  const choice = (name) => kitty.getByRole('radio',{name,exact:true}), autostart = kitty.getByRole('combobox',{name:'When',exact:true});
+  const kittyTab = page.getByRole('tab',{name:'Pi',exact:true});
+  const invoke = kitty.getByRole('checkbox',{name:'Last-line command',exact:true}), prefix = kitty.getByRole('textbox',{name:'Command prefix',exact:true});
+  const kittySave = kitty.getByRole('button',{name:'Save Pi settings',exact:true});
   const openKitty = async () => { await page.getByRole('button',{name:'Settings',exact:true}).click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load'); };
   const shared = await saved();
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await kittyTab.click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load');
@@ -256,8 +256,8 @@ try {
   assert.equal(await autostart.inputValue(),'text-ends-with','A task ending with ? autostarts by default');
   const endings = kitty.getByRole('textbox',{name:'Endings',exact:true});
   assert.equal(await endings.inputValue(),'?');
-  const autoPrompt = kitty.getByRole('textbox',{name:'Autostart prompt',exact:true});
-  const withoutPrompt = kitty.getByRole('checkbox',{name:'Autostart without prompt',exact:true});
+  const autoPrompt = kitty.getByRole('textbox',{name:'Prompt',exact:true});
+  const withoutPrompt = kitty.getByRole('checkbox',{name:'Without prompt',exact:true});
   assert.equal(await withoutPrompt.isChecked(),false,'Autostart without a prompt is opt-in');
   assert.equal(await autoPrompt.inputValue(),'?');
   await withoutPrompt.check(); await page.locator('#settings-tab-kitty.unsaved').waitFor();
@@ -283,7 +283,7 @@ try {
     await priority.scrollIntoViewIfNeeded(); await page.screenshot({path:join(root,`kitty-priority-${width}.png`)});
   }
   await kittySave.click(); await settingsSaved(page,'Kitty');
-  assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Saving clears the unsaved mark and keeps the page open');
+  assert.equal(await kittyTab.getAttribute('aria-label'),'Pi','Saving clears the unsaved mark and keeps the page open');
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'});
   assert.deepEqual(await saved(),{...shared,kittyOneTaskPerTab:true,onTaskComplete:'close-pane',taskContextUpdates:'latest-only',autostart:'title-ends-with',autostartSuffix:'!!',autostartWithoutPrompt:true,autostartPrompt:'Check scope\nthen wait',
     commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart']},'Only the Kitty keys change');
@@ -309,7 +309,7 @@ try {
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'}); await openKitty();
   assert.equal(await autostart.inputValue(),'any-line-ends-with','Any-line autostart reopens with the saved endings');
   assert.equal(await endings.inputValue(),'?\n!','Multiple endings reopen one per line');
-  assert.equal(await kittyTab.getAttribute('aria-label'),'Kitty','Reloading multiple endings does not mark settings dirty');
+  assert.equal(await kittyTab.getAttribute('aria-label'),'Pi','Reloading multiple endings does not mark settings dirty');
   // Both tabs write pi-note.json: a save in one leaves the other's unsaved draft saveable.
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
