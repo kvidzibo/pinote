@@ -288,9 +288,10 @@ export default function pinote(pi: ExtensionAPI): void {
             if (!uuid(parsed.live) || parsed.prompt !== undefined) throw new Error('Invalid live launch');
             liveToken = parsed.live;
           }
-          if (parsed.prompt !== undefined) {
-            if (typeof parsed.prompt !== 'string' || [...parsed.prompt].length > 4000) throw new Error('Invalid launch prompt');
-            prompt = editorText(parsed.prompt);
+          const draft = resume ? parsed.draft : parsed.prompt;
+          if (draft !== undefined) {
+            if (typeof draft !== 'string' || [...draft].length > 4000) throw new Error('Invalid launch prompt');
+            prompt = editorText(draft);
           }
           if (parsed.startCommand !== undefined) {
             if (prompt !== undefined || parsed.live || parsed.launch_id || !validPromptName(parsed.startCommand)) throw new Error('Invalid start command');
@@ -333,7 +334,7 @@ export default function pinote(pi: ExtensionAPI): void {
         // revision shown at Start, before selecting the task changes its timestamp.
         let settings: Autostart & { startPriority: StartSource[] } | undefined, command: string | undefined, matched = false;
         const before = (a: StartSource, b: StartSource) => settings!.startPriority.indexOf(a) < settings!.startPriority.indexOf(b);
-        if ((prompt !== undefined || startCommand) && ctx.mode === 'tui') {
+        if (!resumed && (prompt !== undefined || startCommand) && ctx.mode === 'tui') {
           try {
             const { value } = readConfigDocument();
             settings = { ...parseAutostart(value), startPriority: parseStartPriority(value) };
@@ -374,10 +375,6 @@ export default function pinote(pi: ExtensionAPI): void {
             }
           }
         }
-        if (autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
-          if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
-          else ctx.ui.setEditorText(prompt);
-        }
       } catch (error) {
         if (launch.dispatch) local.stop();
         if (!unselected) throw error;
@@ -389,6 +386,12 @@ export default function pinote(pi: ExtensionAPI): void {
       }
       if (reason === 'new' && previous) transfers.delete(previous);
       const selected = session.view?.state.selectedId;
+      // A resumed session may have kept its task selected, with nothing to launch. Its draft holds no task
+      // text, so an edit since the click does not matter there.
+      if ((resumed ? selected === resumed.task_id : launch) && autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
+        if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
+        else ctx.ui.setEditorText(prompt);
+      }
       if (typeof selected === 'number' && (reason === 'new' || launch && selected === launch.task_id)) startupTask = selected;
     } catch (error) {
       // Fixed strings only: CLI output is never shown.

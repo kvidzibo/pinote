@@ -142,7 +142,7 @@ export function validate(request: any): [string, Record<string, any>] {
   if (Object.hasOwn(p, 'startCommand') && (!p.handoff || Object.hasOwn(p, 'live') || Object.hasOwn(p, 'prompt') || !validPromptName(p.startCommand))) invalid();
   if (Object.hasOwn(p, 'live') && (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.live) ||
       !p.handoff || Object.hasOwn(p, 'prompt') || p.command.length !== 1 || p.command[0] !== 'pi')) invalid();
-  if (Object.hasOwn(p, 'resume') && (!p.resume || !p.handoff || ['live', 'prompt', 'startCommand'].some(key => Object.hasOwn(p, key)))) invalid();
+  if (Object.hasOwn(p, 'resume') && (!p.resume || !p.handoff || ['live', 'startCommand'].some(key => Object.hasOwn(p, key)))) invalid();
   if (op === 'schedule' && parse_reminder_time(p.when) <= timestamp()) throw new NoteError('Choose a reminder time in the future.');
   return [op, p];
 }
@@ -189,7 +189,7 @@ async function launchTask(note: Note, directory: string, p: Record<string, any>,
   const title = tab_title(note, p.tabTitle);
   // Expanded before anything starts: a command that cannot run for this task launches nothing.
   const command = expand_command(p.command, note, directory, p);
-  try { await start_in_kitty(directory, note, title, p.prompt ?? DEFAULT_START_PROMPT, command, handoff, { live: p.live, startCommand: p.startCommand, resume: p.resume, children: childLaunch(p) }); }
+  try { await start_in_kitty(directory, note, title, p.prompt ?? (p.resume ? '' : DEFAULT_START_PROMPT), command, handoff, { live: p.live, startCommand: p.startCommand, resume: p.resume, children: childLaunch(p) }); }
   catch (error) {
     // NoteError: nothing was launched. Otherwise a tab or window may exist.
     if (error instanceof NoteError) throw error;
@@ -382,8 +382,9 @@ export async function dispatch(op: string, p: Record<string, any>, paths: Paths)
       else if (op === 'tag_folder') changed = store.set_tag_folder(p.name, p.folder);
       else if (op === 'kitty') {
         const note = actionNote(store, p);
-        // A managed task stays with its worker: only its own session can restore it.
-        await launchTask(note, validate_directory(p.directory), p, p.handoff && !(p.resume && note.agent_status !== null));
+        // A managed task stays with its worker: only its own session can restore it. Pi never selects one
+        // from a resume, so a draft for that session is safe to hand over.
+        await launchTask(note, validate_directory(p.directory), p, p.handoff && !(p.resume && !p.prompt && note.agent_status !== null));
         changed = true;
       } else return invalid();
       return { changed, ...target };

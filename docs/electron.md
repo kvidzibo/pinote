@@ -788,7 +788,7 @@ recorded Pi sessions. One session opens directly. With several, pick a session
 by ID, most recently linked first. The action runs `pi --session <id>` and
 selects the task there, marking it in progress, if the session no longer has it selected (for example,
 after completing it or switching tasks). This needs pi-note 0.116.2+. An agent task stays with
-its own worker. Resume sends no start prompt and applies no launch pickers. As with any
+its own worker. Resume never sends a prompt and applies no launch pickers. As with any
 selected task, a pending alert from an enabled field watcher can start a turn.
 
 Use the original project folder. Pinote uses the tag's saved folder or asks you
@@ -797,7 +797,9 @@ fork instead. Decline to avoid creating a separate conversation.
 
 An amber plug marks a started task that no open Pi session has selected: Pi
 was closed, crashed or moved to another task. Click it to resume the task's most
-recently used session, without the picker. It disappears once a session has
+recently used session, without the picker, with `continue` drafted in an empty
+editor: press Enter to send it. Resuming that session from **Resume in Kitty…**
+drafts it too. This needs pi-note 0.131.0+. The plug disappears once a session has
 the task again. An idle session still counts as open. The plug needs backend
 0.79.0+ and pi-note 0.118.0+ and tracks interactive sessions only. Restart Pi
 sessions opened before the update. Tasks never opened in a tracked session, and

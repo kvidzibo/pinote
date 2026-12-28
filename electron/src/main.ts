@@ -491,7 +491,7 @@ async function boot() {
     }
     return { enabled: true, live: !!liveTasks, listening: !!phoneServer, port: phone.port, hosts, ...(qr ? { qr } : {}), ...(problem ? { problem } : {}) };
   };
-  let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; settled: number }>();
+  let actionSaving = false; const actionFolders = new Map<number, { tag: string | null; folder: string | null; directory: string; sessions: string[]; lost?: string; settled: number }>();
   // Expansion stays in the backend, with the checked task revision.
   // Start in Kitty on an existing task uses the launch options only when Settings → Pi says so.
   const actionOptions = (action: CustomAction, fromComposer = false, saved = state) => {
@@ -523,7 +523,7 @@ async function boot() {
     const tag = tags.find(saved => saved.name === note.tag), folder = tag?.folder ?? null;
     return { tag: note.tag, folder, directory: tag?.available === false ? null : folder, 
       // A conversation carried over by /new holds the task without being recorded on it.
-      sessions: [...note.pi_sessions, ...(lost ? [lost] : [])] };
+      sessions: [...note.pi_sessions, ...(lost ? [lost] : [])], lost };
   };
   // Saved settings only: a proposed change that fails to save must not start anything.
   const chainParams = (): Operations['chain_start']['params'] => {
@@ -822,6 +822,8 @@ async function boot() {
       if (typeof resume === 'string') {
         if (!settled.sessions.includes(resume) || resume.endsWith('.jsonl')) return { protocol:1,ok:false,error:{code:'invalid',message:'Invalid Pi session for this task.'} };
         return callBackend('kitty', { ...target as object, tag, folder, directory, command: ['pi', '--session', resume], handoff: true, resume,
+          // Work stopped when this Pi closed: offer to go on.
+          ...(resume === settled.lost && { prompt: 'continue' }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }) });
       }
       const action = (state.customActions ?? []).find(saved => saved.id === id) ?? (id === KITTY_ACTION.id ? KITTY_ACTION : undefined);
