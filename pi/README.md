@@ -472,6 +472,7 @@ Each definition has a `type`, edited in the desktop's **Fields** settings (or
   **Maintained by agents** (`"enabled"`). While a field still has `"internal": true`,
   `"disabled": true` or `"enabled": false`, Pi names it in a warning and sends agents
   no task. Delete that setting or the field; agents then see its saved values.
+  Values already in a session's earlier messages stay there.
 - `"taskList": true` shows a read-only value beside the desktop task title.
   Set `"taskListIcon": true` to include the field icon or `"taskListSmall": false`
   for normal-size text. Use pi-note 0.70.0+ and desktop 0.61.0+: older versions
