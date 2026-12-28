@@ -229,7 +229,7 @@ last tabs. Settings reopens on the tab used last.
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
 - **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
-  below and the Pi Child worker pickers, and is highlighted while one is set. By default only **Add and start in Kitty**
+  below and the Pi Child pickers, and is highlighted while one is set. By default only **Add and start in Kitty**
   uses them; to use them when starting existing tasks too, turn on
   **Settings → Pi → Start in Kitty → Always use launch options**. Each of the three can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
@@ -248,12 +248,11 @@ last tabs. Settings reopens on the tab used last.
   you open the picker. Project-only providers may not appear.
   **None** for thinking keeps the model's level; **off** explicitly requests
   no thinking. Pi limits the selected level to what the model supports.
-- **Pi Child workers** in **Launch options** choose the model and thinking level
-  of Pi Child's **Standard** and **Light** workers for that launch. **Default** uses
-  the settings saved in `/pi-child`, which never change. Pi Child must be new
-  enough to read `PI_CHILD_LAUNCH`; older versions ignore the choice. Unlike
-  Pi's own level, a worker's level must be one its model supports, and Light
-  needs both choices if `/pi-child` has no Light model.
+- **Pi Child** in **Launch options** chooses the model and thinking level of
+  Pi Child's children for that launch. **Default** uses the settings saved in
+  `/pi-child`, which never change. This needs Pi Child 0.49.0+; older versions
+  ignore the choice. Unlike Pi's own level, the level must be one the model
+  supports.
 - **Add and start in Kitty** (cat icon) adds the draft with its tag,
   then runs [Start in Kitty](#start-in-kitty) on it. If the launch fails
   or you cancel the folder chooser, the task stays in the list. The button is off
@@ -484,8 +483,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   complete**, including time waiting for answers or PR merges. Asking for
   changes starts a fresh clock on the next pickup. Older reports without a
   recorded finish time don't show the row.
-- For workers launched with pi-note 0.102.0+, the feather and robot count
-  accepted Light and Standard Pi Child tasks for this launch. Their combined
+- For workers launched with pi-note 0.102.0+, the robot counts
+  accepted Pi Child tasks for this launch. A feather counts Light children from
+  Pi Child versions before 0.49.0. Their combined
   cost appears under the latest worker in the Task total breakdown.
   The Pi Review bubble shows **R2** during round two and **×2 ✓** for a clean
   result after two runs. Hover for the outcome. Metrics without a value are hidden.

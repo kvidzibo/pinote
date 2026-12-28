@@ -1906,14 +1906,14 @@ test('worker counts only accepted children and picks up final prices after settl
   const { database, worker, tick } = setup(t);
   const w = worker(1);
   const usage = () => LocalStore.readUsage(database, [{ ...w.key, task: 1n }]).get(1n);
-  const child = (taskId: number, tier: string, isError = false) => w.emit('tool_execution_end', {
+  const child = (taskId: number, tier?: string, isError = false) => w.emit('tool_execution_end', {
     type: 'tool_execution_end', toolName: 'pi_child', isError, result: { details: { taskId, tier } },
   });
   const stats = (id: string, ...tasks: { taskId: number; cost?: number; partial?: boolean }[]) =>
     w.branch.push({ type: 'custom', customType: 'pi-child-stats', id, data: { tasks } });
   assert.deepEqual(usage(), { light: 0, standard: 0, cost: 0, partial: false, review: 'none', rounds: 0 });
   stats('history', { taskId: 1, cost: 10 });
-  child(2, 'light'); child(2, 'light'); child(3, 'standard'); child(4, 'standard', true);
+  child(2, 'light'); child(2, 'light'); child(3); child(4, 'standard', true);
   w.emit('tool_execution_end', { type: 'tool_execution_end', toolName: 'pi_child_wait', result: { details: { taskId: 5, tier: 'standard' } } });
   assert.deepEqual(usage(), { light: 1, standard: 1, cost: null, partial: true, review: 'none', rounds: 0 });
   w.branch.push({ type: 'message', id: 'answer', message: { role: 'assistant' } });

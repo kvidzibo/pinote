@@ -241,6 +241,11 @@ async function boot() {
     const raw = await readFile(join(dataDir, 'state.json'), 'utf8');
     if (Buffer.byteLength(raw) > MAX_STATE_FILE_BYTES) throw new Error('Oversized state');
     const value: unknown = JSON.parse(raw);
+    // Pi Child's separate Light worker was removed.
+    const old = value as { clearedLaunch?: object } | null;
+    for (const saved of [old, old?.clearedLaunch] as ({ lightModel?: unknown; lightThinking?: unknown } | null | undefined)[])
+      if (saved && typeof saved === 'object') { delete saved.lightModel; delete saved.lightThinking; }
+    if (old?.clearedLaunch && !Object.keys(old.clearedLaunch).length) delete old.clearedLaunch;
     if (!validState(value)) throw new Error('Invalid state');
     delete (value as { creationFields?: unknown }).creationFields; // New-task field pickers were removed.
     state = durableState = value;
@@ -506,8 +511,8 @@ async function boot() {
   // Pi Child's workers travel in the tab's environment, so only Kitty launches take them.
   const workerOptions = (action: CustomAction, fromComposer = false, saved = state): ChildWorkerOptions => {
     if (action.id !== KITTY_ACTION.id || !fromComposer && !saved.kittyLaunchOptions) return {};
-    const { childModel, childThinking, lightModel, lightThinking } = saved;
-    return { ...(childModel && { childModel }), ...(childThinking && { childThinking }), ...(lightModel && { lightModel }), ...(lightThinking && { lightThinking }) };
+    const { childModel, childThinking } = saved;
+    return { ...(childModel && { childModel }), ...(childThinking && { childThinking }) };
   };
   // Remember the saved path even when it is unavailable and a native pick is needed.
   const tagFolder = async (id: number) => {

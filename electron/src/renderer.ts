@@ -546,15 +546,13 @@ const launchPickers = {
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'lucide-brain', 'thinking levels',
     'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
 };
-// Pi Child's workers, chosen only in Launch options.
+// Pi Child's model, chosen only in Launch options.
 const workerHint = 'Overrides Pi Child for Start in Kitty. None uses the level saved in /pi-child. The model must support the level.';
 const workerModelHint = 'Overrides Pi Child for Start in Kitty. None uses the model saved in /pi-child.';
-const workerPickers = {
-  standard: [launchPicker('childModel', 'Standard worker model', 'lucide-cpu', 'Pi models', workerModelHint, () => api.piModels()),
-    launchPicker('childThinking', 'Standard worker thinking', 'lucide-brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
-  light: [launchPicker('lightModel', 'Light worker model', 'lucide-cpu', 'Pi models', workerModelHint, () => api.piModels()),
-    launchPicker('lightThinking', 'Light worker thinking', 'lucide-brain', 'thinking levels', workerHint, async () => THINKING_LEVELS)],
-};
+const workerPickers = [
+  launchPicker('childModel', 'Child model', 'lucide-cpu', 'Pi models', workerModelHint, () => api.piModels()),
+  launchPicker('childThinking', 'Child thinking', 'lucide-brain', 'thinking levels', workerHint, async () => THINKING_LEVELS),
+];
 const launchControl = button(null, 'Launch options', launchMenu);
 launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
 const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
@@ -675,7 +673,7 @@ function placeToolbar(fit = true): void {
   if (fit) fitWindow();
 }
 function renderToolbar(): void {
-  const pickers = [...Object.values(launchPickers), ...Object.values(workerPickers).flat()];
+  const pickers = [...Object.values(launchPickers), ...workerPickers];
   for (const picker of pickers) picker.render();
   launchControl.classList.toggle('chosen', pickers.some(picker => picker.node.classList.contains('chosen')));
   launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
@@ -2151,7 +2149,7 @@ function reviewMetrics(panel: HTMLElement) {
       .map(n => String(n).padStart(2, '0')).join(':');
     clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
     light(usage?.light == null ? undefined : String(usage.light), 'Pi Child · Light: ' + usage?.light);
-    standard(usage?.standard == null ? undefined : String(usage.standard), 'Pi Child · Standard: ' + usage?.standard);
+    standard(usage?.standard == null ? undefined : String(usage.standard), 'Pi Child: ' + usage?.standard);
     if (!usage || usage.review === 'none') return review(undefined);
     const { review: state, rounds } = usage;
     if (state === 'running') return review('R' + rounds, 'Review in progress · Round ' + rounds, state);
@@ -4278,14 +4276,11 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
 function launchMenu(): void {
   const menu = layer('Launch options', 'launch'), rows = Object.values(launchPickers).map(picker => picker.row());
   const workers = el('div', undefined, 'launch-workers');
-  workers.setAttribute('role', 'group'); workers.setAttribute('aria-label', 'Pi Child workers');
-  workers.append(el('span', 'Pi Child workers', 'tag-hint'));
+  workers.setAttribute('role', 'group'); workers.setAttribute('aria-label', 'Pi Child');
   const lines = rows.map(row => row.line);
-  for (const [tier, pickers] of Object.entries(workerPickers)) {
-    const pair = pickers.map(picker => picker.row(true));
-    workers.append(el('span', tier === 'light' ? 'Light' : 'Standard', `launch-worker ${tier}`), ...pair.map(row => row.line));
-    rows.push(...pair);
-  }
+  const pair = workerPickers.map(picker => picker.row(true));
+  workers.append(el('span', 'Pi Child', 'launch-worker'), ...pair.map(row => row.line));
+  rows.push(...pair);
   menu.panel.append(...lines, workers, el('p', state.kittyLaunchOptions ? 'Used by every Start in Kitty.' : 'Used only by Add and start in Kitty. To use them for every start, open Settings → Pi → Start in Kitty.', 'tag-hint'));
   menu.update = () => { for (const row of rows) row.draw(); };
   menu.update(); rows[0].line.focus();
