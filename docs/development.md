@@ -21,6 +21,10 @@ Backend tests use temporary databases and
 for migrations (schemas 0–8) and bridge snapshots. Store tests also cover
 the v9 → v11 agent-task migration; v10 was an incompatible prototype.
 
+`npm test` in `backend/` stops a test file after 10 minutes, and a CLI command run
+through `tests/cli/fixture.ts` after 60 seconds, so a hang fails with a log instead
+of running into the CI job limit.
+
 The Dunst test (`test:desktop`) needs `dunst`, `dunstify`, `dunstctl`,
 `dbus-send`, `dbus-daemon`, `xvfb-run`, and `xauth`. It starts a private D-Bus
 session and refuses to run outside `xvfb-run`.
