@@ -705,6 +705,19 @@ export class FieldAutomation {
         // A watcher without field events has no field history to read.
         for (const watcher of intake ? this.enabled.filter((w) => w.fieldEvents.length) : []) {
           const state = this.db.prepare('SELECT cursor FROM fw_watchers WHERE id=?').get(watcher.id) as { cursor: number };
+          // New or reset: the shipped PR watchers only need the current PRs, not the whole history.
+          const open = state.cursor === 0 && ignoresRemovals(watcher) && watcher.fieldEvents.includes('added') ? this.notes.openFields() : undefined;
+          if (open?.cursor) {
+            this.transaction(() => {
+              for (const { eventId, taskId, fields } of open.tasks) for (const field of ['PR', 'PRs']) {
+                if (!Object.hasOwn(fields, field) || watcher.fields.length && !watcher.fields.includes(field)) continue;
+                this.save({ watcherId: watcher.id, event: { id: eventId, taskId, field, event: 'added', value: fieldText(fields[field]), previousValue: null }, due: Date.now(), attempts: 0 });
+              }
+              this.db.prepare('UPDATE fw_watchers SET cursor=? WHERE id=?').run(open.cursor, watcher.id);
+            });
+            drained = true;
+            continue;
+          }
           const batch = Batch.parse(await this.note(['field-events', '--after', String(state.cursor), '--limit', '25']));
           if (!valid()) return;
           if (batch.cursor < state.cursor || batch.events.some((e) => e.id <= state.cursor || e.id > batch.cursor)) throw new Error('Invalid field event cursor');

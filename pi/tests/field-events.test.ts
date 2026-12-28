@@ -493,6 +493,51 @@ test('idle ticks start no CLI process; a committed change is read on the next ti
   }
 });
 
+test('a reset PR watcher checks the PRs of open tasks without replaying history', { timeout: 30_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pinote-reset-'));
+  const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME'];
+  const previous = names.map((n) => process.env[n]);
+  Object.assign(process.env, { XDG_DATA_HOME: dir, XDG_STATE_HOME: dir });
+  const command = fileURLToPath(new URL('../../backend/bin/note', import.meta.url));
+  const path = join(dir, 'state.db'), handler = join(dir, 'handler.mjs');
+  await writeFile(handler, '#!/usr/bin/env node\nconsole.log(JSON.stringify({state:"passing"}));\n', { mode: 0o700 });
+  const url = (number: number) => `https://github.com/example/repo/pull/${number}`;
+  let interval = 60;
+  const automation = await FieldAutomation.open({ path, noteCommand: command,
+    watchers: () => discoverFieldWatchers({ fieldWatchers: [{ path: handler, enabled: true }] })
+      .map((watcher) => ({ ...watcher, bundled: true, name: 'GitHub PR', params: { interval } })) });
+  const jobs = () => { const db = new DatabaseSync(path); try {
+    return db.prepare("SELECT task_id AS id, json_extract(job,'$.event.value') AS value, json_extract(job,'$.result') IS NOT NULL AS checked FROM fw_jobs ORDER BY task_id").all().map((row) => ({ ...row }));
+  } finally { db.close(); } };
+  const store = new Store(join(dir, 'pinote/notes.db'));
+  try {
+    const add = (text: string, PRs: string[]) => { const id = store.add(text); return store.update_agent(id, { PRs }, [], { expected_updated_at: store.get(id).updated_at }); };
+    const open = add('Open', [url(1), url(2)]), done = add('Done', [url(3)]);
+    store.transition(done.id, 'done');
+    // More history than one read returns.
+    for (let i = 0; i < 40; i++) store.add(`Filler ${i}`);
+    await automation.tick(); await automation.tick();
+    const id = Number(open.id), value = `${url(1)}\n${url(2)}`;
+    assert.deepEqual(jobs(), [{ id, value, checked: 1 }]);
+
+    // An undone draft emits no event, so a reset must not pick it up.
+    store.update_agent(open.id, { PRs: [url(9)] }, [], { expected_updated_at: open.updated_at, autosave: true });
+    interval = 120;
+    await automation.tick();
+    assert.deepEqual(jobs(), [{ id, value, checked: 0 }], 'The next tick queues the committed PRs again');
+
+    const late = add('Late', [url(4)]);
+    await automation.tick();
+    assert.deepEqual(jobs().map((job) => job.value), [value, url(4)], 'Later changes still arrive');
+    assert.equal(jobs()[1].id, Number(late.id));
+  } finally {
+    store.close();
+    await automation.close();
+    names.forEach((n, i) => { if (previous[i] === undefined) delete process.env[n]; else process.env[n] = previous[i]; });
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('merge conflicts alert one PR per repository until it merges, closes or is abandoned', { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-conflicts-'));
   const names = ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR'];
