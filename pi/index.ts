@@ -6,7 +6,7 @@ import { validPromptName } from './config-path.js';
 import { PinoteFailure } from './extension/client.ts';
 import { ENTRY_TYPE, SCOPE, PinoteSession, type SavedState } from './extension/session.ts';
 import { sessionCli } from './extension/session-cli.ts';
-import { CONTEXT, RULES, latestContext, registerTools } from './extension/tools.ts';
+import { commandUsage, CONTEXT, RULES, latestContext, registerTools } from './extension/tools.ts';
 import { footerCatalog, parseAgentInterface, parseAutostart, parseFooterConfig, parseStartPriority, parseTaskContextUpdates, readConfigDocument, type AgentInterface, type StartSource } from './footer-config.ts';
 import { registerTaskEntries, PinoteUI, prepareStartupTask, taskCompletion } from './extension/ui.ts';
 import { KittyPane, paneCloser } from './extension/kitty.ts';
@@ -18,7 +18,7 @@ import { localSessions, NOTICE, ownerRule, queueRule } from './extension/local.t
 import { LocalStore } from './extension/local-store.ts';
 import { liveSession } from './extension/live.ts';
 import { uuid } from './extension/live-store.ts';
-import { agentMessage, database, noteCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
+import { agentMessage, database, noteShellCommand, requestHash, selectable, type AgentTask, type TaskRequest } from './engine.ts';
 
 // Only an accepted /new (previousSessionFile) may carry this process-local selection.
 // Reload/resume/fork restore branch entries, never this map or a folder-global store.
@@ -507,10 +507,10 @@ export default function pinote(pi: ExtensionAPI): void {
   const path = fileURLToPath(import.meta.url);
   /** The same whether or not a task is selected. */
   function cliRule() {
-    const note = noteCommand(), command = /^[\w./-]+$/.test(note) ? note : `'${note.replaceAll("'", "'\\''")}'`;
+    const command = noteShellCommand();
     const create = `Pinote: Create tasks only when the user asks. Group related issues into tasks completable within 200k tokens of context. Show drafts (tag, full text) and wait for confirmation before running \`${command} add --tag TAG TEXT\` (first line = title; \`${command} agent tags\` lists tags).`;
     const fields = (cli && tools?.commands || [])
-      .map(({ command, instructions }) => `\`${command} ID ${command === 'pr' ? 'URL' : 'PATH'}\` – ${instructions}`);
+      .map((field) => `\`${commandUsage(field)}\` – ${field.instructions}`);
     return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;
   }
 

@@ -367,7 +367,11 @@ a temporary directory. Pi closes it when the session stops. Commands require
 the matching Pi session ID during a run. Writes to a selected task require
 its ID and use the same checks and queue as the direct tools. Do not reuse
 another session's command or substitute a directory-wide selection. If a
-reply is lost, check the task before retrying.
+reply is lost, check the task before retrying. Run it without arguments or with
+`--help` to list the enabled commands, with or without a selected task.
+
+The **PRs** unique list accepts only [supported PR links](#multiple-prs) from
+the CLI and the direct tool.
 
 Since pi-note 0.123.0, the instructions and tools stay the same whether or not a
 task is selected, so selecting or clearing one doesn't change the system prompt.

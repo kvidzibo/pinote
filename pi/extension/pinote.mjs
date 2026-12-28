@@ -17,7 +17,7 @@ try {
   if (error) {
     console.error(error);
     process.exitCode = 1;
-  } else console.log(JSON.stringify(result));
+  } else console.log(typeof result === 'string' ? result : JSON.stringify(result));
 } catch {
   console.error('Pinote session unavailable or reply lost. Check the task before retrying a write.');
   process.exitCode = 1;

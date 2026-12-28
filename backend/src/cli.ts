@@ -87,6 +87,7 @@ export function arguments_(input: string[]): Arguments {
     if (['-h', '--help'].includes(argv[0])) { args.help = true; return args; }
     args.agent_action = argv.shift();
     if (args.agent_action === 'add') throw new ArgumentError('agent add was removed; use pinote agent create instead');
+    if (args.agent_action === 'show') throw new ArgumentError('agent show does not exist; to read a task use agent get ID or show ID --json');
     if (!args.agent_action || !AGENT_MUTATIONS.has(args.agent_action) && !['get', 'selected', 'tags', 'open', 'image'].includes(args.agent_action)) throw new ArgumentError('the following arguments are required: agent_action');
   }
   const positionals: string[] = [];
@@ -214,6 +215,7 @@ export function arguments_(input: string[]): Arguments {
     }
     if (action === 'tag' && (args.clear ? args.tag !== undefined : args.tag === undefined)) throw new ArgumentError('one of the arguments --tag --clear is required (and mutually exclusive)');
   }
+  if (args.command === 'show' && !args.json && positionals.length) throw new ArgumentError('show takes an ID only with --json; to read a task use agent get ID or show ID --json');
   if (positionals.length > count) throw new ArgumentError(`unrecognized arguments: ${positionals.slice(count).join(' ')}`);
   if (positionals.length < count && !optional) throw new ArgumentError(`the following arguments are required: ${args.command === 'import' ? 'path' : args.agent_action === 'image' ? 'hash' : positionals.length ? 'when' : 'id'}`);
   if (args.command === 'import') args.path = positionals[0];

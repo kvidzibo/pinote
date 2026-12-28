@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { StaleAction } from '../engine.ts';
@@ -914,6 +915,47 @@ test('a removed setting that kept a field from agents is named at startup and of
   assert.deepEqual([...h.tools.keys()], []);
 });
 
+const notPRs = ['See `gh event listen --help` for more.', '/tmp/pinote-1745'];
+
+test('the session CLI explains wrong calls before checking the task, and saves only PR URLs', { skip: process.platform === 'win32' }, async t => {
+  const previous = process.env.PINOTE_NOTE_COMMAND;
+  process.env.PINOTE_NOTE_COMMAND = '/opt/my notes/work';
+  t.after(() => { if (previous === undefined) delete process.env.PINOTE_NOTE_COMMAND; else process.env.PINOTE_NOTE_COMMAND = previous; });
+  const h = await extensionHarness(t, { footer: { fields: [{ name: 'PRs', enabled: true }] } }, true);
+  (h.ctx as any).signal = new AbortController().signal;
+  await h.emit('session_start', { reason: 'startup' });
+  const [, client, socket] = /`node '([^']+)' (\S+) COMMAND`/.exec(h.preview()[0].promptGuidelines.at(-1))!;
+  const run = (...args: string[]) => new Promise<{ code: unknown; stdout: string; stderr: string }>((resolve) =>
+    execFile(process.execPath, [client, socket, ...args], { env: { ...process.env, PI_SESSION_ID: 'harness' } },
+      (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+  const help = "Commands (ID = active task ID):\n  pr ID URL\nFor other task operations, use `'/opt/my notes/work'` (see `'/opt/my notes/work' --help` and `'/opt/my notes/work' agent --help`).\n";
+  const url = 'https://github.com/o/r/pull/2';
+  for (const id of [null, 7]) {
+    await h.select(id);
+    for (const args of [[], ['help'], ['--help'], ['-h'], ['pr', '--help'], ['pr', '7', '--help']]) assert.deepEqual(await run(...args), { code: 0, stdout: help, stderr: '' });
+    for (const args of [['agent', 'executions'], ['worktree', '7', '/tmp/x']]) assert.deepEqual(await run(...args), { code: 1, stdout: '', stderr: `Unknown or disabled command.\n${help}` });
+    for (const args of [['pr'], ['pr', url], ['pr', '7', url, 'extra']]) assert.deepEqual(await run(...args), { code: 1, stdout: '', stderr: `Wrong argument count. Usage: pr ID URL\n${help}` });
+  }
+  assert.match((await run('pr', '6', url)).stderr, /active Pinote task changed/);
+  for (const value of notPRs) assert.match((await run('pr', '7', value)).stderr, /^Not a PR URL; nothing was saved/);
+  await h.select(null);
+  assert.equal((await run('pr', '7', url)).stderr, 'No Pinote task is selected.\n');
+  assert.equal(h.calls.mock.callCount(), 0, 'Nothing is written on rejection');
+  await h.select(7);
+  for (const value of [url, 'https://git.example.com/o/r/pulls/3', `[Fix](${url})`]) {
+    assert.deepEqual(await run('pr', '7', value), { code: 0, stdout: '[]\n', stderr: '' });
+    assert.deepEqual((h.calls.mock.calls.at(-1)!.arguments as unknown[])[1], { task_id: 7, field: 'PRs', type: 'unique-list', value });
+  }
+});
+
+test('a PRs field of another type accepts any entry', async t => {
+  const h = await extensionHarness(t, { agentInterface: 'tools', footer: { fields: [{ name: 'PRs', type: 'list', instructions: 'Add it.' }] } });
+  await h.emit('session_start', { reason: 'startup' });
+  await h.select(7);
+  await h.tools.get('pinote_add_prs').execute('call', { value: notPRs[1] }, undefined, undefined, h.ctx);
+  assert.equal(h.calls.mock.callCount(), 1);
+});
+
 test('no session CLI commands without fields', { skip: process.platform === 'win32' }, async t => {
   const h = await extensionHarness(t, { footer: { fields: [] } }, true);
   await h.emit('session_start', { reason: 'startup' });
@@ -1002,13 +1044,14 @@ test('tool sets ignore the selection; field tools come from the configuration fr
   // Field tools need the selected task; list entries are one nonblank line.
   // Each write names the type its tool was registered with and the task in the latest context message.
   const calls = t.mock.method(PinoteSession.prototype, 'tool', async (name: string, args: unknown) => ({ name, args }));
-  const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/2' }, undefined, undefined, h.ctx);
-  assert.deepEqual(JSON.parse(result.content[0].text), { name: 'update_field', args: { task_id: 7, field: 'PRs', type: 'unique-list', value: 'https://example.com/pull/2' } });
+  const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://github.com/o/r/pull/2' }, undefined, undefined, h.ctx);
+  assert.deepEqual(JSON.parse(result.content[0].text), { name: 'update_field', args: { task_id: 7, field: 'PRs', type: 'unique-list', value: 'https://github.com/o/r/pull/2' } });
   await h.tools.get('pinote_set_next_step').execute('call', { value: 'Line 1\nLine 2' }, undefined, undefined, h.ctx);
   assert.deepEqual(calls.mock.calls.at(-1)!.arguments.slice(0, 2), ['update_field', { task_id: 7, field: 'Next step', type: 'text', value: 'Line 1\nLine 2' }]);
   await h.tools.get('pinote_add_links').execute('call', { value: 'l' }, undefined, undefined, h.ctx);
   assert.equal((calls.mock.calls.at(-1)!.arguments[1] as { type: string }).type, 'list');
   await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value: 'a\nb' }, undefined, undefined, h.ctx), /one nonblank line/);
+  for (const value of notPRs) await assert.rejects(h.tools.get('pinote_add_prs').execute('call', { value }, undefined, undefined, h.ctx), /Not a PR URL/);
   assert.equal(calls.mock.callCount(), 3);
   // Configuration changes apply at the next session start only.
   writeFileSync(join(process.env.PI_CODING_AGENT_DIR!, 'pi-note.json'), JSON.stringify({ footer: { fields: [{ name: 'Later field', instructions: rule }] } }));
@@ -1036,7 +1079,7 @@ test('a write prepared for one task never targets the task selected meanwhile', 
   assert.equal(JSON.parse(h.messages.at(-1).content).task.id, 7, 'The model reads task 7');
   // On the instance: mocking the prototype a second time would outlive this test.
   const calls = t.mock.method(h.session, 'tool', async (name: string, args: unknown) => ({ name, args }));
-  const add = () => h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/9' }, undefined, undefined, h.ctx);
+  const add = () => h.tools.get('pinote_add_prs').execute('call', { value: 'https://github.com/o/r/pull/9' }, undefined, undefined, h.ctx);
   // Mid-run the user selects task 8; its context message is appended only when the turn ends.
   h.state.idle = false; h.state.deferAppend = true;
   h.state.task = { ...h.state.task, id: 8 };
@@ -1143,7 +1186,7 @@ test('context sync: selected task only, nothing in a fresh unselected session, t
   assert.equal(h.sent.length, 1, 'Unchanged context is not repeated');
   assert.deepEqual(event.systemPromptOptions.sections, {});
   // Changes made during a run are stored when it settles, with current checks.
-  h.state.task = { ...h.state.task, fields: { PRs: ['https://example.com/pull/1', 'https://example.com/pull/2'] } };
+  h.state.task = { ...h.state.task, fields: { PRs: ['https://example.com/pull/1', 'https://github.com/o/r/pull/2'] } };
   h.state.checks = { fields: [{ watcherId: 'w', field: 'PRs', result: { state: 'conflict' }, stale: false }], omitted: 0 };
   await h.emit('agent_settled', { aborted: false });
   assert.equal(h.sent.length, 2);
@@ -1226,7 +1269,7 @@ test('a context message appended mid-run and then dropped by compaction is sent 
   assert.deepEqual(JSON.parse(h.sent[1].message.content).task, metadata);
   h.flush();
   const calls = t.mock.method(h.session, 'tool', async (name: string, args: unknown) => ({ name, args }));
-  const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://example.com/pull/2' }, undefined, undefined, h.ctx);
+  const result = await h.tools.get('pinote_add_prs').execute('call', { value: 'https://github.com/o/r/pull/2' }, undefined, undefined, h.ctx);
   assert.equal(JSON.parse(result.content[0].text).args.task_id, 7, 'Field tools accept the unchanged task');
   assert.equal(calls.mock.callCount(), 1);
 });
