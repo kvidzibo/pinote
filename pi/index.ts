@@ -280,7 +280,7 @@ export default function pinote(pi: ExtensionAPI): void {
           if (resume ? reason !== 'startup' || parsed.resume !== ctx.sessionManager.getSessionId() : !fresh) throw new Error('Launch requires a fresh or the resumed Pi session');
           if (!parsed || !Number.isSafeInteger(parsed.task_id) || parsed.task_id < 1 ||
               typeof parsed.updated_at !== 'string' || !parsed.updated_at.length || parsed.updated_at.length > 128) throw new Error('Invalid launch request');
-          if (resume && ['launch_id', 'dispatch', 'live', 'startCommand'].some(key => parsed[key] !== undefined)) throw new Error('Invalid resume');
+          if (resume && ['launch_id', 'dispatch', 'live', 'prompt', 'startCommand'].some(key => parsed[key] !== undefined)) throw new Error('Invalid resume');
           if (parsed.launch_id !== undefined && (!uuid(parsed.launch_id) || parsed.live !== undefined)) throw new Error('Invalid launch ID');
           if (parsed.dispatch !== undefined && (parsed.dispatch !== true || !parsed.launch_id || parsed.prompt !== undefined ||
               ctx.mode !== 'tui' || !ctx.sessionManager.getSessionId())) throw new Error('Invalid dispatch');
@@ -288,9 +288,10 @@ export default function pinote(pi: ExtensionAPI): void {
             if (!uuid(parsed.live) || parsed.prompt !== undefined) throw new Error('Invalid live launch');
             liveToken = parsed.live;
           }
-          if (parsed.prompt !== undefined) {
-            if (typeof parsed.prompt !== 'string' || [...parsed.prompt].length > 4000) throw new Error('Invalid launch prompt');
-            prompt = editorText(parsed.prompt);
+          const draft = resume ? parsed.draft : parsed.prompt;
+          if (draft !== undefined) {
+            if (typeof draft !== 'string' || [...draft].length > 4000) throw new Error('Invalid launch prompt');
+            prompt = editorText(draft);
           }
           if (parsed.startCommand !== undefined) {
             if (prompt !== undefined || parsed.live || parsed.launch_id || !validPromptName(parsed.startCommand)) throw new Error('Invalid start command');
@@ -385,8 +386,9 @@ export default function pinote(pi: ExtensionAPI): void {
       }
       if (reason === 'new' && previous) transfers.delete(previous);
       const selected = session.view?.state.selectedId;
-      // A resumed session may have kept its task selected, with nothing to launch.
-      if ((launch || resumed && selected === resumed.task_id) && autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
+      // A resumed session may have kept its task selected, with nothing to launch. Its draft holds no task
+      // text, so an edit since the click does not matter there.
+      if ((resumed ? selected === resumed.task_id : launch) && autostart === undefined && prompt?.trim() && ctx.mode === 'tui' && ctx.isIdle()) {
         if (ctx.ui.getEditorText().length) ctx.ui.notify('Launch draft not inserted: the editor already contains a draft.', 'warning');
         else ctx.ui.setEditorText(prompt);
       }

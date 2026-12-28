@@ -188,7 +188,7 @@ test('Resume in Kitty selects its task only in the resumed session, without a tu
   const resume = (entries: any[], launch: unknown, id = session) => open(launch, structuredClone(entries), 'startup', '', 'tui', id);
   // Already restored: only the draft is inserted.
   const before = get(task.id);
-  const kept = await resume(first.entries, request({ prompt: 'continue' }));
+  const kept = await resume(first.entries, request({ draft: 'continue' }));
   assert.equal(kept.selection().selectedId, task.id);
   assert.deepEqual(kept.editor.writes, ['continue']);
   assert.deepEqual(get(task.id), before);
@@ -197,7 +197,7 @@ test('Resume in Kitty selects its task only in the resumed session, without a tu
   const cleared = structuredClone(kept.entries);
   for (const action of ['done', 'restore']) execFileSync(process.env.PINOTE_NOTE_COMMAND!, ['--no-notify', action, String(task.id)]);
   assert.equal((await resume(cleared, undefined)).selection().selectedId, null);
-  for (const [bad, id] of [[request(), undefined], [request({ startCommand: 'go' }), session], [request({ updated_at: 'stale', prompt: 'continue' }), session]] as const) {
+  for (const [bad, id] of [[request(), undefined], [request({ prompt: 'go' }), session], [request({ updated_at: 'stale', draft: 'continue' }), session]] as const) {
     const ignored = await resume(cleared, bad, id ?? crypto.randomUUID());
     assert.equal(ignored.selection().selectedId, null);
     assert.equal(ignored.notices.length, 1);
@@ -205,7 +205,7 @@ test('Resume in Kitty selects its task only in the resumed session, without a tu
     assert.equal(get(task.id).state, 'active');
   }
   const turns = (client: typeof first) => client.entries.filter(entry => entry.options?.triggerTurn).length + client.sent.length;
-  const resumed = await resume(cleared, request({ prompt: 'continue' }));
+  const resumed = await resume(cleared, request({ draft: 'continue' }));
   assert.equal(resumed.selection().selectedId, task.id);
   assert.equal(get(task.id).state, 'in_progress');
   assert.deepEqual([resumed.notices, resumed.editor.writes, resumed.cards().at(-1)?.id], [[], ['continue'], task.id]);

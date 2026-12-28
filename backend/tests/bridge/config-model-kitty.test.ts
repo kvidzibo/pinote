@@ -245,12 +245,12 @@ test('Resume hands the task to its session, except for an agent task', async () 
   assert.deepEqual(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)), { task_id: Number(id), updated_at: store(s => s.get(id)).updated_at, resume });
   for (const bad of [{ resume: '' }, { handoff: false }, { startCommand: 'go' }]) assert.equal((await run(bad)).ok, false);
   assert.equal((await run({ prompt: 'continue' })).ok, true);
-  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt, 'continue');
+  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).draft, 'continue');
   store(s => s.agentAction(id, 'assign', s.get(id).updated_at));
   assert.equal((await run()).ok, true);
   assert.equal(handoff(), undefined);
   assert.equal((await run({ prompt: 'continue' })).ok, true);
-  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).prompt, 'continue');
+  assert.equal(JSON.parse(handoff().slice('--env=PINOTE_LAUNCH_TASK='.length)).draft, 'continue');
 });
 test('launch arguments fill placeholders independently without changing fields or prompts', async () => {
   const id = add('Launch');
