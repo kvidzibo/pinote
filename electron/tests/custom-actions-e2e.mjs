@@ -483,6 +483,24 @@ try {
     return await ownButton.evaluate(node=>getComputedStyle(node).backgroundColor,undefined,{timeout:1000}).catch(()=>'')==='rgb(53, 76, 107)';
   },'Options of its own highlight the button');
   await shot('task-launch-action');
+  // Commands with the placeholders take the task's own options too, except on a task assigned to an agent.
+  const expanded = id => page.evaluate(async target=>(await window.pinote.previewAction(['pi','{launch:model}','{launch:thinking}'],target)).command,{id,revision:tasks().find(note=>note.id===id).updated_at});
+  assert.deepEqual(await expanded(task.id),['pi','example/org/astra','high']);
+  await selectTaskAction(page,other.id,'Launch options…'); await pickOwn('Launch thinking','off');
+  await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  await until(async()=>(await saved()).taskLaunch?.[other.id]?.options.launchThinking==='off','The other task has its own options');
+  assert.deepEqual(await expanded(other.id),['pi','example/org/astra','off']);
+  const assign = action => call('agent_action',{id:other.id,revision:tasks().find(note=>note.id===other.id).updated_at,action});
+  assign('assign'); assert.deepEqual(await expanded(other.id),['pi','example/org/astra','low'],'An agent task follows the global options');
+  assign('unassign'); await page.locator(`.task-row[data-id="${other.id}"] [data-row-element="start"]`).waitFor();
+  // A duplicate gets a copy.
+  const known = new Set(tasks().map(note=>note.id));
+  await selectTaskAction(page,other.id,'Duplicate task');
+  await until(async()=>{ const copy = tasks().find(note=>!known.has(note.id)); return copy && (await saved()).taskLaunch?.[copy.id]?.options.launchThinking==='off'; },'The duplicate has the same options');
+  for (const id of [other.id,tasks().find(note=>!known.has(note.id)).id]) {
+    await selectTaskAction(page,id,'Launch options… · Launch thinking: off'); await ownDialog.getByRole('button',{name:/^Launch thinking:/}).click({button:'right'});
+    await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});
+  }
   await selectTaskAction(page,task.id,'Launch options… · Launch thinking: high');
   await pickOwn('Launch thinking','Use global: low');
   await page.keyboard.press('Escape'); await ownDialog.waitFor({state:'detached'});

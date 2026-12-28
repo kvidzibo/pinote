@@ -3383,7 +3383,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
       busyTasks.add(task.id); renderTasks();
       try {
         const result = await call('duplicate', target(task));
-        if (result) { await refreshAfterWrite(); copyTaskLaunch(task, active?.notes.find(copy => copy.id === result.id)); showSaved(result.id, task); }
+        if (result) { copyTaskLaunch(task, result.id); await refreshAfterWrite(); showSaved(result.id, task); }
       } finally { busyTasks.delete(task.id); renderTasks(); }
       break;
     }
@@ -3479,9 +3479,10 @@ async function launch(task: Task, start: boolean, what: string, run: (task: Task
       if (!copied || readonly) return;
       if (copied.changed) {
         busy.push(copied.id); busyTasks.add(copied.id);
+        copyTaskLaunch(task, copied.id);
         const copy = await reread(copied.id, copied.revision);
+        placeLaunchCopies();
         if (!copy) return;
-        copyTaskLaunch(task, copy);
         launchTask = copy;
       }
     }
@@ -3768,8 +3769,8 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
       while (!readonly && (!closing || draining) && !conflict && !paused && !discarded && dirty()) {
         // Last, once the task itself is saved: a rejected text must not start with the options meant for it.
         if (queuedLaunch !== undefined && editor.value === savedText && queuedTag === undefined && !Object.keys(pendingFields()).length) {
-          setTaskLaunch(task, queuedLaunch); queuedLaunch = undefined;
-          delete state.edits[id]; saveSoon(); check(); continue;
+          if (!setTaskLaunch(task, queuedLaunch)) { retain(); paused = true; break; }
+          queuedLaunch = undefined; delete state.edits[id]; saveSoon(); check(); continue;
         }
         const text = editor.value, textChanged = text !== savedText, nextTag = queuedTag, folder = queuedFolder, folderIfNew = queuedFolderIfNew, base = revision;
         // One revision-bound write per pass: text, then tag, then agent fields.
@@ -4274,13 +4275,15 @@ function taskLaunch(task: Task): TaskLaunch {
   const own = state.taskLaunch?.[task.id];
   return own?.created === task.created_at ? own.options : {};
 }
-function setTaskLaunch(task: Task, options: TaskLaunch): void {
+/** False when the list is full, with a report. */
+function setTaskLaunch(task: Task, options: TaskLaunch): boolean {
   const all = state.taskLaunch ??= {};
   if (!Object.keys(options).length) delete all[task.id];
-  else if (!all[task.id] && Object.keys(all).length >= TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: ${TASK_LAUNCH_LIMIT} tasks already have their own.`); return; }
+  else if (!all[task.id] && Object.keys(all).length >= TASK_LAUNCH_LIMIT) { report(`The launch options were not saved: ${TASK_LAUNCH_LIMIT} tasks already have their own.`); return false; }
   else all[task.id] = { created: task.created_at, options };
   if (!Object.keys(all).length) delete state.taskLaunch;
   renderTasks(); renderToolbar(); saveSoon();
+  return true;
 }
 /** Finished tasks keep their options for a restore. Once many are kept, those of finished tasks go when Pinote starts. */
 async function pruneTaskLaunch(): Promise<void> {
@@ -4291,9 +4294,18 @@ async function pruneTaskLaunch(): Promise<void> {
   for (const id of Object.keys(state.taskLaunch)) if (!kept.has(Number(id))) delete state.taskLaunch[id];
   saveSoon();
 }
-function copyTaskLaunch(from: Task, to?: Task): void {
+// Launch options for copies of tasks, until a read shows the copy.
+const launchCopies = new Map<number, TaskLaunch>();
+function copyTaskLaunch(from: Task, to: number): void {
   const options = taskLaunch(from);
-  if (to && Object.keys(options).length) setTaskLaunch(to, { ...options });
+  if (Object.keys(options).length) launchCopies.set(to, { ...options });
+  placeLaunchCopies();
+}
+function placeLaunchCopies(): void {
+  for (const [id, options] of [...launchCopies]) {
+    const copy = active?.notes.find(task => task.id === id);
+    if (copy) { launchCopies.delete(id); setTaskLaunch(copy, options); }
+  }
 }
 const launchSummary = (options: TaskLaunch) => [...Object.values(launchPickers), ...workerPickers].flatMap(picker => picker.ownSummary(options));
 function showOwnLaunch(b: HTMLButtonElement, options: TaskLaunch): void { b.classList.toggle('own-launch', !!Object.keys(options).length); }
@@ -5226,7 +5238,7 @@ async function poll(): Promise<void> {
       }
     }
     const missing = baseline && !document.hidden && !collapsed && old ? old.notes.filter(t => visible(t) && !next.notes.some(n => n.id === t.id)).map(t => t.id) : [];
-    active = next;
+    active = next; placeLaunchCopies();
     // Forget tasks that left the active list (archive, completion, dated reminder).
     if (state.later) {
       const kept = new Set(next.notes.filter(inLater).map(t => t.id));

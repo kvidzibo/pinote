@@ -92,10 +92,10 @@ export function notesVersion(path?: string) {
         AND NOT EXISTS (SELECT 1 FROM pending_edits WHERE note_id=n.id)`).all() as
         { id: number; updated_at: string; agent_notes: string }[];
     },
-    /** Tasks a chain has yet to start. */
+    /** Tasks a chain has yet to start, the next ones first. */
     chainTasks() {
       return !db || db.prepare('PRAGMA user_version').get()!.user_version !== 17 ? []
-        : (db.prepare("SELECT note_id FROM chain_tasks WHERE status IN ('ready','waiting')").all() as { note_id: number }[]).map(row => row.note_id);
+        : (db.prepare("SELECT note_id FROM chain_tasks WHERE status IN ('ready','waiting') ORDER BY status='ready' DESC,chain_id,step,note_id LIMIT 1000").all() as { note_id: number }[]).map(row => row.note_id);
     },
     /** Whether a task chain has a task to start. */
     chainReady() {
