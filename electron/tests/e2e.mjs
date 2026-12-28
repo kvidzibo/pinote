@@ -2463,7 +2463,21 @@ try {
   const archiveSearch = page.getByRole('searchbox',{name:'Find in archive',exact:true});
   await archiveSearch.fill('no such task'); await page.getByText('No archived tasks match.',{exact:true}).waitFor();
   await archiveSearch.fill('from electron');
-  await page.getByRole('article').filter({hasText:'Edited from Electron ☘'}).getByRole('button',{name:'Restore task',exact:true}).click();
+  // Duplicating an archived task shows its copy in the checklist and keeps the source archived.
+  const archivedSource = call('snapshot',{view:'archive'}).notes.find(n=>n.id===added.id);
+  const beforeCopy = new Set(call('snapshot',{view:'active'}).notes.map(n=>n.id));
+  await page.screenshot({path:join(root,'archive-duplicate.png')});
+  await page.getByRole('article').filter({hasText:'Edited from Electron ☘'}).getByRole('button',{name:'Duplicate task without its fields',exact:true}).click();
+  await archiveSearch.waitFor({state:'detached'});
+  const archivedCopy = call('snapshot',{view:'active'}).notes.find(n=>!beforeCopy.has(n.id));
+  assert.deepEqual([archivedCopy.text,archivedCopy.tag,archivedCopy.agent_notes],[archivedSource.text,archivedSource.tag,{}]);
+  assert.ok(call('snapshot',{view:'archive'}).notes.some(n=>n.id===added.id));
+  await page.locator(`[data-id="${archivedCopy.id}"]`).waitFor();
+  call('transition',{id:archivedCopy.id,revision:archivedCopy.updated_at,state:archivedCopy.state,action:'rm'});
+  await page.locator(`[data-id="${archivedCopy.id}"]`).waitFor({state:'detached'});
+  await selectNativeMenu(() => page.getByRole('button',{name:'Menu',exact:true}).click(), 'archive');
+  await archiveSearch.fill('from electron');
+  await page.getByRole('article').filter({hasText:/Edited from Electron ☘.*Completed/}).getByRole('button',{name:'Restore task',exact:true}).click();
   await page.keyboard.press('Escape');
   await page.locator('.task-title').filter({hasText:/^Edited from Electron ☘$/}).waitFor();
   // An archived task keeps its row with Undo, which restores it.

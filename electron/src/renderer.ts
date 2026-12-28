@@ -3369,6 +3369,16 @@ function chooseActionIcon(current: string, choose: (icon: string) => void, files
   }
   search.focus();
 }
+async function duplicate(task: Task): Promise<boolean> {
+  if (busyTasks.has(task.id)) return false;
+  busyTasks.add(task.id); renderTasks();
+  try {
+    const result = await call('duplicate', target(task));
+    if (!result) return false;
+    await refresh(); showSaved(result.id, task);
+    return true;
+  } finally { busyTasks.delete(task.id); renderTasks(); }
+}
 async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent): Promise<void> {
   const source = event.currentTarget as HTMLElement;
   closeTaskActions();
@@ -3376,15 +3386,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
   if (!active?.notes.some(t => t.id === task.id && t.updated_at === task.updated_at)) { report('Task changed while its actions were open. Reopen them to use the latest version.'); return; }
   switch (action) {
     case 'copy': await api.copy(task.text); break;
-    case 'duplicate': {
-      if (actionBlocked(task, action)) return;
-      busyTasks.add(task.id); renderTasks();
-      try {
-        const result = await call('duplicate', target(task));
-        if (result) { await refresh(); showSaved(result.id, task); }
-      } finally { busyTasks.delete(task.id); renderTasks(); }
-      break;
-    }
+    case 'duplicate': if (!actionBlocked(task, action)) await duplicate(task); break;
     case 'resume': await resumeSession(task); break;
     case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }
     case 'export': await exportNote(task); break;
@@ -5097,8 +5099,11 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
       const metadata = el('div', undefined, 'metadata');
       if (view !== 'later') metadata.append(el('span', view === 'archive' ? `${task.state === 'done' ? 'Completed' : 'Deleted'} · ${task.archived_at ? new Date(task.archived_at).toLocaleString() : ''}` : `${task.remind_at ? new Date(task.remind_at).toLocaleString() : ''}`));
       if (task.tag) metadata.append(tagBadge(task.tag));
-      if (view === 'archive') metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), readonly || busyTasks.has(task.id)));
-      else {
+      if (view === 'archive') {
+        const blocked = readonly || busyTasks.has(task.id);
+        metadata.append(button('reset', 'Restore task', () => transition(task, 'restore'), blocked),
+          button('duplicate', 'Duplicate task without its fields', async () => { if (await duplicate(task)) modal.close(); }, blocked));
+      } else {
         const undated = view === 'later';
         metadata.classList.add('later-actions');
         metadata.append(button('schedule', undated ? 'Set reminder…' : 'Change reminder time', () => schedule(task), readonly),
