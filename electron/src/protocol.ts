@@ -62,7 +62,7 @@ export type Operations = {
   save_chain: { params: { steps: number[][]; chain?: number }; result: { changed: true; chain: number } };
   remove_chain: { params: { chain: number }; result: Mutation };
   // Starts one ready chained task in its tag's folder; unchanged when none is left. Only the main process sends it.
-  chain_start: { params: LaunchOptions & { later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
+  chain_start: { params: LaunchOptions & { database: string; later: { id: number; created: string; event: string | null }[]; command: string[]; handoff: boolean;
     prompt?: string; startCommand?: string; piLaunch?: boolean; tabTitle?: string; tags?: string[] }; result: Mutation & { error?: string } };
   // Expands a background custom action's command for the main process to run; not exposed to renderers.
   action_command: { params: ActionParams; result: Mutation & { command: string[]; directory: string; launch?: string } };

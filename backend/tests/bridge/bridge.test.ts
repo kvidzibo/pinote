@@ -698,7 +698,7 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   await call('create_tag', { name: 'work', folder: project });
   const ids: number[] = [];
   for (const [text, tag] of [['First', null], ['Second', 'work'], ['No folder', null], ['Other tag', 'work'], ['Last', 'work']]) ids.push(Number((await call('add', { text, tag })).id));
-  const [first, second, folderless, , last] = ids, start = { later: [], command: ['pi'], handoff: true, launchModel: 'example/model', piLaunch: true };
+  const [first, second, folderless, , last] = ids, start = { database: paths.database, later: [], command: ['pi'], handoff: true, launchModel: 'example/model', piLaunch: true };
   for (const steps of [[], [[first]], [[first], []], [[first], [first]], [[first], ['2']], [first, second]]) assert.throws(() => validate(request('save_chain', { steps })));
   for (const patch of [{ later: [{ id: second }] }, { directory: project }, { command: [] }, { tags: 'work' }]) assert.throws(() => validate(request('chain_start', { ...start, ...patch })));
   const { chain } = await call('save_chain', { steps: [[first], [second, folderless], [last]] });
@@ -714,6 +714,7 @@ case "$*" in *launch*) echo 42;; *) echo '[]';; esac
   assert.deepEqual(steps.map((step: any[]) => step.map(task => [task.id, task.title, task.state, task.status])),
     [[[first, 'First', 'done', 'started']], [[second, 'Second', 'in_progress', 'started'], [folderless, 'No folder', 'active', 'failed']], [[last, 'Last', 'active', 'waiting']]]);
   await done(second, 'in_progress'); await done(folderless, 'active');
+  assert.equal((await respond(request('chain_start', { ...start, database: join(root, 'other.db') }), paths)).error.code, 'conflict');
   // Nothing opened: the task is not started again and says why.
   process.env.PATH = join(root, 'empty');
   const failed = await call('chain_start', start);
@@ -734,7 +735,7 @@ test('an uncertain chained launch stays in progress and is never repeated', asyn
   await call('add', { text: 'First', tag: null }); await call('add', { text: 'Second', tag: 'work' });
   await call('save_chain', { steps: [[1], [2]] });
   await call('transition', { ...target(1n), state: 'active', action: 'done' });
-  const start = { later: [], command: ['pi'], handoff: true };
+  const start = { database: paths.database, later: [], command: ['pi'], handoff: true };
   assert.equal((await respond(request('chain_start', start), paths)).error.code, 'unknown');
   assert.equal((await call('snapshot', { view: 'active' })).notes[0].state, 'in_progress');
   assert.deepEqual(await call('chain_start', start), { changed: false });

@@ -302,8 +302,10 @@ export class Store {
   private advanceChain(id:Id,target:string):void {
     const task=this.row('SELECT chain_id,step FROM chain_tasks WHERE note_id=?',id); if(!task) return;
     if(target==='removed') { this.run('DELETE FROM chain_tasks WHERE note_id=?',id); this.pruneChain(task.chain_id); return; }
+    // Restoring keeps `started`: neither this task nor the ones after it start again. Those not started yet wait for its next completion.
+    if(target!=='done') this.run(`UPDATE chain_tasks SET status='waiting' WHERE chain_id=?1 AND status='ready'
+      AND step=(SELECT MIN(step) FROM chain_tasks WHERE chain_id=?1 AND step>?2)`,task.chain_id,task.step);
     if(target==='scheduled') { this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=? AND status='ready'",id); return; }
-    // Restoring keeps `started`: neither this task nor the ones after it start again.
     if(target==='active') return;
     this.run("UPDATE chain_tasks SET status='started',error=NULL WHERE note_id=?",id);
     if(target!=='done'||this.row("SELECT 1 FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.chain_id=? AND c.step=? AND n.state<>'done'",task.chain_id,task.step)) return;
@@ -327,6 +329,9 @@ export class Store {
       const target=chain??this.run('INSERT INTO chains DEFAULT VALUES').lastInsertRowid as Id;
       this.run('DELETE FROM chain_tasks WHERE chain_id=?',target);
       for(const {id,step,status,error} of tasks) this.run('INSERT INTO chain_tasks(note_id,chain_id,step,status,error) VALUES (?,?,?,?,?)',id,target,step,status,error);
+      // A task about to start still does only if the step now before it is completed.
+      this.run(`UPDATE chain_tasks AS c SET status='waiting' WHERE chain_id=? AND status='ready' AND (step=0
+        OR EXISTS(SELECT 1 FROM chain_tasks p JOIN notes n ON n.id=p.note_id WHERE p.chain_id=c.chain_id AND p.step=c.step-1 AND n.state<>'done'))`,target);
       return target;
     });
   }
@@ -355,12 +360,10 @@ export class Store {
     const deferred=new Map(later.map(entry=>[BigInt(entry.id),entry]));
     return this.transaction(()=>{
       for(const r of this.query(`SELECT c.*,n.state,n.agent_status,n.created_at,
-        (SELECT occurred_at FROM events WHERE note_id=n.id AND action IN ('schedule','remind','done','rm') ORDER BY id DESC LIMIT 1) AS event,
-        EXISTS(SELECT 1 FROM chain_tasks p JOIN notes t ON t.id=p.note_id WHERE p.chain_id=c.chain_id AND t.state<>'done'
-          AND p.step=(SELECT MAX(step) FROM chain_tasks WHERE chain_id=c.chain_id AND step<c.step)) AS blocked
+        (SELECT occurred_at FROM events WHERE note_id=n.id AND action IN ('schedule','remind','done','rm') ORDER BY id DESC LIMIT 1) AS event
         FROM chain_tasks c JOIN notes n ON n.id=c.note_id WHERE c.status='ready' ORDER BY c.chain_id,c.step,c.note_id`)) {
         const entry=deferred.get(r.note_id);
-        if(r.state==='active'&&!r.agent_status&&!r.blocked&&!(entry&&entry.created===r.created_at&&entry.event===r.event)) return this.get(r.note_id);
+        if(r.state==='active'&&!r.agent_status&&!(entry&&entry.created===r.created_at&&entry.event===r.event)) return this.get(r.note_id);
         this.run("UPDATE chain_tasks SET status='waiting' WHERE note_id=?",r.note_id);
       }
       return null;
@@ -368,9 +371,12 @@ export class Store {
   }
   /** Returns a task that could not be launched to not started, with the reason. */
   chain_failed(id:Id,error:string):void {
+    // The start is already saved, so outwait another reader instead of leaving the task in progress.
+    this.connection.exec('PRAGMA busy_timeout = 5000');
     this.transaction(()=>{
       const note=this.get(id);
-      if(note.state==='in_progress'&&!note.agent_status) this.changeState(id,'reset',note.state,'active');
+      if(note.agent_status||!['active','in_progress'].includes(note.state)) return;
+      if(note.state==='in_progress') this.changeState(id,'reset',note.state,'active');
       this.run("UPDATE chain_tasks SET status='failed',error=? WHERE note_id=?",error,id);
     });
   }

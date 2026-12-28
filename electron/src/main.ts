@@ -539,6 +539,8 @@ async function boot() {
           if (journaled) { uncertain = false; await persist(); }
           throw new Error('Live tasks unavailable.');
         }
+        // Read only now, after any write of the Later list queued before this one.
+        if (op === 'chain_start') params = { ...params as Operations['chain_start']['params'], later: Object.entries(state.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })) };
         const response = await backend.call(op,params);
         if (op === 'kitty' && response.ok) rememberLaunch(params as Operations['kitty']['params']);
         if (op === 'image_prune') forgetImages(response.ok ? (response.result as Operations['image_prune']['result']).removed : undefined);
@@ -571,8 +573,7 @@ async function boot() {
       while (!closing && !exiting && !readonly && !state.warning && chainReady()) {
         const action = state.customActions?.find(saved => saved.id === KITTY_ACTION.id) ?? KITTY_ACTION;
         const response = await callBackend('chain_start', {
-          later: Object.entries(state.later ?? {}).map(([id, entry]) => ({ id: Number(id), ...entry })),
-          handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }), ...(action.tags && { tags: action.tags }),
+          database, later: [], handoff: action.handoff, ...actionOptions({ ...action, mode: 'kitty' }), ...(action.tags && { tags: action.tags }),
           ...(state.kittyTabTitle === undefined ? {} : { tabTitle: state.kittyTabTitle }),
         }) as Result<Operations['chain_start']['result']>;
         if (!response.ok) {
@@ -580,7 +581,8 @@ async function boot() {
           if (response.error.code !== 'busy') { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }
           break;
         }
-        const { id, error } = response.result;
+        const { changed, id, error } = response.result;
+        if (!changed) break;
         if (error) failed.push(`Task #${id} is next in its chain but was not started: ${error} Start it manually.`);
       }
     } catch { chainRetry = Date.now() + 60_000; log('Cannot start the next task of a chain.'); }

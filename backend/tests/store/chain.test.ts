@@ -2,6 +2,8 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../src/store.ts';
@@ -112,6 +114,27 @@ test('a failed launch leaves the task not started until its step completes again
   assert.deepEqual(startReady(store), []);
   store.transition(b, 'start');
   assert.deepEqual(statuses(store), [[['started'], ['started']]]);
+});
+
+test('a failed launch is recorded while another client is reading', async t => {
+  const { store, path, ids: [a, b] } = fixture(t, 2);
+  store.save_chain([[a], [b]]); store.transition(a, 'done'); startReady(store); store.close();
+  const reader = spawn(process.execPath, ['-e', `const db = new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+    db.exec('BEGIN'); db.prepare('SELECT count(*) FROM notes').get(); process.stdout.write('x'); setTimeout(() => db.close(), 700);`, path]);
+  await once(reader.stdout, 'data');
+  const other = new Store(path, { timeout: 0.1 });
+  try { other.chain_failed(b, 'No Kitty.'); assert.equal(other.get(b).state, 'active'); } finally { other.close(); }
+});
+
+test('a task about to start waits again when the step before it changes', t => {
+  const { store, ids: [a, b, c, d] } = fixture(t, 4), chain = store.save_chain([[a], [b]]);
+  store.transition(a, 'done'); store.transition(a, 'restore'); store.transition(a, 'rm');
+  assert.deepEqual(startReady(store), [], 'Restored, then removed');
+  store.remove_chain(chain);
+  const other = store.save_chain([[c], [b]]);
+  store.transition(c, 'done');
+  store.save_chain([[b], [d]], other);
+  assert.deepEqual(startReady(store), [], 'Moved to the first step');
 });
 
 test('saving keeps progress and one chain per task', t => {
