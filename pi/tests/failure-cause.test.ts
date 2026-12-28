@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { countRepeats, describeFailure } from '../failure-cause.ts';
@@ -37,7 +38,7 @@ test('a repeated failure is logged once, then counted', (t) => {
   assert.deepEqual(lines, ['a', 'a (repeated 1 more time)']);
 });
 
-test('the scheduler logs why a step, task event intake or watcher run failed, without task text', { timeout: 60_000 }, async (t) => {
+test('the scheduler logs why a step, task event intake or watcher run failed, without task text', { timeout: 90_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'pinote-failure-cause-'));
   const real = fileURLToPath(new URL('../../backend/bin/note', import.meta.url)), note = join(dir, 'note.mjs'), mode = join(dir, 'mode');
   const env = { PINOTE_NOTE_COMMAND: note, XDG_DATA_HOME: dir, XDG_STATE_HOME: dir, PI_CODING_AGENT_DIR: dir };
@@ -65,15 +66,19 @@ process.exitCode = spawnSync(${JSON.stringify(real)}, args, { stdio: 'inherit' }
   await cli('add', '--json', '--', 'Buy milk');
   const events: string[] = [], host = await startFieldWatchers({ log: (event) => events.push(event) });
   try {
-    const failure = async (operation: string) => {
-      for (;;) {
-        const line = existsSync(host.logPath) && (await readFile(host.logPath, 'utf8')).split('\n').find((line) => line.includes(`"operation":"${operation}"`));
-        if (line) return line;
-        await new Promise((resolve) => setTimeout(resolve, 50));
+    const until = async <T>(read: () => T | Promise<T>, expected: string) => {
+      for (const deadline = Date.now() + 25_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 50))) {
+        const value = await read();
+        if (value) return value;
       }
+      assert.fail(`Expected ${expected}`);
     };
-    const cause = /"error":"NoteCommandFailure at field-events\.ts:\d+:\d+ < .*; caused by \w*Error code=3 at /;
-    await new Promise((resolve) => setTimeout(resolve, 1500)); // The first step sets the start of history.
+    const failure = (operation: string) => until(async () => existsSync(host.logPath)
+      && (await readFile(host.logPath, 'utf8')).split('\n').find((line) => line.includes(`"operation":"${operation}"`)), `a logged ${operation} failure`) as Promise<string>;
+    const cause = /"error":"NoteCommandFailure code=3 at field-events\.ts:\d+:\d+ < /;
+    // Only changes made after the first step sets the start of history are read.
+    const db = new DatabaseSync(join(dirname(host.logPath), 'state.db'), { readOnly: true });
+    try { await until(() => db.prepare('SELECT 1 FROM fw_watchers WHERE cursor IS NOT NULL').get(), 'a history position'); } finally { db.close(); }
     await change('Buy milk');
     assert.match(await failure('watcher run'), cause);
     await writeFile(mode, 'task-events'); await change('Buy more milk');

@@ -304,9 +304,9 @@ export class FieldAutomation {
         env: { ...process.env, PINOTE_WATCHER_DATABASE: this.notes.database },
         signal: this.lifetime.signal, timeout: 10_000, maxBuffer: 8 * 1024 * 1024,
       }));
-    } catch (cause) {
-      // exec's own stack holds only Node's frames; this one shows which read failed.
-      throw Object.assign(new NoteCommandFailure('Note command failed', { cause }), { stderr: (cause as { stderr?: unknown }).stderr });
+    } catch (error) {
+      // exec's own stack holds only Node's frames; this one shows which read failed. Keeps its code and output.
+      throw Object.assign(new NoteCommandFailure('Note command failed'), error);
     }
     return JSON.parse(stdout);
   }
