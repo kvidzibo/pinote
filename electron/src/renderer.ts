@@ -4,7 +4,7 @@ import { imageHashes, imageRef } from './image-refs';
 import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
-import type { Task, Tag, Chain, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
+import type { Task, Tag, Chain, ChainTask, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
 import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
 import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
@@ -1578,8 +1578,8 @@ const bulkButtons = {
   phone: button({ src: customIconUrl('smartphone') }, 'Send to Phone', () => { void sendToPhone(); }),
 };
 const cancelSelection = button('close', 'Cancel selection', () => selectionMode(false));
-function bulkNodes(settings: BulkActions): HTMLElement[] {
-  return [selectVisible, countSelected, ...settings.order.filter(id => !settings.hidden.includes(id)).map(id => bulkButtons[id]), cancelSelection];
+function bulkNodes(settings: BulkActions, linking = false): HTMLElement[] {
+  return [selectVisible, countSelected, ...settings.order.filter(id => !settings.hidden.includes(id) || linking && id === 'link').map(id => bulkButtons[id]), cancelSelection];
 }
 function transitionSelected(action: 'done' | 'rm'): void {
   if (!active || readonly || !selectedTasks.size) return;
@@ -1682,10 +1682,21 @@ function editChain(tasks: Task[], chain?: Chain): void {
     row.addEventListener('dragend', () => { dragging = undefined; });
     return row;
   };
+  const warning = el('div', undefined, 'tag-hint');
+  warning.setAttribute('role', 'alert');
+  const stale = (chains: Chain[] = []) => chain
+    ? JSON.stringify(chains.find(entry => entry.id === chain.id)) !== JSON.stringify(chain)
+    : chains.some(entry => entry.steps.flat().some(member => tasks.some(task => task.id === member.id)));
   const run = async (write: () => Promise<unknown>) => {
     saving = true; modal.panel.inert = true;
     let saved: unknown;
-    try { saved = await write(); } finally { saving = false; modal.panel.inert = false; }
+    try {
+      // A second client may have changed the chain since the last poll.
+      const latest = await call('snapshot', { view: 'active' });
+      if (!latest) return;
+      if (stale(latest.chains)) { sync(latest.chains ?? []); return; }
+      saved = await write();
+    } finally { saving = false; modal.panel.inert = false; }
     if (!saved) return;
     close(); if (!chain) selectionMode(false);
     await refreshAfterWrite();
@@ -1693,8 +1704,16 @@ function editChain(tasks: Task[], chain?: Chain): void {
   const unlink = labelled(button({ src: 'icons/lucide-unlink-2.svg' }, 'Unlink all', () => run(() => call('remove_chain', { chain: chain!.id }))), 'Unlink all');
   const save = labelled(button('save', 'Save', () => run(() => call('save_chain', { steps: steps.map(step => step.map(({ id }) => id)), ...(chain && { chain: chain.id }) }))), 'Save');
   save.classList.add('primary');
-  const sync = () => {
-    save.disabled = readonly || steps.length < 2; unlink.disabled = readonly || !chain;
+  const sync = (chains = active?.chains) => {
+    const changed = stale(chains);
+    // Completing a step only starts its immediate successor, never one beyond a finished step.
+    const finished = steps.map(step => step.every(item => item.state === 'done'));
+    const gap = finished.some((done, at) => done && at > 0 && !finished[at - 1]);
+    warning.textContent = changed ? (chain ? 'This chain changed. Close and reopen it to edit.' : 'A selected task is already in another chain. Close and select other tasks.')
+      : gap ? 'Keep finished steps before unfinished steps.' : '';
+    warning.hidden = !warning.textContent;
+    list.inert = changed;
+    save.disabled = readonly || changed || gap || steps.length < 2; unlink.disabled = readonly || changed || !chain;
     hint.textContent = steps.length < 2 ? 'Use at least two steps' : chain ? '' : 'Start step 1 manually';
   };
   function draw(): void {
@@ -1706,7 +1725,7 @@ function editChain(tasks: Task[], chain?: Chain): void {
     sync();
   }
   const bar = controls(modal.panel); bar.classList.add('dialog-buttons', 'chain-footer'); bar.append(hint, unlink, save);
-  bar.before(el('p', 'Drag tasks between steps. A step starts when the one above is done.', 'tag-hint'), list, status);
+  bar.before(el('p', 'Drag tasks between steps. A step starts when the one above is done.', 'tag-hint'), list, warning, status);
   draw(); modal.update = sync; fitWindow();
 }
 async function sendToPhone(): Promise<void> {
@@ -1740,11 +1759,11 @@ async function sendToPhone(): Promise<void> {
 selectVisible.type = 'checkbox'; selectVisible.title = 'Select all visible tasks'; selectVisible.setAttribute('aria-label', selectVisible.title);
 countSelected.setAttribute('role', 'status');
 bulkBar.hidden = true; checklist.before(bulkBar);
-function selectionMode(on: boolean, id?: number): void {
+function selectionMode(on: boolean, id?: number, linking = false): void {
   closeTaskActions(false); if (on) closeFind(false);
   selectedTasks.clear(); anchor = id;
   if (id !== undefined) selectedTasks.add(id);
-  if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions()));
+  if (on) bulkBar.replaceChildren(...bulkNodes(state.bulkActions ?? defaultBulkActions(), linking));
   bulkBar.hidden = !on; $('composer').hidden = on;
   if (on) manager.close();
   manager.sync();
@@ -2245,8 +2264,9 @@ function chainLine(chain: Chain): HTMLElement {
   line.key = key; node.className = 'chain-line'; node.dataset.chain = String(chain.id);
   const all = chain.steps.flat(), current = currentStep(chain), open = chain.steps[current].filter(task => task.state !== 'done').length;
   const done = `${all.filter(task => task.state === 'done').length} of ${all.length} done`;
-  const nextStep = chain.steps.findIndex((step, at) => at > current && step.some(task => task.state !== 'done'));
-  const next = (chain.steps[nextStep] ?? []).filter(task => task.state !== 'done').map(task => compactTitle(task.title)).join(', ');
+  const pending = (task: ChainTask) => task.state !== 'done' && task.state !== 'in_progress';
+  const nextStep = chain.steps.findIndex((step, at) => at > current && step.some(pending));
+  const next = (chain.steps[nextStep] ?? []).filter(pending).map(task => compactTitle(task.title)).join(', ');
   const lead = ` · next${open > 1 ? `, after ${open === 2 ? 'both' : 'all'}` : ''}: `;
   const summary = button(null, next ? done + lead + next : done, () => {
     if (expanded) openChains.delete(chain.id); else openChains.add(chain.id);
@@ -3136,7 +3156,7 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
       break;
     }
     case 'resume': await resumeSession(task); break;
-    case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id); break; }
+    case 'link': { const chain = chainOf(task.id); if (chain) editChain([], chain); else selectionMode(true, task.id, true); break; }
     case 'export': await exportNote(task); break;
     case 'delegate': await delegate(task); break;
     case 'force_done': {

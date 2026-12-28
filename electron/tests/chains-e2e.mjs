@@ -130,9 +130,17 @@ try {
   // The editor of a saved chain changes it only on Save; its line leaves with the last task.
   await selectTaskAction(page,staging,'Link tasks…');
   const saved = page.getByRole('dialog',{name:'Linked tasks'}); await shot('saved-steps');
-  await saved.getByRole('button',{name:'Move Announce the release'}).press('ArrowUp'); await page.keyboard.press('Escape');
+  await saved.locator('.chain-task',{hasText:'Announce the release'}).dragTo(saved.locator('.chain-gap').first());
+  assert.ok(await saved.getByRole('button',{name:'Save'}).isDisabled(),'A finished step cannot interrupt future launches');
+  await page.keyboard.press('Escape');
   assert.deepEqual(call('snapshot',{view:'active'}).chains[0].steps.map(step=>step.length),[1,2,1]);
-  for (const id of [staging,client]) cli('done',String(id));
+  await selectTaskAction(page,staging,'Link tasks…');
+  await saved.waitFor();
+  cli('done',String(staging));
+  await saved.getByText(/This chain changed/).waitFor();
+  assert.ok(await saved.getByRole('button',{name:'Unlink all'}).isDisabled());
+  await page.keyboard.press('Escape');
+  cli('done',String(client));
   await until(async()=>state(announce)==='in_progress','The last step starts');
   cli('done',String(announce)); await line.waitFor({state:'detached'});
   passed = true;
