@@ -1,6 +1,6 @@
 // See README.md, "Duplicate check". "live" uses real model quota. "fixtures" and "score" are offline.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { json } from 'node:stream/consumers';
@@ -25,7 +25,7 @@ async function ask(version: string) {
   const start = performance.now();
   let reply: Omit<Reply, 'seconds'>;
   try {
-    const { decision, note } = await askDecisionModel(model, text, (related ?? []).map(BigInt), open.map(item => ({ ...item, id: BigInt(item.id) })), thinking);
+    const { decision, note } = await askDecisionModel(model, text, (related ?? []).map(BigInt), open.map(({ id, tag, title }) => ({ id: BigInt(id), tag, title })), thinking);
     reply = { decision, id: note && Number(note.id) };
   } catch (error) {
     const { name, message, stderr } = error as Error & { stderr?: string };
@@ -35,16 +35,25 @@ async function ask(version: string) {
   console.log(JSON.stringify({ ...reply, seconds: (performance.now() - start) / 1000 }));
 }
 
+const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 /** A pi that keeps its session, which holds the cost, and otherwise runs exactly as Pinote asked. */
 function keepSessions(dir: string, extra = '') {
   const pi = execFileSync('sh', ['-c', 'command -v pi'], { encoding: 'utf8' }).trim();
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'pi'), `#!/bin/sh
 for arg do shift; [ "$arg" = --no-session ] || set -- "$@" "$arg"; done
-exec '${pi}' --session-dir "$EVAL_SESSIONS" "$@" ${extra}
+exec ${quote(pi)} --session-dir "$EVAL_SESSIONS" "$@" ${extra}
 `, { mode: 0o700 });
 }
 
+/** A session's replies, thinking level and cost: null if any of it is unknown, as for a killed or failed request. */
+function inspect(root: string) {
+  const entries = globSync('*.jsonl', { cwd: root }).flatMap(file => read(join(root, file)).split('\n'))
+    .flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
+  const messages = entries.flatMap(({ message }) => message?.role === 'assistant' ? [message] : []), costs = messages.map(({ usage }) => usage?.cost?.total);
+  return { messages, thinking: entries.findLast(({ type }) => type === 'thinking_level_change')?.thinkingLevel,
+    cost: messages.at(-1)?.stopReason === 'stop' && costs.every(Number.isFinite) ? costs.reduce((sum, cost) => sum + cost, 0) as number : null };
+}
 async function run(root: string, version: string, bin: string, { model, thinking, variant }: Setting, item: Case, rep: number, env: NodeJS.ProcessEnv = {}): Promise<Run> {
   mkdirSync(root, { recursive: true });
   const child = spawn(node, [import.meta.filename, 'ask', version], {
@@ -53,16 +62,12 @@ async function run(root: string, version: string, bin: string, { model, thinking
   });
   child.stdin.end(JSON.stringify({ ...item, model, thinking }));
   const reply = await json(child.stdout) as Reply;
-  const entries = globSync('*.jsonl', { cwd: root }).flatMap(file => read(join(root, file)).split('\n'))
-    .flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
-  const messages = entries.flatMap(({ message }) => message?.role === 'assistant' ? [message] : []);
-  const used = entries.findLast(({ type }) => type === 'thinking_level_change')?.thinkingLevel;
+  const { messages, thinking: used, cost } = inspect(root);
+  if (reply.decision && !messages.length) throw new Error(model + ' was asked without Pi. Local models are not supported.');
   // Older versions ignore the thinking level, and Pi lowers one the model lacks.
   if (messages.length && used !== thinking) throw new Error(`${label({ model, thinking, variant })} ran with ${used} thinking.`);
   const result = { model, thinking, variant, case: item.name, rep, ...reply,
-    answer: (messages.at(-1)?.content ?? []).map(({ text = '' }) => text).join(''),
-    // Killed or failed requests leave no usage.
-    cost: messages.length ? messages.reduce((sum, { usage }) => sum + (usage?.cost?.total ?? 0), 0) : null };
+    answer: (messages.at(-1)?.content ?? []).map(({ text = '' }) => text).join(''), cost };
   save(join(root, 'run.json'), result);
   return result;
 }
@@ -82,11 +87,11 @@ function summarize(cases: Case[], runs: Run[]) {
   const rows = runs.flatMap(row => { const item = cases.find(({ name }) => name === row.case); return item ? [{ ...row, kind: item.kind, outcome: judge(item, row) }] : []; });
   const groups = Object.groupBy(rows, label);
   const settings = Object.fromEntries(Object.entries(groups).map(([name, own = []]) => {
-    const times = own.map(({ seconds }) => seconds).sort((a, b) => a - b), byCase = Object.values(Object.groupBy(own, row => row.case));
+    const times = own.map(({ seconds }) => seconds).sort((a, b) => a - b), byCase = Object.values(Object.groupBy(own, row => row.case)).filter(all => all!.length > 1);
     const middle = times.length >> 1;
     return [name, {
       runs: own.length, ...Object.fromEntries(outcomes.map(outcome => [outcome, own.filter(row => row.outcome === outcome).length])),
-      stable: `${byCase.filter(all => all!.every(row => row.decision === all![0].decision && row.id === all![0].id)).length}/${byCase.length}`,
+      stable: `${byCase.filter(all => all!.every(row => row.decision && row.decision === all![0].decision && row.id === all![0].id)).length}/${byCase.length}`,
       median: +(times.length % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2).toFixed(1), slowest: +times.at(-1)!.toFixed(1),
       cost: +own.reduce((sum, { cost }) => sum + (cost ?? 0), 0).toFixed(4), 'no cost': own.filter(({ cost }) => cost === null).length,
     }];
@@ -100,12 +105,13 @@ function summarize(cases: Case[], runs: Run[]) {
   return { settings, kinds, failures };
 }
 
+const interrupted = (out: string) => globSync('interrupted/*', { cwd: out }).map(name => inspect(join(out, name)).cost ?? 0);
 const readRuns = (out: string) => globSync('runs/*/run.json', { cwd: out }).sort().map((file): Run => JSON.parse(read(join(out, file))));
 function score(out: string) {
   const { cases }: Plan = JSON.parse(read(join(out, 'plan.json'))), scores = summarize(cases, readRuns(out));
   console.table(scores.settings); console.table(scores.kinds); console.table(scores.failures);
-  const interrupted = readdirSync(join(out, 'runs')).filter(name => !existsSync(join(out, 'runs', name, 'run.json'))).length;
-  console.log(`Total $${Object.values(scores.settings).reduce((sum, { cost }) => sum + cost, 0).toFixed(3)}${interrupted ? `, without ${interrupted} interrupted requests` : ''}.`);
+  const lost = interrupted(out), total = [...Object.values(scores.settings).map(({ cost }) => cost), ...lost].reduce((sum, cost) => sum + cost, 0);
+  console.log(`Total $${total.toFixed(3)}${lost.length ? `, including ${lost.length} interrupted requests` : ''}.`);
   save(join(out, 'scores.json'), scores);
 }
 
@@ -160,8 +166,10 @@ async function live(out: string, options: { old: string; new: string; variants: 
     extract(plan[variant], version, ['pi', 'backend']);
     console.log(variant, plan[variant].slice(0, 8));
   }
-  mkdirSync(join(out, 'runs'), { recursive: true });
-  let cost = readRuns(out).reduce((sum, item) => sum + (item.cost ?? 0), 0), unknown = 0;
+  for (const dir of ['runs', 'interrupted']) mkdirSync(join(out, dir), { recursive: true });
+  // Keep interrupted sessions: their cost still counts toward the cap.
+  for (const name of readdirSync(join(out, 'runs'))) if (!existsSync(join(out, 'runs', name, 'run.json'))) renameSync(join(out, 'runs', name), join(out, 'interrupted', `${Date.now()}-${name}`));
+  let cost = [...readRuns(out).map(item => item.cost ?? 0), ...interrupted(out)].reduce((sum, value) => sum + value, 0), unknown = 0;
   const queue = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => selected.map(item => ({ item, rep })));
   // All settings answer the same case side by side, so provider load affects them alike.
   const lane = async () => {
@@ -173,9 +181,8 @@ async function live(out: string, options: { old: string; new: string; variants: 
       }
       const { item, rep } = next;
       await Promise.all(settings.map(async setting => {
-        const root = join(out, 'runs', [...label(setting).split(/[/: ]/), item.name, rep].join('-'));
+        const root = join(out, 'runs', [setting.model, setting.thinking, setting.variant, item.name, rep].map(encodeURIComponent).join('+'));
         if (existsSync(join(root, 'run.json'))) return;
-        rmSync(root, { recursive: true, force: true });
         const result = await run(root, join(out, 'versions', setting.variant), bin, setting, item, rep);
         cost += result.cost ?? 0;
         if (result.cost === null) unknown++;
@@ -213,7 +220,7 @@ async function fixtures() {
   const dir = mkdtempSync(join(tmpdir(), 'pinote-fixtures-')), bin = join(dir, 'bin'), agent = join(dir, 'agent'), script = join(dir, 'script.json');
   const setting: Setting = { model: 'scripted/scripted', thinking: 'medium', variant: 'new' };
   try {
-    keepSessions(bin, `-e '${join(import.meta.dirname, 'scripted-model.ts')}'`);
+    keepSessions(bin, '-e ' + quote(join(import.meta.dirname, 'scripted-model.ts')));
     mkdirSync(agent);
     const runs: Run[] = [];
     for (const [i, [say, decision, id]] of ([

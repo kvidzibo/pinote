@@ -127,7 +127,7 @@ are sent to the chosen provider:
 | `duplicate as overlap` | Right task, but the user is asked instead of told |
 | `wrong note` | Names another open task |
 | `fallback` | No usable answer within 30 seconds, so the agent gets the full list |
-| `stable` | Cases with the same answer in every repeat |
+| `stable` | Repeated cases with the same usable answer every time |
 | `median`, `slowest` | Seconds, including Pi's start |
 
 `scores.json` has the same tables. `--out` keeps every session.
