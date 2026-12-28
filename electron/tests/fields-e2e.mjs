@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
-import { setAutosave, settingsSaved } from './autosave.mjs';
+import { piSection, setAutosave, settingsSaved } from './autosave.mjs';
 import { selectTaskAction } from './task-actions.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
@@ -475,7 +475,8 @@ try {
   await writeFile(settingsFile,JSON.stringify({footer:{maxFields:65}}));
   await page.getByRole('button',{name:'Settings',exact:true}).click(); await page.locator('#settings-tab-kitty').click();
   const piPane = page.locator('#settings-pane-kitty'); await piPane.getByText(/^Could not load the footer layout: /).waitFor();
-  assert.equal(await piPane.getByRole('checkbox',{name:'One task per tab',exact:true}).isEnabled(),true);
+  await piSection(page,'Sessions'); assert.equal(await piPane.getByRole('checkbox',{name:'One task per tab',exact:true}).isEnabled(),true);
+  await piSection(page,'Footer layout');
   assert.equal(await piPane.getByRole('spinbutton',{name:'Max fields',exact:true}).isDisabled(),true);
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Fields e2e passed; screenshots in ${root}` : 'Fields e2e passed'); passed = true;

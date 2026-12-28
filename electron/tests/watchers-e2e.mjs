@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { saveFailure } from './diagnostics.mjs';
 import { _electron } from 'playwright';
 import { closeApp } from './close-app.mjs';
-import { setAutosave, settingsSaved } from './autosave.mjs';
+import { piSection, setAutosave, settingsSaved } from './autosave.mjs';
 
 assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use xvfb-run with a private dbus-run-session');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && !process.env.DBUS_SESSION_BUS_ADDRESS.includes('/run/user/'), 'Use a private D-Bus session');
@@ -247,12 +247,15 @@ try {
   const kittyTab = page.getByRole('tab',{name:'Pi',exact:true});
   const invoke = kitty.getByRole('checkbox',{name:'Last-line command',exact:true}), prefix = kitty.getByRole('textbox',{name:'Command prefix',exact:true});
   const kittySave = kitty.getByRole('button',{name:'Save Pi settings',exact:true});
-  const openKitty = async () => { await page.getByRole('button',{name:'Settings',exact:true}).click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load'); };
+  const openKitty = async () => { await page.getByRole('button',{name:'Settings',exact:true}).click(); await piSection(page,'Sessions'); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load'); };
   const shared = await saved();
-  await page.getByRole('button',{name:'Settings',exact:true}).click(); await kittyTab.click(); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load');
+  await page.getByRole('button',{name:'Settings',exact:true}).click(); await kittyTab.click(); await piSection(page,'Sessions'); await until(async()=>!await oneTask.isDisabled(),'Kitty settings must load');
   assert.equal(await oneTask.isChecked(),false,'Off by default');
   assert.equal(await choice('Close Pi').isChecked(),true,'Completion closes Pi by default');
   assert.equal(await choice('Append only').isChecked(),true,'Task context is append-only by default');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Autostart','Arrow keys move between the section tabs');
+  assert.equal(await oneTask.count(),0,'Only the chosen section shows');
   assert.equal(await autostart.inputValue(),'text-ends-with','A task ending with ? autostarts by default');
   const endings = kitty.getByRole('textbox',{name:'Endings',exact:true});
   assert.equal(await endings.inputValue(),'?');
@@ -261,7 +264,7 @@ try {
   assert.equal(await withoutPrompt.isChecked(),false,'Autostart without a prompt is opt-in');
   assert.equal(await autoPrompt.inputValue(),'?');
   await withoutPrompt.check(); await page.locator('#settings-tab-kitty.unsaved').waitFor();
-  await choice('Latest only').check();
+  await piSection(page,'Sessions'); await choice('Latest only').check(); await piSection(page,'Autostart');
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[false,'/'],'Command autostart is opt-in');
   const priority = kitty.getByRole('group',{name:'Start priority',exact:true}), priorityOrder = () => priority.locator('[data-element]').evaluateAll(rows=>rows.map(row=>row.dataset.element));
   assert.deepEqual(await priorityOrder(),['start-command','last-line-command','autostart'],'The Start command wins by default');
@@ -274,13 +277,13 @@ try {
   assert.equal(await kittySave.isDisabled(),true);
   await prefix.fill('::');
   await autoPrompt.fill('Check scope\nthen wait');
-  await oneTask.check(); await choice('Close Pi and its pane').check(); await autostart.selectOption({label:'If the title ends with'}); await endings.fill(' !! ');
+  await piSection(page,'Sessions'); await oneTask.check(); await choice('Close Pi and its pane').check(); await piSection(page,'Autostart'); await autostart.selectOption({label:'If the title ends with'}); await endings.fill(' !! ');
   for (const width of [280,420]) {
     await resize(width);
     assert.equal(await kitty.evaluate(node=>node.scrollWidth<=node.clientWidth),true,`No horizontal overflow at ${width}px`);
-    await choice('Latest only').scrollIntoViewIfNeeded();
+    await piSection(page,'Sessions'); await choice('Latest only').scrollIntoViewIfNeeded();
     await page.screenshot({path:join(root,`kitty-${width}.png`)});
-    await priority.scrollIntoViewIfNeeded(); await page.screenshot({path:join(root,`kitty-priority-${width}.png`)});
+    await piSection(page,'Autostart'); await priority.scrollIntoViewIfNeeded(); await page.screenshot({path:join(root,`kitty-priority-${width}.png`)});
   }
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Pi','Saving clears the unsaved mark and keeps the page open');
@@ -289,12 +292,13 @@ try {
     commandOnStart:true,commandPrefix:'::',startPriority:['last-line-command','start-command','autostart']},'Only the Kitty keys change');
   await openKitty(); assert.equal(await kittyTab.getAttribute('aria-selected'),'true','The last-used tab reopens');
   assert.equal(await oneTask.isChecked(),true,'The saved value loads');
-  assert.equal(await withoutPrompt.isChecked(),true,'The saved prompt-free setting loads');
+  await piSection(page,'Autostart'); assert.equal(await withoutPrompt.isChecked(),true,'The saved prompt-free setting loads');
   assert.equal(await autoPrompt.inputValue(),'Check scope\nthen wait');
-  assert.equal(await kitty.getByRole('textbox',{name:'Start prompt',exact:true}).inputValue(),'is task clear?');
+  await piSection(page,'Start in Kitty'); assert.equal(await kitty.getByRole('textbox',{name:'Start prompt',exact:true}).inputValue(),'is task clear?');
+  await piSection(page,'Sessions');
   assert.equal(await choice('Latest only').isChecked(),true,'The saved context mode loads');
   assert.equal(await choice('Close Pi and its pane').isChecked(),true,'The saved completion loads');
-  assert.deepEqual([await autostart.inputValue(),await endings.inputValue()],['title-ends-with','!!'],'The saved autostart loads');
+  await piSection(page,'Autostart'); assert.deepEqual([await autostart.inputValue(),await endings.inputValue()],['title-ends-with','!!'],'The saved autostart loads');
   assert.deepEqual([await invoke.isChecked(),await prefix.inputValue()],[true,'::'],'The saved command autostart loads');
   assert.deepEqual(await priorityOrder(),['last-line-command','start-command','autostart'],'The saved priority loads');
   await endings.fill('  \n ');
@@ -307,14 +311,14 @@ try {
   await kittySave.click(); await settingsSaved(page,'Kitty');
   assert.deepEqual((await saved()).autostartSuffix,['?', '!']);
   await page.keyboard.press('Escape'); await kitty.waitFor({state:'detached'}); await openKitty();
-  assert.equal(await autostart.inputValue(),'any-line-ends-with','Any-line autostart reopens with the saved endings');
+  await piSection(page,'Autostart'); assert.equal(await autostart.inputValue(),'any-line-ends-with','Any-line autostart reopens with the saved endings');
   assert.equal(await endings.inputValue(),'?\n!','Multiple endings reopen one per line');
   assert.equal(await kittyTab.getAttribute('aria-label'),'Pi','Reloading multiple endings does not mark settings dirty');
   // Both tabs write pi-note.json: a save in one leaves the other's unsaved draft saveable.
   await page.locator('#settings-tab-watchers').click(); await list.getByRole('button',{name:/^GitHub PR:/}).click();
   const removed = dialog.getByRole('group',{name:'Field events',exact:true}).getByRole('checkbox',{name:'removed',exact:true});
   await removed.uncheck();
-  await page.locator('#settings-tab-kitty').click(); await choice('Close Pi').check(); await choice('Append only').check(); await withoutPrompt.uncheck();
+  await page.locator('#settings-tab-kitty').click(); await piSection(page,'Sessions'); await choice('Close Pi').check(); await choice('Append only').check(); await piSection(page,'Autostart'); await withoutPrompt.uncheck();
   await kittySave.click(); await settingsSaved(page,'Kitty');
   await page.locator('#settings-tab-watchers').click();
   assert.equal(await removed.isChecked(),false,'The unsaved watcher draft is kept');

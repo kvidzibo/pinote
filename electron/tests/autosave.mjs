@@ -1,5 +1,7 @@
 // A Settings tab's save has settled and left nothing unsaved; a save that worked shows nothing.
 export const settingsSaved = (page, label) => page.waitForFunction(id => { const tab = document.getElementById(id); return !!tab && !tab.classList.contains('unsaved') && !tab.closest('[data-saving]'); }, `settings-tab-${label.toLowerCase()}`);
+// Opens a section tab in Settings → Pi.
+export const piSection = (page, name) => page.getByRole('tablist',{name:'Pi settings',exact:true}).getByRole('tab',{name,exact:true}).click();
 // Sets Settings → Editor → Autosave through the UI. Flows that click Settings Save buttons run with it off.
 export async function setAutosave(page, on) {
   await page.locator('#draft[aria-readonly="false"]').waitFor();
