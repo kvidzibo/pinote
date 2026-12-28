@@ -233,7 +233,10 @@ export JAVA_HOME=~/Android/jdk-21 ANDROID_HOME=~/Android/Sdk GRADLE_USER_HOME=~/
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
 ```
 
-- `./gradlew` is the only entry point; the wrapper downloads Gradle and the
+- Where the `android-local` launcher is installed, use `android-local build` in
+  place of `./gradlew` and `android-local test` for a disposable emulator: they
+  limit how many run at once. Elsewhere use `./gradlew` directly.
+- `./gradlew` is the only build entry point; the wrapper downloads Gradle and the
   build its libraries and missing SDK packages. It needs JDK 21, which also
   compiles the app; no toolchain is downloaded.
 - All versions are pinned in `gradle/libs.versions.toml`. The root build file
@@ -243,6 +246,15 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-t
   `compileSdk` is newer only because the libraries require it.
 
 ### Tests
+
+With `android-local`:
+
+```sh
+android-local build --build-cache testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease   # as CI
+android-local test android-local build connectedDebugAndroidTest
+```
+
+Without it:
 
 ```sh
 ./gradlew --build-cache testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease   # as CI
