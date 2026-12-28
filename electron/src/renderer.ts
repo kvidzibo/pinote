@@ -1022,6 +1022,13 @@ function configurePi(modal: Pane): void {
   // Start in Kitty: Electron-only working state.
   const name = el('input'), prompt = el('textarea'), autoPrompt = el('textarea');
   name.spellcheck = prompt.spellcheck = autoPrompt.spellcheck = false; prompt.rows = autoPrompt.rows = 2;
+  // Agent tasks: Electron-only state too, which the CLI reads.
+  const detect = settingSwitch(), modelName = el('span', undefined, 'launch-value');
+  let model: string | undefined;
+  const showModel = () => { modelName.textContent = model ?? 'None'; modelRow.title = modelRow.ariaLabel = `Decision model: ${model ?? 'None'}`; };
+  const modelRow = button({ src: 'icons/lucide-cpu.svg' }, 'Decision model', () => modelMenu('Decision model', model, 'None keeps the list of open notes.', picked => { model = picked; showModel(); update(); modal.edited(true); }));
+  modelRow.className = 'launch-row'; modelRow.setAttribute('aria-haspopup', 'dialog'); modelRow.append(modelName, el('span', '▾', 'tag-chevron'));
+  detect.addEventListener('change', () => { update(); modal.edited(true); });
   // Pi: shared with Pi settings in pi-note.json.
   const launchOptions = settingSwitch(), enter = settingSwitch(), duplicate = settingSwitch(), toggle = settingSwitch(), autostart = el('select'), endings = el('textarea');
   endings.spellcheck = false; endings.rows = 2; endings.setAttribute('aria-label', 'Endings');
@@ -1099,6 +1106,9 @@ function configurePi(modal: Pane): void {
     settingRow('One task per tab', toggle, 'When you select a task in Pi and another pane in its Kitty tab has a different task, the pane moves to a new tab beside it, named after the task. Off renames the shared tab.'),
     settingRow('Context updates', updates.box, 'Append only keeps earlier task details for prompt caching. Latest only removes them and may break the cache. Pi follows the newest update in both modes.'),
     settingRow('When completed', completion.box, 'Closing a pane also ends the shell Pi ran in.')),
+  settingSection('Agent tasks',
+    settingRow('Automatic duplicate detection', detect, 'When an agent adds a task, the decision model compares it with the open notes. Off, or without a model, the agent compares them itself.'),
+    settingRow('Decision model', modelRow, 'A hosted model receives the new task’s text and the open tasks’ titles. A local model is used only while llama.cpp has it loaded. Models added by Pi extensions don’t work here.')),
   settingSection('Footer layout',
     settingRow('Title width', titleWidth), settingRow('Field width', fieldWidth, 'Widths in terminal cells (3–1000).'),
     settingRow('Max fields', maxFields, 'Caps the bottom bar (0–64); empty values stay hidden.'),
@@ -1124,14 +1134,14 @@ function configurePi(modal: Pane): void {
     for (const handle of priorities.querySelectorAll('button')) { handle.disabled = toggle.disabled; handle.draggable = !toggle.disabled; }
     for (const input of [titleWidth, fieldWidth, maxFields, fieldIcons, fieldsOnNewLine, customBar, ...barRows.querySelectorAll('button')]) input.disabled = !footer || held || readonly;
     endings.hidden = endingsHint.hidden = !usesEndings();
-    name.disabled = prompt.disabled = launchOptions.disabled = enter.disabled = duplicate.disabled = !stateLoaded || held || readonly;
+    name.disabled = prompt.disabled = launchOptions.disabled = enter.disabled = duplicate.disabled = detect.disabled = modelRow.disabled = !stateLoaded || held || readonly;
     const problem = !validKittyTabTitle(name.value) ? 'Not saved: the tab name needs text on one line, at most 256 characters.'
       : !validKittyStartPrompt(prompt.value) ? 'Not saved: the start prompt takes at most 4000 characters, without control characters.' : sharedProblem();
     const failed = failure || loadFailure;
     modal.note(problem || failed || (settings && footer ? '' : 'Loading…'), !!(problem || failed));
     save.disabled = !stateLoaded || saving || readonly || !!problem;
     modal.busy(saving);
-    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || changed() || footerChanged());
+    modal.dirty(name.value.trim() !== (state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE) || prompt.value !== (state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT) || launchOptions.checked !== !!state.kittyLaunchOptions || enter.checked !== !!state.enterStarts || duplicate.checked !== (state.kittyDuplicateOpen === true) || detect.checked !== !!state.duplicateDetection || model !== state.decisionModel || changed() || footerChanged());
   };
   const changed = () => {
     const next = draft();
@@ -1140,7 +1150,7 @@ function configurePi(modal: Pane): void {
   // What is saved: also what Discard returns to.
   // The shared settings load later and leave edits to the Electron-only ones alone.
   const fill = (local = true) => {
-    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; launchOptions.checked = !!state.kittyLaunchOptions; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; }
+    if (local) { name.value = state.kittyTabTitle ?? DEFAULT_KITTY_TAB_TITLE; prompt.value = state.kittyStartPrompt ?? DEFAULT_KITTY_START_PROMPT; launchOptions.checked = !!state.kittyLaunchOptions; enter.checked = !!state.enterStarts; duplicate.checked = state.kittyDuplicateOpen === true; detect.checked = !!state.duplicateDetection; model = state.decisionModel; showModel(); }
     if (settings) {
       toggle.checked = settings.oneTaskPerTab; for (const input of completion.inputs) input.checked = input.value === settings.onTaskComplete;
       for (const input of updates.inputs) input.checked = input.value === settings.taskContextUpdates;
@@ -1173,13 +1183,13 @@ function configurePi(modal: Pane): void {
     saving = true; failure = ''; update();
     const title = name.value.trim(), nextTitle = title === DEFAULT_KITTY_TAB_TITLE ? undefined : title;
     const nextPrompt = prompt.value === DEFAULT_KITTY_START_PROMPT ? undefined : prompt.value, nextDuplicate = duplicate.checked || undefined;
-    const nextOptions = launchOptions.checked || undefined, nextEnter = enter.checked;
+    const nextOptions = launchOptions.checked || undefined, nextEnter = enter.checked, nextDetect = detect.checked || undefined, nextModel = model;
     try {
       // Electron-only working state is saved first, so a failed shared write can be retried alone.
-      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextOptions !== state.kittyLaunchOptions || nextEnter !== !!state.enterStarts) {
-        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts] as const;
-        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.kittyLaunchOptions = nextOptions; state.enterStarts = nextEnter;
-        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts] = previous; throw error; }
+      if (nextTitle !== state.kittyTabTitle || nextPrompt !== state.kittyStartPrompt || nextDuplicate !== state.kittyDuplicateOpen || nextOptions !== state.kittyLaunchOptions || nextEnter !== !!state.enterStarts || nextDetect !== state.duplicateDetection || nextModel !== state.decisionModel) {
+        const previous = [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts, state.duplicateDetection, state.decisionModel] as const;
+        state.kittyTabTitle = nextTitle; state.kittyStartPrompt = nextPrompt; state.kittyDuplicateOpen = nextDuplicate; state.kittyLaunchOptions = nextOptions; state.enterStarts = nextEnter; state.duplicateDetection = nextDetect; state.decisionModel = nextModel;
+        try { await persist(); } catch (error) { [state.kittyTabTitle, state.kittyStartPrompt, state.kittyDuplicateOpen, state.kittyLaunchOptions, state.enterStarts, state.duplicateDetection, state.decisionModel] = previous; throw error; }
         finally { renderToolbar(); }
       }
       // Only changed values rewrite the file shared with Pi.
@@ -4305,6 +4315,28 @@ function templatesMenu(): void {
     result?.forEach((used, i) => { if (used) uses.set(templates[i]!, used); });
     for (const [b, template] of rows) showUse(b, template);
   });
+}
+/** Pi's models with a search; None picks undefined. */
+function modelMenu(title: string, chosen: string | undefined, hint: string, pick: (name?: string) => void): void {
+  const menu = layer(title, 'launch-picker');
+  const search = el('input'); search.type = 'search'; search.placeholder = 'Search Pi models…'; search.setAttribute('aria-label', 'Search Pi models');
+  const list = el('div', undefined, 'tag-list scroll'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Pi models');
+  menu.panel.append(search, list, el('p', hint, 'tag-hint'));
+  let names: string[] | null | undefined;
+  const add = (name?: string) => {
+    const b = button({ src: 'icons/lucide-cpu.svg' }, name ?? 'None', () => { menu.close(); pick(name); });
+    b.className = name === chosen ? 'tag-choice chosen' : 'tag-choice'; b.setAttribute('aria-pressed', String(name === chosen));
+    b.append(el('span', name ?? 'None')); list.append(b);
+  };
+  const draw = () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    list.replaceChildren(); if (!query) add();
+    if (!names) { list.append(el('p', names === null ? 'Could not run pi --list-models. Check Pi on PATH.' : 'Loading…', 'empty')); return; }
+    const matches = names.filter(name => name.toLocaleLowerCase().includes(query));
+    matches.forEach(add); if (!matches.length) list.append(el('p', names.length ? 'No matches.' : 'No Pi models found.', 'empty'));
+  };
+  searchableList(search, list, draw);
+  void api.piModels().then(found => { names = found; if (menu.panel.isConnected) draw(); });
 }
 function searchableList(search: HTMLInputElement, list: HTMLElement, draw: () => void): void {
   search.addEventListener('input', draw);
