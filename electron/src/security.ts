@@ -285,6 +285,7 @@ export function validEnvelope(operation: Operation, value: unknown): boolean {
     if (!Array.isArray(result.notes) || !result.notes.every(validTask)) return false;
     if (result.lostSessions !== undefined && (!record(result.lostSessions) ||
       !Object.entries(result.lostSessions).every(([key, value]) => id(Number(key)) && String(Number(key)) === key && session(value)))) return false;
+    if (result.liveSessions !== undefined && (!Array.isArray(result.liveSessions) || !result.liveSessions.every(session))) return false;
     if (result.taskRuns !== undefined && (!record(result.taskRuns) ||
       !Object.entries(result.taskRuns).every(([key, run]) => id(Number(key)) && String(Number(key)) === key &&
         exact(run, ['worked','running','finished','usd','partial','pending']) && count(run.worked) &&

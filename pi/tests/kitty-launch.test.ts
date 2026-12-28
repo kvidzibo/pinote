@@ -250,7 +250,8 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   const task = cli('agent', 'create', '--text=Keep going', '--tag=Project'), other = cli('agent', 'create', '--text=Other', '--tag=Project');
   const notes = new Store(database);
   t.after(() => notes.close());
-  const lost = () => LocalStore.lostSessions(database, notes.notes().filter(n => n.state === 'in_progress').map(n => n.id));
+  const sessions = () => LocalStore.lostSessions(database, notes.notes().filter(n => n.state === 'in_progress').map(n => n.id));
+  const lost = () => sessions().lostSessions;
   const quit = (client: typeof first, reason = 'quit') => client.handlers.get('session_shutdown')!({ reason }, client.ctx);
   const first = await open({ task_id: task.id, updated_at: task.updated_at, prompt: '' });
   const session = first.ctx.sessionManager.getSessionId();
@@ -265,11 +266,13 @@ test('the desktop learns which started tasks lost every Pi session, until one is
   const resumed = await open(undefined, structuredClone(first.entries), 'startup', '', 'tui', session);
   assert.equal(resumed.selection().selectedId, task.id);
   assert.equal(lost(), undefined);
-  await resumed.choose('Clear'); await resumed.choose('Other');
+  await resumed.choose('Clear');
+  assert.deepEqual(sessions(), { lostSessions: { [task.id]: session }, liveSessions: [session] }, 'the session stays open without a task');
+  await resumed.choose('Other');
   assert.equal(resumed.selection().selectedId, other.id);
-  assert.deepEqual(lost(), { [task.id]: session }, 'the session moved to another task');
+  assert.deepEqual(sessions(), { lostSessions: { [task.id]: session }, liveSessions: [session] }, 'the session moved to another task');
   await quit(resumed);
-  assert.deepEqual(lost(), { [task.id]: session, [other.id]: session });
+  assert.deepEqual(sessions(), { lostSessions: { [task.id]: session, [other.id]: session } });
   // /new carries the task into a conversation the task itself doesn't list.
   const before = await open(undefined, structuredClone(resumed.entries), 'startup', '', 'tui', session);
   const carried = await open(undefined, [], 'new');

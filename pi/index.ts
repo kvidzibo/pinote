@@ -169,9 +169,10 @@ export default function pinote(pi: ExtensionAPI): void {
     try { snapshot = await dueContext(ctx); } catch { return; } // before_agent_start reports unavailable context.
     if (snapshot) deliver(ctx, snapshot);
   }).catch(() => {});
-  /** Tell the desktop list which task this session has open, so it can show one whose session is gone. */
+  /** Tell the desktop list which task this session has open, so it can show one whose session is gone.
+   * Null: open without a task. Undefined: closing. */
   let opened: number | null | undefined, trackRetry: ReturnType<typeof setTimeout> | undefined;
-  const trackTask = (ctx: ExtensionContext, id: number | null, used = false) => {
+  const trackTask = (ctx: ExtensionContext, id: number | null | undefined, used = false) => {
     // Only a saved interactive session can be resumed.
     const piSession = ctx.sessionManager.getSessionId(), saved = ctx.sessionManager.getSessionFile();
     if (id === opened && !used || ctx.mode !== 'tui' || !piSession || !saved) return;
@@ -477,7 +478,7 @@ export default function pinote(pi: ExtensionAPI): void {
     }, 1000).unref();
   });
   pi.on('session_shutdown', async (event, ctx) => {
-    if (event.reason !== 'reload' && opened) trackTask(ctx, null);
+    if (event.reason !== 'reload' && opened !== undefined) trackTask(ctx, undefined);
     running = false; trackRun(ctx);
     // A late retry must not close the next session's task. That session's first write, or this process's end, covers a failed one.
     clearTimeout(trackRetry); opened = undefined;

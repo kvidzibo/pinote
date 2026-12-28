@@ -103,6 +103,12 @@ process.stdout.write(response === undefined ? process.env.GH_RESPONSE : JSON.str
   assert.equal(conflict.state, 'conflict');
   assert.equal(conflict.display.color, 'error');
   assert.equal(conflict.recheckAfterSeconds, 60);
+  const recalculating = { ...passing, mergeable: 'UNKNOWN' }, list = { field: 'PRs', event: 'check' };
+  assert.deepEqual(run(recalculating, { event: 'check', previousResult: conflict }).output, conflict, 'GitHub recalculating is no recovery');
+  const conflicts = run({ ...passing, mergeable: 'CONFLICTING' }, list).output;
+  assert.deepEqual(run(recalculating, { ...list, previousResult: conflicts }).output, conflicts);
+  assert.equal(run({ ...recalculating, headRefOid: 'b'.repeat(40) }, { event: 'check', previousResult: conflict }).output.state, 'pending', 'A new commit is checked afresh');
+  assert.equal(run(passing, { event: 'check', previousResult: conflict }).output.notification, undefined, 'A confirmed recovery clears the alert');
   for (const state of ['MERGED', 'CLOSED']) {
     const output = run({ ...passing, state, ...diff }).output;
     assert.deepEqual(output.diff, diff);
