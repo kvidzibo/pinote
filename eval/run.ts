@@ -113,7 +113,7 @@ function inspect(root: string) {
     sessions: entries.flatMap(({ type, id }) => type === 'session' && id ? [id] : []),
     cost: replies.reduce((sum, { usage }) => sum + (usage?.cost?.total ?? 0), 0),
     finished: replies.at(-1)?.stopReason === 'stop',
-    guided: messages.some(message => message.role === 'system' && [pinote + ' add', "pinote.mjs' COMMAND"].every(text => JSON.stringify(message).includes(text))),
+    guided: messages.some(message => message.role === 'system' && [pinote + ' add', /(pinote\.mjs'|\/cli) COMMAND/].every(text => JSON.stringify(message).search(text) >= 0)),
   };
 }
 function result(root: string, { case: name, answers, before }: Pick<Run, 'case' | 'answers' | 'before'>): Result {

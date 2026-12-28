@@ -15,7 +15,7 @@ export default function (pi: ExtensionAPI) {
       const step = steps[messages.filter(message => message.role === 'assistant').length] ?? { say: 'Out of steps.' };
       // The advertised commands, exactly as a model would copy them.
       const guide = JSON.stringify(messages.filter(message => message.role === 'system'));
-      const cli = guide.match(/node '[^']+pinote\.mjs'(?= COMMAND)/g)?.at(-1);
+      const cli = guide.match(/node '[^']+pinote\.mjs'(?: \/tmp\/pinote-\w+\/cli)?(?= COMMAND)/g)?.at(-1);
       const fill = (command: string) => command.replaceAll('PINOTE', cli ?? 'missing-session-cli');
       const block = 'say' in step ? { type: 'text' as const, text: step.say }
         : { type: 'toolCall' as const, id: `call_${messages.length}`, name: 'bash', arguments: { command: fill(step.run) } };
