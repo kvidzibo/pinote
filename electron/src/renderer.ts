@@ -2080,7 +2080,7 @@ function openReview(initial: Task, trigger: string): void {
   const back = button('back', 'Back to tasks', () => page.close());
   const current = () => active?.notes.find(t => t.id === id);
   const tools = el('div', undefined, 'review-tools');
-  const editText = button('edit', 'Edit text…', () => { const task = current(); if (task) return edit(task); });
+  const editText = button('edit', 'Edit text…', () => { const task = current(); if (task) return edit(task, () => { if (page.panel.isConnected) page.update?.(); }); });
   tools.append(button('copy', 'Copy note', async () => { const task = current(); if (task) await api.copy(task.text); }), editText);
   const metrics = reviewMetrics(page.panel);
   header.replaceChildren(back, title, el('span', '#' + id), tools, metrics.row, move);
@@ -2095,6 +2095,8 @@ function openReview(initial: Task, trigger: string): void {
   function fitTitle() {
     const task = taskText.querySelector<HTMLElement>('.review-task'), first = task?.firstElementChild as HTMLElement | null | undefined;
     if (!task || !first || first.childElementCount || first.textContent !== title.textContent) return;
+    // The header collapses whitespace that literal text keeps.
+    if (first.matches('.literal') && /\s{2}|[^\S ]/.test(first.textContent!)) return;
     // scrollWidth is rounded: it misses a title cut by less than a pixel.
     const text = document.createRange(); text.selectNodeContents(title);
     first.hidden = text.getBoundingClientRect().width <= title.getBoundingClientRect().width + .01;

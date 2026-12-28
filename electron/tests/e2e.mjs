@@ -2831,6 +2831,19 @@ try {
     const saved = call('snapshot',{view:'active'}).notes.find(n=>n.id===plain.id);
     call('edit',{id:plain.id,revision:saved.updated_at,text:'Water the beds '.repeat(20)+'\n\nTwice a week.'});
     await heading.waitFor();
+    // A saved edit shows without waiting for the next poll, which a hidden document skips.
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});});
+    await preview.getByRole('button',{name:'Edit text…',exact:true}).click();
+    const plainEditor = page.getByRole('dialog',{name:`Edit task ${plain.id}`,exact:true}).getByRole('textbox',{name:'Task text'});
+    await plainEditor.fill('Water the pots\n\nTwice a week.'); await plainEditor.press('Control+Enter');
+    await preview.getByRole('heading',{name:'Water the pots',exact:true}).waitFor({timeout:5000});
+    await page.evaluate(()=>{delete document.hidden;});
+    // Literal text keeps whitespace that the header collapses.
+    const gui = join(env.XDG_CONFIG_HOME,'pinote','config.toml');
+    await mkdir(join(env.XDG_CONFIG_HOME,'pinote'),{recursive:true}); await writeFile(gui,'[gui]\nmarkdown_preview = false\n');
+    call('edit',{id:plain.id,revision:call('snapshot',{view:'active'}).notes.find(n=>n.id===plain.id).updated_at,text:"printf 'a    b'"});
+    await preview.locator('.review-task > .literal').getByText("printf 'a    b'").waitFor();
+    await rm(gui);
     await primary.click();
     await preview.locator('.controls').getByText('In progress',{exact:true}).waitFor();
     await preview.getByRole('button',{name:'Complete',exact:true}).click();
