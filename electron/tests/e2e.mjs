@@ -422,16 +422,17 @@ try {
     await page.screenshot({path:join(root,'agent-reply.png')});
     // Leaving keeps the unsent draft; Ctrl+Enter sends it.
     await page.keyboard.press('Escape'); await details.waitFor({state:'detached'});
-    // The Needs input filter would close the review while the task is briefly Working below.
-    await filter('agent');
     await row(follow).locator('.agent-status').click();
     assert.equal(await reply.inputValue(),'Lin');
     assert.equal(await details.locator('.controls button.primary').count(),1);
-    // Another question keeps the text, but sends it only after an edit.
+    // Another question keeps the text, but sends it only after an edit. The page stays while the filter hides the Working task.
     call('agent_action',{id:follow,revision:task(follow).updated_at,action:'reply',message:'Answered elsewhere'});
-    await details.getByRole('button',{name:'Reset to Assigned',exact:true}).waitFor(); worker(follow,'needs-input','Which distribution?');
+    await details.getByRole('button',{name:'Reset to Assigned',exact:true}).waitFor();
+    assert.equal(await row(follow).count(),0); assert.ok(await reply.isHidden());
+    worker(follow,'needs-input','Which distribution?');
     await details.getByText('Which distribution?').waitFor(); await details.getByText('The question changed since you began writing',{exact:false}).waitFor();
     assert.equal(await reply.inputValue(),'Lin'); assert.ok(await send.isDisabled());
+    assert.ok(await reply.evaluate(n=>n===document.activeElement),'The returning answer box takes focus');
     await reply.press('Control+Enter'); assert.equal(task(follow).agent_status,'needs_input');
     await reply.press('End'); await page.keyboard.type('ux');
     await details.getByText('Ctrl+Enter sends',{exact:false}).waitFor(); await page.keyboard.press('Control+Enter');
@@ -439,6 +440,29 @@ try {
     await untilInPage(page,async id=>!(await window.pinote.loadState()).replies?.[id],follow,'A sent answer leaves no draft');
     assert.equal(task(follow).agent_feedback,'Linux');
     assert.equal(task(follow).agent_status,'working');
+
+    // An ordinary task keeps its page too. With its row hidden, closing the page focuses the composer.
+    await filter('unassigned');
+    const plain = await create('Water the plants'), openPlain = row(plain).locator('[data-row-element="preview"]');
+    // Opening an unread task redraws its row, which drops the focused button.
+    cli(['agent','update',String(plain),'--expected-updated-at',task(plain).updated_at,'--set-json',JSON.stringify({Next:'Check the soil'})]);
+    await row(plain).getByRole('button',{name:'Unread agent update — click to view.',exact:true}).waitFor();
+    const reassign = action => call('agent_action',{id:plain,revision:task(plain).updated_at,action});
+    await openPlain.click(); await details.getByText('Check the soil').waitFor();
+    reassign('assign');
+    await details.getByRole('button',{name:'Unassign',exact:true}).waitFor();
+    assert.equal(await row(plain).count(),0);
+    await back.click(); await details.waitFor({state:'detached'});
+    assert.ok(await draft.evaluate(n=>n===document.activeElement));
+    // Only a task that is gone closes its page by itself.
+    await filter('assigned');
+    await openPlain.click();
+    reassign('unassign');
+    await details.getByRole('button',{name:'Assign to agent',exact:true}).waitFor();
+    assert.equal(await row(plain).count(),0);
+    call('transition',{id:plain,revision:task(plain).updated_at,state:'active',action:'rm'});
+    await details.waitFor({state:'detached'});
+    assert.ok(await draft.evaluate(n=>n===document.activeElement));
 
     const database = call('handshake',{}).database;
     const { Store } = await import('../../backend/src/store.ts');
@@ -2793,7 +2817,7 @@ try {
   agentUpdate(task.updated_at,'Shared update from Pi\n\n' + 'Long preview paragraph.\n\n'.repeat(60));
   await page.getByRole('button',{name:'Unread agent update — click to view.',exact:true}).waitFor();
   await page.screenshot({path:join(root,'agent-update.png')});
-  // The page keeps its scroll position through live updates and closes when its task leaves the list.
+  // The page keeps its scroll position through live updates and closes when its task is done.
   {
     const opener = page.locator(`[data-id="${first}"] [data-row-element="preview"]`), content = page.locator('.review-content');
     const preview = await openPreview(()=>opener.click());

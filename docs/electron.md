@@ -774,7 +774,9 @@ A row's document icon opens the task in the full Pinote window: its text as Mark
 fields and full Pi session IDs. A blue dot on the icon marks an unread agent update. A list field's
 entries appear as chips in the field's format, including a value still saved as text.
 
-- **Back** or **Escape** returns to the list. The header also has **Copy note** and **Edit text…**,
+- **Back** or **Escape** returns to the list. The page stays open when its task stops matching the
+  filters. It closes after a review action, or when the task is completed, archived or otherwise
+  leaves the active list. The header also has **Copy note** and **Edit text…**,
   which is disabled while an agent's work awaits review.
 - The footer shows the status and the next action: **Start** or **Complete**, and **Assign to
   agent**. Tasks assigned to an agent show their [review actions](#agent-tasks) instead.

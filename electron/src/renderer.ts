@@ -2112,12 +2112,15 @@ function openReview(initial: Task, trigger: string): void {
     const row = rowNodes.get(id);
     // The row may have been redrawn, without the control that opened the page.
     if (!row?.contains(document.activeElement)) (row?.querySelector<HTMLElement>(trigger) ?? row?.querySelector<HTMLElement>('.task-title'))?.focus({ preventScroll: true });
+    // The filter may hide the row by now.
+    if (document.activeElement === document.body) composer.focus();
   };
 
   let rendered = '', painted = '', request = 0;
   page.update = () => {
     const task = current();
-    if (!task || !visible(task)) {
+    // The page outlasts filters: a question answered elsewhere must not close it while you type.
+    if (!task) {
       if (layers.at(-1) === page) page.close();
       return;
     }
@@ -2138,7 +2141,7 @@ function openReview(initial: Task, trigger: string): void {
         review: { sidebar, task: taskText, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
       reply.update(task); drawControls(task);
       fitTitle();
-      if (layers.at(-1) === page && !page.panel.contains(document.activeElement)) back.focus();
+      if (layers.at(-1) === page && !page.panel.contains(document.activeElement) && !reply.focus()) back.focus();
     }
     const token = ++request;
     const prs = fieldText(task.agent_notes.PRs ?? ''), legacy = fieldText(task.agent_notes.PR ?? '');
