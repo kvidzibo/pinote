@@ -87,10 +87,12 @@ Each row shows the task's first line as its title. **+N** counts the characters
 below the title, excluding leading and trailing whitespace. Counts of 1,000 or
 more use **k** (for example, **+2.1k** for 2,120). Hover over the count to see
 the exact number. Click a task's play icon to start it, then its checkmark to
-complete it.
+complete it. Click the text, or press **Enter** on it, to open the editor; a managed
+or agent-created task opens its review instead. Dragging selects and copies text,
+and **Ctrl/Cmd+click** selects the task.
 The toolbar's **Menu** button holds **Select tasks…**, **Find tasks…**, **Later**,
-scheduled reminders, Archive (with a search, a time range and restore), draft
-recovery and **Quit Pinote**.
+scheduled reminders, Archive (with a search, a time range and restore),
+**Collapse checklist**, the phone connection, draft recovery and **Quit Pinote**.
 
 - **Find tasks:** **Ctrl+F** or **Menu → Find tasks…** puts a search field in
   place of the toolbar's new-task items. The list keeps the tasks whose text or
@@ -104,9 +106,10 @@ recovery and **Quit Pinote**.
   again if it was in progress. Tasks changed elsewhere or through Multi-select,
   which asks first, leave without it.
 - **Collapsed**, the window is as tall as the editor and toolbar; a dialog
-  opened from the toolbar makes room for itself.
-- When the tag filter hides every task except those in progress, the list
-  says so and offers **Show all tasks**.
+  opened from the toolbar makes room for itself. The toolbar then always has the
+  button to expand it again.
+- While a filter hides tasks, a bar above the list names it, counts the hidden
+  tasks and offers **Show all**.
 
 The cog beside it opens **Settings** with a sidebar in three groups:
 **Tags**, **Templates**, **Fields** and **Actions** for tasks,
@@ -208,10 +211,12 @@ last tabs. Settings reopens on the tab used last.
   reorder it: top to bottom is left to right, and items after **Flexible space**
   sit at the right edge. **Show** hides or shows just that item; **Settings** always
   stays. **Style** lets you choose **Icon only** for the new-task tag,
-  **Template**, all three launch pickers and the filter. **Later**, **Scheduled reminders**, **Archive**, **Recover edit
-  drafts** and **Find tasks** are hidden by default and stay in **Menu** when shown as buttons. A
-  hidden tag picker keeps its value for new tasks, and without **Move
-  window** the window moves only through the window manager. The reset button
+  **Template**, all three launch pickers and the filter. By default, new-task
+  controls are on the left and **Queue manager**, **Filter**, **Menu** and
+  **Settings** on the right. The separate launch pickers and **Move window** are
+  hidden, as are the buttons for **Menu** entries, which stay in **Menu** when shown. A
+  hidden tag picker keeps its value for new tasks. Drag the empty space
+  between the two groups to move the window. Customized toolbars stay as they were. The reset button
   beside the heading restores the default. The layout is saved on this device.
 - **Template**, beside the new-task tag (an icon only in narrow windows), lists
   saved templates; searching and the keyboard work as in the tag list. Picking
@@ -223,6 +228,8 @@ last tabs. Settings reopens on the tab used last.
   This comes from task history, so typing the same title counts too, while
   tasks created by agents don't. Renaming the tag or changing the template's
   title starts over.
+- **Launch options** (**▾** beside **Add and start in Kitty**) holds the three pickers
+  below and is highlighted while one is set. Each can also be a toolbar button of its own.
 - **Start command** (terminal icon) searches the same personal Pi prompts as
   typing `/`. The selection applies to every [Start in Kitty](#start-in-kitty),
   including existing tasks. It stays on this device across restarts, even if
@@ -429,7 +436,7 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   silently while the manager is stopped.
   Check Kitty before retrying an uncertain launch. A missed heartbeat can
   take 15 seconds to detect; startup can take up to two minutes.
-- **Reply to agent** notifies the owning manager to continue with the same
+- **Send reply** notifies the owning manager to continue with the same
   worker. You can instead answer a pending question directly in that
   Manager's chat. The first recorded answer returns the task to Working.
   With backend 0.68.0+ and pi-note 0.104.0+, **Agent complete** frees the
@@ -470,8 +477,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   **Back** or **Escape** returns to the list. Wide windows show the report and
   task on the left, saved fields and Pi sessions on the right. In narrower
   windows they stack. Use the copy buttons for paths and session IDs.
-  Agent summaries and questions display Markdown tables when Markdown preview
-  is enabled. The rest of the report stays plain text.
+  Agent summaries and questions display as Markdown when Markdown preview is
+  enabled. A row that does not fit its table is shown as text below it.
 - With backend 0.66.0+, the review clock runs from pickup until **Agent
   complete**, including time waiting for answers or PR merges. Asking for
   changes starts a fresh clock on the next pickup. Older reports without a
@@ -479,14 +486,16 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - For workers launched with pi-note 0.102.0+, the feather and robot count
   accepted Light and Standard Pi Child tasks for this launch. Their combined
   cost appears under the latest worker in the Task total breakdown.
-  The Pi Review bubble shows **—** before review, **R2** during round two,
-  and **×2 ✓** for a clean result after two runs. Hover for the outcome. **?** means review information is unavailable.
+  The Pi Review bubble shows **R2** during round two and **×2 ✓** for a clean
+  result after two runs. Hover for the outcome. Metrics without a value are hidden.
 - Review colours each saved PR link like Pi’s bottom bar: green for passing,
   amber for pending, red for failed checks or conflicts, blue for merged and
   neutral for closed or unavailable. The enabled PR watcher supplies added and
   deleted line counts (for example, `+128 −43`); stale or missing checks show
   no counts.
-- **Reply to agent** returns a question to Working. **Reset to Assigned**
+- Answer a question in the box below it: **Send reply** or **Ctrl+Enter** returns
+  the task to Working. An unsent answer or change request is kept when you
+  leave, also across restarts. **Reset to Assigned**
   queues work afresh. **Unassign** immediately clears the report and feedback
   without changing the task’s active/in-progress state or stopping the worker.
   The manager releases the task, but the original Pi worker keeps it selected
@@ -508,8 +517,8 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
   unrecognized entries to one supported PR link per line. Electron checks
   again on restart. Pinote never merges a PR or accepts a report automatically.
 - **Agent complete** keeps the report, text and handoff fields available for
-  review. **Request changes** replaces any prior feedback and returns the task
-  to Assigned. **Accept & mark Done** completes the task and triggers normal
+  review. **Request changes** opens a box below the report; **Send changes** or
+  **Ctrl+Enter** replaces any prior feedback and returns the task to Assigned. **Accept & mark Done** completes the task and triggers normal
   completion handlers, including any enabled worktree cleanup. The original
   idle Pi worker exits normally and its dedicated Kitty tab closes, even if
   the manager has restarted. This leaves the manager and session history
@@ -525,11 +534,14 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 ### Task actions
 
 - Right-click task text, use its Actions button, or press **Shift+F10** or the
-  **Menu** key to open an inline toolbar under the task: **Start/Reset**, **Complete**, archive,
-  **Start in Kitty…**, **Copy note**, **Duplicate task**, **Export**, **Edit**, **Later or reminder…**, **Tag** and your
-  [custom actions](#custom-actions). Navigate
+  **Menu** key to open an inline toolbar under the task: first editing (**Edit**, **Tag**,
+  **Later or reminder…**), then running (**Start/Reset**, **Complete**, **Start in Kitty…**,
+  assignment), then **Copy note**, **Duplicate task** and **Export**, your
+  [custom actions](#custom-actions), and **Remove to archive** in red. The
+  hovered or focused action is named below. **Start** and **Preview** are left out
+  while the row shows them. A menu order you changed stays as it was. Navigate
   with arrow keys or **Home/End**, activate with **Enter/Space**, and dismiss
-  with **Close**, the Actions button, **Escape**, **Tab** or a click outside.
+  with the Actions button, **Escape**, **Tab** or a click outside.
 - **Copy note** puts the task text on the clipboard. **Duplicate task** creates
   a new, unstarted task with the saved text, tag, fields and pictures. It has
   its own history and no reminders or Pi sessions. Older action menus get
@@ -598,8 +610,9 @@ plain Pi. Bash can still edit files; the tool list is not a sandbox.
 - **Later → Scheduled** (also **Menu → Scheduled reminders**) shows dated reminders.
   Changing a reminder to **No date** cancels its timer. To schedule a task, choose
   **Later or reminder…** and use the local date-time picker with quick times (**+1 h**,
-  **Today 18:00** until then, **Tomorrow 09:00** and the next **Mon 09:00**) and
-  says how far away the chosen time is. Skipped or repeated
+  **Today 18:00** until then, **Tomorrow 09:00** and the next **Mon 09:00**). It opens
+  on tomorrow 09:00, or on the time of an existing reminder. The button names the
+  time it sets and is off for a past one. Skipped or repeated
   daylight-saving times are rejected; choose another time or use `pinote schedule`
   with an explicit offset. See [scheduled reminders](usage.md#scheduled-reminders).
 
@@ -729,12 +742,13 @@ Electron only.
   progress. The final **No tag** option (`#`) selects tasks without a tag
   or clears the tag in a picker. These tasks have no badge in the list.
   In the filter, **All** and **None** check or clear every tag.
-  A highlighted funnel means a filter is active. It shows `#` when only the
-  no-tag option is selected. The number always counts all visible tasks,
-  including in-progress tasks, which bypass the tag filter.
+  A highlighted funnel means a filter is active. While it hides tasks, it shows
+  the visible and total number, such as `6/12`. In-progress tasks bypass the tag
+  filter and always count as visible. New profiles start with every tag shown.
 - **Settings → Tags** renames a tag across its tasks, sets or clears its
   default Kitty folder, creates tags, and deletes them after confirmation
-  (keeping tasks and history). The confirmation can also move the tag's
+  (keeping tasks and history). The confirmation says how many tasks lose the tag,
+  archived and scheduled ones included (an external backend needs 0.84.0+). It can also move the tag's
   open tasks, scheduled ones included, to the archive as removed.
 - **Defaults → Base folder**, the first entry of the list, prefills each new tag's folder with `<base folder>/<tag>` (`/`
   in the name becomes `-`). The New tag dialog shows whether the folder already

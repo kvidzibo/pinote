@@ -208,6 +208,12 @@ export class Store {
       this.retagAll(a,b); this.run('DELETE FROM tags WHERE name=?',a); return true;
     });
   }
+  /** Every task `delete_tag` clears the tag from, and the open ones its `archive` removes. */
+  tag_usage(name:string):{tasks:number;open:number} {
+    const tag=validate_tag(name); if(tag===null||!this.row('SELECT 1 FROM tags WHERE name=?',tag)) throw new NoteError(missingTag);
+    const r=this.row("SELECT COUNT(*) AS tasks, COUNT(CASE WHEN state IN ('active','in_progress','scheduled') THEN 1 END) AS open FROM notes WHERE tag=?",tag)!;
+    return {tasks:Number(r.tasks),open:Number(r.open)};
+  }
   /** `archive` also removes the tag's open tasks: active, in progress and scheduled. */
   delete_tag(name:string,archive=false):boolean {
     const tag=validate_tag(name); if(tag===null) throw new NoteError('Tag name cannot be empty.');

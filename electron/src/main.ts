@@ -194,6 +194,8 @@ function popupMenu(request: MenuRequest): Promise<MenuAction | null> {
       item('select', 'Select tasks…', 'edit-select-all'), { ...item('find', 'Find tasks…', 'edit-find'), accelerator: 'CmdOrCtrl+F', registerAccelerator: false }, separator,
       item('later', 'Later', 'preferences-system-notifications'), item('scheduled', 'Scheduled reminders', 'preferences-system-notifications'),
       item('archive', 'Archive', 'archive'), separator,
+      collapsed ? item('collapse', 'Expand checklist', 'view-expand') : item('collapse', 'Collapse checklist', 'view-collapse'),
+      item('phone', phoneOn ? 'Stop phone connection' : 'Allow phone connection', 'smartphone'), separator,
       item('drafts', 'Recover edit drafts…', 'document-revert'), separator, item('close', 'Quit Pinote', 'window-close'),
     ]);
     const content = owner.getContentBounds();

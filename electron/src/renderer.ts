@@ -5,13 +5,13 @@ import { undo, undoDepth } from '@codemirror/commands';
 import { matchingTag } from './tag-match';
 import { THINKING_LEVELS } from '../../backend/src/launch';
 import type { Task, Tag, TagFolderStatus, AgentRun, Snapshot, UIState, LaunchSelection, Operations, RendererOperation, Result, MenuPoint, MenuRequest, MenuAction } from './protocol';
-import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
-import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
+import { actionForTag, applyTaskActions, commandFields, commandLines, shownCommand, splitArguments, CUSTOM_ACTION_ICONS, KITTY_ACTION, CUSTOM_ACTION_LIMITS, customActionId, customActionProblem, customIconFile, customIconUrl, findCustomAction, unavailableForAgent, unavailableInAssignedLayout, defaultBulkActions, defaultTaskActions, fieldIconUrl, defaultToolbar, initialState, normalizeTaskActions, normalizeToolbar, isLayoutField, layoutFieldId, taskActionGroup, TASK_ACTION_STATES, TOOLBAR_LABELLED, TOOLBAR_REQUIRED } from './protocol';
+import type { BulkActionId, BulkActions, BuiltinTaskActionId, CustomAction, Mutation, PhoneReport, SettingsTab, TaskActionId, TaskActionState, TaskActionPreferences, ReplyDraft, TaskRowElementId, TaskRowLabelId, TaskRowStyle, Template, LayoutFieldId, ToolbarItemId, ToolbarSettings } from './protocol';
 import type { PhoneStatus } from './phone-link';
 import { managerToolbar } from './manager-toolbar';
 import { agentLabels, el, fillPreview, updateReviewPRs, withFieldIcon } from './preview-content';
 import { openImagesOnClick } from './image-open';
-import { reminderDelay, reminderPresets, shortAge } from './reminder-times';
+import { reminderDelay, reminderLabel, reminderPresets, shortAge } from './reminder-times';
 import type { AutostartMode, StartSource, KittyShared, FieldDefinition, FieldDisplay, FieldSettings, FieldType, FieldValue, FooterInput, FooterSettings, ImageView, KittySettings, TaskCompletionAction, TaskContextUpdates, WindowSettings, WindowStartup, PreviewData, Watcher, WatcherEntry, WatcherParam, WatcherSettings, WatcherValue } from './protocol';
 import { APP_EVENTS, DEFAULT_KITTY_START_PROMPT, DEFAULT_KITTY_TAB_TITLE, FIELD_EVENTS, TASK_EVENTS, WATCHER_LIMITS, savedTagName, tagFolderPath, templateProblem, validKittyCommandPrefix, validKittyEndings, validKittyStartPrompt, validKittyTabTitle } from './protocol';
 import { fieldItems, fieldText, formatPlaceholders } from '../../pi/field-values.ts';
@@ -27,6 +27,8 @@ const composer = composerEditor.dom; composer.id = 'draft';
 composer.addEventListener('blur', () => { if (composerEditor.releaseImages()) void pruneImages(); });
 $('draft-host').addEventListener('load', () => fitWindow(), true);
 const composerHint = el('span', undefined, 'composer-hint'); composerHint.setAttribute('aria-hidden', 'true'); $('draft-host').append(composerHint);
+// Says what the filter hides; the tag filter never hides tasks in progress.
+const filterBar = el('div', undefined, 'filter-bar'), filterText = el('span'); filterBar.hidden = true;
 const toolbar = $('toolbar'), notice = $('notice'), popupRoot = $('popups');
 new ResizeObserver(() => document.documentElement.style.setProperty('--notice-height', `${notice.hidden ? 0 : notice.getBoundingClientRect().height + 6}px`)).observe(notice);
 let state: UIState = initialState();
@@ -123,7 +125,7 @@ function fitWindow(): void {
   const rows = (shown: (task: Task) => boolean) => Math.min(active!.notes.filter(shown).length + waiting, Math.max(2, active!.config.maxVisibleNotes)) * 34;
   // A search keeps the height of the unsearched list, so the window does not jump with every key.
   const list = Math.max(finding ? rows(listed) : 0, rows(visible) + (ordinary.querySelector<HTMLElement>('.empty')?.offsetHeight ?? 0));
-  const height = list + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + (document.querySelector<HTMLElement>('.task-actions')?.offsetHeight ?? 0);
+  const height = list + (filterBar.hidden ? 0 : filterBar.offsetHeight + 4) + (bulkBar.hidden ? $('composer') : bulkBar).offsetHeight + shownNotice + 20 + Array.from(document.querySelectorAll<HTMLElement>('.task-actions, .task-action-name'), node => node.offsetHeight).reduce((sum, value) => sum + value, 0);
   const minimum = layers.some(l => l.kind === 'settings' || l.kind === 'edit' || l.kind === 'bulk') ? 560
     : layers.some(l => l.kind === 'review') ? 360 : laterOpen ? 320 : undefined;
   void api.fit(height, minimum).catch(e => console.error(message(e)));
@@ -168,8 +170,7 @@ function button(icon: IconSource | null, label: string, action: (event: MouseEve
   return b;
 }
 function showTag(control: HTMLButtonElement, label: HTMLElement, name: string | null): void {
-  control.querySelector('img')!.hidden = !name;
-  label.textContent = name || '#';
+  label.textContent = name || 'No tag'; control.classList.toggle('no-tag', !name);
 }
 function tagBadge(name: string, style: TaskRowStyle = 'both'): HTMLElement {
   const badge = el('span', undefined, 'badge'); badge.title = name;
@@ -254,7 +255,7 @@ async function pruneImages(): Promise<void> {
 const BUSY_POLLS = 5;
 let busyPolls = 0;
 function call<K extends RendererOperation>(name: K, params: Operations[K]['params'], drainEdit = false, polled = false): Promise<Operations[K]['result'] | null> {
-  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
+  return submit(name !== 'snapshot' && name !== 'completions' && name !== 'template_uses' && name !== 'tag_usage', () => (api[name] as (p: Operations[K]['params']) => Promise<Result<Operations[K]['result']>>)(params), drainEdit, polled);
 }
 async function submit<T>(write: boolean, send: () => Promise<Result<T>>, drainEdit = false, polled = false): Promise<T | null> {
   if (write && (readonly || (closing && !drainEdit) || !active)) { report('Read-only: writes are disabled until tasks and configuration load safely. Copy drafts to recover them.'); return null; }
@@ -313,6 +314,10 @@ function matchesAgent(task: Task): boolean {
 function listed(task: Task): boolean { return matchesAgent(task) && !inLater(task) && (isProgress(task) || matches(task)); }
 function found(task: Pick<Task, 'text' | 'tag'>): boolean { return !findQuery || task.text.toLocaleLowerCase().includes(findQuery) || (task.tag ?? '').toLocaleLowerCase().includes(findQuery); }
 function visible(task: Task): boolean { return listed(task) && found(task); }
+function filterName(): string {
+  const tags = state.filters === null ? '' : state.filters.map(tag => tag || 'No tag').join(', ') || 'In progress only';
+  return [tags, agentFilter === 'all' ? '' : filterOptions[agentFilter]].filter(Boolean).join(' · ');
+}
 function clearFilters(): void { agentFilter = 'all'; selectAll(); }
 function selectAll(): void { state.filters = null; saveSoon(); renderTasks(); renderToolbar(); }
 function showSaved(id?: number, created?: Pick<Task, 'text' | 'tag'>): void {
@@ -462,16 +467,23 @@ function placeholderChips(target: HTMLInputElement | HTMLTextAreaElement, names:
 }
 /** An icon button that also shows `text`. */
 function labelled(control: HTMLButtonElement, text: string): HTMLButtonElement { control.append(el('span', text)); control.classList.add('labelled'); return control; }
+/** Cancel, then the named action: red when it destroys something. */
+function dialogButtons(panel: HTMLElement, cancel: () => void, label: string, action: () => unknown, danger = false, icon: IconSource = danger ? 'trash' : 'done'): void {
+  const bar = controls(panel), confirm = labelled(button(icon, label, action), label), dismiss = textButton('Cancel', cancel);
+  bar.classList.add('dialog-buttons'); dismiss.classList.add('labelled'); confirm.classList.add(danger ? 'danger' : 'primary');
+  bar.append(dismiss, confirm);
+}
 /** `option` adds an unchecked checkbox; the action gets whether it was checked. */
-function confirmAction(title: string, description: string, action: (option: boolean) => Promise<void>, confirm = 'Confirm', option?: string): void {
-  const modal = layer(title), toggle = el('input'); modal.panel.append(el('p', description));
+function confirmAction(title: string, description: string | (string | Node)[], confirm: string, action: (option: boolean) => Promise<void>, { danger = false, option }: { danger?: boolean; option?: string } = {}): void {
+  const modal = layer(title), toggle = el('input'), text = el('p');
+  text.append(...[description].flat()); modal.panel.append(text);
   if (option) { toggle.type = 'checkbox'; const label = el('label', undefined, 'setting-toggle'); label.append(toggle, el('span', option)); modal.panel.append(label); }
-  const bar = controls(modal.panel); bar.append(textButton('Cancel', modal.close), textButton(confirm, async () => { await action(toggle.checked); modal.close(); }));
+  dialogButtons(modal.panel, modal.close, confirm, async () => { await action(toggle.checked); modal.close(); }, danger);
 }
 // Keep controls mounted: polling must not steal keyboard focus or break dialog focus return.
 const tagControl = button('tag', 'New-task tag', () => tagsMenu('creation'));
 tagControl.className = 'creation-tag';
-const tagLabel = el('span'); tagControl.append(tagLabel);
+const tagLabel = el('span'); tagControl.append(tagLabel, el('span', '▾', 'tag-chevron'));
 tagControl.addEventListener('contextmenu', e => { e.preventDefault(); creationTag = null; saveSoon(); renderToolbar(); });
 // An action, not a state: its label never changes.
 const templateControl = button('template', 'Insert template', () => templatesMenu());
@@ -487,6 +499,8 @@ const launchPickers = {
   launchThinking: launchPicker('launchThinking', 'Launch thinking', 'brain', 'thinking levels',
     'Overrides the thinking level for Start in Kitty. None keeps the model’s level. Off explicitly disables thinking when supported.', async () => THINKING_LEVELS),
 };
+const launchControl = button(null, 'Launch options', launchMenu);
+launchControl.id = 'launch-options'; launchControl.setAttribute('aria-haspopup', 'dialog'); launchControl.append(el('span', '▾', 'tag-chevron'));
 const bot = { src: customIconUrl('bot') }, managerIcon = { src: 'icons/lucide-network.svg' };
 const assignControl = button(bot, 'Assign next task to agent', () => {
   assignNext = !assignNext; renderToolbar(); composer.focus();
@@ -513,24 +527,27 @@ addStartControl.addEventListener('contextmenu', e => {
 // Switches the phone link like Settings → Phone. The main process reports every change, also when the idle time ends it.
 let phoneEnabled = false, phoneProblem = '', phoneSwitching = false;
 const phoneIcon = { src: customIconUrl('smartphone') };
-const phoneControl = button(phoneIcon, 'Allow phone connection', async () => {
-  if (phoneSwitching) return;
+const phoneControl = button(phoneIcon, 'Allow phone connection', togglePhone);
+async function togglePhone(): Promise<void> {
+  if (phoneSwitching || readonly && !phoneEnabled) return;
   phoneSwitching = true;
   try { const status = await api.setPhoneLink(!phoneEnabled, false); if (status.problem) report(status.problem); }
   catch (error) { report(ipcMessage(error)); }
   finally { phoneSwitching = false; }
-});
+}
 phoneControl.id = 'phone-connection';
 function showPhoneStatus(status: PhoneStatus): void { phoneEnabled = status.enabled; phoneProblem = status.problem ?? ''; renderToolbar(); }
 api.onPhoneStatus(showPhoneStatus);
 const manager = managerToolbar(api.manager, button, () => stateLoaded && !closing, () => !readonly);
 const filterControl = button('filter', 'Filter by tag', () => tagsMenu('filter'));
 const filterCount = el('span', undefined, 'filter-count'); filterControl.append(filterCount);
+{ const image = el('img'); image.src = iconUrl('filter'); image.alt = ''; filterBar.append(image, filterText, labelled(button('clear', 'Show all tasks', clearFilters), 'Show all')); ordinary.before(filterBar); }
 async function toggleChecklist(): Promise<void> {
   const next = !collapsed; if (next) closeFind(false);
-  await api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next;
+  // Set before main answers: a fit sent meanwhile must already use the new state's height.
+  const resized = api.collapse(next); collapsed = next; baseline = false; checklist.hidden = next; await resized;
   if (!next) restoreScroll();
-  saveSoon(); renderToolbar();
+  placeToolbar(false); saveSoon(); renderToolbar();
 }
 const collapseControl = button('collapse', 'Collapse checklist', toggleChecklist);
 const moveControl = button('move', 'Drag to move window', () => undefined); moveControl.className = 'move-handle';
@@ -542,6 +559,7 @@ const toolbarItems: Record<ToolbarItemId, { icon: IconSource; label: string; nod
   assign: { icon: bot, label: 'Assign next task to agent', node: assignControl },
   ...launchPickers,
   addStart: { icon: addStartIcon, label: 'Add and start in Kitty', node: addStartControl },
+  launch: { icon: { src: customIconUrl('sliders-horizontal') }, label: 'Launch options', node: launchControl },
   manager: { icon: managerIcon, label: 'Queue manager', node: manager.control },
   space: { icon: 'space', label: 'Flexible space', node: el('span', undefined, 'toolbar-space') },
   phone: { icon: phoneIcon, label: 'Allow phone connection', node: phoneControl },
@@ -579,7 +597,8 @@ function closeFind(focus = true): void {
 function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
   const nodes: HTMLElement[] = [];
   for (const id of settings.order) {
-    if (settings.hidden.includes(id)) continue;
+    // A collapsed checklist always offers its way back.
+    if (settings.hidden.includes(id) && (copy || !collapsed || id !== 'collapse')) continue;
     if (!copy && finding && ['tag', 'template', 'space', 'find'].includes(id)) continue;
     const node = copy ? toolbarItems[id].node.cloneNode(true) as HTMLElement : toolbarItems[id].node;
     // A copy must not drag the window.
@@ -589,7 +608,7 @@ function toolbarNodes(settings: ToolbarSettings, copy = false): HTMLElement[] {
   }
   return nodes;
 }
-function placeToolbar(): void {
+function placeToolbar(fit = true): void {
   const focused = document.activeElement;
   const nodes = toolbarNodes(normalizeToolbar(state.toolbar));
   if (!nodes.includes(assignControl)) assignNext = false;
@@ -598,10 +617,15 @@ function placeToolbar(): void {
   if (!nodes.includes(manager.control)) manager.close();
   toolbar.replaceChildren(...nodes); manager.sync();
   if (focused instanceof HTMLElement && toolbar.contains(focused)) focused.focus({ preventScroll: true });
-  fitWindow();
+  if (fit) fitWindow();
 }
 function renderToolbar(): void {
-  for (const picker of Object.values(launchPickers)) picker.render();
+  const pickers = Object.values(launchPickers);
+  for (const picker of pickers) picker.render();
+  launchControl.classList.toggle('chosen', pickers.some(picker => picker.node.classList.contains('chosen')));
+  launchControl.title = ['Launch options', ...pickers.filter(picker => picker.node.classList.contains('chosen')).map(picker => picker.summary())].join(' · ');
+  launchControl.setAttribute('aria-label', 'Launch options');
+  for (const item of layers) if (item.kind === 'launch') item.update?.();
   assignControl.disabled = readonly || adding;
   assignControl.setAttribute('aria-pressed', String(assignNext));
   const blocked = startBlocked();
@@ -617,13 +641,18 @@ function renderToolbar(): void {
   tagControl.title = `New-task tag: ${creationTag ?? 'No tag'}`; tagControl.setAttribute('aria-label', tagControl.title);
   const hiddenTask = notice.querySelector<HTMLElement>('[data-hidden-task]')?.dataset.hiddenTask;
   if (hiddenTask && !readonly && !active?.notes.some(t => t.id === Number(hiddenTask) && !visible(t))) notice.hidden = true;
-  const count = active?.notes.filter(visible).length ?? 0;
-  filterCount.textContent = state.filters?.length === 1 && state.filters[0] === '' ? `# ${count}` : String(count);
-  filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} visible tasks, including in-progress)`;
+  const current = active?.notes.filter(task => !inLater(task)) ?? [], count = current.filter(listed).length, hidden = current.length - count;
+  filterCount.textContent = hidden ? `${count}/${current.length}` : String(count);
+  filterBar.hidden = !hidden;
+  if (hidden) {
+    filterText.replaceChildren('Showing ', el('strong', filterName()), ' · ', el('b', `${hidden} task${hidden === 1 ? '' : 's'} hidden`));
+    filterText.title = filterText.textContent!;
+  }
+  filterControl.title = `Filter by tag: ${state.filters === null ? 'All' : state.filters.length ? state.filters.map(t => t || 'No tag').join(', ') : 'None'} (${count} of ${current.length} tasks shown, including in-progress)`;
   if (agentFilter !== 'all') filterControl.title += ' · ' + filterOptions[agentFilter];
   filterControl.setAttribute('aria-label', filterControl.title);
   filterControl.classList.toggle('filter-active', state.filters !== null || agentFilter !== 'all');
-  if (finding && active) findCount.textContent = findQuery ? `${count} of ${active.notes.filter(listed).length}` : '';
+  if (finding && active) findCount.textContent = findQuery ? `${active.notes.filter(visible).length} of ${count}` : '';
   collapseControl.title = collapsed ? 'Expand checklist' : 'Collapse checklist'; collapseControl.setAttribute('aria-label', collapseControl.title);
   collapseControl.querySelector('img')!.src = `icons/${icons[collapsed ? 'expand' : 'collapse']}-symbolic.svg`;
   refreshToolbarPreview?.(); fitWindow();
@@ -651,6 +680,8 @@ async function openMenu(event: MouseEvent): Promise<void> {
       if (collapsed) await toggleChecklist();
       selectionMode(true); break;
     case 'find': await openFind(); break;
+    case 'collapse': await toggleChecklist(); break;
+    case 'phone': await togglePhone(); break;
     case 'later': case 'scheduled': auxiliary(action); break;
     case 'archive': auxiliary('archive'); break;
     case 'drafts': recoverDrafts(); break;
@@ -833,7 +864,7 @@ function openSettings(tab: SettingsTab = state.settingsTab ?? 'tags', item?: str
     leaving = false;
     if (!unsaved.size) { leave(); return; }
     const names = settingsTabs.filter(([id]) => unsaved.has(id)).map(([, text]) => text).join(', ');
-    confirmAction('Discard changes?', autosave() ? `Changes in ${names} are not saved and will be lost.` : `Unsaved changes in ${names} will be lost.`, async () => leave());
+    confirmAction('Discard changes?', autosave() ? `Changes in ${names} are not saved and will be lost.` : `Unsaved changes in ${names} will be lost.`, 'Discard changes', async () => leave(), { danger: true });
   };
   tabs.forEach((_tab, index) => label(index)); select(tab); fitWindow();
 }
@@ -906,7 +937,7 @@ function configureComposer(modal: Pane): void {
   }
   const reset = button('reset', 'Restore default toolbar', () => { if (readonly || holding) return; changed(defaultToolbar()); }, readonly);
   const toolbar = settingSection('Toolbar', preview, headings, list, position,
-    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
+    el('p', 'Drag or use ↑ / ↓: top to bottom is left to right, and items after Flexible space sit at the right edge. Drag that space in the toolbar to move the window. Collapse and phone connection are in Menu too. Later, Scheduled reminders, Archive and Recover edit drafts stay in Menu too. A hidden tag picker keeps its value for new tasks.', 'tag-hint'));
   toolbar.firstElementChild!.append(reset); modal.panel.append(toolbar);
   draw();
   // A changed start is ready to type into once the page closes.
@@ -1367,28 +1398,28 @@ function taskContent(task: Task, preferences: TaskActionPreferences, sample?: { 
   const title = el('span', at < 0 ? text : undefined, 'task-title');
   if (at >= 0) title.append(text.slice(0, at), el('mark', text.slice(at, at + findQuery.length)), text.slice(at + findQuery.length));
   title.title = [task.text, dueLabel(task)].filter(Boolean).join('\n'); title.tabIndex = sample ? -1 : 0;
-  const expandable = !sample && !!(task.agent_status || task.agent_origin);
-  if (expandable) {
+  // A click or Enter opens the task: its agent review, or the editor.
+  const openTask = () => { if (task.agent_status || task.agent_origin) openReview(task, '.task-title'); else edit(task); };
+  if (!sample) {
     title.setAttribute('role', 'button');
     title.setAttribute('aria-haspopup', 'dialog');
+    title.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, title); });
     title.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openReview(task, '.task-title'); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(); }
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openTaskActions(task, title); }
+    });
+    title.addEventListener('click', event => {
+      if (nativeMenuOpen || closing) return;
+      if (event.ctrlKey || event.metaKey) { selectionMode(true, task.id); return; }
+      const selection = window.getSelection()?.toString();
+      if (!selection) { openTask(); return; }
+      // Dragging selects text. A click inside a selection may collapse it only after this event.
+      setTimeout(() => {
+        if (window.getSelection()?.toString() === selection) void api.copy(selection).catch(e => report(message(e)));
+        else if (title.isConnected && window.getSelection()?.isCollapsed) openTask();
+      }, 0);
     });
   }
-  if (!sample) title.addEventListener('contextmenu', e => { e.preventDefault(); openTaskActions(task, title); });
-  if (!sample) title.addEventListener('keydown', e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openTaskActions(task, title); } });
-  if (!sample) title.addEventListener('mouseup', event => {
-    if (event.button !== 0 || nativeMenuOpen) return;
-    if (event.ctrlKey || event.metaKey) { selectionMode(true, task.id); return; }
-    const selection = window.getSelection()?.toString();
-    if (!selection) { if (expandable) openReview(task, '.task-title'); else composer.focus(); return; }
-    // A click inside a selection collapses it only after mouseup. Keep a real selection
-    // focused so Ctrl+C copies the title text, not the draft's current line.
-    setTimeout(() => {
-      if (window.getSelection()?.toString() === selection) void api.copy(selection).catch(e => report(message(e)));
-      else if (document.activeElement === title && window.getSelection()?.isCollapsed) composer.focus();
-    }, 0);
-  });
   const content = el('div', undefined, 'task-content');
   const menuButton = () => button('more', `Actions for task ${task.id}`, event => { if (sample) return; if (taskActions?.task.id === task.id) closeTaskActions(); else openTaskActions(task, event.currentTarget as HTMLElement); });
   for (const id of preferences.row) {
@@ -1536,7 +1567,7 @@ function transitionSelected(action: 'done' | 'rm'): void {
   const status = el('p', 'You can restore these tasks from the archive.');
   modal.panel.append(status);
   modal.close = () => { if (!modal.panel.inert) close(); };
-  controls(modal.panel).append(textButton('Cancel', close), textButton(verb, async () => {
+  dialogButtons(modal.panel, close, verb, async () => {
     modal.panel.inert = true;
     try {
       for (const [index, task] of tasks.entries()) {
@@ -1547,7 +1578,7 @@ function transitionSelected(action: 'done' | 'rm'): void {
         }
       }
     } finally { close(); selectionMode(false); await refresh(); }
-  }));
+  }, action === 'rm', action === 'rm' ? 'remove' : 'done');
 }
 async function moveSelectedToLater(): Promise<void> {
   if (!active || readonly || !selectedTasks.size || bulkBusy) return;
@@ -1816,6 +1847,7 @@ function taskTotal(panel: HTMLElement) {
     // Older bridges know only the current worker. Never call it the whole task.
     const estimate = costs?.total ?? { usd: worker, partial: true };
     value.textContent = total.textContent = costAmount(estimate.usd, estimate.partial, true);
+    box.hidden = value.textContent === '—';
   }
   return { box, update };
 }
@@ -1826,8 +1858,10 @@ function reviewMetrics(panel: HTMLElement) {
     const node = el('span', undefined, name);
     node.setAttribute('role', 'img');
     row.append(node);
-    return (value: string, description: string, state = '') => {
-      if (node.title === description) return;
+    // A metric without a value is left out.
+    return (value: string | undefined, description = '', state = '') => {
+      node.hidden = value === undefined;
+      if (value === undefined || node.title === description) return;
       node.textContent = value;
       node.title = description;
       node.setAttribute('aria-label', description);
@@ -1839,18 +1873,17 @@ function reviewMetrics(panel: HTMLElement) {
   row.append(price.box);
   function update(id: number, run?: AgentRun) {
     price.update(id, run?.usage);
-    row.classList.toggle('no-run', !run);
+    row.classList.toggle('no-run', !run); row.hidden = !run && price.box.hidden;
     if (!run) return;
     const { started, finished, usage } = run;
     const seconds = Math.max(0, Math.floor(((finished ?? Date.now()) - started) / 1000));
     const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
       .map(n => String(n).padStart(2, '0')).join(':');
     clock(time, (finished === null ? 'Elapsed time: ' : 'Final duration: ') + time, finished === null ? 'live' : 'final');
-    light(String(usage?.light ?? '—'), 'Pi Child · Light: ' + (usage?.light ?? 'unavailable'));
-    standard(String(usage?.standard ?? '—'), 'Pi Child · Standard: ' + (usage?.standard ?? 'unavailable'));
-    if (!usage) return review('?', 'Pi Review unavailable');
+    light(usage?.light == null ? undefined : String(usage.light), 'Pi Child · Light: ' + usage?.light);
+    standard(usage?.standard == null ? undefined : String(usage.standard), 'Pi Child · Standard: ' + usage?.standard);
+    if (!usage || usage.review === 'none') return review(undefined);
     const { review: state, rounds } = usage;
-    if (state === 'none') return review('—', 'Review not started');
     if (state === 'running') return review('R' + rounds, 'Review in progress · Round ' + rounds, state);
     const result = { clean: 'clean', changes_required: 'changes required', incomplete: 'incomplete', failed: 'failed', cancelled: 'cancelled' };
     review('×' + rounds, `Review ${result[state]} · ${rounds} round${rounds === 1 ? '' : 's'}`, state);
@@ -1870,10 +1903,12 @@ function openReview(initial: Task, trigger: string): void {
   const metrics = reviewMetrics(page.panel);
   header.replaceChildren(back, title, el('span', '#' + id), metrics.row, move);
   const content = el('div', undefined, 'review-content preview');
-  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside');
+  const reportBody = el('section', undefined, 'review-report'), sidebar = el('aside'), summary = el('div'), taskText = el('div');
   content.append(reportBody, sidebar);
   page.panel.append(content);
-  const bar = controls(page.panel);
+  const bar = controls(page.panel), drawControls = (task: Task) => reviewControls(bar, task, reply), reply = reviewReply(id, drawControls);
+  // The box stays mounted between the report and the task: a live update must not take its focus.
+  reportBody.append(summary, reply.box, taskText);
   // Keep a plain single-line task readable in the body only when the header truncates it.
   function fitTitle() {
     const task = reportBody.querySelector<HTMLElement>('.review-task');
@@ -1910,10 +1945,10 @@ function openReview(initial: Task, trigger: string): void {
       title.textContent = title.title = compactTitle(task.text);
       header.querySelector('.badge')?.remove();
       if (task.tag) move.before(tagBadge(task.tag));
-      fillPreview(reportBody, task, { markdown, fields: fieldDisplays(),
+      fillPreview(summary, task, { markdown, fields: fieldDisplays(),
         openLink: url => { void api.openLink(url).catch(e => report(message(e))); },
-        review: { sidebar, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
-      reviewControls(bar, task);
+        review: { sidebar, task: taskText, copy: (label, value) => button('copy', label, () => api.copy(value)) } });
+      reply.update(task); drawControls(task);
       fitTitle();
       if (layers.at(-1) === page && !page.panel.contains(document.activeElement)) back.focus();
     }
@@ -1927,7 +1962,7 @@ function openReview(initial: Task, trigger: string): void {
       if (revision !== painted) { updateReviewPRs(content, checks); painted = revision; }
     });
   };
-  page.update(); back.focus(); fitWindow();
+  page.update(); if (!reply.focus()) back.focus(); fitWindow();
   void loadFieldDefinitions().then(() => { if (page.panel.isConnected) page.update?.(); });
 }
 
@@ -1971,30 +2006,59 @@ async function delegate(task: Task): Promise<void> {
   if (!isProgress(task) && !handoff) return assign();
   const warning = handoff ? 'Clear the agent report and feedback. ' : '';
   const effect = isProgress(task) ? 'Move this in-progress task back to the active list and queue it for an agent.' : 'Queue this task for an agent.';
-  confirmAction('Assign to agent?', warning + effect, assign, 'Assign to agent');
+  confirmAction('Assign to agent?', warning + effect, 'Assign to agent', assign, { danger: !!handoff });
 }
 
 function requeue(task: Task): void {
-  confirmAction('Reset to Assigned?', 'Clear the current report and feedback and queue this task again.', async () => { await reviewAction(task, 'requeue'); }, 'Reset');
+  confirmAction('Reset to Assigned?', 'Clear the current report and feedback and queue this task again.', 'Reset to Assigned', async () => { await reviewAction(task, 'requeue'); }, { danger: true });
 }
 
-function agentMessage(task: Task, action: 'reply' | 'changes'): void {
-  const changes = action === 'changes', title = changes ? 'Request changes' : 'Reply to agent';
-  const modal = layer(title, 'agent-message', task.id), text = el('textarea');
-  text.rows = 4; text.setAttribute('aria-label', changes ? 'Feedback' : 'Your answer');
-  modal.panel.append(el('p', compactTitle(task.text)), text);
-  const send = textButton(changes ? 'Return to queue' : 'Send reply', async () => {
-    send.disabled = true;
-    try { if (await reviewAction(task, action, text.value)) modal.close(); }
-    finally { update(); }
+/** The answer to an agent's question or the changes a report needs, written under it. Unsent text stays in the state. */
+function reviewReply(id: number, redraw: (task: Task) => void) {
+  const box = el('div', undefined, 'review-reply'), text = el('textarea');
+  text.rows = 3; text.maxLength = 32768; box.hidden = true;
+  box.append(text, el('p', 'Ctrl+Enter sends · draft is kept if you leave', 'tag-hint'));
+  // `opened` is undefined until Request changes or Cancel is used: a kept draft then shows itself.
+  let task: Task, action: ReplyDraft['action'] | undefined, opened: boolean | undefined, control: HTMLButtonElement | undefined;
+  const forget = () => { if (state.replies?.[id]) { delete state.replies[id]; saveSoon(); } };
+  const sync = () => {
+    text.readOnly = readonly || busyTasks.has(id);
+    if (control) control.disabled = text.readOnly || !text.value.trim();
+  };
+  function update(next: Task) {
+    task = next;
+    const kept = state.replies?.[id];
+    const shown = task.agent_status === 'needs_input' ? 'reply' : task.agent_status === 'complete' && (opened ?? kept?.action === 'changes') ? 'changes' : undefined;
+    if (shown !== action) {
+      action = shown; box.hidden = !shown;
+      text.value = kept && kept.action === shown ? kept.text : '';
+      text.setAttribute('aria-label', shown === 'changes' ? 'Requested changes' : 'Your answer');
+    }
+    sync();
+  }
+  async function send() {
+    if (!action || !text.value.trim() || readonly || busyTasks.has(id)) return;
+    const sending = reviewAction(task, action, text.value); sync();
+    if (await sending) forget(); else sync();
+  }
+  function toggle(open: boolean) {
+    opened = open; update(task); redraw(task);
+    if (open) { text.focus(); box.scrollIntoView({ block: 'nearest' }); }
+  }
+  text.addEventListener('input', () => {
+    if (action && text.value) { (state.replies ??= {})[id] = { action, text: text.value }; saveSoon(); } else forget();
+    sync();
   });
-  const update = () => { send.disabled = !text.value.trim() || readonly || busyTasks.has(task.id); };
-  text.addEventListener('input', update); update();
-  controls(modal.panel).append(textButton('Cancel', modal.close), send);
-  text.focus();
+  text.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault(); void track(send());
+  });
+  return { box, update, send, toggle, active: () => action, attach: (button: HTMLButtonElement) => { control = button; sync(); },
+    // The question stays in view: the box may be below it.
+    focus: () => { if (action !== 'reply' || readonly) return false; text.focus({ preventScroll: true }); return true; } };
 }
 
-function reviewControls(bar: HTMLElement, task: Task): void {
+function reviewControls(bar: HTMLElement, task: Task, reply: ReturnType<typeof reviewReply>): void {
   const status = agentBadge(task, false);
   status.textContent = status.title;
   bar.replaceChildren(status);
@@ -2002,12 +2066,18 @@ function reviewControls(bar: HTMLElement, task: Task): void {
     const control = labelled(button(icon, label, run, readonly || busyTasks.has(task.id)), label);
     bar.append(control); return control;
   };
+  const addSend = (label: string) => { const send = add({ src: customIconUrl('send') }, label, reply.send); send.classList.add('primary'); reply.attach(send); };
   if (task.agent_status === 'complete') {
-    add({ src: customIconUrl('message-square') }, 'Request changes', () => agentMessage(task, 'changes'));
-    add('done', 'Accept & mark Done', () => reviewAction(task, 'accept')).classList.add('primary');
+    if (reply.active()) {
+      add('close', 'Cancel', () => { reply.toggle(false); bar.querySelector('button')?.focus(); });
+      addSend('Send changes');
+    } else {
+      add({ src: customIconUrl('message-square') }, 'Request changes', () => reply.toggle(true));
+      add('done', 'Accept & mark Done', () => reviewAction(task, 'accept')).classList.add('primary');
+    }
   } else {
     add(bot, task.agent_status ? 'Unassign' : 'Assign to agent', () => delegate(task));
-    if (task.agent_status === 'needs_input') add({ src: customIconUrl('send') }, 'Reply to agent', () => agentMessage(task, 'reply')).classList.add('primary');
+    if (task.agent_status === 'needs_input') addSend('Send reply');
     if (task.agent_status === 'working') add('reset', 'Reset to Assigned', () => requeue(task));
   }
 }
@@ -2089,7 +2159,6 @@ function renderTasks(): void {
     const searched = findQuery && current.some(t => listed(t) && !found(t));
     const empty = el('div', !current.length ? (active.notes.length ? 'No tasks on the checklist' : 'Add your first task') : searched ? `No ${wanted.size ? 'other ' : ''}tasks match “${findInput.value.trim()}”` : wanted.size ? 'No other tasks match this filter' : 'No tasks match this filter', 'empty');
     if (searched) empty.append(labelled(button('close', 'Clear search', () => closeFind()), 'Clear search'));
-    else if (current.length) empty.append(labelled(button('clear', 'Show all tasks', clearFilters), 'Show all tasks'));
     ordinary.append(empty);
   }
   checklist.classList.toggle('mixed', ordinaryRows.length > 0);
@@ -2178,7 +2247,7 @@ function closeTaskActions(restoreFocus = true): void {
   if (!opened) return;
   taskActions = undefined;
   const row = rowNodes.get(opened.task.id);
-  row?.querySelector('.task-actions')?.remove(); row?.classList.remove('acting');
+  for (const node of row?.querySelectorAll('.task-actions, .task-action-name') ?? []) node.remove(); row?.classList.remove('acting');
   for (const opener of row?.querySelectorAll('[data-row-element="actions"], [data-overflow-menu]') ?? []) opener.removeAttribute('aria-expanded');
   renderSelected(); fitWindow();
   if (restoreFocus && !closing) {
@@ -2191,22 +2260,28 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   if (!row || closing || nativeMenuOpen || exiting.has(task.id)) return;
   closeTaskActions(false);
   const overflow = new Map<HTMLElement, HTMLButtonElement>();
-  const bar = el('div', undefined, 'task-actions');
+  const bar = el('div', undefined, 'task-actions'), name = el('div', undefined, 'task-action-name'); name.setAttribute('aria-hidden', 'true');
   bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', `Actions for task ${task.id}: ${compactTitle(task.text)}`);
   const settings = checklistActions()[taskActionState(task)];
   for (const id of settings.order) {
     const limited = customAction(id);
     if (unavailable(task, id) || limited && !actionForTag(limited, task.tag)) continue;
     const overflowOnly = settings.hidden.includes(id);
-    const inline = overflowOnly && row.querySelector<HTMLElement>(`.row-action[data-row-element="${id}"]`);
+    // Start and Preview are left out while the row shows them.
+    const inline = (overflowOnly || id === 'start' || id === 'preview') && row.querySelector<HTMLElement>(`.row-action[data-row-element="${id}"]`);
     if (overflowOnly && !inline) continue;
     const action = taskAction(task, id);
     const b = button(action.icon, action.label, event => runTaskAction(task, action.id, event), actionBlocked(task, action.id));
     if (inline) overflow.set(inline, b);
     if (runningActions.has(`${id}:${task.id}`)) b.classList.add('running');
+    b.dataset.group = taskActionGroup(id);
     bar.append(b);
   }
-  bar.append(button('close', 'Close task actions', () => closeTaskActions()));
+  // The name shows at once in the line below, in place of the delayed tooltip.
+  for (const b of bar.querySelectorAll('button')) b.title = '';
+  const closer = button('close', 'Close task actions', () => closeTaskActions()); bar.append(closer);
+  // Dividers need every group in one run: a custom order that mixes them stays plain.
+  const groups = Array.from(bar.querySelectorAll<HTMLElement>('[data-group]'), b => b.dataset.group), grouped = groups.filter((group, index) => group !== groups[index - 1]).length === new Set(groups).size;
   const buttons = Array.from(bar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
   for (const b of bar.querySelectorAll('button')) b.tabIndex = -1;
   let enabled = buttons;
@@ -2215,7 +2290,11 @@ function openTaskActions(task: Task, source: HTMLElement): void {
     const current = enabled.find(b => b.tabIndex === 0);
     const focused = current === document.activeElement;
     for (const [inline, b] of overflow) if (b.hidden === inline.hidden) b.hidden = !inline.hidden;
+    const others = Array.from(bar.querySelectorAll<HTMLButtonElement>('[data-group]')).filter(b => !b.hidden);
+    closer.hidden = others.length > 0;
+    others.forEach((b, index) => b.classList.toggle('group-start', grouped && index > 0 && b.dataset.group !== others[index - 1].dataset.group));
     enabled = buttons.filter(b => !b.hidden);
+    if (!enabled.length) { closer.hidden = false; enabled = [closer]; }
     if (!current || current.hidden) {
       if (current) current.tabIndex = -1;
       enabled[0].tabIndex = 0;
@@ -2224,7 +2303,10 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   };
   syncOverflow();
   taskActions = { task, source, syncOverflow };
-  bar.addEventListener('focusin', e => { for (const b of enabled) b.tabIndex = b === e.target ? 0 : -1; });
+  const show = (target: EventTarget | null) => { const b = target instanceof Element ? target.closest('button') : null; if (b && bar.contains(b)) name.textContent = b.getAttribute('aria-label'); };
+  bar.addEventListener('focusin', e => { for (const b of enabled) b.tabIndex = b === e.target ? 0 : -1; show(e.target); });
+  bar.addEventListener('pointerover', e => show(e.target));
+  bar.addEventListener('pointerleave', () => show(document.activeElement));
   bar.addEventListener('keydown', e => {
     const index = enabled.indexOf(document.activeElement as HTMLButtonElement);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? enabled.length - 1 : e.key === 'ArrowRight' ? (index + 1) % enabled.length : e.key === 'ArrowLeft' ? (index + enabled.length - 1) % enabled.length : undefined;
@@ -2233,7 +2315,7 @@ function openTaskActions(task: Task, source: HTMLElement): void {
   bar.addEventListener('contextmenu', e => e.preventDefault());
   // Under the task, which stays readable; its Actions button closes them again.
   for (const opener of row.querySelectorAll('[data-row-element="actions"], [data-overflow-menu]')) opener.setAttribute('aria-expanded', 'true');
-  row.classList.add('acting'); row.append(bar); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
+  row.classList.add('acting'); row.append(bar, name); renderSelected(); fitWindow(); enabled[0].focus({ preventScroll: true });
   row.scrollIntoView({ block: 'nearest' });
 }
 type TaskAction = TaskActionId | 'reset' | 'force_done';
@@ -2399,8 +2481,8 @@ function configureTaskActions(modal: Pane): void {
     draw();
   }
   const applyAll = button({ src: customIconUrl('list-checks') }, 'Apply to all states…', () => confirmAction('Apply to all states',
-    `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`,
-    async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); draw(); }, 'Apply'), readonly);
+    `The other states get the row and menu of “${actionStateLabels[selected]}”. Each keeps its own first button and the actions only it has.`, 'Apply to all states',
+    async () => { if (locked()) return; applyTaskActions(draft, selected, state.customActions); draw(); }), readonly);
   applyAll.append(el('span', applyAll.title));
   const tabLine = el('div', undefined, 'action-state-line'); tabLine.append(tabs, applyAll);
   const previewRow = el('div', undefined, 'task-row layout-preview');
@@ -2600,8 +2682,8 @@ function configureTaskActions(modal: Pane): void {
     draw();
   }, readonly);
   const resetAll = button({ src: customIconUrl('refresh-cw') }, 'Restore default actions for all states…', () => confirmAction('Reset all states',
-    'The row and menu of every task state return to their defaults. Custom actions stay, in the menus only.',
-    async () => { if (locked()) return; Object.assign(draft, actionSettings(defaultTaskActions())); draw(); }, 'Reset'), readonly);
+    'The row and menu of every task state return to their defaults. Custom actions stay, in the menus only.', 'Reset all states',
+    async () => { if (locked()) return; Object.assign(draft, actionSettings(defaultTaskActions())); draw(); }, { danger: true }), readonly);
   const save = button('save', 'Save task actions', async () => {
     if (readonly || stopped() || storing || !stateLoaded) return;
     const quiet = autosave();
@@ -2782,8 +2864,8 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   // The saved action is copied: changes made here are asked about first, like on leaving.
   if (existing) bar.append(button('copy', `Duplicate ${existing.name.replace(/…$/, '')}…`, () => { const saved = savedAction() ?? existing;
     close(() => host.duplicate({ ...saved, id: '', name: `${Array.from(saved.name.replace(/…$/, '')).slice(0, CUSTOM_ACTION_LIMITS.name - 5).join('')} copy` })); }, readonly));
-  if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', () => store(all.filter(other => other.id !== existing.id)), 'Reset'), readonly)); }
-  else if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, () => store(all.filter(other => other.id !== existing.id)), 'Delete'), readonly));
+  if (existing?.id === KITTY_ACTION.id) { if (listed) bar.append(button('reset', 'Reset Start in Kitty to default…', () => confirmAction('Reset Start in Kitty', 'Start in Kitty runs Pi with the task again. Its changes here are lost.', 'Reset action', () => store(all.filter(other => other.id !== existing.id)), { danger: true }), readonly)); }
+  else if (existing) bar.append(button('trash', `Delete ${existing.name}…`, () => confirmAction('Delete custom action', `Delete “${existing.name}”? It leaves every row and menu.`, 'Delete action', () => store(all.filter(other => other.id !== existing.id)), { danger: true }), readonly));
   bar.append(save);
   check();
   // Leaving with changes asks first, like the other editors; a save leaves without asking.
@@ -2792,7 +2874,7 @@ function customActionEditor(existing: CustomAction | undefined, copy: CustomActi
   const changed = () => { check(); preview(); host.changed(); };
   const close = (then?: () => void) => {
     const leave = () => { clearTimeout(previewTimer); host.closed(); then?.(); };
-    if (dirty()) confirmAction('Discard changes?', `Unsaved changes to “${existing?.name ?? 'New custom action'}” will be lost.`, async () => leave()); else leave();
+    if (dirty()) confirmAction('Discard changes?', `Unsaved changes to “${existing?.name ?? 'New custom action'}” will be lost.`, 'Discard changes', async () => leave(), { danger: true }); else leave();
   };
   panel.addEventListener('input', changed);
   // Escape leaves the editor, not Settings, and Ctrl+S saves the action, not the lists.
@@ -2862,8 +2944,8 @@ async function runTaskAction(task: Task, action: TaskAction, event: MouseEvent):
       const warning = task.agent_status === 'complete'
         ? 'This marks the task Done without accepting the report. Enabled cleanup runs and Pi stays open.'
         : 'This frees any reserved worker slot and runs enabled cleanup. Pi stays open. A running worker can still change files.';
-      confirmAction(`Mark task #${task.id} Done now?`, `“${title}” — ${warning}`,
-        async () => { await reviewAction(task, 'force_done'); }, 'Force complete');
+      confirmAction(`Mark task #${task.id} Done now?`, `“${title}” — ${warning}`, 'Force complete',
+        async () => { await reviewAction(task, 'force_done'); });
       break;
     }
     case 'preview': await preview(task, point, source); break;
@@ -3332,11 +3414,11 @@ async function edit(task: Task, afterClose?: () => void): Promise<void> {
     if (!discarded && !addEntries() && !autosave()) return;
     // Unsaved changes are discarded only when confirmed; conflicts and failed saves keep their draft for recovery.
     if (!autosave() && !work && !requested && !discarded && !paused && !conflict && !readonly && !closing && dirty()) {
-      confirmAction('Discard changes?', `Unsaved changes to task ${task.id} will be lost.`, async () => {
+      confirmAction('Discard changes?', `Unsaved changes to task ${task.id} will be lost.`, 'Discard changes', async () => {
         // A conflict found meanwhile keeps the draft.
         if (!conflict && !readonly && !paused) { discarded = true; delete state.edits[id]; saveSoon(); }
         modal.close();
-      });
+      }, { danger: true });
       return;
     }
     detached = true; close(); clearTimeout(timer);
@@ -3370,10 +3452,10 @@ function recoverDrafts(): void {
           if (focused) modal.panel.focus();
         });
         report('This task is not active. Copy its private draft here, or restore the task from Archive first.');
-      }), button('trash', 'Discard private draft', () => confirmAction('Discard draft?', `Discard the private text for task ${id}? No task will be changed.`, async () => {
+      }), button('trash', 'Discard private draft', () => confirmAction('Discard draft?', `Discard the private text for task ${id}? No task will be changed.`, 'Discard draft', async () => {
         if (closedEdits.has(Number(id))) { report('This editor is still saving. Wait for it to finish before discarding local text.'); return; }
         delete state.edits[id]; saveSoon(); draw(); void pruneImages();
-      }), readonly));
+      }, { danger: true }), readonly));
       list.append(row);
     }
     if (!Object.keys(state.edits).length) list.append(el('p', 'No private edit drafts.'));
@@ -3444,15 +3526,23 @@ function schedule(task: Task): void {
     }, readonly), 'Move to Later'));
     modal.panel.append(later);
   }
-  const when = field('When (local time)', localInput(task.remind_at ?? new Date())); when.input.type = 'datetime-local';
+  // An existing reminder keeps its time; a new one starts at tomorrow 09:00.
+  const times = reminderPresets(new Date()).map(([label, date]) => [label, localInput(date)] as const);
+  const when = field('When (local time)', task.state === 'scheduled' && task.remind_at ? localInput(task.remind_at) : times.find(([label]) => label.startsWith('Tomorrow'))![1]); when.input.type = 'datetime-local';
   // Quick times fill the field, which stays editable; the footer says how far away its time is.
   const presets = el('div', undefined, 'reminder-presets'), delay = el('p'), bar = el('div', undefined, 'reminder-footer');
   presets.setAttribute('role', 'group'); presets.setAttribute('aria-label', 'Quick times');
-  const describe = () => { delay.textContent = reminderDelay(new Date(), new Date(when.input.value)); };
-  for (const [label, date] of reminderPresets(new Date())) presets.append(textButton(label, () => { when.input.value = localInput(date); describe(); when.input.focus(); }));
-  when.input.addEventListener('input', describe); describe();
+  const quick = times.map(([label, value]) => [textButton(label, () => { when.input.value = value; describe(); when.input.focus(); }), value] as const);
+  presets.append(...quick.map(([b]) => b));
+  const describe = () => {
+    const now = new Date(), date = new Date(when.input.value), label = reminderLabel(now, date);
+    delay.textContent = reminderDelay(now, date);
+    for (const [b, value] of quick) b.setAttribute('aria-pressed', String(value === when.input.value));
+    set.disabled = readonly || !(date > now);
+    if (setText.textContent !== label) { setText.textContent = set.title = label; set.setAttribute('aria-label', label); }
+  };
   modal.panel.append(presets, when.wrapper, bar);
-  const set = labelled(button('schedule', 'Set reminder', async () => {
+  const setText = el('span'), set = button('schedule', 'Remind', async () => {
     if (busyTasks.has(task.id)) return;
     busyTasks.add(task.id);
     try {
@@ -3461,8 +3551,10 @@ function schedule(task: Task): void {
       modal.close();
     } finally { busyTasks.delete(task.id); }
     await refresh();
-  }, readonly), 'Set reminder');
-  set.classList.add('primary'); bar.append(delay, set);
+  });
+  set.classList.add('labelled', 'primary'); set.append(setText); bar.append(delay, set);
+  // The time can pass while the dialog is open.
+  when.input.addEventListener('input', describe); modal.update = describe; describe();
   if (task.state === 'scheduled') set.before(button('reset', 'Release reminder now', async () => {
     if (busyTasks.has(task.id)) return;
     busyTasks.add(task.id);
@@ -3515,7 +3607,6 @@ function tagsMenu(mode: TagMode, task?: Task, selectTag?: (tag: string | null, f
       if (mode === 'filter' && !query && !count && !selected && name !== focusedTag) continue;
       const b = button('tag', `${name || 'No tag'}: ${count} task${count === 1 ? '' : 's'}${progress ? `, ${progress} in progress` : ''}`, () => choose(name), mode === 'task' && readonly);
       b.className = `tag-choice${selected ? ' chosen' : ''}`; b.dataset.tag = name;
-      // The toolbar shows no tag as "#": the list keeps the sign and adds the words.
       if (!name) b.querySelector('img')!.replaceWith(el('span', '#', 'no-tag'));
       b.append(el('span', name || 'No tag', 'tag-name'));
       if (progress) b.append(el('span', `${progress} in progress`, 'tag-active'));
@@ -3672,14 +3763,19 @@ function manageTags(modal: Pane, selected?: string): void {
       }))), 'Where “Start in Kitty…” opens tasks with this tag.'));
     const danger = el('div', undefined, 'tag-danger'), explanation = el('div');
     explanation.append(el('p', 'Delete tag', 'tag-editor-label'), el('p', 'Clears it from tasks. Tasks and history stay.', 'tag-hint'));
-    danger.append(explanation, labelled(button('trash', 'Delete saved tag…', () => confirmAction('Delete tag?', `Delete “${tag.name}” and clear it from every task? Tasks and history are kept.`, archive => save(async () => {
-      const result = await call('delete_tag', archive ? { name: tag.name, archive } : { name: tag.name });
-      if (result) {
-        if (creationTag === tag.name) creationTag = null;
-        if (state.filters) { state.filters = state.filters.filter(t => t !== tag.name); if (!state.filters.length) state.filters = null; }
-        saveSoon(); selected = undefined; await refresh();
-      }
-    }), 'Confirm', 'Also move its tasks to the archive')), 'Delete…'));
+    danger.append(explanation, labelled(button('trash', 'Delete saved tag…', async () => {
+      // Scheduled and archived tasks lose the tag too: only the backend knows them all.
+      const usage = await call('tag_usage', { name: tag.name }); if (!usage || !modal.panel.isConnected) return;
+      const count = (tasks: number) => `${tasks} task${tasks === 1 ? '' : 's'}`, { tasks, open } = usage;
+      confirmAction(`Delete tag “${tag.name}”?`, tasks ? [el('strong', count(tasks)), ` lose${tasks === 1 ? 's' : ''} this tag${open < tasks ? `, including ${tasks - open} in the archive` : ''}. Tasks and history are kept.`] : 'No tasks use this tag.', 'Delete tag', archive => save(async () => {
+        const result = await call('delete_tag', archive ? { name: tag.name, archive } : { name: tag.name });
+        if (result) {
+          if (creationTag === tag.name) creationTag = null;
+          if (state.filters) { state.filters = state.filters.filter(t => t !== tag.name); if (!state.filters.length) state.filters = null; }
+          saveSoon(); selected = undefined; await refresh();
+        }
+      }), { danger: true, ...(open ? { option: `Also move its ${open === 1 ? 'open task' : count(open).replace(' ', ' open ')} to the archive` } : {}) });
+    }), 'Delete…'));
     editor.append(danger);
   };
   const draw = () => {
@@ -3733,7 +3829,7 @@ function insertTemplate(template: Template): void {
   if (['', '#'].includes(composerEditor.value.trim())) { apply(); return; }
   // Focus returns to the composer whether or not the draft is replaced.
   composer.focus();
-  confirmAction('Replace draft?', `The input already has text. Replace it with “${template.name}”?`, async () => apply(), 'Replace');
+  confirmAction('Replace draft?', `The input already has text. Replace it with “${template.name}”?`, 'Replace draft', async () => apply(), { danger: true });
 }
 // Unlike creation fields, launch preferences apply to existing tasks too.
 type LaunchKey = keyof LaunchSelection;
@@ -3749,7 +3845,8 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
   node.className = 'launch-picker composer-field';
   node.setAttribute('aria-haspopup', 'dialog');
   const caption = el('span'); node.append(caption);
-  node.addEventListener('contextmenu', e => { e.preventDefault(); pick(state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); });
+  const toggle = (e: Event) => { e.preventDefault(); pick(state[key] ? undefined : state.clearedLaunch?.[key] as UIState[K]); };
+  node.addEventListener('contextmenu', toggle);
   function pick(value?: UIState[K], previous?: LaunchSelection) {
     if (readonly || closing) return;
     setLaunch(key, value);
@@ -3769,6 +3866,19 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     caption.textContent = !value ? '' : key === 'launchModel' ? value.slice(value.indexOf('/') + 1).replace('claude-', '') : display(value);
     node.title = `${label}: ${display(value)}${value ? ' · Right-click to clear' : cleared ? ` · Right-click to restore ${display(cleared)}` : ''}`;
     node.setAttribute('aria-label', node.title);
+  }
+  const summary = () => `${label}: ${display(state[key])}`;
+  /** Its line in Launch options. */
+  function row() {
+    const line = button(icon, label, open), value = el('span', undefined, 'launch-value');
+    line.className = 'launch-row'; line.setAttribute('aria-haspopup', 'dialog'); line.addEventListener('contextmenu', toggle);
+    line.append(el('span', label.replace(/^\w+ /, '').replace(/^./, first => first.toUpperCase())), value, el('span', '▾', 'tag-chevron'));
+    const draw = () => {
+      line.disabled = node.disabled; line.title = node.title; line.setAttribute('aria-label', node.title);
+      line.classList.toggle('chosen', !!state[key]);
+      value.textContent = state[key] ? display(state[key]) : key === 'kittyStartCommand' ? 'None' : 'Default';
+    };
+    return { line, draw };
   }
   async function open() {
     const menu = layer(label, 'launch-picker');
@@ -3811,7 +3921,13 @@ function launchPicker<K extends LaunchKey>(key: K, label: string, iconName: stri
     }
     draw();
   }
-  return { icon, label, node, render };
+  return { icon, label, node, render, summary, row };
+}
+function launchMenu(): void {
+  const menu = layer('Launch options', 'launch'), rows = Object.values(launchPickers).map(picker => picker.row());
+  menu.panel.append(...rows.map(row => row.line), el('p', 'Used by every Start in Kitty.', 'tag-hint'));
+  menu.update = () => { for (const row of rows) row.draw(); };
+  menu.update(); rows[0].line.focus();
 }
 function templatesMenu(): void {
   const menu = layer('Template', 'templates');
@@ -3904,7 +4020,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
   const save = button('save', 'Save template', () => store());
   const remove = labelled(button('trash', 'Delete template…', () => {
     if (!editing || saving || readonly) return;
-    confirmAction('Delete template?', `Delete “${editing.name}”? Tasks created from it stay.`, async () => {
+    confirmAction('Delete template?', `Delete “${editing.name}”? Tasks created from it stay.`, 'Delete template', async () => {
       // The template being edited is deleted, as an autosave made meanwhile left it.
       await storing;
       const target = editing;
@@ -3916,7 +4032,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
       finally { saving = false; draw(); }
       // Delete is hidden once none is left, so the closing dialog keeps focus on the re-enabled +.
       if (!editing) add.focus();
-    });
+    }, { danger: true });
   }), 'Delete…');
   danger.append(explanation, remove);
   form.append(heading, host, el('p', 'The first line is the template name and task title. Press Enter to start a list.', 'tag-hint'), danger);
@@ -3940,7 +4056,7 @@ function manageTemplates(modal: Pane, select?: string, create = false): void {
       tried = now; await store();
     }
     if (!dirty()) { next(); return; }
-    confirmAction('Discard changes?', `Unsaved changes to “${editing?.name ?? 'New template'}” will be lost.`, async () => next());
+    confirmAction('Discard changes?', `Unsaved changes to “${editing?.name ?? 'New template'}” will be lost.`, 'Discard changes', async () => next(), { danger: true });
   };
   const open = (template: Template | null | undefined) => {
     editing = template; error = '';
@@ -4593,6 +4709,7 @@ async function poll(): Promise<void> {
         if (!kept.has(Number(key)) && !busyTasks.has(Number(key))) { delete state.later[key]; saveSoon(); }
       }
     }
+    for (const key of Object.keys(state.replies ?? {})) if (!busyTasks.has(Number(key)) && !next.notes.some(t => t.id === Number(key))) { delete state.replies![key]; saveSoon(); }
     if (creationTag && !next.tags.some(t => t.name === creationTag)) { creationTag = null; saveSoon(); }
     for (const [id, revision] of marked) if (next.notes.find(t => t.id === id)?.updated_at !== revision) marked.delete(id);
     if (missing.length) { const done = await call('completions', { ids: missing.slice(0, 1000) }, false, true); for (const id of done ?? []) animateDone(id); }
@@ -4726,7 +4843,7 @@ async function init(): Promise<void> {
   catch (e) { readonly = true; report(`Read-only: local drafts could not be loaded: ${message(e)}. Existing state will not be overwritten.`); }
   const order = state.bulkActions?.order;
   if (order && !order.includes('later')) order.splice(order.indexOf('edit') + 1, 0, 'later');
-  creationTag = state.creationTag ?? null; placeToolbar(); collapsed = state.collapsed ?? false; checklist.hidden = collapsed; placeComposer();
+  creationTag = state.creationTag ?? null; collapsed = state.collapsed ?? false; placeToolbar(); checklist.hidden = collapsed; placeComposer();
   if (!readonly && !state.draft && state.composerStartAsMarkdown) setComposerDraft(newComposerDraft());
   else { composerEditor.setText(state.draft); composerEditor.view.dispatch({ selection: { anchor: state.draft.length } }); }
   composerEditor.readOnly = readonly;

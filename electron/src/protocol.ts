@@ -46,6 +46,8 @@ export type Operations = {
   schedule: { params: Target & { when: string }; result: Mutation };
   create_tag: { params: { name: string; folder: string | null; folderIfNew?: string | null; id?: number; revision?: string }; result: Mutation };
   rename_tag: { params: { name: string; newName: string }; result: Mutation };
+  /** Every task with the tag, and those Delete tag can archive. */
+  tag_usage: { params: { name: string }; result: { tasks: number; open: number } };
   delete_tag: { params: { name: string; archive?: boolean }; result: Mutation };
   tag_folder: { params: { name: string; folder: string | null }; result: Mutation };
   completions: { params: { ids: number[] }; result: number[] };
@@ -74,7 +76,8 @@ export const DATA_FILES = ['database', 'settings', 'log'] as const;
 export type DataFile = typeof DATA_FILES[number];
 export type Operation = keyof Operations;
 export type Result<T> = { protocol: 1; ok: true; result: T; warning?: string } | { protocol: 1; ok: false; error: { code: 'invalid' | 'conflict' | 'busy' | 'internal' | 'unknown'; message: string } };
-export const TASK_ACTION_IDS = ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'] as const;
+// The default menu order: edit, run and copy actions, then Archive.
+export const TASK_ACTION_IDS = ['edit','tag','schedule','start','done','kitty','resume','delegate','copy','duplicate','export','preview','archive'] as const;
 export type BuiltinTaskActionId = typeof TASK_ACTION_IDS[number] | 'unmark';
 /** A user-defined task action. `command` is an argument list run without a shell in the task folder: in a Kitty tab like
  * Start in Kitty, or in the background. `start` marks the task in progress first; `handoff` passes PINOTE_LAUNCH_TASK,
@@ -154,7 +157,12 @@ export type LegacyPerStateTaskActionSettings = Record<Exclude<TaskActionState, '
 export type LegacyTaskActionSettings = { order: Exclude<LegacyTaskActionId, 'unmark'>[]; hidden: Exclude<LegacyTaskActionId, 'unmark'>[]; primary: Exclude<LegacyTaskActionId, 'unmark'> };
 type SavedPerStateActions = Omit<TaskActionSettings, 'assigned'> & { assigned?: TaskActionPreferences };
 type SavedTaskActions = SavedPerStateActions | LegacyPerStateTaskActionSettings | LegacyTaskActionSettings;
-export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? [...TASK_ACTION_IDS.filter(id => id !== 'preview'), 'unmark', 'preview'] : [...TASK_ACTION_IDS];
+export const taskActionIds = (state: TaskActionState): BuiltinTaskActionId[] => state === 'marked' ? ['unmark', ...TASK_ACTION_IDS] : [...TASK_ACTION_IDS];
+/** The menu order before actions were grouped. A layout still saved in it takes the grouped one. */
+const UNGROUPED_ORDER = ['kitty','resume','copy','duplicate','export','start','delegate','done','archive','edit','schedule','tag','preview'];
+export type TaskActionGroup = 'edit' | 'run' | 'copy' | 'archive';
+const ACTION_GROUPS: Partial<Record<TaskActionId, TaskActionGroup>> = { edit: 'edit', tag: 'edit', schedule: 'edit', unmark: 'edit', copy: 'copy', duplicate: 'copy', export: 'copy', preview: 'copy', archive: 'archive' };
+export const taskActionGroup = (id: TaskActionId): TaskActionGroup => ACTION_GROUPS[id] ?? 'run';
 const defaultTaskRow = (primary: TaskActionId): TaskRowElementId[] => [primary, 'task-tag', 'task-text', ...TASK_ROW_INDICATORS, 'preview', 'actions'];
 /** Assigned keeps the Start slot for Apply to all, but never shows it in the row. */
 const PRIMARY_ACTIONS = { active: 'start', assigned: 'start', in_progress: 'done', marked: 'unmark' } as const;
@@ -230,6 +238,9 @@ export function normalizeTaskActions(value?: SavedTaskActions, custom: readonly 
     row.forEach((id, index) => { if (isLayoutField(id) && fields.includes(id)) at = index + 1; });
     row.splice(at, 0, ...fields.filter(id => !row.includes(id)));
     const styles = Object.fromEntries(Object.entries(preferences.styles ?? {}).filter(([id]) => id === 'task-tag' || isLayoutField(id) && keep.has(id)));
+    const builtin = order.filter(id => !id.startsWith('custom:')), marked = builtin.includes('unmark');
+    if (builtin.filter(id => id !== 'unmark').join() === UNGROUPED_ORDER.join() && (!marked || builtin.at(-2) === 'unmark') && order.slice(0, builtin.length).join() === builtin.join())
+      order.splice(0, builtin.length, ...taskActionIds(marked ? 'marked' : 'active'));
     return { order: [...order, ...ids.filter(id => !order.includes(id))], hidden: known(preferences.hidden), row,
       ...(preferences.hideAgentOrigin && { hideAgentOrigin: true }), ...(Object.keys(styles).length && { styles }) };
   };
@@ -253,7 +264,7 @@ export type BulkActions = { order: BulkActionId[]; hidden: BulkActionId[] };
 export const defaultBulkActions = (): BulkActions => ({ order: [...BULK_ACTIONS], hidden: ['done', 'archive'] });
 
 // The toolbar under the new-task editor. `space` pushes the items after it to the right edge.
-export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
+export const TOOLBAR_ITEMS = ['tag', 'template', 'assign', 'addStart', 'launch', 'space', 'manager', 'filter', 'menu', 'settings', 'startCommand', 'launchModel', 'launchThinking', 'phone', 'collapse', 'move', 'scheduled', 'archive', 'drafts', 'find', 'later'] as const;
 /** Saved toolbars may still hold the removed field pickers. */
 export const MAX_TOOLBAR_ITEMS = TOOLBAR_ITEMS.length + MAX_LAYOUT_FIELDS;
 export type ToolbarItemId = typeof TOOLBAR_ITEMS[number];
@@ -264,23 +275,30 @@ export const TOOLBAR_LABELLED: readonly ToolbarItemId[] = ['tag', 'template', 's
 export type ToolbarSettings<Id = ToolbarItemId> = { order: Id[]; hidden: Id[]; compact: Id[] };
 // Older layouts also place the removed field pickers, one by one or as `fields`.
 type SavedToolbar = ToolbarSettings<ToolbarItemId | LayoutFieldId | 'fields'>;
-export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: ['scheduled', 'archive', 'drafts', 'find', 'later'], compact: [] });
+export const defaultToolbar = (): ToolbarSettings => ({ order: [...TOOLBAR_ITEMS], hidden: [...TOOLBAR_ITEMS.slice(TOOLBAR_ITEMS.indexOf('settings') + 1)], compact: ['template'] });
+// The default before Launch options, with it hidden beside Add and start.
+const PREVIOUS_TOOLBAR: ToolbarSettings = { order: ['tag', 'template', 'assign', 'manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'space', 'phone', 'filter', 'collapse', 'move', 'menu', 'settings', 'scheduled', 'archive', 'drafts', 'find', 'later'],
+  hidden: ['launch', 'scheduled', 'archive', 'drafts', 'find', 'later'], compact: [] };
 export function normalizeToolbar(value: SavedToolbar = defaultToolbar()): ToolbarSettings {
   const current = (id: string): id is ToolbarItemId => (TOOLBAR_ITEMS as readonly string[]).includes(id);
-  const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current));
-  // Built-ins added since this layout was saved follow the saved ones, with their default visibility.
-  const defaults = defaultToolbar();
-  for (const [index, id] of TOOLBAR_ITEMS.entries()) if (!order.includes(id)) {
-    // Keep the manager, launch pickers, Add and start, and phone switch beside their default predecessor, even on a reordered toolbar.
-    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'phone'].includes(id))
-      order.splice(order.indexOf(TOOLBAR_ITEMS[index - 1]) + 1, 0, id);
+  const order = value.order.filter(current), hidden = new Set(value.hidden.filter(current)), compact = value.compact.filter(current);
+  // Built-ins added since this layout was saved follow the saved ones, shown or hidden as when they were added.
+  const { order: previous, hidden: hiddenBefore } = PREVIOUS_TOOLBAR;
+  for (const [index, id] of previous.entries()) if (!order.includes(id)) {
+    // Keep the manager, launch controls, and phone switch beside their predecessor, even on a reordered toolbar.
+    if (['manager', 'startCommand', 'launchModel', 'launchThinking', 'addStart', 'launch', 'phone'].includes(id))
+      order.splice(order.indexOf(previous[index - 1]) + 1, 0, id);
     else order.push(id);
-    if (defaults.hidden.includes(id)) hidden.add(id);
+    if (hiddenBefore.includes(id)) hidden.add(id);
   }
-  return { order, hidden: [...hidden], compact: value.compact.filter(current) };
+  // A saved copy of the previous default is not a custom toolbar.
+  if (!value.order.includes('launch') && order.join() === previous.join() && !compact.length &&
+    hidden.size === hiddenBefore.length && hiddenBefore.every(id => hidden.has(id))) return defaultToolbar();
+  return { order, hidden: [...hidden], compact };
 }
 // fields holds unsaved agent field values by name; an empty value or list removes the field.
 export type EditDraft = { text: string; revision: string; pendingTag?: string | null; pendingTagFolder?: string | null; pendingTagFolderIfNew?: string; fields?: Record<string, FieldValue> };
+export type ReplyDraft = { action: 'reply' | 'changes'; text: string };
 export const SETTINGS_TABS = ['tags', 'templates', 'fields', 'actions', 'editor', 'window', 'data', 'kitty', 'watchers', 'phone'] as const;
 export type SettingsTab = typeof SETTINGS_TABS[number];
 export type LaunchSelection = LaunchOptions & { kittyStartCommand?: string };
@@ -295,7 +313,9 @@ export type UIState = LaunchSelection & {
   creationTag?: string | null;
   collapsed?: boolean; composerStartAsMarkdown?: boolean; composerAtTop?: boolean; slashOnLastLine?: boolean; autosave?: boolean; enterStarts?: boolean; kittyTabTitle?: string; kittyStartPrompt?: string; kittyDuplicateOpen?: boolean; tagBaseFolder?: string; exportFolder?: string; settingsTab?: SettingsTab; scroll?: { ordinary: number; pinned: number };
   templates?: Template[];
-  edits: Record<string, EditDraft>; warning: string; taskActions?: SavedTaskActions;
+  edits: Record<string, EditDraft>; warning: string;
+  /** Unsent answers and change requests, by task. */
+  replies?: Record<string, ReplyDraft>; taskActions?: SavedTaskActions;
   toolbar?: SavedToolbar;
   bulkActions?: BulkActions;
   /** Changed only through `saveCustomActions`; a saved state keeps the list the main process holds. */
@@ -321,12 +341,12 @@ export function templateProblem(templates: readonly Template[]): string | undefi
   }
   return undefined;
 }
-export const initialState = (): UIState => ({ draft: '', filters: [''], read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
+export const initialState = (): UIState => ({ draft: '', filters: null, read: {}, edits: {}, warning: '', toolbar: defaultToolbar() });
 export type RendererOperation = Exclude<Operation, 'handshake' | 'image' | 'stats' | 'action_command' | 'kitty' | 'duplicate_open' | 'phone_transfer' | 'manager' | 'pr_review'>;
 export type BackendApi = { [K in RendererOperation]: (params: Operations[K]['params']) => Promise<Result<Operations[K]['result']>> };
 export type MenuPoint = { x: number; y: number };
 export type MenuRequest = MenuPoint & { kind: 'app' };
-export type MenuAction = 'select' | 'find' | 'archive' | 'later' | 'scheduled' | 'drafts' | 'close';
+export type MenuAction = 'select' | 'find' | 'collapse' | 'phone' | 'archive' | 'later' | 'scheduled' | 'drafts' | 'close';
 export const TASK_EVENTS = ['created', 'edited', 'tagged', 'started', 'completed', 'removed', 'restored', 'scheduled'] as const;
 export const FIELD_EVENTS = ['added', 'changed', 'removed'] as const;
 export const APP_EVENTS = ['startup'] as const;

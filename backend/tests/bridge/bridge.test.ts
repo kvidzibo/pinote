@@ -137,7 +137,7 @@ test('force completing a review retains its estimate, not acceptance or a bindin
 
 test('handshake, help and version are side-effect free', async () => {
   const r = processRequest(JSON.stringify(request('handshake'))); assert.equal(r.status, 0); assert.equal(r.stderr, '');
-  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.83.1', protocol: 1, database: paths.database } });
+  assert.deepEqual(JSON.parse(r.stdout), { protocol: 1, ok: true, result: { version: '0.84.0', protocol: 1, database: paths.database } });
   for (const flag of ['--help', '--version']) assert.equal(processRequest('', [flag]).status, 0);
   assert.equal(existsSync(paths.data), false); assert.equal(existsSync(paths.state), false);
   assert.equal((await respond(request('handshake'), paths)).ok, true);
@@ -589,6 +589,18 @@ test('template uses report the last task the user added per tag and title', asyn
   assert.deepEqual(await call('template_uses', { tag: 'gone', texts: ['# Bug'] }), [null]);
   for (const bad of [{ tag: null, texts: [] }, { tag: 'work', texts: [1] }, { tag: 'work', texts: '# Bug' }])
     assert.equal((await respond(request('template_uses', bad), paths)).error.code, 'invalid');
+});
+test('tag usage counts what deleting the tag changes: every task, and the open ones it can archive', async () => {
+  const s = new Store(paths.database);
+  try {
+    s.create_tag('work'); s.create_tag('idle');
+    const [open, running, later, done] = ['open', 'running', 'later', 'done'].map(text => s.add(text, { tag: 'work' }));
+    s.add('other'); assert.ok(open);
+    s.transition(running, 'start'); s.schedule(later, '2099-01-01T12:00:00.000000+00:00'); s.transition(done, 'done');
+  } finally { s.close(); }
+  assert.deepEqual(await call('tag_usage', { name: 'work' }), { tasks: 4, open: 3 });
+  assert.deepEqual(await call('tag_usage', { name: 'idle' }), { tasks: 0, open: 0 });
+  for (const name of [null, 'gone', '']) assert.equal((await respond(request('tag_usage', { name }), paths)).error.code, 'invalid');
 });
 test('bad config and unsupported database IDs return bounded errors', async () => {
   const dir = join(process.env.XDG_CONFIG_HOME!, 'pinote'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'config.toml'), '[gui]\nmarkdown_preview=42\n');

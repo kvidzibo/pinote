@@ -241,7 +241,7 @@ try {
   await status.getByText('Pi-note configuration changed while settings were open. Reopen settings before saving.',{exact:true}).waitFor();
 
   // Kitty: Pi's one-task-per-tab and completion keys, saved without touching the rest of the shared file.
-  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click(); await dialog.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click(); await dialog.waitFor({state:'detached'});
   const kitty = page.locator('#settings-pane-kitty'), oneTask = kitty.getByRole('checkbox',{name:'One task per tab',exact:true});
   const choice = (name) => kitty.getByRole('radio',{name,exact:true}), autostart = kitty.getByRole('combobox',{name:'Autostart',exact:true});
   const kittyTab = page.getByRole('tab',{name:'Kitty',exact:true});
@@ -346,7 +346,7 @@ try {
   await list.getByRole('button',{name:/^GitHub PR:/}).click(); await refused.waitFor({state:'detached'});
   assert.equal(await removed.isChecked(),true);
   await save.click(); await refused.waitFor();
-  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Confirm',exact:true}).click(); await dialog.waitFor({state:'detached'});
+  await page.keyboard.press('Escape'); await page.getByRole('dialog',{name:'Discard changes?',exact:true}).getByRole('button',{name:'Discard changes',exact:true}).click(); await dialog.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log(process.env.PINOTE_E2E_KEEP ? `Watchers e2e passed; screenshots in ${root}` : 'Watchers e2e passed'); passed = true;
 } catch (error) {

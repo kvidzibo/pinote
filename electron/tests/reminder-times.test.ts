@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reminderDelay, reminderPresets, shortAge } from '../src/reminder-times.ts';
+import { reminderDelay, reminderLabel, reminderPresets, shortAge } from '../src/reminder-times.ts';
 
 const local = (text: string) => new Date(text);
 const shown = (now: string) => reminderPresets(local(now)).map(([label, when]) => `${label} = ${when.toString().slice(0, 21)}`);
@@ -22,6 +22,12 @@ test('reminder delay names the day and the distance', () => {
   assert.equal(reminderDelay(now, local('2026-12-21T09:00')), 'Monday 21 Dec · in 2 days 6 h');
   assert.equal(reminderDelay(now, local('2026-12-19T02:00')), 'Today · already due');
   assert.equal(reminderDelay(now, local('')), '');
+});
+
+test('the reminder button says what it sets', () => {
+  const now = local('2026-12-19T02:02');
+  assert.deepEqual(['2026-12-19T18:00', '2026-12-20T09:05', '2026-12-21T09:00', '2027-12-21T09:00', ''].map(at => reminderLabel(now, local(at))),
+    ['Remind today 18:00', 'Remind tomorrow 09:05', 'Remind Mon 21 Dec 09:00', 'Remind Tue 21 Dec 2027 09:00', 'Remind']);
 });
 
 test('a short age rounds down to its largest unit', () => {
