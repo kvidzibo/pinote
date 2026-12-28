@@ -508,7 +508,7 @@ export default function pinote(pi: ExtensionAPI): void {
   /** The same whether or not a task is selected. */
   function cliRule() {
     const note = noteCommand(), command = /^[\w./-]+$/.test(note) ? note : `'${note.replaceAll("'", "'\\''")}'`;
-    const create = `Pinote: Create a task only when the user asks. Group multiple issues into one task unless the user wants them separate. Always show the draft (tag and full text) and wait for the user to confirm it in a later message before running \`${command} add --tag TAG TEXT\` (first line of TEXT is the title; \`${command} agent tags\` lists tags).`;
+    const create = `Pinote: Create a task only when the user asks. Size each task so an agent can complete it, including tests and review, within 200k tokens of context: group issues into one task while they fit, and split only what does not, unless the user wants otherwise. Always show all drafts (tag and full text) together and wait for the user to confirm them in a later message before running \`${command} add --tag TAG TEXT\` (first line of TEXT is the title; \`${command} agent tags\` lists tags).`;
     const fields = (cli && tools?.commands || [])
       .map(({ command, instructions }) => `\`${command} ID ${command === 'pr' ? 'URL' : 'PATH'}\` – ${instructions}`);
     return fields.length ? `${create} Only with a selected task (ID = active task ID), run \`${cli} COMMAND\`: ${fields.join('; ')}` : create;
