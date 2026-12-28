@@ -54,14 +54,20 @@ export class NativeFooter implements Component {
         if (item.newLine || !split.length) split.push([]);
         split.at(-1)!.push(item);
       }
-      return split.map((items, index) => ({ uri, view, items, first: index === 0 }));
+      return split.flatMap((all, index) => {
+        const first = index === 0;
+        const compact = all.some(item => item.compact !== undefined) && visibleWidth(footerText({ ...view, footer: all }, truncateToWidth)) > width;
+        const items = compact ? all.filter(item => item.compact !== '') : all;
+        if (!first && !items.length) return [];
+        // The field that led this line is hidden: the next one starts it, without a separator.
+        if (!first && items[0] !== all[0]) items[0] = { ...items[0], text: items[0].text.replace(/^ · /, '') };
+        return [{ uri, view, items, first, compact }];
+      });
     });
-    return lines.map(({ uri, view, items, first }, y) => {
+    return lines.map(({ uri, view, items, first, compact }, y) => {
       let rendered = '', x = 0;
-      const compact = items.some(item => item.compact !== undefined) && visibleWidth(footerText({ ...view, footer: items }, truncateToWidth)) > width;
       for (const item of items) {
         if (x >= width) break;
-        if (compact && item.compact === '') continue;
         // Kitty draws the glyph over the first space. The second separates it from the title.
         const display: Item = this.pinnedNote && item.openApp
           ? { text: `${String.fromCodePoint(PINNED_NOTE)}  `, width: item.width, style: { color: 'accent' } }

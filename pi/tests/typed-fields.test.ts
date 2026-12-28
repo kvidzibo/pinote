@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectEngine } from './host.ts';
 import { PinoteUI } from '../extension/ui.ts';
-import { ViewSchema } from '../extension/protocol.ts';
+import { NativeFooter } from '../extension/footer.ts';
+import { ViewSchema, type NativeView } from '../extension/protocol.ts';
 import { footerCatalog, parseFooterConfig } from '../footer-config.ts';
 import { fieldItems, fieldType } from '../field-values.ts';
 import { fieldTools } from '../extension/tools.ts';
@@ -153,6 +154,14 @@ test('Fields on a new line shows the fields below the title in both Pi modes', a
     assert.equal(status === undefined, fullscreen || fieldsOnNewLine, 'Pi flattens status text, so two lines need the widget');
     ui.detach();
   }
+  // The unused separator takes no cells from the first field's width.
+  await writeFile(join(dir, 'pi-note.json'), JSON.stringify({ footer: { fieldsOnNewLine: true, fields: [{ name: 'Notes', label: '', width: 5 }] } }));
+  assert.equal((await view(true)).footer!.find((item) => item.newLine)?.text, 'notes');
+  // Hiding PR counts on a narrow terminal leaves neither a blank line nor a leading separator.
+  const rows = (...rest: NonNullable<NativeView['footer']>) => new NativeFooter(() => [{ uri: 'pinote://ui', view: { version: 1, title: 'Pinote', revision: 'v1', state: {}, controls: [],
+    footer: [{ text: 'Task' }, { text: 'PRs: ', compact: '', newLine: true }, { text: '+1234567890', compact: '' }, ...rest] } }], theme as any, async () => false, () => {}).render(12);
+  assert.deepEqual(rows(), ['Task']);
+  assert.deepEqual(rows({ text: ' · Next: go' }), ['Task', 'Next: go']);
   assert.throws(() => parseFooterConfig({ footer: { fieldsOnNewLine: 'yes' } }), /fieldsOnNewLine must be a boolean/);
 });
 
