@@ -693,8 +693,12 @@ async function boot() {
     // Field definitions from Pi's settings: the editor offers saved ones even when a task has no value yet.
     'pi-prompt-names': () => piPromptNames(),
     'pi-models': () => piModels(),
-    summarize: (_event, id: unknown, model: unknown) => readonly || state.warning || closing || exiting
-      ? { protocol: 1, ok: false, error: { code: 'invalid', message: 'Summaries are unavailable.' } } : summaries.call('summarize', { id, model }),
+    // The model comes from the saved settings, so a renderer cannot send a conversation anywhere else.
+    summarize: (_event, id: unknown) => {
+      const model = state.taskSummaries === false ? undefined : state.summaryModel ?? state.decisionModel;
+      return !model || readonly || state.warning || closing || exiting
+        ? { protocol: 1, ok: false, error: { code: 'invalid', message: 'Summaries are unavailable.' } } : summaries.call('summarize', { id, model });
+    },
     'launch-history': () => state.launchHistory ?? [],
     'agent-fields': async () => { try { return (await watcherHost()).fieldSettings().footer.fields; } catch { return []; } },
     'field-settings': async () => (await watcherHost()).fieldSettings(),

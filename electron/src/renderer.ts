@@ -2156,9 +2156,10 @@ async function summarizeTask(id: number, finished: number, retry = false): Promi
   summaryTried.set(id, finished); summaryFailed.delete(id); summarizing.add(id);
   // One at a time, each with the settings at its turn: turning summaries off also stops the waiting ones.
   const turn = summaryTurn.then(async () => {
-    const model = summaryModel();
-    if (!model) { summaryTried.delete(id); return true; }
-    try { return (await api.summarize(id, model)).ok; } catch { return false; }
+    const reply = summaryModel() ? await api.summarize(id).catch(() => undefined) : { ok: true as const, result: { changed: false } };
+    // Skipped, for example while assigned: the work may still need its summary later.
+    if (reply?.ok && !reply.result.changed) summaryTried.delete(id);
+    return !!reply?.ok;
   });
   summaryTurn = turn;
   const ok = await turn;
@@ -5106,7 +5107,7 @@ function auxiliary(view: 'archive' | 'later' | 'scheduled'): void {
       row.append(metadata);
       if (expanded.has(task.id)) { const body = el('div', undefined, 'preview'); fillPreview(body, task, { markdown, workerCost: workerCosts?.[task.id], fields: fieldDisplays(), openLink: url => { void api.openLink(url).catch(e => report(message(e))); } });
         const run = runs?.[task.id], status = statuses.get(task.id);
-        if (run) body.append(el('p', workTime(run).description + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
+        if (run) body.append(el('p', (run.running.length ? 'Agent working since ' + new Date(run.running[0]).toLocaleString() : workTime(run).description) + (run.usd === null ? '' : ' · ' + costAmount(run.usd, run.partial, true)), 'worker-cost'));
         if (status) body.append(status);
         row.append(body); }
       list.append(row);

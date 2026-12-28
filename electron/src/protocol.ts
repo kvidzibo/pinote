@@ -446,7 +446,7 @@ export type PinoteApi = BackendApi & {
   manager(params: Operations['manager']['params']): Promise<Result<ManagerStatus>>;
   piPromptNames(): Promise<string[]>;
   piModels(): Promise<string[] | null>;
-  summarize(id: number, model: string): Promise<Result<Operations['summarize']['result']>>;
+  summarize(id: number): Promise<Result<Operations['summarize']['result']>>;
   launchHistory(): Promise<LaunchSelection[]>;
   /** Every field definition, or none when pi-note.json cannot be read. */
   agentFields(): Promise<FieldDefinition[]>;

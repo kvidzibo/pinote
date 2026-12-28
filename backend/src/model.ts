@@ -58,8 +58,8 @@ export class ReminderModel {
       const work = view === 'scheduled' ? {} : LocalStore.taskRuns(this.paths.database), taskRuns: typeof work = {}, unsummarized: Record<string, number> = {};
       for (const n of notes) if (!n.agent_status && work[String(n.id)]) taskRuns[String(n.id)] = work[String(n.id)];
       // Recently completed work. Turning summaries on must not send a backlog to the model.
-      if (view === 'active') for (const [id, run] of Object.entries(work)) if (run.pending && !run.running.length && run.finished! > Date.now() - 86_400_000 &&
-        store.query("SELECT 1 FROM notes WHERE id=? AND state='done' AND agent_status IS NULL", BigInt(id)).length) unsummarized[id] = run.finished!;
+      if (view === 'active') for (const [id, run] of Object.entries(work)) if (run.pending && !run.running.length &&
+        store.query("SELECT 1 FROM notes WHERE id=? AND state='done' AND agent_status IS NULL AND julianday(updated_at)>julianday('now','-1 day')", BigInt(id)).length) unsummarized[id] = run.finished!;
       const folders = store.tag_folders(), chains = store.chains();
       const latest = new Map(store.query('SELECT tag, MAX(created_at) AS latest FROM notes WHERE tag IS NOT NULL GROUP BY tag').map(r => [r.tag, r.latest]));
       store.connection.exec('COMMIT');

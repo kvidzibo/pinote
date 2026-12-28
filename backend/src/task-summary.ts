@@ -59,11 +59,12 @@ export async function summarize(database: string, id: number, model: string): Pr
   let saved = false, latest = previous;
   if (messages.some(message => message.from === 'agent')) {
     const read = new Store(database, { timeout: 1, readOnly: true });
-    let input: string;
+    let input: string, replaced: string | null;
     try {
       const note = read.get(BigInt(id));
       if (note.agent_status) return false;
-      if (note.agent_report !== previous) { LocalStore.summarized(database, id, finished, previous); return false; } // A worker's report stays.
+      replaced = note.agent_report;
+      if (replaced !== null && replaced !== previous) { LocalStore.summarized(database, id, finished, previous); return false; } // A worker's report stays.
       input = jsonStringify({ task: note.text, fields: note.agent_notes, conversation: messages });
     } finally { read.close(); }
     let report: string;
@@ -75,7 +76,7 @@ export async function summarize(database: string, id: number, model: string): Pr
     try { report = validate_text(report); } catch { report = ''; }
     if (!report || report.length > MAX_REPORT) throw new NoteError('The summary model gave an unusable answer.');
     const store = new Store(database, { timeout: 2 });
-    try { saved = store.setSummary(BigInt(id), report, previous); } finally { store.close(); }
+    try { saved = store.setSummary(BigInt(id), report, replaced); } finally { store.close(); }
     if (!saved) return false;
     latest = report;
   }

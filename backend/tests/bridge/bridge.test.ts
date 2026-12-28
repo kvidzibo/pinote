@@ -364,6 +364,7 @@ test('a separate model summarizes settled ordinary work once, without tool outpu
   rmSync(asked);
   assert.deepEqual((await summarize()).result, { changed: false });
   assert.ok(!existsSync(asked), 'Nothing new to summarize');
+  store.query('UPDATE notes SET agent_report=NULL WHERE id=?', id); // As assigning and unassigning does.
   // Work moves to another session and back; a missing file is never passed off as summarized.
   const second = join(root, 'second.jsonl');
   LocalStore.recordRun(paths.database, { ...run, id: 'two', file: second, started: 3000, finished: 4000 });

@@ -192,7 +192,10 @@ export default function pinote(pi: ExtensionAPI): void {
   };
   const trackRun = (ctx: ExtensionContext) => {
     if (!running && !run) return;
-    const state = session?.view?.state, file = ctx.sessionManager.getSessionFile();
+    const state = session?.view?.state;
+    // Completing or clearing the task does not stop its agent: the run lasts until it settles or takes another task.
+    if (running && run && state?.dispatchedId === undefined && typeof state?.selectedId !== 'number') return;
+    const file = ctx.sessionManager.getSessionFile();
     const task = running && ctx.mode === 'tui' && file && state?.dispatchedId === undefined && typeof state?.selectedId === 'number' ? state.selectedId : undefined;
     if (task === run?.task) return;
     if (run) {
