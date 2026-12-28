@@ -34,6 +34,8 @@ node eval/run.ts score --out /tmp/eval-NAME     # offline: score again
 | `--cases`, `--reps` | All five, 2 |
 | `--cap` | 10 (USD). No new pair starts once reached. Running sessions can exceed it |
 
+The first full run cost $1.97 and took 4 minutes.
+
 `--out` must be new or empty. An interrupted run resumes with the same command
 and keeps its original commits. To repeat a session, delete its folder under
 `runs/` and run `live` again.
